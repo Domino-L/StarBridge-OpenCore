@@ -40,8 +40,8 @@ internal static class OverlayDeviceReleaseTests
     internal static void Run()
     {
         RendererReleasesDevice();
-        HudReleasesDeviceOnClose();
-        RepeatedOpeningsDoNotAccumulate();
+        OverlayVisorTests.RunVisorCheck(nameof(HudReleasesDeviceOnClose), HudReleasesDeviceOnClose);
+        OverlayVisorTests.RunVisorCheck(nameof(RepeatedOpeningsDoNotAccumulate), RepeatedOpeningsDoNotAccumulate);
     }
 
     private static int ThreadCount()

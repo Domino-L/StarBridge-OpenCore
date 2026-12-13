@@ -37,6 +37,7 @@ internal static class OverlayRuntimeStateEventTests
         Check(Pushed().Count == 1, "an unchanged state is not pushed again, by commands or ticks");
 
         var opened = await Run(InformationOverlayRuntimeCommand.Open);
+        if (OverlayTestGraphics.SkipIfUnsupported("runtime state events: offscreen HUD opens", opened)) return;
         Check(opened is { WindowState: "open", IsVisible: true }, "offscreen HUD opens");
         Check(Pushed()[^1] == opened && Pushed().Count == 2, "open pushes once, before its response returns");
 

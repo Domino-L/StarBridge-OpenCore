@@ -33,7 +33,8 @@ internal static class MenuHudLifecycleTests
         await Phase(1, "closed");
         Check(created == 0 && !runtime.HasDisplayDemand, "menu alone cannot turn on disabled HUD");
 
-        await Run(InformationOverlayRuntimeCommand.Open);
+        var initial = await Run(InformationOverlayRuntimeCommand.Open);
+        if (OverlayTestGraphics.SkipIfUnsupported("menu HUD lifecycle", initial)) return;
         Check(created == 1 && runtime.IsVisible, "initial real offscreen window");
         await Phase(2, "opening");
         Check(runtime.IsVisible && runtime.HasDisplayDemand, "menu opening keeps enabled HUD visible beneath menu");

@@ -191,6 +191,7 @@ internal static class OverlayVisorAppearanceEntryTests
         var workspace = new InformationOverlayRuntimeWorkspace(
             1, settings, [], "Alt+O", false, GameLogSessionSnapshot.Empty, "en");
         var initial = await runtime.ExecuteAsync(InformationOverlayRuntimeCommand.Open, workspace);
+        if (OverlayTestGraphics.SkipIfUnsupported("points ownership: open overlay", initial)) return;
         Check(initial is { IsVisible: true, UsedFallbackSkin: true }, "D231: the open overlay falls back with a null ledger snapshot");
 
         async Task ChangedOnControlThread(Action change, bool fallback)
@@ -293,12 +294,18 @@ internal static class OverlayVisorAppearanceEntryTests
             "account switch fixture starts with the main overlay closed");
 
         switchOnRead = true;
+        // TryPresentAsync also returns false for stale notices and timeouts. Observe the
+        // runtime's published failure without issuing another Sync or entitlement read.
+        InformationOverlayRuntimeSnapshot? status = null;
+        runtime.StateChanged += state => status = state;
         var notice = new RallyBannerNotice(Guid.NewGuid(), "Rally", DateTimeOffset.UtcNow.AddMinutes(5), "Rally",
             () => !accountScoped || host.Generation == 1);
         var presented = await runtime.TryPresentAsync(notice, CancellationToken.None);
         var readGenerations = reads.ToArray();
         Check(readGenerations.Take(2).SequenceEqual([1L, 2L]),
             $"the invalidated A read forces a fresh capture of B before drawing: {string.Join(", ", readGenerations)}");
+        if (!presented && OverlayTestGraphics.SkipIfUnsupported(
+            accountScoped ? "account-scoped rally after switch" : "the standalone rally opens after the switch", status)) return;
         const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         if (accountScoped)
         {
@@ -306,7 +313,9 @@ internal static class OverlayVisorAppearanceEntryTests
                 typeof(NativeInformationOverlayRuntime).GetField("_rallyBanner", fields)!.GetValue(runtime) is null,
                 "A's rally is discarded after retrying the banner read in B's scope");
             var next = notice with { Id = Guid.NewGuid(), Text = "B's rally", IsCurrent = () => host.Generation == 2 };
-            Check(await runtime.TryPresentAsync(next, CancellationToken.None), "B's own rally uses the normal presentation path");
+            var nextPresented = await runtime.TryPresentAsync(next, CancellationToken.None);
+            if (!nextPresented && OverlayTestGraphics.SkipIfUnsupported("B's own rally after switch", status)) return;
+            Check(nextPresented, "B's own rally uses the normal presentation path");
             Console.WriteLine("PASS standalone rally retry discards A's rally and admits B's rally");
             return;
         }
@@ -339,7 +348,10 @@ internal static class OverlayVisorAppearanceEntryTests
         var heldCurrent = true;
         var notice = new RallyBannerNotice(Guid.NewGuid(), "Rally fixture", DateTimeOffset.UtcNow.AddMinutes(5),
             "Rally fixture", () => heldCurrent);
+        InformationOverlayRuntimeSnapshot? status = null;
+        runtime.StateChanged += state => status = state;
         var shown = await runtime.TryPresentAsync(notice, CancellationToken.None);
+        if (!shown && OverlayTestGraphics.SkipIfUnsupported("standalone rally: Verdict ownership", status)) return;
         Check(shown, "the standalone rally banner is shown");
 
         const System.Reflection.BindingFlags instanceFields =

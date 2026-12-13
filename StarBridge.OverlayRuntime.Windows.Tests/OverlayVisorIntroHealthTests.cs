@@ -44,8 +44,8 @@ internal static class OverlayVisorIntroHealthTests
         OverallOpacity();
         RealBackgroundOpacity();
         // the app's own order (m86, 调度总控): another overlay HUD in this process is shown and closed first, then the visor
-        OtherHudShownAndClosed();
-        HudOpensAndClosesWithItsOwnMotion();
+        OverlayVisorTests.RunVisorCheck(nameof(OtherHudShownAndClosed), OtherHudShownAndClosed);
+        OverlayVisorTests.RunVisorCheck(nameof(HudOpensAndClosesWithItsOwnMotion), HudOpensAndClosesWithItsOwnMotion);
     }
 
     private static void Phases()

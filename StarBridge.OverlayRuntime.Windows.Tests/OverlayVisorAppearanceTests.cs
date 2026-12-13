@@ -44,6 +44,10 @@ internal static partial class OverlayVisorTests
     internal static void RunVisorCheck(string name, Action check)
     {
         try { check(); }
+        catch (Exception error) when (OverlayTestGraphics.IsSoftwareOnly(error))
+        {
+            OverlayTestGraphics.Skip($"visor group {name}");
+        }
         catch (Exception error)
         {
             Console.WriteLine($"FAIL visor group {name}: {error}");

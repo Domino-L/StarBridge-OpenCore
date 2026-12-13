@@ -35,6 +35,7 @@ internal static class OverlayModuleLifecycleTests
         }, InformationOverlayLayoutItem.ParseMany(InformationOverlayDefaults.DefaultLayoutPayload).ToArray(),
             "Alt+O", false, GameLogSessionSnapshot.Empty, "en", fixture.Policy);
         var result = await runtime.ExecuteAsync(InformationOverlayRuntimeCommand.Open, workspace);
+        if (OverlayTestGraphics.SkipIfUnsupported("module lifecycle: real window", result)) return;
         Check(result is { IsVisible: true, WindowState: "open", FailureCode: null }, "Module data opens the real window without legacy preparation.");
         Check(runtime.ModuleDemand is { } demand && ReferenceEquals(demand.Sources, fixture.Policy) && demand.ActiveModules.Count == 5,
             "Actual HWND publishes immutable visible module intent independently of its data leases.");

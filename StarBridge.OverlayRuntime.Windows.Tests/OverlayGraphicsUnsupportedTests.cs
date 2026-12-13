@@ -41,22 +41,34 @@ internal static class OverlayGraphicsUnsupportedTests
                 !OverlayCompositionHudWindow.IsHardwareUnsupported(unchecked((int)0x8007000E)) &&
                 !OverlayCompositionHudWindow.IsHardwareUnsupported(unchecked((int)0x887A0005)),
                 "out of memory / device removed are not 'unsupported'");
-            OverlayCompositionHudWindow.TestAdapterIdentity = () => throw new InvalidOperationException("fixture adapter query");
+            // D3D11 may reject hardware creation before any simulated identity is read.
+            // Once the fixture runs, an unexpected graphics rejection is a test failure.
+            var queried = false;
+            OverlayCompositionHudWindow.TestAdapterIdentity = () =>
+            {
+                queried = true;
+                throw new InvalidOperationException("fixture adapter query");
+            };
             using (var unreadable = Runtime())
             {
                 var state = await unreadable.ExecuteAsync(InformationOverlayRuntimeCommand.Open, Workspace());
-                Check(state.WindowState != "failed", "an unreadable adapter description keeps the hardware device");
+                if (queried || !OverlayTestGraphics.SkipIfUnsupported("unreadable adapter description", state))
+                    Check(state.WindowState != "failed", "an unreadable adapter description keeps the hardware device");
             }
-            OverlayCompositionHudWindow.TestAdapterIdentity = () => (0x10DE, 0x2684, false);
+            queried = false;
+            OverlayCompositionHudWindow.TestAdapterIdentity = () => { queried = true; return (0x10DE, 0x2684, false); };
             OverlayCompositionHudWindow.TestFailCompositionDevice = () => true;
             using (var transient = Runtime())
             {
                 var failed = await transient.ExecuteAsync(InformationOverlayRuntimeCommand.Open, Workspace());
-                Check(failed is { WindowState: "failed", FailureCode: "overlay.runtime_open_failed", Retryable: true },
-                    "a DirectComposition failure stays retryable, not graphics_unsupported");
                 OverlayCompositionHudWindow.TestFailCompositionDevice = null;
-                var retried = await transient.ExecuteAsync(InformationOverlayRuntimeCommand.Retry, Workspace());
-                Check(retried.WindowState != "failed", "Retry opens once the transient failure is gone");
+                if (queried || !OverlayTestGraphics.SkipIfUnsupported("transient composition failure and retry", failed))
+                {
+                    Check(failed is { WindowState: "failed", FailureCode: "overlay.runtime_open_failed", Retryable: true },
+                        "a DirectComposition failure stays retryable, not graphics_unsupported");
+                    var retried = await transient.ExecuteAsync(InformationOverlayRuntimeCommand.Retry, Workspace());
+                    Check(retried.WindowState != "failed", "Retry opens once the transient failure is gone");
+                }
             }
 
             // 12-05 review P2: a damaged preset must not hide the sticky graphics reason.
@@ -73,9 +85,11 @@ internal static class OverlayGraphicsUnsupportedTests
                     "a valid preset afterwards still reports graphics_unsupported");
             }
 
-            OverlayCompositionHudWindow.TestAdapterIdentity = () => (0x10DE, 0x2684, false);
+            queried = false;
+            OverlayCompositionHudWindow.TestAdapterIdentity = () => { queried = true; return (0x10DE, 0x2684, false); };
             using var hardware = Runtime();
             var opened = await hardware.ExecuteAsync(InformationOverlayRuntimeCommand.Open, Workspace());
+            if (!queried && OverlayTestGraphics.SkipIfUnsupported("simulated hardware adapter opens", opened)) return;
             Check(opened.FailureCode != "overlay.graphics_unsupported" && opened.WindowState != "failed",
                 "a simulated hardware adapter opens normally");
         }
@@ -107,8 +121,7 @@ internal static class OverlayGraphicsUnsupportedTests
         Console.WriteLine("PASS graphics unsupported: " + message);
     }
 
-    private static bool Unsupported(InformationOverlayRuntimeSnapshot state) => state is
-        { WindowState: "failed", FailureCode: "overlay.graphics_unsupported", Retryable: false, IsVisible: false };
+    private static bool Unsupported(InformationOverlayRuntimeSnapshot state) => OverlayTestGraphics.IsSoftwareOnly(state);
 
     private static async Task Run()
     {

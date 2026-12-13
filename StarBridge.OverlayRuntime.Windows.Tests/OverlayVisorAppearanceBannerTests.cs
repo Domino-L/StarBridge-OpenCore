@@ -23,8 +23,8 @@ internal static partial class OverlayVisorTests
 #if STARBRIDGE_COMMERCIAL_APPEARANCES
         CheckVerdictBandMotion(surface, scene);
 #endif
-        CheckAppearanceBandWindowClose();
-        CheckAppearanceBandWindowHidden();
+        RunVisorCheck(nameof(CheckAppearanceBandWindowClose), CheckAppearanceBandWindowClose);
+        RunVisorCheck(nameof(CheckAppearanceBandWindowHidden), CheckAppearanceBandWindowHidden);
     }
 
     private static OverlayVisorScene AppearanceBandScene(OverlayVisorScene look) =>

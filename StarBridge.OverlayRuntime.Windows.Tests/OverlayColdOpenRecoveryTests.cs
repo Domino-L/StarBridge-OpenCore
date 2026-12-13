@@ -66,6 +66,7 @@ internal static class OverlayColdOpenRecoveryTests
             nativeTick.Release();
             var firstFrame = await frame.Task.WaitAsync(TimeSpan.FromSeconds(3));
             var state = await runtime.ExecuteAsync(InformationOverlayRuntimeCommand.Sync, workspace);
+            if (OverlayTestGraphics.SkipIfUnsupported("cold open recovery: authorized roster window", state)) return;
             Check(state is { WindowState: "open", IsVisible: true } && runtime.IsVisible &&
                 firstFrame.HasContent && firstFrame.Players.Count == 1 && reader.Calls == 2,
                 "a recovered authorized roster opens the original request without another user click");

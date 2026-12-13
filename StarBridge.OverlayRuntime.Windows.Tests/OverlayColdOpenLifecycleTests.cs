@@ -43,6 +43,7 @@ internal static class OverlayColdOpenLifecycleTests
             if (state.WindowState != "opening") break;
             await Task.Delay(10);
         }
+        if (OverlayTestGraphics.SkipIfUnsupported("cold open lifecycle: authorized roster window", state)) return;
         Check(state is { WindowState: "open", IsVisible: true } && runtime.IsVisible,
             $"authorized roster must finish real window open promptly; state={state.WindowState} error={state.FailureCode}");
         Check(firstFrame is { HasContent: true } && firstFrame.Players.Count == 1,

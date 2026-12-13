@@ -26,7 +26,7 @@ internal static partial class OverlayVisorTests
             Enum.GetValues<OverlayVisorAppearance>().Where(a => a is not (OverlayVisorAppearance.Alternate2 or OverlayVisorAppearance.Alternate3))
                 .All(a => !OverlayVisorRenderer.HasExactTransition(a)),
             "only the installed Alternate2 and Alternate3 appearances take the exact transition path");
-        CheckNoLegacyStartupReveal(available);
+        RunVisorCheck(nameof(CheckNoLegacyStartupReveal), () => CheckNoLegacyStartupReveal(available));
         if (!available) return;
 
         using var surface = new AppearanceSurface();
@@ -84,7 +84,7 @@ internal static partial class OverlayVisorTests
         CheckVerdictScreenFlash(surface, verdict.Style);
         CheckVerdictArmourSlide(surface, verdict);
         CheckVerdictLandingOrder(surface, verdict);
-        CheckVerdictOpeningDisabled();
+        RunVisorCheck(nameof(CheckVerdictOpeningDisabled), CheckVerdictOpeningDisabled);
     }
 
     private static void CheckVerdictArmourSlide(AppearanceSurface surface, OverlayVisorScene verdict)
