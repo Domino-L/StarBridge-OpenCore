@@ -63,11 +63,29 @@ internal sealed partial class FirstUseModeRuntime
                     throw new LocalFirstUseException("firstUse.context_changed");
                 _onlineCommit = commit; _changing = true;
             }
+            installation.InstalledIdentityLost += () => RecoveryReasonChanged?.Invoke();
         }
         catch { _writer.Release(); throw; }
         _ = CompleteOnlineCommitAsync(commit);
         return Observe(commit.Completion.Task, token);
     }
+
+    // STUCK-PATHS-0742 #5, D811 丙: why the mode needs recovery, for display
+    // only. "accountChanged": the installed account's identity was replaced
+    // (game identity, generation or sign-in lineage); a restart recovers it.
+    internal string? RecoveryReason
+    {
+        get
+        {
+            try
+            {
+                return Current.State == "recoveryRequired" && _onlineCommit is { IsCancellation: false } commit &&
+                    commit.Graph.Installation.InstalledIdentityChanged ? "accountChanged" : null;
+            }
+            catch { return null; }
+        }
+    }
+    internal event Action? RecoveryReasonChanged;
 
     private static Task<FirstUseModeObservation> Observe(Task<FirstUseModeObservation> work, CancellationToken token) =>
         token.CanBeCanceled ? work.WaitAsync(token) : work;
@@ -137,13 +155,20 @@ internal sealed partial class FirstUseModeRuntime
         }
     }
 
+    internal Action? BeforeOnlineCommitWrite { get; set; }
+
     private async Task CompleteOnlineCommitAsync(OnlineCommit commit)
     {
         await Task.Yield(); // Publication of the original task precedes all IO/callbacks.
         FirstUseModeObservation result = new("recoveryRequired", commit.Pending.Revision);
         try
         {
-            try { store.CompleteOnline(commit); }
+            await PublicNetwork.PauseAsync().ConfigureAwait(false);
+            try
+            {
+                BeforeOnlineCommitWrite?.Invoke();
+                store.CompleteOnline(commit);
+            }
             catch
             {
                 // An interrupted/failed write is not proof it never happened.
@@ -172,6 +197,7 @@ internal sealed partial class FirstUseModeRuntime
                     return;
                 }
             }
+            commit.Graph.Installation.Owner.ActivateInstalledLocalRecords();
             result = new("online", commit.Committed!.Revision, "online");
         }
         catch
@@ -231,6 +257,8 @@ internal sealed partial class FirstUseModeRuntime
                     _offline is { } offline && offline.Completed == local && offline.Epoch == epoch && offline.HasPhysicalExit ||
                     !_changing && LocalMode() == (true, epoch);
             if (local.Phase != "local") return false;
+            if (_offline is { SignOut: true } logout && logout.Completed == local &&
+                logout.Epoch == epoch && logout.HasPhysicalExit) return true;
             var commit = _onlineCommit;
             return commit?.ReturnedLocal == local && commit.Epoch == epoch && commit.Graph.Installation.HasCompletedCandidateExit ||
                 !_changing && LocalMode() == (true, epoch);

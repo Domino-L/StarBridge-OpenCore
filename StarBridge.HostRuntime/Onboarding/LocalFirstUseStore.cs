@@ -187,7 +187,11 @@ internal sealed partial class LocalFirstUseStore(string root, TimeProvider? time
     }
 
     private LocalFirstUseSnapshot Write(long revision, string operationId, Func<bool> current,
-        Func<LocalFirstUseSnapshot, LocalFirstUseSnapshot> change)
+        Func<LocalFirstUseSnapshot, LocalFirstUseSnapshot> change) =>
+        WriteCore(revision, operationId, current, change).Snapshot;
+
+    private (LocalFirstUseSnapshot Snapshot, bool StatisticsChoiceCleared, bool DeferredPending) WriteCore(long revision,
+        string operationId, Func<bool> current, Func<LocalFirstUseSnapshot, LocalFirstUseSnapshot>? change)
     {
         if (revision < 0 || revision >= long.MaxValue - 1 || !LocalFirstUseValidation.Id(operationId))
             throw new LocalFirstUseException("firstUse.invalid_request");
@@ -198,16 +202,25 @@ internal sealed partial class LocalFirstUseStore(string root, TimeProvider? time
             if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
             Directory.CreateDirectory(_directory);
             Safe(StatePath + ".lock");
-            using var lease = new FileStream(StatePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            using var lease = OpenWriteLease();
             var old = Read();
             // No operation-only replay acceptance: stale/reused requests require re-read.
             if (old.Revision != revision || old.OperationId == operationId)
                 throw new LocalFirstUseException("firstUse.revision_conflict");
-            StabilizeDeferred(old);
-            var next = change(old) with {
+            if (change is not null) StabilizeDeferred(old);
+            var next = (change is null ? old : change(old)) with {
                 Revision = revision + 1, OperationId = operationId, SavedAt = _time.GetUtcNow()
             };
+            var statisticsChoiceCleared = false;
+            if (change is null)
+                (next, statisticsChoiceCleared) = ResetSnapshot(next);
             LocalFirstUseValidation.Check(next);
+            if (change is null)
+            {
+                if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
+                BackupLogSources(next.SavedAt!.Value);
+                StabilizeDeferred(old);
+            }
             var clear = JsonSerializer.SerializeToUtf8Bytes(new Document(3, LegacySnapshot.From(next)), Json);
             byte[] encrypted;
             try
@@ -221,26 +234,73 @@ internal sealed partial class LocalFirstUseStore(string root, TimeProvider? time
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, 4096, FileOptions.WriteThrough))
             { file.Write(encrypted); file.Flush(true); }
-            // Stage the extension first. Until the exact main ciphertext commits,
-            // its hash cannot match, so an interrupted write cannot grant a choice.
-            WriteDeferred(next, encrypted, current);
-            Safe(StatePath); Safe(temporary);
-            if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
-            // CAS and the commit guard are checked under the single writer lease.
-            if (Read().Revision != revision) throw new LocalFirstUseException("firstUse.revision_conflict");
-            if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
-            if (old.Revision == 0) File.Move(temporary, StatePath);
-            else if (!StoreFileCommit.ReplaceIfUnchanged(temporary, StatePath, () => { Safe(StatePath); return current(); }, MaximumBytes, "First-use progress commit did not complete."))
-                throw new LocalFirstUseException(current() ? "firstUse.revision_conflict" : "firstUse.context_changed");
-            CommitDeferred();
-            return next;
+            var deferredPending = CommitWrite(old, next, encrypted, temporary, current, resetting: change is null);
+            return (next, statisticsChoiceCleared, deferredPending);
+        }
+        catch (LocalFirstUseException error)
+        {
+            switch (error.Code)
+            {
+                case "firstUse.state_locked": FirstUseIdentityDiagnostics.NoteStateWrite("lock"); break;
+                case "firstUse.invalid_state":
+                    FirstUseIdentityDiagnostics.NoteStateWrite("invalid_state", error.ValidationRule);
+                    break;
+                case "firstUse.revision_conflict": FirstUseIdentityDiagnostics.NoteStateWrite("revision_conflict"); break;
+                case "firstUse.read_failed":
+                case "firstUse.write_failed": FirstUseIdentityDiagnostics.NoteStateWrite("io"); break;
+            }
+            throw;
         }
         catch (Exception error) when (StorageError(error))
-        { throw new LocalFirstUseException("firstUse.write_failed"); }
+        {
+            FirstUseIdentityDiagnostics.NoteStateWrite("io");
+            throw new LocalFirstUseException("firstUse.write_failed");
+        }
         finally
         {
             if (temporary is not null)
                 try { File.Delete(temporary); } catch (Exception error) when (StorageError(error)) { }
+        }
+    }
+
+    private FileStream OpenWriteLease()
+    {
+        try { return new FileStream(StatePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) // ERROR_SHARING_VIOLATION
+        { throw new LocalFirstUseException("firstUse.state_locked"); }
+    }
+
+    private bool CommitWrite(LocalFirstUseSnapshot old, LocalFirstUseSnapshot next, byte[] encrypted,
+        string temporary, Func<bool> current, bool resetting)
+    {
+        var staged = false;
+        var committed = false;
+        try
+        {
+            // The pending extension only applies to matching main ciphertext.
+            WriteDeferred(next, encrypted, current);
+            staged = true;
+            Safe(StatePath); Safe(temporary);
+            if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
+            // CAS and the commit guard are checked under the single writer lease.
+            if (Read().Revision != old.Revision) throw new LocalFirstUseException("firstUse.revision_conflict");
+            if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
+            if (old.Revision == 0) File.Move(temporary, StatePath);
+            else if (!StoreFileCommit.ReplaceIfUnchanged(temporary, StatePath, () => { Safe(StatePath); return current(); }, MaximumBytes, "First-use progress commit did not complete."))
+                throw new LocalFirstUseException(current() ? "firstUse.revision_conflict" : "firstUse.context_changed");
+            committed = true;
+            if (resetting) return CommitResetDeferred(next, encrypted);
+            CommitDeferred();
+            return false;
+        }
+        finally
+        {
+            if (resetting && staged && !committed)
+            {
+                var pending = Path.Combine(_deferredDirectory, "pending.bin");
+                Safe(pending);
+                File.Delete(pending);
+            }
         }
     }
 

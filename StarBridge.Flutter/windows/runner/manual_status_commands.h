@@ -7,10 +7,13 @@
 inline bool IsMenuFriendAction(std::string_view action) {
   return action == "prepare" || action == "confirm" || action == "dismiss" ||
       action == "refresh" || action == "section" || action == "search" ||
-      action == "presence" || action == "offlineMode" || action == "resumeOnline";
+      action == "presence";
 }
 inline bool IsTrayPrimaryAction(std::string_view action) {
   return action == "overlaySettings" || action == "toggleOverlay" ||
-      action == "presence" || action == "offlineMode" || action == "resumeOnline";
+      action == "presence" ||
+      // 0.7.4 TODO 24 (tray B): open the main window at the "now" item, and
+      // apply a downloaded update through the update panel's own restart path.
+      action == "openNow" || action == "restartUpdate";
 }
 #endif

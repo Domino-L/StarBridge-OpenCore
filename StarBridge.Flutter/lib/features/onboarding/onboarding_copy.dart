@@ -1,29 +1,31 @@
 import 'package:flutter/widgets.dart';
 
 import 'onboarding_models.dart';
-import '../settings/usage_mode_copy.dart' show usageModeWords;
 import 'onboarding_copy_nolog.dart';
 import 'onboarding_copy_behavior_prompt.dart';
 import 'onboarding_copy_profile.dart';
 import 'onboarding_copy_setup.dart';
 import 'onboarding_copy_verify.dart';
+import 'onboarding_copy_game_log.dart';
+import 'onboarding_copy_recovery.dart';
 
 /// Localized copy stays with this first-use Module, not Host error messages.
 final class OnboardingCopy {
   const OnboardingCopy(this.locale);
   final Locale locale;
 
+  String failure(String? code, {bool alwaysShowCode = false}) =>
+      onboardingFailureText(this, code, alwaysShowCode: alwaysShowCode);
+
   String text(String key) {
     final words =
-        (key == 'step.online' || key == 'title.online' || key == 'reviewOnline'
-            ? usageModeWords['enableOnline']
-            : null) ??
-        (key == 'description.mode' ? usageModeWords['description'] : null) ??
         _words[key] ??
         onboardingNoLogWords[key] ??
         onboardingSetupWords[key] ??
         onboardingProfileWords[key] ??
         onboardingVerifyWords[key] ??
+        onboardingGameLogWords[key] ??
+        onboardingRecoveryWords[key] ??
         onboardingBehaviorPromptWords[key]!;
     if (locale.languageCode == 'en') return words.$3;
     if (locale.scriptCode == 'Hant' ||
@@ -33,9 +35,12 @@ final class OnboardingCopy {
     return words.$1;
   }
 
-  String step(OnboardingStep step) => text('step.${step.name}');
-  String title(OnboardingStep step) => text('title.${step.name}');
-  String description(OnboardingStep step) => text('description.${step.name}');
+  String step(OnboardingStep step) =>
+      step == OnboardingStep.mode ? '' : text('step.${step.name}');
+  String title(OnboardingStep step) =>
+      step == OnboardingStep.mode ? '' : text('title.${step.name}');
+  String description(OnboardingStep step) =>
+      step == OnboardingStep.mode ? '' : text('description.${step.name}');
 
   static const _words = <String, (String, String, String)>{
     'onlineRestore.title': ('恢复在线', '恢復線上', 'Resume online'),
@@ -53,16 +58,6 @@ final class OnboardingCopy {
       '尚未确认恢复结果。请重新检查；不会重复执行恢复。',
       '尚未確認恢復結果。請重新檢查；不會重複執行恢復。',
       'The result is not confirmed. Check again without repeating the resume operation.',
-    ),
-    'onlineRestore.local': (
-      '未能恢复在线，已返回本机模式。可以关闭后重新尝试。',
-      '未能恢復線上，已返回本機模式。可以關閉後重新嘗試。',
-      'Online mode was not restored. Local mode is available. Close this window and try again.',
-    ),
-    'onlineRestore.recovery': (
-      '切换尚未完成。请重新检查，或先切回本机模式。',
-      '切換尚未完成。請重新檢查，或先切回本機模式。',
-      'The switch has not finished. Check again, or switch back to local mode first.',
     ),
     'onlineRestore.recheck': ('重新检查', '重新檢查', 'Check again'),
     'logSearch.found': ('找到了你的游戏日志', '找到了你的遊戲日誌', 'Found your game log'),
@@ -141,11 +136,7 @@ final class OnboardingCopy {
       'Your account is online and your game identity is confirmed. Continue with device settings.',
     ),
     'onlineReview.check': ('核对 SCM 身份', '核對 SCM 身分', 'Check SCM identity'),
-    'onlineReview.cancel': (
-      '取消登录，保留本机模式',
-      '取消登入，保留本機模式',
-      'Cancel sign-in and stay local',
-    ),
+
     'onlineReview.signInRequired': (
       '登录 SCM 后再核对游戏身份。本机档案保持独立。',
       '登入 SCM 後再核對遊戲身分。本機檔案保持獨立。',
@@ -191,11 +182,6 @@ final class OnboardingCopy {
       '兩個 Handle 不一致。請登入對應的 SCM 帳號，或返回日誌步驟核對本機身分。',
       'The Handles do not match. Use the matching SCM account, or return to the log step to check your local identity.',
     ),
-    'onlineReview.verificationRequired': (
-      '这个 SCM 账号还没有验证游戏身份，验证后才能使用在线功能。不想验证可以取消登录，继续用本机模式。',
-      '這個 SCM 帳號還沒有驗證遊戲身分，驗證後才能使用線上功能。不想驗證可以取消登入，繼續用本機模式。',
-      'This SCM account has not verified a game identity, and online features need it. If you would rather not, cancel sign-in and keep using local mode.',
-    ),
     'onlineReview.verifyGameIdentity': (
       '验证游戏身份',
       '驗證遊戲身分',
@@ -210,11 +196,6 @@ final class OnboardingCopy {
       '需要重新授权后才能继续。请在浏览器授权原 SCM 账号，再核对 Handle；本机档案不会合并。',
       '需要重新授權後才能繼續。請在瀏覽器授權原 SCM 帳號，再核對 Handle；本機檔案不會合併。',
       'Reauthorization is needed to continue. Authorize your original SCM account in the browser, then check your Handle. Local profiles stay separate.',
-    ),
-    'onlineReview.recoveryRequired': (
-      '上次切换尚未完成，暂时无法确认功能是否可用。请重新检查，或先切回本机模式。',
-      '上次切換尚未完成，暫時無法確認功能是否可用。請重新檢查，或先切回本機模式。',
-      'The previous switch has not finished, so feature availability is not confirmed. Check again, or switch back to local mode first.',
     ),
     'onlineReview.unavailable': (
       '尚未确认联网账号状态。请重新检查。',
@@ -405,9 +386,9 @@ final class OnboardingCopy {
       'The recording choice is unavailable. Check again.',
     ),
     'statistics.state.inactive': (
-      '当前模式尚未启用独立本机时长设置。',
-      '目前模式尚未啟用獨立本機時長設定。',
-      'Independent local recording settings are not active in this mode.',
+      '独立的本机时长设置暂不可用。',
+      '獨立的本機時長設定暫不可用。',
+      'Separate local playtime settings are currently unavailable.',
     ),
     'statistics.state.needsIdentity': (
       '先确认本机游戏身份，再选择是否记录。',
@@ -473,23 +454,12 @@ final class OnboardingCopy {
       "Your game log is confirmed, but the statistics setting hasn't been saved yet.",
     ),
     'finishLogSetup': ('重试', '重試', 'Try again'),
-    'online': ('登录 SCM', '登入 SCM', 'Sign in to SCM'),
-    'onlineDescription': (
-      '使用账号资料、好友与协作功能。仍需连接本机游戏日志。',
-      '使用帳號資料、好友與協作功能。仍需連接本機遊戲日誌。',
-      'Use your profile, friends and collaboration. Your local game log is still required.',
-    ),
-    'local': ('暂不联网', '暫不連線', 'Use local features for now'),
-    'localDescription': (
-      '先设置本机功能，以后可以在 设置 › 账号与识别 › 使用模式 切换到在线，无需重做基础设置。',
-      '先設定本機功能，以後可以在 設定 › 帳號與識別 › 使用模式 切換到線上，無需重做基礎設定。',
-      'Set up local features now. You can switch to online later in Settings › Account & identity › Usage mode without repeating the basics.',
-    ),
+
     'login': ('打开 SCM 登录', '開啟 SCM 登入', 'Open SCM sign-in'),
     'cancelLogin': ('取消登录', '取消登入', 'Cancel sign-in'),
     'signedIn': ('SCM 已登录', 'SCM 已登入', 'Signed in to SCM'),
     'pickLog': ('选择 Game.log', '選擇 Game.log', 'Choose Game.log'),
-    'logReady': ('日志已连接', '日誌已連接', 'Game log connected'),
+    'logReady': ('日志已选择', '日誌已選擇', 'Game log selected'),
     'version': ('游戏版本', '遊戲版本', 'Game version'),
     'unknown': ('尚未确认', '尚未確認', 'Not confirmed yet'),
     'current': ('当前日志', '目前日誌', 'Current log'),
@@ -737,7 +707,6 @@ final class OnboardingCopy {
       'Setup is not ready to finish. Go back and check the remaining steps.',
     ),
     'step.welcome': ('欢迎', '歡迎', 'Welcome'),
-    'step.mode': ('使用模式', '使用模式', 'Mode'),
     'step.log': ('游戏日志', '遊戲日誌', 'Game log'),
     'step.identity': ('游戏身份', '遊戲身分', 'Game identity'),
     'step.local': ('本机设置', '本機設定', 'Local setup'),
@@ -748,12 +717,6 @@ final class OnboardingCopy {
       '使用前的许可确认独立于后续设置；同意条款不会自动开启统计或共享。',
       '使用前的授權確認獨立於後續設定；同意條款不會自動開啟統計或分享。',
       'License acceptance is separate from setup. It does not enable recording or sharing.',
-    ),
-    'title.mode': ('你想怎样开始？', '你想怎樣開始？', 'How would you like to start?'),
-    'description.mode': (
-      '两种模式都需要连接日志和确认游戏身份。',
-      '兩種模式都需要連接日誌和確認遊戲身分。',
-      'Both modes need a game log and a confirmed game identity.',
     ),
     'title.log': ('连接你的游戏日志', '連接你的遊戲日誌', 'Connect your game log'),
     'description.log': (

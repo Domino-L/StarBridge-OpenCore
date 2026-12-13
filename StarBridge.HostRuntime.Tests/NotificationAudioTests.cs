@@ -116,6 +116,7 @@ internal static class NotificationAudioTests
             Check(damaged.Status == "error" && File.ReadAllText(Path.Combine(root, "notification-audio.v1.json")) == "{}", "Corrupt preferences are not overwritten");
             var stopped = await Call("stop", new { schemaVersion = 1 });
             Check(stopped.Payload.GetProperty("status").GetString() == "stopped", "Stop works even with damaged preferences");
+            await NotificationCueRoutingTests.Run();
         } finally { Directory.Delete(root, true); }
     }
 }

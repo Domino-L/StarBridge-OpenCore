@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/components/coming_soon.dart';
@@ -68,24 +68,24 @@ class SettingsCapabilityEntryDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     String t(String key) => settingsEntryText(strings, key);
-    return AlertDialog(
-      key: Key('settings-entry-${capability.id}'),
-      scrollable: true,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      title: Text(strings.text(capability.titleKey)),
-      content: SizedBox(
-        width: 560,
-        child: ComingSoonSection(title: strings.text(capability.titleKey)),
+    final title = strings.text(capability.titleKey);
+    return DialogTheme(
+      data: DialogTheme.of(context).copyWith(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       ),
-      actions: [
-        StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
-          controlKey: const Key('settings-entry-close'),
-          onActivate: (source) =>
-              dismissStarBridgeDialog(context, source: source),
-          child: Text(t('close')),
-        ),
-      ],
+      child: StarBridgeAlertDialog(
+        key: Key('settings-entry-${capability.id}'),
+        title: title,
+        maxWidth: 560,
+        scrollable: true,
+        content: SizedBox(width: 560, child: ComingSoonSection(title: title)),
+        actions: [
+          StarBridgeDialogAction.close(
+            controlKey: const Key('settings-entry-close'),
+            label: t('close'),
+          ),
+        ],
+      ),
     );
   }
 }

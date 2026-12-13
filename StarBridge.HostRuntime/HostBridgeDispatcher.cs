@@ -22,7 +22,34 @@ public sealed class HostBridgeDispatcher : IBridgeRequestDispatcher
             try {
                 var extra = _additionalCapabilities();
                 if (extra is null || extra.Any(cap => cap is not ("privacy.officialFleetScopes" or "privacy.officialFleetAudience" or "officialFleet.runtimeMembers" or "officialFleet.runtimeActivity"
-                    or "officialFleet.governance.activate" or "officialFleet.governance.revokeActivation" or "account.gameIdentity.v1"))) return _capabilities;
+                    or "officialFleet.connectedMembers"
+                    or "officialFleet.governance.activate" or "officialFleet.governance.revokeActivation" or "account.gameIdentity.v1"
+                    or Account.DailySignBridgeRequestNames.Read or Account.DailySignBridgeRequestNames.Detail
+                    or Account.DailySignBridgeRequestNames.Draw or Account.DailySignBridgeRequestNames.Probabilities
+                    or "personalProfile.readUnlocks" or Overlay.OverlayBridgeDispatcher.NightfallSettingsSaveRequest
+                    or Account.ActivityBridgeRequestNames.SetOrganizationActivitiesScope
+                    or Account.ActivityBridgeRequestNames.ReadOrganizationActivities
+                    or Account.ActivityBridgeRequestNames.CreateActivityPoll
+                    or Account.ActivityBridgeRequestNames.SubmitActivityBallot
+                    or Account.ActivityBridgeRequestNames.EndActivityPoll
+                    or Account.ActivityBridgeRequestNames.DeleteActivityPoll
+                    or Account.ActivityBridgeRequestNames.ReadActivityReminder
+                    or Account.ActivityBridgeRequestNames.SetActivityReminder
+                    or Account.ActivityBridgeRequestNames.ResolveActivityNotification
+                    or Account.ActivityBridgeRequestNames.ReadCommunityActivityPermissions
+                    or Account.ActivityBridgeRequestNames.SaveCommunityActivityPermissions
+                    or Account.ActivityBridgeRequestNames.CreateActivityEvent
+                    or Account.ActivityBridgeRequestNames.SignupActivityEvent
+                    or Account.ActivityBridgeRequestNames.UpdateActivityEvent
+                    or Account.ActivityBridgeRequestNames.CancelActivityEvent
+                    or Account.ActivityBridgeRequestNames.DeleteActivityEvent
+                    or Account.ActivityBridgeRequestNames.ActivityEventsCapability
+                    or Account.ActivityBridgeRequestNames.FleetActivityPermissionsCapability
+                    or Communities.CommunityClient.AnnouncementDaysCapability
+                    or AccountBridgeRuntime.PointsReadSummary or AccountBridgeRuntime.PointsReadCatalog
+                    or AccountBridgeRuntime.PointsReadOwned or AccountBridgeRuntime.PointsReadEntries
+                    or AccountBridgeRuntime.PointsRedeem or AccountBridgeRuntime.PointsSyncScm
+                    or AccountBridgeRuntime.AppearanceReadEquipped or AccountBridgeRuntime.AppearanceReadChatBubbles or AccountBridgeRuntime.AppearanceEquip))) return _capabilities;
                 return _capabilities.Concat(extra).Distinct(StringComparer.Ordinal).ToArray();
             } catch { return _capabilities; } // Missing/retiring owner cannot add protocol support.
         }

@@ -20,7 +20,7 @@ class AutoImportPageConnection extends LocalProfileConnection {
   String wallpaper = 'none';
   String pageAbout = 'Previous page';
   String? eligibleGroup = 'introduction';
-  String? rejectedGroup, explicitFavorite, readback, sourceVersion;
+  String? rejectedGroup, lossyField, explicitFavorite, readback, sourceVersion;
   String eligibleOrigin = 'default';
   bool unconfirmed = false;
   bool versioned = true;
@@ -203,6 +203,14 @@ class AutoImportPageConnection extends LocalProfileConnection {
       return;
     }
     if (groups.contains(rejectedGroup)) {
+      final field = lossyField;
+      if (field != null) {
+        _reply(request, {
+          'schemaVersion': 1,
+          'field': field,
+        }, error: 'personalProfile.field_lossy');
+        return;
+      }
       _reply(request, _page(), error: 'personal_profile.write_forbidden');
       return;
     }

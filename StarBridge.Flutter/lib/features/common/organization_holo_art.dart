@@ -17,6 +17,10 @@ sealed class OrganizationHoloArt {
 
   factory OrganizationHoloArt.bytes(Uint8List bytes) = _BytesArt;
 
+  String? get sourceUrl => this is _UrlArt ? (this as _UrlArt).url : null;
+  Uint8List? get sourceBytes =>
+      this is _BytesArt ? (this as _BytesArt).bytes : null;
+
   /// Null-tolerant helpers for callers whose image may be missing.
   static OrganizationHoloArt? fromUrl(String? url) =>
       url == null || url.isEmpty ? null : OrganizationHoloArt.url(url);
@@ -134,6 +138,10 @@ class _DisplaySizedImage extends StatefulWidget {
 class _DisplaySizedImageState extends State<_DisplaySizedImage> {
   // Header-only reads, shared by every layer showing the same bytes.
   static final _sizes = Expando<Future<Size?>>();
+  // Settled header reads. A remounted layer showing the same bytes takes the
+  // size in its first frame instead of an empty frame (build112 feedback:
+  // the banner blinked out while the community page refreshed).
+  static final _known = Expando<({Size? size})>();
   Size? _source;
   bool _unknown = false;
   // The largest decode width used so far (null once at full size). A shrinking
@@ -177,7 +185,16 @@ class _DisplaySizedImageState extends State<_DisplaySizedImage> {
 
   void _measure() {
     final bytes = widget.bytes;
-    final pending = _sizes[bytes] ??= _read(bytes);
+    final known = _known[bytes];
+    if (known != null) {
+      _source = known.size;
+      _unknown = known.size == null;
+      return;
+    }
+    final pending = _sizes[bytes] ??= _read(bytes).then((size) {
+      _known[bytes] = (size: size);
+      return size;
+    });
     pending.then((size) {
       if (!mounted || !identical(bytes, widget.bytes)) return;
       setState(() {

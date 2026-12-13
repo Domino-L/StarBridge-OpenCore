@@ -135,9 +135,16 @@ final class OrganizationGovernanceContext {
       decisions(
         row['capabilities'],
         'capability',
-        row['capabilities'] is List && (row['capabilities'] as List).length == 4
-            ? {...capabilityKeys, 'rally.manage'}
-            : capabilityKeys,
+        switch (row['capabilities']) {
+          List(length: 6) => {
+            ...capabilityKeys,
+            'rally.manage',
+            'polls.create',
+            'events.create',
+          },
+          List(length: 4) => {...capabilityKeys, 'rally.manage'},
+          _ => capabilityKeys,
+        },
       ),
       provider,
       decisions(root['controls'], 'action', rootKeys),

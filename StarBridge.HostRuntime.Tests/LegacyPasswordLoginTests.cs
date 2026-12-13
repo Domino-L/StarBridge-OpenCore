@@ -812,7 +812,7 @@ internal static partial class LegacyPasswordLoginTests
         StarBridge.HostRuntime.Friends.FriendsReader? friends = null, Vault? vault = null,
         StarBridge.HostRuntime.Communities.CommunityClient? communities = null,
         StarBridge.HostRuntime.PartyRooms.PartyRoomReader? partyRooms = null) =>
-        new(new OAuthPkceClient(new ScmHttpClient(), vault ?? new Vault(), ScmOAuthOptions.CreateDefault()), new ScmProfileCacheStore(), "development", () => null,
+        new(new OAuthPkceClient(new ScmHttpClient(), vault ?? new Vault(), RelayTestOptions.Create()), new ScmProfileCacheStore(), "development", () => null,
             initialSession: session, legacyPasswordLogin: client, friends: friends, communities: communities, partyRooms: partyRooms);
     private static string? Outcome(BridgeDispatchBatch result) => result.Response.Payload.TryGetProperty("outcome", out var value) ? value.GetString() : null;
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

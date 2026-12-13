@@ -45,6 +45,12 @@ class OverlaySourceMenu extends StatelessWidget {
             projection.canChange ||
             projection.fallbackReasonKey == 'overlay.source.saving',
         semanticLabel: overlaySourceLabel(projection, strings),
+        // Locked: readers hear why with the label (Codex review P1-2).
+        semanticHint: projection.canChange
+            ? null
+            : strings.text(
+                projection.fallbackReasonKey ?? overlaySourceHint(projection),
+              ),
         onOpen: onOpen,
         onClose: onClose,
         entries: [

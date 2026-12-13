@@ -9,7 +9,7 @@ internal static partial class AccountSessionRestoreTests
         foreach (var status in new[] { HttpStatusCode.OK, HttpStatusCode.Unauthorized })
         foreach (var declared in new[] { false, true })
         {
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var vault = new RaceVault();
             var key = options.AuthorityId + ":subject-1";
             vault.SaveRefreshToken(key, "synthetic-refresh");
@@ -32,7 +32,7 @@ internal static partial class AccountSessionRestoreTests
             Console.WriteLine($"CX-L07 token budget status={(int)status} declared={declared} bytes={content.Stream.BytesRead} deletes=0");
         }
         // The limit is inclusive, not a character-count approximation.
-        var exactOptions = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var exactOptions = RelayTestOptions.From(CreateEnvironmentSettings());
         var exactVault = new RaceVault();
         exactVault.SaveRefreshToken(exactOptions.AuthorityId + ":subject-1", "synthetic-refresh");
         var exact = new BudgetContent(Encoding.UTF8.GetBytes(

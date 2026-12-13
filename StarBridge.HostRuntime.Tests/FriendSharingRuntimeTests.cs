@@ -13,9 +13,12 @@ internal static class FriendSharingRuntimeTests
         internal List<string> Calls = [];
         internal bool FailPublish, FailStop, FailRead, RejectStaleRevision, BridgeConflict;
         internal Action? OnRead;
+        internal Action? OnStop;
         internal int Reads;
         internal List<long> Sequences = [];
         internal List<FriendSharingSource> Sources = [];
+        internal string? StartedSession;
+        internal List<string?> WithdrawnSessions = [];
         internal TaskCompletionSource? PublishEntered, PublishRelease;
         public Task<FriendSharingRemoteSnapshot> ReadFriendSharingAsync(BridgeAccountContext owner, long generation, CancellationToken token)
         {
@@ -28,6 +31,12 @@ internal static class FriendSharingRuntimeTests
         public Task<string> WriteFriendLiveAsync(PrivacyPublicationInput input, string action, long revision, string? session, long sequence, FriendSharingSource? source, CancellationToken token)
         {
             Calls.Add(action);
+            if (action is "stop" or "offline")
+            {
+                WithdrawnSessions.Add(session);
+                OnStop?.Invoke();
+                token.ThrowIfCancellationRequested();
+            }
             if (action == "publish" && RejectStaleRevision && revision != Saved.Revision)
                 throw BridgeConflict ? new AccountBridgeHostException("events.conflict") :
                     new HttpRequestException("revision changed", null, System.Net.HttpStatusCode.Conflict);
@@ -38,8 +47,9 @@ internal static class FriendSharingRuntimeTests
                 return Delayed();
                 async Task<string> Delayed() { await release.Task; return session!; }
             }
-            if (action == "publish" && FailPublish || action == "stop" && FailStop) throw new HttpRequestException();
-            return Task.FromResult(session ?? Guid.NewGuid().ToString("N"));
+            if (action == "publish" && FailPublish || (action is "stop" or "offline") && FailStop) throw new HttpRequestException();
+            if (action == "start") return Task.FromResult(StartedSession = Guid.NewGuid().ToString("N"));
+            return Task.FromResult(session!);
         }
     }
     internal static async Task Run()
@@ -55,7 +65,7 @@ internal static class FriendSharingRuntimeTests
         var diagnostics = new List<(string Action, string Outcome)>();
         runtime.Diagnostic = (action, outcome) => diagnostics.Add((action, outcome));
         await runtime.TickAsync();
-        Check(remote.Calls.Count == 0, "no global consent");
+        Check(remote.Calls.Count == 0, "saved all-on fields do not publish without global consent");
         allowed = true;
         await runtime.TickAsync();
         Check(remote.Calls.SequenceEqual(new[] { "start", "publish" }) && runtime.State == "active", "actual publication delegates reached");
@@ -81,8 +91,8 @@ internal static class FriendSharingRuntimeTests
         await runtime.TickAsync();
         var count = remote.Calls.Count;
         await runtime.TickAsync();
-        Check(remote.Calls.Skip(count).All(c => c == "stop") && runtime.State == "unconfirmed", "uncertain stop blocks publishing");
-        Check(diagnostics.Contains(("publish", "transportFailed")) && diagnostics.Contains(("stop", "transportFailed")),
+        Check(remote.Calls.Skip(count).SequenceEqual(new[] { "offline" }) && runtime.State == "unconfirmed", "uncertain offline withdrawal blocks publishing");
+        Check(diagnostics.Contains(("publish", "transportFailed")) && diagnostics.Contains(("offline", "transportFailed")),
             "failed publish and failed retirement remain distinguishable");
         remote.FailPublish = remote.FailStop = false;
         visibility = PlayerPresenceVisibilityMode.Online;
@@ -90,7 +100,7 @@ internal static class FriendSharingRuntimeTests
         Check(runtime.State == "active", "recovers without manual apply");
         visibility = PlayerPresenceVisibilityMode.Invisible;
         await runtime.TickAsync();
-        Check(remote.Calls[^1] == "stop" && runtime.State == "inactive", "invisible withdraws");
+        Check(remote.Calls[^1] == "offline" && runtime.State == "inactive", "invisible withdraws immediately");
         visibility = PlayerPresenceVisibilityMode.Online;
         await runtime.TickAsync();
         await runtime.SaveAsync(input.Owner, input.Generation, 1, Guid.NewGuid().ToString("N"), FriendSharedFields.None, default);
@@ -111,6 +121,166 @@ internal static class FriendSharingRuntimeTests
         Check(remote.Calls.Count == count, "shutdown cannot restart");
         VerifyJournal();
     }
+    internal static async Task VerifyVisibilityStops()
+    {
+        await VerifyStop(PlayerPresenceVisibilityMode.Invisible, "offline");
+        await VerifyStop(PlayerPresenceVisibilityMode.Offline, "offline");
+        await VerifyStop(PlayerPresenceVisibilityMode.Online, "stop", paused: true);
+        await VerifyStop(PlayerPresenceVisibilityMode.Online, "stop", allowed: false);
+        await VerifyStop(PlayerPresenceVisibilityMode.Invisible, "offline", paused: true, allowed: false);
+        await VerifyStop((PlayerPresenceVisibilityMode)int.MaxValue, "offline");
+        await VerifyStop(PlayerPresenceVisibilityMode.Online, "offline", failVisibility: true);
+
+        static async Task VerifyStop(PlayerPresenceVisibilityMode mode, string action,
+            bool paused = false, bool allowed = true, bool failVisibility = false)
+        {
+            var remote = new Remote();
+            var input = new PrivacyPublicationInput(new("test", "legacy", "synthetic"), 1,
+                "Fixture", true, null, GameLogSessionSnapshot.Empty);
+            var visibility = PlayerPresenceVisibilityMode.Online;
+            var canShare = true;
+            var throwOnRead = false;
+            using var runtime = new FriendSharingRuntime(remote, () => input, () => canShare,
+                () => throwOnRead ? throw new InvalidOperationException("Unreadable visibility") : visibility, false);
+            await runtime.TickAsync();
+            Check(remote.Calls.SequenceEqual(new[] { "start", "publish" }), "fixture must begin publishing");
+
+            visibility = mode;
+            canShare = allowed;
+            throwOnRead = failVisibility;
+            if (paused) runtime.Pause();
+            await runtime.TickAsync();
+            Check(remote.Calls.Skip(2).SequenceEqual(new[] { action }) && runtime.State == "inactive",
+                $"expected {action} for {mode}, paused={paused}, allowed={allowed}, unreadable={failVisibility}");
+
+            if (mode == PlayerPresenceVisibilityMode.Invisible && !paused && allowed)
+            {
+                visibility = PlayerPresenceVisibilityMode.Online;
+                await runtime.TickAsync();
+                Check(remote.Calls.Skip(3).SequenceEqual(new[] { "start", "publish" }) &&
+                    remote.Sequences.SequenceEqual(new long[] { 1, 1 }) && runtime.State == "active",
+                    "returning online starts a fresh session and publishes on the next tick");
+            }
+        }
+    }
+
+    internal static async Task VerifyExceptionalPublishWithdrawal()
+    {
+        foreach (var superseded in new[] { false, true })
+        foreach (var failWithdrawal in new[] { false, true })
+        {
+            var remote = new Remote();
+            var input = new PrivacyPublicationInput(new("test", "legacy", "synthetic"), 1,
+                "Fixture", true, null, GameLogSessionSnapshot.Empty);
+            var visibility = PlayerPresenceVisibilityMode.Online;
+            using var runtime = new FriendSharingRuntime(remote, () => input, () => true, () => visibility, false);
+            await runtime.TickAsync();
+            var session = remote.StartedSession;
+
+            remote.PublishEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            remote.PublishRelease = release;
+            remote.FailStop = failWithdrawal;
+            var pending = runtime.TickAsync();
+            await remote.PublishEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            visibility = PlayerPresenceVisibilityMode.Invisible;
+            release.SetException(superseded ? new GamePublicationSupersededException() : new HttpRequestException());
+            await pending.WaitAsync(TimeSpan.FromSeconds(2));
+            Check(remote.Calls.Skip(2).SequenceEqual(new[] { "publish", "offline" }) &&
+                session is not null && remote.WithdrawnSessions.SequenceEqual(new[] { session }),
+                $"publish error withdraws in the same tick (superseded={superseded}, failWithdrawal={failWithdrawal})");
+
+            remote.FailStop = false;
+            visibility = PlayerPresenceVisibilityMode.Online;
+            await runtime.TickAsync();
+            var expected = failWithdrawal ? new[] { "offline", "start", "publish" } : new[] { "start", "publish" };
+            Check(remote.Calls.Skip(4).SequenceEqual(expected) &&
+                remote.WithdrawnSessions.All(id => id == session) && remote.StartedSession != session &&
+                remote.Sequences[^1] == 1 && runtime.State == "active",
+                "failed withdrawal retries offline even after visibility returns, then publishes with a fresh session");
+        }
+    }
+
+    internal static async Task VerifyStopGrace()
+    {
+        await Verify(10, switchAccount: false, switchGeneration: false, expectOffline: true);
+        await Verify(25, switchAccount: false, switchGeneration: false, expectOffline: false);
+        await Verify(10, switchAccount: true, switchGeneration: false, expectOffline: false);
+        await Verify(10, switchAccount: false, switchGeneration: true, expectOffline: false);
+
+        static async Task Verify(int seconds, bool switchAccount, bool switchGeneration, bool expectOffline)
+        {
+            var remote = new Remote();
+            var clock = new ManualTimeProvider();
+            var input = new PrivacyPublicationInput(new("test", "legacy", "synthetic"), 1,
+                "Fixture", true, null, GameLogSessionSnapshot.Empty);
+            var visibility = PlayerPresenceVisibilityMode.Online;
+            using var runtime = new FriendSharingRuntime(remote, () => input, () => true, () => visibility, false, clock);
+            await runtime.TickAsync();
+            var session = remote.StartedSession;
+            runtime.Pause();
+            await runtime.TickAsync();
+            Check(remote.Calls.SequenceEqual(new[] { "start", "publish", "stop" }) &&
+                session is not null && remote.WithdrawnSessions.SequenceEqual(new[] { session }),
+                "visible pause stops the active session");
+
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+            if (switchAccount) input = input with { Owner = new("test", "legacy", "different-fixture") };
+            if (switchGeneration) input = input with { Generation = 2 };
+            visibility = PlayerPresenceVisibilityMode.Invisible;
+            await runtime.TickAsync();
+            await runtime.TickAsync();
+            Check(remote.Calls.Skip(3).SequenceEqual(expectOffline ? new[] { "offline" } : Array.Empty<string>()) &&
+                remote.WithdrawnSessions.All(id => id == session) && runtime.State == "inactive",
+                $"retired session withdrawal after {seconds}s, changed account={switchAccount}, changed generation={switchGeneration}");
+        }
+    }
+
+    internal static async Task VerifyExplicitVisibilityStops()
+    {
+        foreach (var save in new[] { false, true })
+        {
+            var remote = new Remote();
+            var input = new PrivacyPublicationInput(new("test", "legacy", "synthetic"), 1,
+                "Fixture", true, null, GameLogSessionSnapshot.Empty);
+            var visibility = PlayerPresenceVisibilityMode.Online;
+            using var runtime = new FriendSharingRuntime(remote, () => input, () => true, () => visibility, false);
+            await runtime.TickAsync();
+            var actions = new List<string>();
+            runtime.Diagnostic = (action, outcome) => { if (outcome == "started") actions.Add(action); };
+            visibility = PlayerPresenceVisibilityMode.Invisible;
+            if (save)
+                await runtime.SaveAsync(input.Owner, input.Generation, 1, Guid.NewGuid().ToString("N"), FriendSharedFields.None, default);
+            else
+                Check(await runtime.StopAsync(default), "explicit stop completes");
+            Check(actions.SequenceEqual(save ? new[] { "save", "offline" } : new[] { "offline" }) &&
+                remote.Calls.Skip(2).SequenceEqual(new[] { "offline" }),
+                "explicit stop and closing a saved policy both send offline in invisible mode");
+        }
+    }
+
+    internal static async Task NarrowSettingsWhenStopIsCancelled()
+    {
+        var remote = new Remote();
+        var input = new PrivacyPublicationInput(new("test", "legacy", "synthetic"), 1,
+            "Fixture", true, null, GameLogSessionSnapshot.Empty);
+        using var runtime = new FriendSharingRuntime(remote, () => input, () => true,
+            () => PlayerPresenceVisibilityMode.Online, false);
+        await runtime.TickAsync();
+        Check(runtime.State == "active", "The fixture must have a session to stop.");
+        using var cancellation = new CancellationTokenSource();
+        remote.OnStop = cancellation.Cancel;
+        var retained = FriendSharedFields.All & ~FriendSharedFields.Ship;
+        try
+        {
+            await runtime.SaveAsync(input.Owner, input.Generation, 1, Guid.NewGuid().ToString("N"), retained, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+
+        Check(cancellation.IsCancellationRequested && remote.Saved.Revision == 2 && remote.Saved.Fields == retained,
+            "Cancelling stop must leave the Ship field removed.");
+    }
+
     private static async Task VerifyPendingRefresh()
     {
         var remote = new Remote {
@@ -140,13 +310,13 @@ internal static class FriendSharingRuntimeTests
         await runtime.TickAsync();
         remote.FailPublish = true;
         await runtime.TickAsync();
-        Check(!remote.Calls.Contains("stop"), "transport failure must not author an explicit offline withdrawal");
+        Check(!remote.Calls.Any(action => action is "stop" or "offline"), "transport failure must not author an explicit offline withdrawal");
         remote.FailPublish = false;
         remote.FailRead = true;
         clock.Advance(TimeSpan.FromMinutes(5));
         await runtime.TickAsync();
         Check(remote.Reads == 2 && remote.Calls.Count(c => c == "publish") == 3 &&
-            !remote.Calls.Contains("stop") && runtime.State == "active",
+            !remote.Calls.Any(action => action is "stop" or "offline") && runtime.State == "active",
             "transient policy refresh failure keeps publishing under the server-checked revision");
         clock.Advance(TimeSpan.FromSeconds(16));
         await runtime.TickAsync();
@@ -167,9 +337,12 @@ internal static class FriendSharingRuntimeTests
         await runtime.TickAsync();
         Check(remote.Calls[^1] == "stop" && runtime.State == "unconfirmed",
             "server revision rejection retires a cached policy instead of bypassing revocation");
+        var retiredCalls = remote.Calls.Count;
         visibility = PlayerPresenceVisibilityMode.Invisible;
         await runtime.TickAsync();
-        Check(remote.Calls[^1] == "stop", "explicit invisibility withdraws even while permission reads fail");
+        Check(remote.Calls.Skip(retiredCalls).SequenceEqual(new[] { "offline" }) &&
+            remote.WithdrawnSessions.TakeLast(2).All(id => id == remote.StartedSession) && runtime.State == "inactive",
+            "invisibility during stop grace immediately withdraws the retired session");
         Check(!FriendSharingPublication.IsTransient(new AccountBridgeHostException("events.forbidden"), default) &&
             !FriendSharingPublication.IsTransient(new System.Text.Json.JsonException(), default) &&
             !FriendSharingPublication.IsTransient(new HttpRequestException("fixture", null, System.Net.HttpStatusCode.Unauthorized), default),

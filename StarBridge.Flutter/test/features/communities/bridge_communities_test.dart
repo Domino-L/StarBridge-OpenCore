@@ -9,6 +9,69 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  for (final scenario in [
+    'account timeout',
+    'missing capability',
+    'account unavailable',
+  ]) {
+    test('main app keeps $scenario unavailable', () async {
+      final host = CommunityHarness(
+        capabilities: scenario == 'missing capability'
+            ? []
+            : ['communities.read'],
+        errors: scenario == 'account timeout'
+            ? {'account.getCurrent': 'bridge.timeout'}
+            : {},
+        accountState: scenario == 'account unavailable'
+            ? 'credentialTemporarilyUnavailable'
+            : null,
+      );
+      addTearDown(host.close);
+      await expectLater(
+        host.adapter.read(view: 'discover', query: ''),
+        throwsA(
+          isA<CommunityFailure>().having((e) => e.code, 'code', 'unavailable'),
+        ),
+      );
+      expect(host.requestNames, isNot(contains('communities.read')));
+    });
+  }
+
+  test('A bridge error in account lookup cannot be mistaken for a write rejection from Host', () async {
+    final host = CommunityHarness(
+      capabilities: ['communities.create'],
+      errors: {'account.getCurrent': 'communities.dataInvalid'},
+    );
+    addTearDown(host.close);
+    final outcome = await host.adapter.createCommunity('a' * 32, {});
+    expect(outcome.status, 'rejected');
+    expect(outcome.error, 'unavailable');
+    expect(host.requestNames, ['account.getCurrent']);
+  });
+
+  for (final closeTransport in [false, true]) {
+    test(
+      'Retiring pending account lookup prevents create, close=$closeTransport',
+      () async {
+        final host = CommunityHarness(
+          capabilities: ['communities.create'],
+          holdNames: {'account.getCurrent'},
+        );
+        addTearDown(host.close);
+        final pending = host.adapter.createCommunity('a' * 32, {});
+        await host.readArrived.future;
+        if (closeTransport) {
+          await host.session.close();
+        } else {
+          host.adapter.invalidateReadScope();
+        }
+        final outcome = await pending;
+        expect(outcome.status, 'rejected');
+        expect(outcome.error, 'unavailable');
+        expect(host.requestNames, ['account.getCurrent']);
+      },
+    );
+  }
   testWidgets(
     'admission timeout remains finite and never retries the mutation',
     (tester) async {
@@ -106,6 +169,38 @@ void main() {
       ),
     );
   });
+  for (final accountStatus in [true, false]) {
+    test(
+      accountStatus
+          ? 'main window keeps unavailable for a temporary account snapshot'
+          : 'main window keeps unavailable for a temporary Host credential error',
+      () async {
+        final host = CommunityHarness(
+          accountState: accountStatus
+              ? 'credentialTemporarilyUnavailable'
+              : null,
+          error: accountStatus
+              ? null
+              : 'account.credential_temporarily_unavailable',
+        );
+        addTearDown(host.close);
+        await expectLater(
+          host.adapter.read(view: 'discover', query: ''),
+          throwsA(
+            isA<CommunityFailure>().having(
+              (e) => e.code,
+              'code',
+              'unavailable',
+            ),
+          ),
+        );
+        expect(host.requests.map((r) => r.name), [
+          'account.getCurrent',
+          if (!accountStatus) 'communities.read',
+        ]);
+      },
+    );
+  }
   test('S2 legacy account reads joined organizations without SCM', () async {
     final host = CommunityHarness(legacy: true);
     addTearDown(host.close);
@@ -215,6 +310,7 @@ void main() {
 class CommunityHarness {
   CommunityHarness({
     this.legacy = false,
+    this.accountState,
     this.error,
     this.holdRead = false,
     this.holdNames = const {},
@@ -246,6 +342,7 @@ class CommunityHarness {
   }
   final String? error;
   final bool legacy;
+  final String? accountState;
   final bool holdRead;
   final Set<String> holdNames;
   final Map<String, Map<String, Object?>> responses;
@@ -257,11 +354,15 @@ class CommunityHarness {
   late final BridgeCommunities adapter;
   late final StreamSubscription<BridgeEnvelope> subscription;
   final requests = <BridgeEnvelope>[];
+  Iterable<String> get requestNames => requests
+      .map((request) => request.name)
+      .where((name) => name != 'bridge.cancel');
   final readArrived = Completer<void>();
   Future<void> reply(BridgeEnvelope request) {
     final account = request.name == 'account.getCurrent';
     final code = errors[request.name] ?? error;
-    final failed = !account && code != null;
+    final failed =
+        code != null && (!account || errors.containsKey(request.name));
     return connection.send(
       BridgeEnvelope(
         protocolVersion: 1,
@@ -279,13 +380,14 @@ class CommunityHarness {
             ? BridgeErrorBody(
                 code: code,
                 message: 'private upstream detail',
-                retryable: false,
+                retryable: code == 'account.credential_temporarily_unavailable',
               )
             : null,
         payload: account
             ? {
                 'schemaVersion': 1,
-                'state': legacy ? 'legacySignedIn' : 'signedIn',
+                'state':
+                    accountState ?? (legacy ? 'legacySignedIn' : 'signedIn'),
               }
             : responses[request.name] ??
                   (request.name == 'communities.execute'

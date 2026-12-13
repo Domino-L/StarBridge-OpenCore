@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../ships/ship_info_view.dart';
 import 'personal_profile_edit_models.dart';
 import 'personal_profile_presentation.dart';
 import 'personal_profile_public_header.dart';
@@ -269,6 +270,8 @@ final class PersonalProfileShipSummary {
     this.thumbnailAsset,
     this.catalogIconKey,
     this.formerlyOwned = false,
+    this.deliveryStatus,
+    this.mine,
   });
 
   final PersonalProfileShipIdentity identity;
@@ -282,6 +285,8 @@ final class PersonalProfileShipSummary {
   final String? thumbnailAsset;
   final String? catalogIconKey;
   final bool formerlyOwned;
+  final String? deliveryStatus;
+  final ShipInfoMine? mine;
 
   PersonalProfileShipSummary withFormerOwnership(bool value) =>
       PersonalProfileShipSummary(
@@ -296,6 +301,8 @@ final class PersonalProfileShipSummary {
         thumbnailAsset: thumbnailAsset,
         catalogIconKey: catalogIconKey,
         formerlyOwned: value,
+        deliveryStatus: deliveryStatus,
+        mine: mine,
       );
 }
 
@@ -382,6 +389,7 @@ final class PersonalProfileSnapshot {
       timeZoneLabel = '',
       gameplayMinutes = null,
       activityRhythm = PersonalProfileActivityRhythm.casual,
+      hasActivityRhythm = false,
       roles = const [],
       participationInterests = const [],
       supportCapabilities = const [],
@@ -419,6 +427,7 @@ final class PersonalProfileSnapshot {
        timeZoneLabel = '',
        gameplayMinutes = null,
        activityRhythm = PersonalProfileActivityRhythm.casual,
+       hasActivityRhythm = false,
        roles = const [],
        participationInterests = const [],
        supportCapabilities = const [],
@@ -451,6 +460,7 @@ final class PersonalProfileSnapshot {
     required this.timeZoneLabel,
     required this.gameplayMinutes,
     required this.activityRhythm,
+    this.hasActivityRhythm = false,
     required this.roles,
     required this.participationInterests,
     required this.supportCapabilities,
@@ -514,6 +524,7 @@ final class PersonalProfileSnapshot {
   /// Null means the account profile did not return a playtime observation.
   final int? gameplayMinutes;
   final PersonalProfileActivityRhythm activityRhythm;
+  final bool hasActivityRhythm;
   final List<PersonalProfileTagValue> roles;
   final List<PersonalProfileTagValue> participationInterests;
   final List<PersonalProfileTagValue> supportCapabilities;
@@ -543,6 +554,7 @@ final class PersonalProfileProjection {
     required this.timeZoneLabel,
     required this.gameplayMinutes,
     required this.activityRhythm,
+    this.hasActivityRhythm = false,
     required this.roles,
     required this.participationInterests,
     required this.supportCapabilities,
@@ -607,6 +619,7 @@ final class PersonalProfileProjection {
   final String timeZoneLabel;
   final int? gameplayMinutes;
   final PersonalProfileActivityRhythm activityRhythm;
+  final bool hasActivityRhythm;
   final List<PersonalProfileTagValue> roles;
   final List<PersonalProfileTagValue> participationInterests;
   final List<PersonalProfileTagValue> supportCapabilities;
@@ -673,6 +686,7 @@ final class PersonalProfileProjection {
       timeZoneLabel: timeZoneLabel,
       gameplayMinutes: gameplayMinutes,
       activityRhythm: activityRhythm,
+      hasActivityRhythm: hasActivityRhythm,
       roles: roles,
       participationInterests: participationInterests,
       supportCapabilities: supportCapabilities,
@@ -715,6 +729,9 @@ final class PersonalProfileProjection {
       timeZoneLabel: snapshot.timeZoneLabel,
       gameplayMinutes: snapshot.gameplayMinutes,
       activityRhythm: snapshot.activityRhythm,
+      hasActivityRhythm:
+          snapshot.hasActivityRhythm ||
+          snapshot.presentation?.content['activityRhythm'] == '休闲',
       roles: List.unmodifiable(snapshot.roles),
       participationInterests: List.unmodifiable(
         snapshot.participationInterests,

@@ -70,6 +70,31 @@ int main() {
     SendMessageW(created, WM_ACTIVATE, WA_INACTIVE, 0);
     check(!window.session().wanted(), "deactivation cancels pending opening");
     check(std::string(window.hide_reason()) == "deactivated", "deactivation reports its hide reason");
+    {
+      // D346 A: the menu's own default-browser small window may take activation.
+      HWND companion = CreateWindowExW(0, L"STATIC", L"", WS_POPUP,
+          0, 0, 10, 10, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+      HWND other = CreateWindowExW(0, L"STATIC", L"", WS_POPUP,
+          0, 0, 10, 10, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+      const std::function<bool(HWND)> is_companion = [companion](HWND h) { return h == companion; };
+      check(MenuOverlayWindow::CompanionKeepsMenu(companion, other, is_companion),
+          "activation going to the companion keeps the menu");
+      check(MenuOverlayWindow::CompanionKeepsMenu(nullptr, companion, is_companion),
+          "without a destination the companion in front keeps the menu");
+      check(!MenuOverlayWindow::CompanionKeepsMenu(other, companion, is_companion),
+          "another destination still closes the menu");
+      check(!MenuOverlayWindow::CompanionKeepsMenu(companion, companion, nullptr),
+          "no companion callback, no exemption");
+      window.is_companion = is_companion;
+      window.Begin();
+      SendMessageW(created, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(companion));
+      check(window.session().wanted(), "companion activation does not cancel the menu");
+      SendMessageW(created, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(other));
+      check(!window.session().wanted(), "other activation still cancels with a companion set");
+      window.is_companion = nullptr;
+      DestroyWindow(companion);
+      DestroyWindow(other);
+    }
     window.Begin();
     SendMessageW(created, WM_TIMER, 0x534d, 0);
     check(!window.session().wanted(), "first-frame timeout cancels opening");

@@ -16,10 +16,10 @@ internal static class AchievementReadContractTests
         public string? LoadActiveAccountKey() => null;
         public void DeleteRefreshToken(string a) => throw new Exception("Unexpected credential delete");
     }
-    private sealed class Handler(string body) : HttpMessageHandler
+    private sealed class Handler(string body, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            Task.FromResult(new HttpResponseMessage(status)
             { Content = new StringContent(body, Encoding.UTF8, "application/json") });
     }
     private static void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
@@ -27,9 +27,9 @@ internal static class AchievementReadContractTests
     private static string SamplePath() =>
         Path.Combine(HostTestSource.Root, "contracts", "achievements", "read-response.json");
 
-    private static async Task<AchievementSnapshot> Read(string body)
+    private static async Task<AchievementSnapshot> Read(string body, HttpStatusCode status = HttpStatusCode.OK)
     {
-        using var handler = new Handler(body);
+        using var handler = new Handler(body, status);
         var http = new ScmHttpClient(handler);
         var options = new ScmOAuthOptions("fixture-scm", new("http://127.0.0.1:3000/"), new("http://127.0.0.1:18080/"),
             new("http://127.0.0.1:18082/"), "starbridge-desktop", "starbridge-api",
@@ -46,6 +46,22 @@ internal static class AchievementReadContractTests
             return await remote.ReadAchievementsAsync(host.CurrentContext!, 1, default);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    // The complete-response switch is opt-in: a reader that does not pass it keeps
+    // accepting any 2xx exactly as before (shared OAuthPkceClient path).
+    private static async Task<long?> ReadReputationWithoutSwitch(HttpStatusCode status)
+    {
+        using var handler = new Handler("{\"subject\":\"synthetic-contract\",\"reputation\":5}", status);
+        var http = new ScmHttpClient(handler);
+        var options = new ScmOAuthOptions("fixture-scm", new("http://127.0.0.1:3000/"), new("http://127.0.0.1:18080/"),
+            new("http://127.0.0.1:18082/"), "starbridge-desktop", "starbridge-api",
+            "profile.read presence.write game_identity.read", "/oauth/callback");
+        var session = new ScmOAuthSession("fixture-scm", "synthetic-contract", "Synthetic", "synthetic-access",
+            DateTimeOffset.UtcNow.AddHours(1), ["profile.read", "presence.write", "game_identity.read"],
+            GameIdentityHandle: "Pilot_A", GameIdentityStatus: ScmGameIdentityStatus.Verified);
+        var client = new OAuthPkceClient(http, new Vault(), options);
+        return (await client.ReadMarketplaceReputationAsync(session, default)).Point;
     }
 
     internal static async Task Run()
@@ -81,6 +97,18 @@ internal static class AchievementReadContractTests
             try { await Read(body); throw new Exception("new progress key admitted: " + key); }
             catch (InvalidDataException) { }
         }
-        Console.WriteLine("PASS achievement read contract: 5 samples and 6 rejected progress keys");
+        // R1 P1-3: a well-formed partial body must never read as the complete collection
+        // (it would become the own-celebration baseline).
+        foreach (var status in new[] { HttpStatusCode.PartialContent, HttpStatusCode.NonAuthoritativeInformation })
+        {
+            var partial = false;
+            try { await Read(sample.RootElement.GetProperty("withCities").GetRawText(), status); }
+            catch (Exception) { partial = true; }
+            Require(partial, $"HTTP {(int)status} collection is rejected as incomplete");
+        }
+        Require(await ReadReputationWithoutSwitch(HttpStatusCode.PartialContent) == 5 &&
+            await ReadReputationWithoutSwitch(HttpStatusCode.OK) == 5,
+            "Readers without the complete-response switch still accept 206 as before");
+        Console.WriteLine("PASS achievement read contract: 5 samples, 6 rejected progress keys, 2 rejected partial statuses, other readers unchanged");
     }
 }

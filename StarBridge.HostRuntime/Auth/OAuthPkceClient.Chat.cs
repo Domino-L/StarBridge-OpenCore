@@ -67,14 +67,18 @@ public sealed partial class OAuthPkceClient
     /// <summary>A one-time chat ticket: refresh and retry once on HTTP 401.</summary>
     internal async Task<(string Ticket, ScmOAuthSession ActiveSession)> IssueChatTicketAsync(ScmOAuthSession session, CancellationToken token)
     {
-        // The ticket both receives and sends messages, so SCM grants it only with
-        // trade.read and trade.write together (partner fix e8bd0168, PR #9).
+        // Core unified private chat requires social.chat.* together with trade.*;
+        // the ticket receives and sends messages, so all four grants are required.
         if (!session.Capabilities.Contains("trade.read", StringComparer.Ordinal) ||
-            !session.Capabilities.Contains("trade.write", StringComparer.Ordinal))
+            !session.Capabilities.Contains("trade.write", StringComparer.Ordinal) ||
+            !session.Capabilities.Contains("social.chat.read", StringComparer.Ordinal) ||
+            !session.Capabilities.Contains("social.chat.write", StringComparer.Ordinal))
             throw new AccountBridgeHostException("marketplace.reauthorize_required");
         session = await EnsureActiveSessionAsync(session, token);
         if (!session.Capabilities.Contains("trade.read", StringComparer.Ordinal) ||
-            !session.Capabilities.Contains("trade.write", StringComparer.Ordinal))
+            !session.Capabilities.Contains("trade.write", StringComparer.Ordinal) ||
+            !session.Capabilities.Contains("social.chat.read", StringComparer.Ordinal) ||
+            !session.Capabilities.Contains("social.chat.write", StringComparer.Ordinal))
             throw new AccountBridgeHostException("marketplace.reauthorize_required");
         // Resolve the sender before the socket can deliver a cross-session echo.
         var owner = ChatOwner(session);
@@ -110,9 +114,11 @@ public sealed partial class OAuthPkceClient
     {
         return await SendResourceRequestWithRefreshAndSessionAsync(session, async (current, cancellation) =>
         {
-            // Recheck both grants after any refresh, including a 401-triggered refresh.
+            // Recheck all four grants after any refresh, including a 401-triggered refresh.
             if (!current.Capabilities.Contains("trade.read", StringComparer.Ordinal) ||
-                !current.Capabilities.Contains("trade.write", StringComparer.Ordinal))
+                !current.Capabilities.Contains("trade.write", StringComparer.Ordinal) ||
+                !current.Capabilities.Contains("social.chat.read", StringComparer.Ordinal) ||
+                !current.Capabilities.Contains("social.chat.write", StringComparer.Ordinal))
                 throw new AccountBridgeHostException("marketplace.reauthorize_required");
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(options.ResourceServerBaseUri, "app-api/member/chat/ws-ticket"));
             using var response = await scmHttpClient.SendAsync(request, current.AccessToken, cancellation);
@@ -161,8 +167,9 @@ public sealed partial class OAuthPkceClient
         }
     }
 
-    internal async Task StopChatAsync()
+    internal async Task StopChatAsync(bool keepBlockCache = false)
     {
+        if (!keepBlockCache) ClearBlockCache();
         ScmChatConnection? connection;
         lock (_chatGate)
         {
@@ -173,7 +180,8 @@ public sealed partial class OAuthPkceClient
     }
 
     internal async Task<(object Data, ScmOAuthSession ActiveSession)> MarketplaceChatAsync(
-        ScmOAuthSession session, JsonElement input, Func<bool> current, Func<ScmChatConnection> connection, CancellationToken token)
+        ScmOAuthSession session, JsonElement input, Func<bool> current, Func<ScmChatConnection> connection, CancellationToken token,
+        Func<Task<Func<long, string?>?>>? prepareTraderRef = null)
     {
         if (input.ValueKind != JsonValueKind.Object || input.GetRawText().Length > 2048 ||
             input.EnumerateObject().Any(p => p.Name is not ("schemaVersion" or "operation" or "ref" or "before" or "content" or "orderNumber" or "clientMessageId")))
@@ -182,15 +190,17 @@ public sealed partial class OAuthPkceClient
         if (op is not ("conversations" or "history" or "openScm" or "open" or "openOrder" or "read" or "unread" or "send" or "focus" or "close"))
             throw new AccountBridgeHostException("marketplace.invalid_request");
         var write = op is "open" or "openOrder" or "read" or "send" or "focus";
-        // The caller's session and the active session must both carry the scope (L07g made
-        // the installed session the active one; a narrower caller view still fails closed).
-        if (!session.Capabilities.Contains(write ? "trade.write" : "trade.read", StringComparer.Ordinal))
+        // Core unified private chat requires social.chat.* together with trade.* for
+        // each read/write operation, on both the caller's session and the active session.
+        if (!session.Capabilities.Contains(write ? "trade.write" : "trade.read", StringComparer.Ordinal) ||
+            !session.Capabilities.Contains(write ? "social.chat.write" : "social.chat.read", StringComparer.Ordinal))
             throw new AccountBridgeHostException("marketplace.reauthorize_required");
         var active = await EnsureActiveSessionAsync(session, token);
         if (active.Subject != session.Subject || active.AuthorityId != session.AuthorityId || !current())
             throw new AccountBridgeHostException("marketplace.context_changed");
         var owner = active.AuthorityId + "\n" + active.Subject;
-        if (!active.Capabilities.Contains(write ? "trade.write" : "trade.read", StringComparer.Ordinal))
+        if (!active.Capabilities.Contains(write ? "trade.write" : "trade.read", StringComparer.Ordinal) ||
+            !active.Capabilities.Contains(write ? "social.chat.write" : "social.chat.read", StringComparer.Ordinal))
             throw new AccountBridgeHostException("marketplace.reauthorize_required");
 
         async Task<JsonElement> Send(HttpMethod method, string path, object? body = null)
@@ -231,11 +241,23 @@ public sealed partial class OAuthPkceClient
                     : throw new AccountBridgeHostException("marketplace.state_changed");
         }
 
-        object Conversation(JsonElement row)
+        object Conversation(JsonElement row, long seq, Func<long, string?>? traderRef)
         {
             var peer = MarketplaceChat.Id(row, "otherUserId");
             if (peer == 0) throw new JsonException("Conversation without member.");
-            return MarketplaceChat.Conversation(row, ChatPeerReference(owner, peer, MarketplaceChat.Id(row, "id")), () => BlockReference(owner, peer));
+            // Unblocked on the SCM site: SCM's explicit false retires a cached block
+            // (review avatars use it); a missing field changes nothing.
+            if (MarketplaceChat.ExplicitlyFalse(row, "hasBlockedOther")) ForgetCachedBlock(owner, peer, seq);
+            return MarketplaceChat.Conversation(row, ChatPeerReference(owner, peer, MarketplaceChat.Id(row, "id")),
+                locallyBlocked: IsCachedBlocked(owner, peer), () => BlockReference(owner, peer, active: true, seq: seq), traderRef);
+        }
+
+        async Task<object> OpenConversation(long peer)
+        {
+            var seq = NextBlockObservation(owner);
+            var row = await Send(HttpMethod.Post, "member/chat/conversations/create", new { otherUserId = peer });
+            var traderRef = prepareTraderRef is null ? null : await prepareTraderRef();
+            return Conversation(row, seq, traderRef);
         }
 
         switch (op)
@@ -250,8 +272,12 @@ public sealed partial class OAuthPkceClient
             }
             case "conversations":
             {
+                var seq = NextBlockObservation(owner);
                 var data = await Send(HttpMethod.Get, "member/chat/conversations/list?limit=50");
-                var rows = data.ValueKind == JsonValueKind.Array ? data.EnumerateArray().Take(100).Select(Conversation).ToArray() : [];
+                var traderRef = data.ValueKind == JsonValueKind.Array && data.GetArrayLength() > 0 && prepareTraderRef is not null
+                    ? await prepareTraderRef() : null;
+                var rows = data.ValueKind == JsonValueKind.Array
+                    ? data.EnumerateArray().Take(100).Select(row => Conversation(row, seq, traderRef)).ToArray() : [];
                 // The socket normally runs from sign-in; a failed one is started again here.
                 if (active.Capabilities.Contains("trade.write", StringComparer.Ordinal)) connection();
                 return (new { rows }, active);
@@ -275,7 +301,7 @@ public sealed partial class OAuthPkceClient
             case "open":
             {
                 var (peer, _) = Peer();
-                return (Conversation(await Send(HttpMethod.Post, "member/chat/conversations/create", new { otherUserId = peer })), active);
+                return (await OpenConversation(peer), active);
             }
             case "openOrder":
             {
@@ -288,7 +314,7 @@ public sealed partial class OAuthPkceClient
                     throw new AccountBridgeHostException("marketplace.state_changed");
                 var seller = MarketplaceChat.Id(order, "orderOwnerId") is var orderOwner and > 0 ? orderOwner : MarketplaceChat.Id(order, "creatorId");
                 if (seller <= 0) throw new AccountBridgeHostException("marketplace.state_changed");
-                return (Conversation(await Send(HttpMethod.Post, "member/chat/conversations/create", new { otherUserId = seller })), active);
+                return (await OpenConversation(seller), active);
             }
             case "read":
             {
@@ -299,12 +325,13 @@ public sealed partial class OAuthPkceClient
             }
             case "focus":
             {
+                // Preserve the bridge reply; subscription no longer grants automatic reads.
                 long? peer = input.TryGetProperty("ref", out _) ? Peer().Peer : null;
                 await connection().FocusAsync(peer, token);
                 return (new { focused = peer is not null }, active);
             }
             case "close":
-                await StopChatAsync();
+                await StopChatAsync(keepBlockCache: true);
                 return (new { closed = true }, active);
             default:
             {

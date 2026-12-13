@@ -9,6 +9,7 @@ import '../common/social_read_activity.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_tooltip.dart';
@@ -99,29 +100,25 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
       return await showStarBridgeDialog<bool>(
                 context,
                 useRootNavigator: false,
-                builder: (context) => AlertDialog(
-                  title: Text(title),
-                  content: SingleChildScrollView(child: Text(text)),
+                builder: (context) => StarBridgeAlertDialog(
+                  title: title,
+                  message: text,
                   actions: [
-                    StarBridgeActionButton(
+                    StarBridgeDialogAction.close(
                       controlKey: const Key('member-role-confirm-cancel'),
                       kind: StarBridgeActionKind.quiet,
-                      onActivate: (source) => dismissStarBridgeDialog(
-                        context,
-                        source: source,
-                        result: false,
-                      ),
-                      child: Text(memberRoleText(context, 'cancel')),
+                      label: memberRoleText(context, 'cancel'),
+                      result: false,
                     ),
-                    StarBridgeActionButton(
+                    StarBridgeDialogAction(
                       controlKey: const Key('member-role-confirm-accept'),
                       kind: StarBridgeActionKind.primary,
-                      onActivate: (source) => dismissStarBridgeDialog(
+                      label: action,
+                      onActivate: (source) => dismissStarBridgeDialog<bool>(
                         context,
                         source: source,
                         result: true,
                       ),
-                      child: Text(action),
                     ),
                   ],
                 ),

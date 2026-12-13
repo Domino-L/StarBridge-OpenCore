@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/communities/community_announcement_card.dart';
@@ -363,6 +364,54 @@ void main() {
       expect(target.isAccountCurrent(), isFalse);
     },
   );
+  testWidgets('ship owner profile opens from the projected owner name', (
+    tester,
+  ) async {
+    size(tester, const Size(1400, 1000));
+    final session = MenuOrganizationsSession(ExampleCommunities(), (_) {});
+    try {
+      session.show(true);
+      await tester.pump();
+      final chat = MenuFeatureView.parse(session.currentView);
+      session.act(chat.organization!.sections['ships']!, '');
+      await tester.pump();
+
+      final ships = MenuFeatureView.parse(session.currentView);
+      expect(ships.state, 'ready');
+      expect(ships.organization!.tab, 'ships');
+      final owner = ships.organization!.rows.first;
+      final profileKey = owner.profileKey;
+      expect(profileKey, matches(r'^om[1-9][0-9]{0,13}$'));
+      expect(session.profileTarget(profileKey!), isNotNull);
+
+      final profiles = <String>[];
+      await tester.pumpWidget(
+        app(
+          MenuOrganizationsPanel(
+            view: ships,
+            onAction: session.act,
+            onProfile: profiles.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final ownerName = find.descendant(
+        of: find.byType(CommunityShipBanner).first,
+        matching: find.text(owner.owner),
+      );
+      expect(ownerName, findsOneWidget);
+      expect(tester.widget<Text>(ownerName).style, isNull);
+      expect(profiles, isEmpty);
+      await tester.tap(
+        ownerName,
+        kind: PointerDeviceKind.mouse,
+        buttons: kPrimaryButton,
+      );
+      expect(profiles, [profileKey]);
+    } finally {
+      session.dispose();
+    }
+  });
   testWidgets('member columns avatar menu search and page status filters', (
     tester,
   ) async {
@@ -400,12 +449,17 @@ void main() {
     expect(find.text('服务器'), findsOneWidget);
     expect(find.text('位置'), findsOneWidget);
     await capture(tester, boundary, 'menu-organizations-wpf-structure');
-    await tester.tap(find.text('远航者 · 你'));
+    final avatar = find.text('远航者 · 你');
+    await tester.tap(avatar, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
+    expect(profiles, isEmpty);
     await tester.tap(find.text('查看个人页面'));
     await tester.pumpAndSettle();
     expect(profiles, ['om1']);
+    await tester.tap(avatar);
     await tester.pumpAndSettle();
+    expect(profiles, ['om1', 'om1']);
+    expect(find.text('查看个人页面'), findsNothing);
     await tester.enterText(find.byType(TextField), '北辰');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     expect(actions, ['a6:北辰']);

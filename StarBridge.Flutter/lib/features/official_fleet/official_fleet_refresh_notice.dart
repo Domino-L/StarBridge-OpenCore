@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_tooltip.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -42,7 +44,7 @@ class OfficialFleetRefreshNotice extends StatelessWidget {
         maintainAnimation: true,
         child: Semantics(
           liveRegion: true,
-          child: Tooltip(
+          child: StarBridgeTooltip(
             message: message,
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: context.tokens.space.xs),

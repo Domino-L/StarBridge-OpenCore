@@ -67,6 +67,8 @@ final class RoomChatModule extends ChangeNotifier {
   bool followLatest = true;
   bool _accessDenied = false;
   int unread = 0, _epoch = 0;
+  int? _firstUnreadSequence;
+  int? get firstUnreadSequence => unread > 0 ? _firstUnreadSequence : null;
   int _readCursor = 0;
   bool _disposed = false;
   bool _visible = true, _foreground = true, _paused = false;
@@ -89,9 +91,14 @@ final class RoomChatModule extends ChangeNotifier {
 
   void _acknowledgeVisible() {
     if (!_disposed && _readingLatest && unread > 0) {
-      unread = 0;
+      _clearUnread();
       notifyListeners();
     }
+  }
+
+  void _clearUnread() {
+    unread = 0;
+    _firstUnreadSequence = null;
   }
 
   /// A transient directory failure suspends reads without losing the draft.
@@ -204,7 +211,7 @@ final class RoomChatModule extends ChangeNotifier {
     _readCursor = 0;
     _baselineEstablished = false;
     loading = sending = uncertain = hasOlder = false;
-    unread = 0;
+    _clearUnread();
     followLatest = true;
     notifyListeners();
     if (value != null && available) unawaited(refresh());
@@ -213,7 +220,7 @@ final class RoomChatModule extends ChangeNotifier {
   void setFollowing(bool value) {
     if (followLatest == value && (!value || unread == 0)) return;
     followLatest = value;
-    if (_readingLatest) unread = 0;
+    if (_readingLatest) _clearUnread();
     notifyListeners();
   }
 
@@ -238,7 +245,8 @@ final class RoomChatModule extends ChangeNotifier {
       messages = const [];
       draft = '';
       attachmentDraft = null;
-      unread = _readCursor = 0;
+      _clearUnread();
+      _readCursor = 0;
       uncertain = hasOlder = false;
     }
   }
@@ -253,6 +261,7 @@ final class RoomChatModule extends ChangeNotifier {
   void _merge(List<RoomChatMessage> incoming, {bool history = false}) {
     final byId = {for (final message in messages) message.id: message};
     var addedUnread = 0;
+    var firstUnread = firstUnreadSequence;
     for (final message in incoming) {
       if (!history &&
           _baselineEstablished &&
@@ -260,6 +269,9 @@ final class RoomChatModule extends ChangeNotifier {
           message.sequence > _readCursor &&
           !byId.containsKey(message.id)) {
         addedUnread++;
+        if (firstUnread == null || message.sequence < firstUnread) {
+          firstUnread = message.sequence;
+        }
       }
       byId[message.id] = message;
     }
@@ -270,6 +282,7 @@ final class RoomChatModule extends ChangeNotifier {
       throw const RoomChatFailure('invalidResponse');
     }
     unread += addedUnread;
+    _firstUnreadSequence = firstUnread;
     messages = List.unmodifiable(
       sorted.length <= 500
           ? sorted
@@ -302,7 +315,7 @@ final class RoomChatModule extends ChangeNotifier {
           messages = const [];
           _readCursor = 0;
           followLatest = true;
-          unread = 0;
+          _clearUnread();
         }
         if (older || cursor == 0) hasOlder = page.hasOlder;
         _merge(page.messages, history: older);

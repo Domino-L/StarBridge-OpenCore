@@ -467,19 +467,21 @@ void main() {
         final selector = t.widget<StarBridgeSelectField<String>>(
           find.byKey(const Key('overlay-field-theme')),
         );
+        // Archive B: a retired saved value is shown as the field's text only; it is not
+        // listed in the menu, so it cannot be chosen again.
         expect(selector.value, 'Verdict');
-        expect(
-          selector.options.singleWhere((o) => o.value == 'Verdict').enabled,
-          isFalse,
-        );
+        expect(selector.options.where((o) => o.value == 'Verdict'), isEmpty);
+        expect(selector.valueLabel, isNotNull);
         await activateField(t, const Key('overlay-field-theme'), 'keyboard');
         await t.pumpAndSettle();
-        final node = exposedNodes(t)
-            .where(
-              (n) => n.getSemanticsData().label == selector.options.first.label,
-            )
-            .last;
-        expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+        expect(
+          exposedNodes(t).where(
+            (n) =>
+                n.getSemanticsData().label == selector.valueLabel &&
+                n.getSemanticsData().hasAction(SemanticsAction.tap),
+          ),
+          isEmpty,
+        );
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await t.pumpAndSettle();
         expect(changes, isEmpty);

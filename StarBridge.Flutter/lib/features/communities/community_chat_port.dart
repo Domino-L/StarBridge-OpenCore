@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'community_author_projection.dart';
+import 'community_chat_marks.dart';
 
 import '../overlay_settings/overlay_preset_sources.dart';
 
@@ -93,7 +94,13 @@ final class CommunityChatMessage {
        avatarVersion = row['avatarVersion'] == null
            ? null
            : _text(row, 'avatarVersion', 64),
-       hasAttachment = _flag(row, 'hasAttachment') {
+       hasAttachment = _flag(row, 'hasAttachment'),
+       mentions = parseCommunityChatMentions(
+         row['mentions'],
+         row['text'] is String ? row['text'] as String : '',
+       ),
+       replyTo = parseCommunityChatReplyTo(row['replyTo']),
+       mentionsMe = row['mentionsMe'] == true {
     if (sequence <= 0 || !RegExp(r'^#[a-fA-F0-9]{6}$').hasMatch(roleColor)) {
       throw const FormatException();
     }
@@ -123,8 +130,16 @@ final class CommunityChatMessage {
       isSelf = original.isSelf,
       hasAvatar = identity.hasAvatar,
       avatarVersion = identity.avatarVersion,
-      hasAttachment = original.hasAttachment;
+      hasAttachment = original.hasAttachment,
+      mentions = original.mentions,
+      replyTo = original.replyTo,
+      mentionsMe = original.mentionsMe;
   final CommunityAuthorProjection? authorIdentity;
+
+  /// Optional (todo 60): empty, null or false when absent or malformed.
+  final List<CommunityChatMention> mentions;
+  final CommunityChatReplyTo? replyTo;
+  final bool mentionsMe;
   final int sequence;
   final String? localRequestId;
   final String? avatarVersion;

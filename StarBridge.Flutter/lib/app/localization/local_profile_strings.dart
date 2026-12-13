@@ -2,11 +2,13 @@ import 'profile_collaboration_strings.dart';
 import 'profile_module_strings.dart';
 
 const simplifiedLocalProfileStrings = <String, String>{
+  'profile.visitor.relayActivity': '这条来自旧服务，暂时无法查看资料',
   'profile.local.autoImportPending': '有些内容还没同步到服务器，别人暂时看不到',
   'profile.visitor.notVisible': '对方尚未公开个人页面，或当前可见范围不包含你。',
   'profile.visitor.identityUnavailable': '暂时无法确认此成员对应的个人主页。请返回成员列表，刷新后重试。',
   'profile.visitor.refreshMembers': '成员资料已更新。请返回并刷新列表后重试。',
   'profile.visitor.refreshSource': '这个入口已更新。请返回列表，刷新后重新打开。',
+  'profile.visitor.roomTargetGone': '邀请已失效，或对方已不在这个房间，请刷新后再试。',
   'profile.visitor.accountRequired': '当前账号无法完成读取，请在“账号与识别”中确认登录后重试。',
   'profile.visitor.readTimeout': '读取个人页面超时，请检查连接后重新读取。',
   'profile.visitor.rateLimited': '查看太频繁了，请稍后再试。',
@@ -41,7 +43,7 @@ const simplifiedLocalProfileStrings = <String, String>{
   'profile.local.size.medium': '中型',
   'profile.local.size.large': '大型',
   'profile.local.size.capital': '旗舰级',
-  'profile.local.catalogPrice': '历史目录参考价 · USD',
+  'profile.local.catalogPrice': '目录价格',
   'profile.local.estimatedValue': '机库估值',
   'profile.local.knownValue': '已知估值',
   'profile.local.unpriced': '艘未计价',
@@ -76,11 +78,13 @@ const simplifiedLocalProfileStrings = <String, String>{
   'profile.local.unknown': '待确认',
 };
 const traditionalLocalProfileStrings = <String, String>{
+  'profile.visitor.relayActivity': '這則來自舊服務，暫時無法查看資料',
   'profile.local.autoImportPending': '有些內容還沒同步到伺服器，別人暫時看不到',
   'profile.visitor.notVisible': '對方尚未公開個人頁面，或目前可見範圍不包含你。',
   'profile.visitor.identityUnavailable': '暫時無法確認此成員對應的個人主頁。請返回成員清單，重新整理後再試。',
   'profile.visitor.refreshMembers': '成員資料已更新。請返回並重新整理清單後重試。',
   'profile.visitor.refreshSource': '這個入口已更新。請返回清單，重新整理後再次開啟。',
+  'profile.visitor.roomTargetGone': '邀請已失效，或對方已不在這個房間，請重新整理後再試。',
   'profile.visitor.accountRequired': '目前帳號無法完成讀取，請在「帳號與識別」中確認登入後重試。',
   'profile.visitor.readTimeout': '讀取個人頁面逾時，請檢查連線後重新讀取。',
   'profile.visitor.rateLimited': '查看太頻繁了，請稍後再試。',
@@ -115,7 +119,7 @@ const traditionalLocalProfileStrings = <String, String>{
   'profile.local.size.medium': '中型',
   'profile.local.size.large': '大型',
   'profile.local.size.capital': '旗艦級',
-  'profile.local.catalogPrice': '歷史目錄參考價 · USD',
+  'profile.local.catalogPrice': '目錄價格',
   'profile.local.estimatedValue': '機庫估值',
   'profile.local.knownValue': '已知估值',
   'profile.local.unpriced': '艘未計價',
@@ -150,6 +154,8 @@ const traditionalLocalProfileStrings = <String, String>{
   'profile.local.unknown': '待確認',
 };
 const englishLocalProfileStrings = <String, String>{
+  'profile.visitor.relayActivity':
+      "This comes from an older service; the profile can't be opened yet.",
   'profile.local.autoImportPending':
       'Some content hasn’t synced to the server yet. Others can’t see it.',
   'profile.visitor.notVisible':
@@ -159,6 +165,7 @@ const englishLocalProfileStrings = <String, String>{
   'profile.visitor.refreshMembers':
       'Member details have changed. Go back, refresh the list, and try again.',
   'profile.visitor.refreshSource': 'This entry has changed. Go back, refresh the list, and reopen the profile.',
+  'profile.visitor.roomTargetGone': 'The invitation has expired or this player has left the room. Refresh and try again.',
   'profile.visitor.accountRequired': 'Your account cannot complete this read. Check your sign-in in Account & identity, then try again.',
   'profile.visitor.rateLimited': 'Too many profile views. Please try again later.',
   'profile.visitor.readTimeout':
@@ -193,7 +200,7 @@ const englishLocalProfileStrings = <String, String>{
   'profile.local.size.medium': 'Medium',
   'profile.local.size.large': 'Large',
   'profile.local.size.capital': 'Capital',
-  'profile.local.catalogPrice': 'Historical catalog price · USD',
+  'profile.local.catalogPrice': 'Catalog price',
   'profile.local.estimatedValue': 'Estimated value',
   'profile.local.knownValue': 'Known value',
   'profile.local.unpriced': 'ships unpriced',

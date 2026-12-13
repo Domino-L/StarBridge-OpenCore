@@ -16,7 +16,8 @@ internal static class FirstUseSessionResumeTests
         await Case("stale mode before resume cannot inspect or mutate credentials", Stale);
         await Case("same and different-account replacement during refresh remains intact", TokenReplacement);
         await Case("replacement during identity read never grants authorization", IdentityReplacement);
-        await Case("cancelled transport cannot rotate or install a late session", Cancelled);
+        await Case("cancelled resume retains a late rotation without installing a session", () => Cancelled(rejectLate: false));
+        await Case("cancelled resume does not retire a late rejected credential", () => Cancelled(rejectLate: true));
         await Case("rejected refresh requires authorization without deleting credentials", Rejected);
         await Case("identity outage retains actual refresh rotation for explicit retry", Retry);
         await Case("mismatched, malformed and expired identity cannot authorize resume", Invalid);
@@ -158,15 +159,25 @@ internal static class FirstUseSessionResumeTests
             "Identity cannot authorize the superseded rotated credential.");
         Check(f.RetiredOwners.Count == 0, "A late identity result cannot retire a same-owner replacement login's proof.");
     }
-    private static async Task Cancelled()
+    private static async Task Cancelled(bool rejectLate)
     {
-        using var f = new Fixture(); var bytes = File.ReadAllBytes(f.PathName); f.Transport.HoldToken = true;
+        using var f = new Fixture(); f.Transport.HoldToken = true; f.Transport.Reject = rejectLate;
+        var before = File.ReadAllBytes(f.PathName);
         using var cancel = new CancellationTokenSource(); var work = f.Resume(cancel.Token);
         await f.Transport.TokenEntered.Task.WaitAsync(FirstUseTestWait.Bound); cancel.Cancel();
-        Check(!work.IsCompleted, "Actual transport ignoring cancellation remains owned.");
-        f.Transport.ReleaseToken.TrySetResult();
-        try { await work; throw new InvalidOperationException("Cancelled restore must remain cancelled."); } catch (OperationCanceledException) { }
-        Check(f.Host.CurrentContext is null && File.ReadAllBytes(f.PathName).SequenceEqual(bytes), "Cancelled transport cannot install a late session.");
+        try { Check(!work.IsCompleted, "Cancelled resume must await the held exchange."); }
+        finally { f.Transport.ReleaseToken.TrySetResult(); }
+        try
+        {
+            await work.WaitAsync(FirstUseTestWait.Bound);
+            throw new InvalidOperationException("Cancelled restore must remain cancelled.");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        Check(f.Host.CurrentContext is null && f.Transport.Identities == 0,
+            "The cancelled resume cannot publish authorization.");
+        Check(rejectLate ? before.SequenceEqual(File.ReadAllBytes(f.PathName)) :
+            f.Vault.LoadRefreshToken("synthetic-scm:synthetic-subject") == "synthetic-rotated-1",
+            "The cancelled resume preserves the selected version on failure and saves a successor on success.");
         Check(f.RetiredOwners.Count == 0, "Caller cancellation cannot retire retained appearance authorization.");
     }
     private static async Task Rejected()

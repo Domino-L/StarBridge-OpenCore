@@ -9,14 +9,32 @@ namespace StarBridge.HostRuntime.Privacy;
 internal sealed record PrivacyPublicationInput(BridgeAccountContext Owner, long Generation,
     string Handle, bool IdentityConfirmed, string? GameVersion, GameLogSessionSnapshot Game,
     bool AppAway = false, bool PrioritizeNetwork = false, bool AppPresenceConfirmed = false,
-    Action? RequirePositiveAdmission = null, PositivePublicationAdmission? PositiveAdmission = null);
+    Action? RequirePositiveAdmission = null, PositivePublicationAdmission? PositiveAdmission = null,
+    Action? RequireCurrentGame = null)
+{
+    internal void RequireSameGameEvidence(PrivacyPublicationInput? current)
+    {
+        if (GameVersion != current?.GameVersion || GameVersion is not null && Game != current?.Game)
+            throw new GamePublicationSupersededException();
+    }
+}
+
+internal sealed class GamePublicationSupersededException : Exception { }
 
 internal sealed record PrivacyPublicationStatus(string State, long? AppliedRevision = null,
-    DateTimeOffset? AppliedAt = null, string? ErrorCode = null, bool? FirstUseRequired = null)
+    DateTimeOffset? AppliedAt = null, string? ErrorCode = null, bool? FirstUseRequired = null,
+    long? GuardReceipt = null, bool? ConsentUnasked = null, bool? ConsentGranted = null, bool? GrantBlocked = null)
 {
     public int SchemaVersion => 1;
     public int SupportedFields => (int)PlayerSharedStateAudiencePolicy.PartyRoomLiveStateFields;
+    internal (BridgeAccountContext Owner, long Session, long PauseGeneration)? GuardedAcknowledgement { get; init; }
 }
+
+/// D563: set by the apply that itself turned a never-asked consent on, so the
+/// client tells the user once and never infers it from a later read.
+/// Blocked answers the client's question before it saves anything for an
+/// account with no saved choice: a pause, invisible or a consent record exists.
+internal sealed class PublicationGrant { internal volatile bool Granted, Blocked; }
 
 internal static partial class PrivacyPublicationPayload
 {
@@ -71,6 +89,8 @@ internal static partial class PrivacyPublicationPayload
             friendsCanViewPresence = false,
             serverShard = connected && Has(PlayerSharedStateFields.Server) ? input.Game.Server.Shard : null,
             serverRegion = connected && Has(PlayerSharedStateFields.Server) ? input.Game.Server.Region : null,
+            // A user who manually chose "in game" keeps that status (no game facts are fabricated);
+            // the #67 game-evidence check only governs the automatically detected state.
             liveStatus = !online ? "Offline" : visibility == PlayerPresenceVisibilityMode.InGame || playing ? "InGame" : input.AppAway ? "Away" : "AppOnline",
             arrivalPendingConfirmation = false, arrivalTargetCode = (string?)null
             // Only the scoped realtime route may consume this payload. Inventory,
@@ -91,13 +111,18 @@ internal sealed partial class PrivacyPublication : IDisposable
 {
     internal PrivacyPublicationStatus StatusFor(BridgeAccountContext owner)
     {
-        var status = Status with { FirstUseRequired = _store.NeedsFirstChoice(owner) };
+        var status = Status with { FirstUseRequired = _store.NeedsFirstChoice(owner), ConsentUnasked = IsConsentUnasked(owner) };
         if (status.State == "inactive" && _store.Read(owner).Settings?.PublicationEnabled == true)
             status = status with { ErrorCode = !_store.HasPublicationConsent(owner)
                 ? "privacy_publication.consent_required" : _current() is null
                     ? "privacy_publication.identity_pending" : status.ErrorCode };
         return status;
     }
+
+    // D563 (12-03): an account never asked about sharing (consent null) is
+    // switched on by the client with one notice; a refusal (0) stays.
+    internal bool IsConsentUnasked(BridgeAccountContext owner) =>
+        _store.ReadPublicationMetadata(owner).ConsentVersion is null;
 
     private readonly LocalPrivacyStore _store;
     private readonly PrivacyPublicationLane _lane;
@@ -171,6 +196,7 @@ internal sealed partial class PrivacyPublication : IDisposable
     }
     internal bool StartDeferredWork() => !_disposed && _timer.Start();
     internal PrivacyPublicationStatus Status => Volatile.Read(ref _status);
+    internal bool IsWithdrawingAppliedPublication => _withdrawOnly && Status.State == "applied";
     internal Action<string, string?>? Diagnostic { get; set; }
     /// Raised after the observable state or error changes, so the client can
     /// re-read on demand instead of polling the status every five seconds.
@@ -196,10 +222,11 @@ internal sealed partial class PrivacyPublication : IDisposable
         b is not null && a.Owner == b.Owner && a.Generation == b.Generation && a.Handle == b.Handle;
 
     internal async Task<PrivacyPublicationStatus> ApplyAsync(BridgeAccountContext owner, long generation,
-        long revision, CancellationToken cancellation, bool preservePause = false, bool firstOfficialDefault = false)
+        long revision, CancellationToken cancellation, bool preservePause = false, bool firstOfficialDefault = false,
+        bool grantUnasked = false, PublicationGrant? grant = null)
     {
         // Automatic defaults never resume sharing, even if a caller omits preservePause.
-        preservePause |= firstOfficialDefault;
+        preservePause |= firstOfficialDefault || grantUnasked;
         using var work = _work.Enter(cancellation);
         if (work is null || _disposed) throw new LocalPrivacyException("privacy_publication.account_changed");
         cancellation = work.Token;
@@ -211,7 +238,11 @@ internal sealed partial class PrivacyPublication : IDisposable
             if (_disposed || input is null || input.Owner != owner || input.Generation != generation)
                 throw new LocalPrivacyException("privacy_publication.account_changed");
             var saved = _store.Read(owner);
-            if (saved.Settings is null || saved.Revision != revision)
+            var settings = saved.Settings;
+            // D563: with nothing saved, the client first asks whether a grant
+            // could run, so an invisible or paused account gets nothing written.
+            var probe = grantUnasked && settings is null && saved.Revision == revision;
+            if (!probe && (settings is null || saved.Revision != revision))
                 throw new LocalPrivacyException("privacy_publication.refresh_required");
             var expectedMetadata = preservePause ? _store.ReadPublicationMetadata(owner) : null;
             // An audience choice is not an instruction to resume paused sharing
@@ -219,34 +250,56 @@ internal sealed partial class PrivacyPublication : IDisposable
             if (preservePause)
             {
                 var choiceVisibility = ReadVisibility(input);
+                // The probe answers before anything is persisted (not even a pause).
+                if (probe)
+                {
+                    if (grant is not null)
+                        grant.Blocked = !IsConsentUnasked(owner) || IsGrantSuspended(input, choiceVisibility);
+                    return Status;
+                }
                 await PersistObservedPauseAsync(input, cancellation).ConfigureAwait(false);
-                if (IsApplySuspended(input, choiceVisibility))
+                if (grantUnasked ? IsGrantSuspended(input, choiceVisibility) : IsApplySuspended(input, choiceVisibility))
                     return Set(new("withdrawn", AppliedRevision: revision));
             }
-            // Organization saves can grant first consent only for the explicit
-            // automatic four-field default. The write lock rechecks this below.
-            var grantFirstDefault = preservePause && expectedMetadata?.ConsentVersion is null;
-            if (grantFirstDefault && (!firstOfficialDefault ||
-                !LocalPrivacyStore.IsFirstOfficialDefault(saved.Settings)))
+            if (settings is null) throw new LocalPrivacyException("privacy_publication.refresh_required");
+            // CONSENT-STATE #1: automatic audience defaults never grant global
+            // consent. D563 (12-03, user): only the never-asked flow may switch
+            // consent on, for a saved enabled choice; a refusal (0) stays.
+            if (grantUnasked)
+            {
+                if (expectedMetadata?.ConsentVersion == 0 || !settings.PublicationEnabled)
+                    return Set(new("inactive", ErrorCode: "privacy_publication.consent_required"));
+            }
+            else if (preservePause && expectedMetadata?.ConsentVersion != 1)
                 return Set(new("inactive", ErrorCode: "privacy_publication.consent_required"));
             try
             {
-                await _store.SetPublicationConsentAsync(owner, revision, saved.Settings.PublicationEnabled,
+                var committed = await _store.SetPublicationConsentAsync(owner, revision, settings.PublicationEnabled,
                     () => !_disposed && Same(input, _currentOwner()), cancellation, expectedMetadata: expectedMetadata,
-                    firstOfficialDefault: grantFirstDefault, requireFirstDefaultAllowed: grantFirstDefault ? () =>
+                    // Live pause/invisible observations are rechecked under the
+                    // write lock; expectedMetadata only covers durable changes.
+                    requireGrantAllowed: grantUnasked ? () =>
                     {
                         var visibility = ReadVisibility(input);
-                        if (IsApplySuspended(input, visibility))
+                        if (IsGrantSuspended(input, visibility))
                             throw new PositivePublicationSupersededException(visibility);
                     } : null).ConfigureAwait(false);
+                saved = committed ?? saved;
             }
-            catch (PositivePublicationSupersededException) when (grantFirstDefault)
+            catch (PositivePublicationSupersededException) when (grantUnasked)
             {
                 return Set(new("withdrawn", AppliedRevision: revision));
             }
+            if (grantUnasked && expectedMetadata?.ConsentVersion is null)
+            {
+                if (grant is not null) grant.Granted = true;
+                // Consent now exists: confirm the session visibility like the
+                // timer does for consented accounts, so a pending SCM identity resolves.
+                _confirmExplicitSharing?.Invoke(owner, generation);
+            }
             // Community or ordinary saves keep a refused main fleet operation
             // blocked; a withdrawal still goes through the send path below.
-            if (saved.Settings.PublicationEnabled && OfficialReplayBlocked(owner, saved.Settings)) return BlockOfficialReplay();
+            if (settings.PublicationEnabled && OfficialReplayBlocked(owner, settings)) return BlockOfficialReplay();
             if (!preservePause) ResetObservedPause(observationVersion); // Retain newer observations.
             _recovery = null;
             _publicationFailure = null;
@@ -255,11 +308,11 @@ internal sealed partial class PrivacyPublication : IDisposable
             ResetRetry();
             // Official app-only consent uses the authenticated heartbeat; game
             // identity remains required for every original audience and game field.
-            if (!LaneConfigured(input, saved.Settings)) { await DeactivateLaneAsync(cancellation).ConfigureAwait(false); return Status; }
-            if (!HasObservedPause(input) && !HasPublicationEvidence(input, saved.Settings) && saved.Settings.PublicationEnabled)
+            if (!LaneConfigured(input, settings)) { await DeactivateLaneAsync(cancellation).ConfigureAwait(false); return Status; }
+            if (!HasObservedPause(input) && !HasPublicationEvidence(input, settings) && settings.PublicationEnabled)
                 return Set(new("identityRequired"));
             cancellation.ThrowIfCancellationRequested();
-            if (saved.Settings.PublicationEnabled && !preservePause) _confirmExplicitSharing?.Invoke(owner, generation);
+            if (settings.PublicationEnabled && !preservePause) _confirmExplicitSharing?.Invoke(owner, generation);
             _active = input;
             _withdrawOnly = false;
             await SendCurrentAsync(input, saved, cancellation).ConfigureAwait(false);
@@ -315,22 +368,40 @@ internal sealed partial class PrivacyPublication : IDisposable
         if (!_disposed && Volatile.Read(ref _tickPending) != 0) _ = TickAsync();
     }
 
-    private async Task TickCoreAsync()
+    internal async Task TickAfterGrantAsync(BridgeAccountContext owner, long generation)
     {
-        if (_disposed) return;
+        using var work = _work.Enter(default);
+        if (work is null || _disposed) return;
         try
         {
-            var observed = _current() ?? _currentOwner();
-            if (observed is not null && !LaneConfigured(observed, _store.Read(observed.Owner).Settings)) { await DeactivateLaneAsync(_lifetime.Token).ConfigureAwait(false); return; }
-            var hasConsent = observed is not null && _store.HasPublicationConsent(observed.Owner) &&
-                _store.Read(observed.Owner).Settings?.PublicationEnabled == true;
+            await _gate.WaitAsync(work.Token).ConfigureAwait(false);
+            try { await TickCoreAsync((owner, generation)).ConfigureAwait(false); }
+            finally { ReleaseGate(); }
+        }
+        catch (OperationCanceledException) when (work.Token.IsCancellationRequested) { }
+    }
+
+    private async Task TickCoreAsync((BridgeAccountContext Owner, long Generation)? grantOwner = null)
+    {
+        if (_disposed) return;
+        PrivacyPublicationInput? ForOwner(PrivacyPublicationInput? input) =>
+            grantOwner is not { } owner || input is not null && input.Owner == owner.Owner &&
+                input.Generation == owner.Generation ? input : null;
+
+        try
+        {
+            var round = new PublicationReadRound(_store); var observed = ForOwner(_current() ?? _currentOwner());
+            if (grantOwner is not null && observed is null) return;
+            if (observed is not null && !LaneConfigured(observed, round.Read(observed.Owner).Snapshot.Settings)) { await DeactivateLaneAsync(_lifetime.Token).ConfigureAwait(false); return; }
+            var hasConsent = observed is not null && round.Read(observed.Owner).Metadata.ConsentVersion == 1 &&
+                round.Read(observed.Owner).Snapshot.Settings?.PublicationEnabled == true;
             if (hasConsent) _confirmExplicitSharing?.Invoke(observed!.Owner, observed.Generation);
             var visibility = ReadVisibility(observed);
             // Definite invisibility must be durable even when a provisional
             // suspension has already cleared _active and blocked restoration.
             if (observed is not null && HasObservedPause(observed))
             {
-                await PersistObservedPauseAsync(observed, _lifetime.Token).ConfigureAwait(false);
+                await PersistObservedPauseAsync(observed, _lifetime.Token).ConfigureAwait(false); round.Clear();
                 // Room renewal has its own authority. Persist its pause without
                 // inventing a telemetry withdrawal for an unconsented account.
                 if (hasConsent || _active is not null || _pendingClear is not null)
@@ -349,8 +420,8 @@ internal sealed partial class PrivacyPublication : IDisposable
             // A startup/disconnection clear is not a manual stop. Resume only
             // this account's remembered consent after current server evidence.
             if (active is null && _visibilitySuspended is { } suspended &&
-                Same(suspended, _current()) && _store.HasPublicationConsent(suspended.Owner) &&
-                !_store.IsPublicationPaused(suspended.Owner))
+                Same(suspended, _current()) && round.Read(suspended.Owner).Metadata.ConsentVersion == 1 &&
+                !round.Read(suspended.Owner).Metadata.PublicationPaused)
             {
                 if (visibility.Mode is PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame)
                 {
@@ -368,24 +439,24 @@ internal sealed partial class PrivacyPublication : IDisposable
             // publication. App-only sessions lose positive input on null/0.
             var suspensionOwner = visibility.Mode is not (PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame)
                 ? _currentOwner() : null;
-            if (active is null && !_restoreBlocked && (_current() ?? suspensionOwner) is { } candidate &&
-                _store.HasPublicationConsent(candidate.Owner))
+            if (active is null && !_restoreBlocked && ForOwner(_current() ?? suspensionOwner) is { } candidate &&
+                round.Read(candidate.Owner).Metadata.ConsentVersion == 1)
             {
-                if (!HasPublicationEvidence(candidate, _store.Read(candidate.Owner).Settings) && visibility.Mode is PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame)
+                if (!HasPublicationEvidence(candidate, round.Read(candidate.Owner).Snapshot.Settings) && visibility.Mode is PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame)
                 { Set(new("identityRequired")); return; }
                 active = _active = candidate;
                 _withdrawOnly = false;
             }
             if (active is null) return;
-            var input = _current() ?? (_withdrawOnly || HasObservedPause(active) ? _currentOwner() : suspensionOwner);
+            var input = ForOwner(_current() ?? (_withdrawOnly || HasObservedPause(active) ? _currentOwner() : suspensionOwner));
             if (!Same(active, input)) { _active = null; Set(new("inactive")); return; }
             if (_withdrawOnly) await WithdrawAsync(active, _lifetime.Token).ConfigureAwait(false);
-            else await SendCurrentAsync(input!, _store.Read(active.Owner), _lifetime.Token, background: true, snapshot: visibility).ConfigureAwait(false);
+            else await SendCurrentAsync(input!, round.Read(active.Owner).Snapshot, _lifetime.Token, background: true, snapshot: visibility).ConfigureAwait(false);
         }
         catch (Exception error)
         {
             if (_disposed) return;
-            if (Recoverable(error) && _current() is { } retry && !HasObservedPause(retry) && _store.HasPublicationConsent(retry.Owner))
+            if (Recoverable(error) && ForOwner(_current()) is { } retry && !HasObservedPause(retry) && _store.HasPublicationConsent(retry.Owner))
             {
                 _recovery = retry;
                 ScheduleRetry(_store.Read(retry.Owner).Revision, error);
@@ -414,6 +485,7 @@ internal sealed partial class PrivacyPublication : IDisposable
         var stableHeartbeat = false;
         var sendingClear = false;
         var sentVisibility = PlayerPresenceVisibilityMode.Online;
+        var pauseGeneration = _store.PublicationGeneration(input.Owner);
         try
         {
             var settings = saved.Settings ?? throw new LocalPrivacyException("privacy_publication.refresh_required");
@@ -421,20 +493,20 @@ internal sealed partial class PrivacyPublication : IDisposable
             _wireContractOwner = input;
             _scopedWireContract = settings.Communities is not null;
             _officialWireContract = settings.OfficialFleet;
-            var consent = _store.HasPublicationConsent(input.Owner);
             snapshot ??= ReadVisibility(input);
             ObserveVisibility(snapshot);
             await PersistObservedPauseAsync(input, cancellation).ConfigureAwait(false);
+            var metadata = _store.ReadPublicationMetadata(input.Owner); var consent = metadata.ConsentVersion == 1;
             var visibility = snapshot.Mode;
             var invisible = visibility is not (PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame);
             var visibilityError = invisible ? snapshot.SuspensionError : null;
             if (visibilityError == "privacy_local.read_unavailable") throw new LocalPrivacyReadUnavailableException();
             if (visibilityError is "privacy_local.read_failed" or "privacy_local.write_failed")
                 throw new LocalPrivacyException(visibilityError);
-            if (_store.IsPublicationPaused(input.Owner))
+            if (metadata.PublicationPaused)
             { invisible = true; visibility = PlayerPresenceVisibilityMode.Invisible; visibilityError = null; }
             sentVisibility = visibility;
-            _manualPause = _store.IsPublicationRevoked(input.Owner) || !settings.PublicationEnabled || invisible && visibilityError is null;
+            _manualPause = metadata.ConsentVersion == 0 || !settings.PublicationEnabled || invisible && visibilityError is null;
             if (!consent && !_manualPause && acknowledged.AppliedAt is null)
             { _active = null; Set(new("inactive")); return; }
             if (_manualPause) _publicationFailure = null;
@@ -480,10 +552,16 @@ internal sealed partial class PrivacyPublication : IDisposable
                 if (!CanRetainHeartbeat(input, saved.Revision, visibility, out var admissionVisibility))
                     throw new PositivePublicationSupersededException(admissionVisibility);
             }
+            var payload = BuildPayload(input, settings, clear, visibility);
             await _send(input with { PrioritizeNetwork = !background || clear,
                     RequirePositiveAdmission = clear ? null : RequirePositiveAdmission,
+                    RequireCurrentGame = clear ? null : () => input.RequireSameGameEvidence(_current()),
                     PositiveAdmission = clear ? null : _store.PositiveAdmission },
-                BuildPayload(input, settings, clear, visibility), deadline.Token).ConfigureAwait(false);
+                payload, deadline.Token).ConfigureAwait(false);
+            var publishedPresence = payload.GetProperty("liveStatus").GetString() switch {
+                "InGame" => "inGame", "AppOnline" => "online", "Away" => "away", _ => "offline"
+            };
+            Support.IdentityGateJournal.Changed("publication-realtime-live", $"state={publishedPresence}");
             if (_disposed || !Same(input, _currentOwner())) { _active = null; Set(new("inactive")); return; }
             if (_store.Read(input.Owner).Revision != saved.Revision)
             { Set(new("pending")); return; }
@@ -497,7 +575,10 @@ internal sealed partial class PrivacyPublication : IDisposable
                 null or "privacy_publication.identity_pending" => "identityRequired",
                 _ => "failed"
             };
-            Set(new(state, saved.Revision, _clock.GetUtcNow(), _manualPause ? null : visibilityError));
+            var status = new PrivacyPublicationStatus(state, saved.Revision, _clock.GetUtcNow(),
+                _manualPause ? null : visibilityError);
+            if (!clear) status = status with { GuardedAcknowledgement = (input.Owner, input.Generation, pauseGeneration) };
+            Set(status);
             // Successful invisible clear stops even empty periodic snapshots.
             if (invisible || !consent || !settings.PublicationEnabled)
             {
@@ -505,6 +586,13 @@ internal sealed partial class PrivacyPublication : IDisposable
                 _active = null;
                 _restoreBlocked = true;
             }
+        }
+        catch (GamePublicationSupersededException)
+        {
+            // The writer never admitted this snapshot. The next wake or heartbeat
+            // builds a new payload under the same sharing policy.
+            Set(acknowledged.AppliedAt is null || acknowledged.AppliedRevision != saved.Revision
+                ? new("pending") : acknowledged);
         }
         catch (PositivePublicationSupersededException rejected)
         {
@@ -638,12 +726,11 @@ internal sealed partial class PrivacyPublication : IDisposable
     {
         snapshot = null;
         try {
-            var current = _current();
-            var saved = _store.Read(input.Owner);
             snapshot = ReadVisibility(input);
+            var current = _current(); var policy = _store.ReadPublicationSnapshot(input.Owner); var saved = policy.Snapshot;
             return !_disposed && Same(input, current) && HasPublicationEvidence(current!, saved.Settings) &&
                 snapshot.Mode == visibility && saved.Revision == revision &&
-                IsPositivePublicationAllowed(input, snapshot);
+                IsPositivePublicationAllowed(input, snapshot, policy);
         }
         catch { return false; }
     }
@@ -678,7 +765,8 @@ internal sealed partial class PrivacyPublication : IDisposable
             _recovery = null;
             _visibilitySuspended = Same(input, resume) ? resume : null;
             // New positive sends cannot run while authority/storage is changing.
-            _withdrawOnly = true;
+            // Release the observation monitor before waiting for admission.
+            lock (_store.PublicationObservationGate) _withdrawOnly = true;
             try
             {
                 // _gate is already held. Release admission before any metadata
@@ -708,7 +796,8 @@ internal sealed partial class PrivacyPublication : IDisposable
             var explicitlyResumed = _consumeExplicitOnlineResume?.Invoke(owner, generation) == true;
             if (explicitlyResumed || visibility is PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame)
             {
-                await _store.SetPublicationPausedAsync(owner, _store.Read(owner).Revision, false, () => Same(input, _currentOwner()), cancellation).ConfigureAwait(false);
+                await _store.ResumePublicationAsync(owner, _store.Read(owner).Revision,
+                    () => Same(input, _currentOwner()), cancellation).ConfigureAwait(false);
                 ResetObservedPause(observationVersion);
             }
             await PersistObservedPauseAsync(input, cancellation).ConfigureAwait(false);
@@ -780,7 +869,7 @@ internal sealed partial class PrivacyPublication : IDisposable
                 catch (LocalPrivacyException error)
                 {
                     await WithdrawAsync(active, cancellation).ConfigureAwait(false);
-                    Set(new("failed", ErrorCode: error.Code));
+                    Set(new("failed", ErrorCode: StableError(error)));
                     return false;
                 }
             }
@@ -795,7 +884,7 @@ internal sealed partial class PrivacyPublication : IDisposable
                 // success. A failed clear now has a real retry obligation.
                 try { await _store.SetPublicationConsentAsync(active.Owner, _store.Read(active.Owner).Revision, false,
                     () => Same(active, _currentOwner()), cancellation, withdrawalRequired: true).ConfigureAwait(false); }
-                catch (LocalPrivacyException error) { Set(new("failed", ErrorCode: error.Code)); }
+                catch (LocalPrivacyException error) { Set(new("failed", ErrorCode: StableError(error))); }
             }
             return withdrawn;
         }
@@ -820,8 +909,10 @@ internal sealed partial class PrivacyPublication : IDisposable
             else
                 settings = _store.Read(active.Owner).Settings ?? settings;
             if (LaneConfigured(active, settings))
-                await _send(active, BuildPayload(active, settings, true),
-                deadline.Token).ConfigureAwait(false);
+            {
+                await _send(active, BuildPayload(active, settings, true), deadline.Token).ConfigureAwait(false);
+                Support.IdentityGateJournal.Changed("publication-realtime-live", "state=offline");
+            }
             _pendingClear = null;
             ResetClearRetry();
             _active = null;
@@ -947,7 +1038,7 @@ internal sealed partial class PrivacyPublication : IDisposable
             Account.AccountBridgeHostException { Code: "privacy_publication.temporarily_unavailable" or
                 "privacy_publication.identity_unavailable" or Account.AccountBridgeStableErrors.ReauthorizationRequired };
     }
-    private static string StableError(Exception error) => error switch {
+    internal static string StableError(Exception error) => error switch {
         LocalPrivacyOwnerUnavailableException => "privacy_local.owner_unavailable",
         LocalPrivacyReadUnavailableException => "privacy_local.read_unavailable",
         LocalPrivacyException e => e.Code,

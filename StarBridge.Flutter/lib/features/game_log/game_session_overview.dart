@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_card_heading.dart';
+
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -27,7 +29,6 @@ class GameSessionOverview extends StatelessWidget {
       builder: (context, value, _) => _GameSessionOverviewBody(
         value: value,
         blockedMessage: switch (source.account.value.sessionState) {
-          AccountSessionState.signedOut ||
           AccountSessionState.reauthorizationRequired => 'sessionSignIn',
           AccountSessionState.credentialTemporarilyUnavailable ||
           AccountSessionState.legacyUnavailable => 'sessionAccountUnavailable',
@@ -72,6 +73,12 @@ class _GameSessionOverviewBody extends StatelessWidget {
     final gameStatus = _gameStatus(text);
     final active = value.visible && value.state == 'identified';
     final needsAttention = value.error != null || value.match == 'mismatch';
+    // Game closed and nothing wrong: one waiting line instead of a page of
+    // "unknown" facts; the fact names stay visible so nothing looks missing.
+    final idle =
+        value.visible &&
+        value.error == null &&
+        const {'notRunning', 'stopped'}.contains(value.state);
     final statusColor = active
         ? tokens.colors.success
         : needsAttention
@@ -148,103 +155,48 @@ class _GameSessionOverviewBody extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final heading = Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: tokens.density.controlHeight,
-                    height: tokens.density.controlHeight,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.12),
-                      border: Border.all(
-                        color: statusColor.withValues(alpha: 0.55),
-                        width: tokens.stroke.hairline,
-                      ),
-                      borderRadius: tokens.shape.small,
-                    ),
-                    child: StarBridgeIcon(
-                      StarBridgeIconSemantic.statusGame,
-                      size: tokens.icons.medium,
-                      color: statusColor,
-                    ),
-                  ),
-                  SizedBox(width: tokens.space.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          text('sessionTitle'),
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        SizedBox(height: tokens.space.xxs),
-                        Text(
-                          text('sessionDescription'),
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: tokens.colors.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-              final badge = _SessionStateBadge(
-                value: gameStatus,
-                color: statusColor,
-              );
-              if (constraints.maxWidth < 560) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    heading,
-                    SizedBox(height: tokens.space.sm),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: badge,
-                    ),
-                  ],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: heading),
-                  SizedBox(width: tokens.space.sm),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 180),
-                    child: badge,
-                  ),
-                ],
-              );
-            },
+          StarBridgeCardHeading(
+            semantic: StarBridgeIconSemantic.statusGame,
+            title: text('sessionTitle'),
+            subtitle: text('sessionDescription'),
+            color: statusColor,
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: _SessionStateBadge(value: gameStatus, color: statusColor),
+            ),
           ),
           SizedBox(height: tokens.space.lg),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 900
-                  ? 3
-                  : constraints.maxWidth >= 500
-                  ? 2
-                  : 1;
-              final gap = tokens.space.md;
-              final itemWidth =
-                  (constraints.maxWidth - gap * (columns - 1)) / columns;
-              return Wrap(
-                spacing: gap,
-                runSpacing: tokens.space.md,
-                children: [
-                  for (final fact in facts)
-                    SizedBox(
-                      width: itemWidth,
-                      child: _SessionFact(fact: fact),
-                    ),
-                ],
-              );
-            },
-          ),
+          if (idle)
+            _SessionIdle(
+              lead: facts.take(2).toList(),
+              waiting: facts.skip(2).toList(),
+              title: text('sessionIdleTitle'),
+              body: text('sessionIdleBody'),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 900
+                    ? 3
+                    : constraints.maxWidth >= 500
+                    ? 2
+                    : 1;
+                final gap = tokens.space.md;
+                final itemWidth =
+                    (constraints.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: tokens.space.md,
+                  children: [
+                    for (final fact in facts)
+                      SizedBox(
+                        width: itemWidth,
+                        child: _SessionFact(fact: fact),
+                      ),
+                  ],
+                );
+              },
+            ),
         ],
       ),
     );
@@ -252,6 +204,7 @@ class _GameSessionOverviewBody extends StatelessWidget {
 
   String _gameStatus(String Function(String key) text) {
     if (!value.visible) return text('sessionLoading');
+    if (value.error == 'ownerPending') return text('ownerPendingShort');
     if (value.error != null) return text('sessionUnavailable');
     return switch (value.state) {
       'identified' => text('sessionPlaying'),
@@ -266,7 +219,9 @@ class _GameSessionOverviewBody extends StatelessWidget {
 
   String _version(String Function(String key) text) {
     final known =
-        value.path != null || value.verifiedChannels.contains(value.channel);
+        value.path != null ||
+        value.verifiedChannels.contains(value.channel) ||
+        value.enabled && value.localIdentityConfirmed == true;
     if (!known) return text('versionUnknown');
     final label = const {'LIVE', 'PTU'}.contains(value.channel)
         ? text(value.channel)
@@ -420,6 +375,109 @@ class _SessionFact extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SessionIdle extends StatelessWidget {
+  const _SessionIdle({
+    required this.lead,
+    required this.waiting,
+    required this.title,
+    required this.body,
+  });
+
+  final List<_SessionFactData> lead;
+  final List<_SessionFactData> waiting;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final theme = Theme.of(context).textTheme;
+    final muted = tokens.colors.textSecondary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final columns = constraints.maxWidth >= 500 ? 2 : 1;
+            final gap = tokens.space.md;
+            final width =
+                (constraints.maxWidth - gap * (columns - 1)) / columns;
+            return Wrap(
+              spacing: gap,
+              runSpacing: tokens.space.md,
+              children: [
+                for (final fact in lead)
+                  SizedBox(
+                    width: width,
+                    child: _SessionFact(fact: fact),
+                  ),
+              ],
+            );
+          },
+        ),
+        SizedBox(height: tokens.space.md),
+        DecoratedBox(
+          key: const Key('game-session-idle'),
+          decoration: BoxDecoration(
+            color: tokens.surfaces.ground.fill.withValues(alpha: 0.55),
+            border: Border.all(
+              color: tokens.surfaces.panel.border,
+              width: tokens.stroke.hairline,
+            ),
+            borderRadius: tokens.shape.small,
+          ),
+          child: Padding(
+            padding: EdgeInsets.all(tokens.space.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    StarBridgeIcon(
+                      StarBridgeIconSemantic.statusGame,
+                      size: tokens.icons.small,
+                      color: muted,
+                    ),
+                    SizedBox(width: tokens.space.xs),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: theme.bodyMedium?.copyWith(
+                          color: tokens.colors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: tokens.space.xxs),
+                Text(body, style: theme.bodySmall?.copyWith(color: muted)),
+                SizedBox(height: tokens.space.sm),
+                Wrap(
+                  spacing: tokens.space.xs,
+                  runSpacing: tokens.space.xxs,
+                  children: [
+                    for (final (i, fact) in waiting.indexed)
+                      Text(
+                        i == waiting.length - 1
+                            ? fact.label
+                            : '${fact.label}  ·',
+                        key: Key('game-session-${fact.keyName}'),
+                        style: theme.bodySmall?.copyWith(
+                          color: tokens.colors.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

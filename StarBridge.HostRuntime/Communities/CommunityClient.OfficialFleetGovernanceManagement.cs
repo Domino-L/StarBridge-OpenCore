@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using StarBridge.Core.Organizations;
 using StarBridge.HostRuntime.Account;
 
@@ -17,6 +18,7 @@ internal sealed partial class CommunityClient
     {
         var write = action is "writeRankPolicy" or "updateRolePermissions" or "assignRole" or "revokeRole";
         var receipt = action == "readGovernanceOutcome";
+        var includeActivities = false;
         string route;
         string? source = null;
         if (write)
@@ -37,6 +39,13 @@ internal sealed partial class CommunityClient
                 "readGovernanceAudit" => "audit", _ => throw Invalid() };
             string[] fields = action == "readMemberRoles" ? ["schemaVersion", "sourceRef", "targetSubject"] :
                 action == "readGovernanceAudit" ? ["schemaVersion", "sourceRef", "offset"] : ["schemaVersion", "sourceRef"];
+            if (action == "readRankPolicy" && body.TryGetProperty("include", out _))
+            {
+                fields = [.. fields, "include"];
+                var include = Rows(body, "include", 1).ToArray();
+                if (include.Any(item => item.ValueKind != JsonValueKind.String || item.GetString() != "activitiesV1")) throw Invalid();
+                includeActivities = include.Length == 1;
+            }
             if (body.TryGetProperty("expectedPolicyRevision", out _) && action == "readGovernanceAudit") fields = [.. fields, "expectedPolicyRevision"];
             RequireOfficialAnnouncementObject(body, fields);
             if (Number(body, "schemaVersion", 1, 1) != 1) throw Invalid();
@@ -59,6 +68,20 @@ internal sealed partial class CommunityClient
             }
         }
         using var request = new HttpRequestMessage(write || receipt ? HttpMethod.Post : HttpMethod.Get, new Uri(_origin, GovernancePath + route));
+        if (includeActivities) RequestActivitiesVersion(request);
+        if (action == "writeRankPolicy" && body.GetProperty("rows").GetArrayLength() == 5)
+        {
+            RequestActivitiesVersion(request);
+            var normalized = JsonNode.Parse(body.GetRawText())!.AsObject();
+            var leader = normalized["rows"]!.AsArray().Single(row => row!["rankValue"]!.GetValue<int>() == 1)!;
+            leader["announcements"] = false;
+            leader["rally"] = false;
+            leader["audit"] = false;
+            body = JsonSerializer.SerializeToElement(normalized);
+        }
+        if (action == "updateRolePermissions" && HasActivityRolePermissions(body.GetProperty("permissions")) ||
+            action == "assignRole" && body.GetProperty("parts").EnumerateArray().Any(part => HasActivityRolePermissions(part.GetProperty("ceiling"))))
+            RequestActivitiesVersion(request);
         if (write || receipt) request.Content = JsonContent.Create(body);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         var locked = false; var started = false;
@@ -87,6 +110,18 @@ internal sealed partial class CommunityClient
                 _ => "communities.unavailable"
             });
             ValidateGovernanceRead(row, action, source, body);
+            if (action == "readRankPolicy" && !includeActivities && row.GetProperty("rows").GetArrayLength() == 5)
+            {
+                var legacy = JsonNode.Parse(row.GetRawText())!.AsObject();
+                var rows = legacy["rows"]!.AsArray();
+                rows.Remove(rows.Single(rank => rank!["rankValue"]!.GetValue<int>() == 1));
+                foreach (var rank in rows)
+                {
+                    rank!.AsObject().Remove("polls");
+                    rank.AsObject().Remove("events");
+                }
+                return (object)JsonSerializer.SerializeToElement(legacy);
+            }
             return (object)row.Clone();
         }
         catch (Exception error) when (write && started && OfficialAnnouncementFailure(error))
@@ -113,7 +148,7 @@ internal sealed partial class CommunityClient
         _ = OfficialRoleText(body, "operationId", 128); _ = OfficialAnnouncementRevision(body, "expectedPolicyRevision");
         switch (action)
         {
-            case "writeRankPolicy": ValidateGovernanceRanks(body); return "ranks/update";
+            case "writeRankPolicy": ValidateGovernanceRanks(body, writing: true); return "ranks/update";
             case "updateRolePermissions":
                 _ = OfficialRoleText(body, "roleKey", 256); _ = Number(body, "expectedPermissionVersion", 1, int.MaxValue);
                 _ = OfficialRoleFlag(body.GetProperty("enabled")); _ = ParseOfficialRolePermissions(body.GetProperty("permissions"));
@@ -148,16 +183,29 @@ internal sealed partial class CommunityClient
     }
     private static bool GovernanceSubject(string subject) => subject.Length == 71 && subject.StartsWith("scm-v1:", StringComparison.Ordinal) &&
         LowerHex(subject[7..], 64);
-    private static void ValidateGovernanceRanks(JsonElement body)
+    private static bool HasActivityRolePermissions(JsonElement permissions) => permissions.EnumerateArray().Any(row =>
+        OrganizationCapabilityCatalog.Activities.Contains(Text(row, "capability", 64), StringComparer.Ordinal));
+
+    private static void ValidateGovernanceRanks(JsonElement body, bool writing = false)
     {
-        var rows = Rows(body, "rows", 4).ToArray(); var seen = new HashSet<int>();
+        var rows = Rows(body, "rows", 5).ToArray();
+        if (rows.Length is not (4 or 5)) throw Invalid();
+        var activities = rows.Length == 5;
+        var seen = new HashSet<int>();
         foreach (var row in rows)
         {
-            RequireOfficialAnnouncementObject(row, "rankValue", "announcements", "rally", "audit");
-            if (!seen.Add(Number(row, "rankValue", 2, 5))) throw Invalid();
-            foreach (var key in new[] { "announcements", "rally", "audit" }) _ = OfficialRoleFlag(row.GetProperty(key));
+            var rank = Number(row, "rankValue", activities ? 1 : 2, 5);
+            if (!seen.Add(rank)) throw Invalid();
+            string[] existingFlags = ["announcements", "rally", "audit"];
+            string[] activityFlags = ["polls", "events"];
+            var flags = activities ? existingFlags.Concat(activityFlags).ToArray() : existingFlags;
+            // A 1-star edit may supply only the two editable values. Full rows
+            // are also accepted and their three placeholders are normalized.
+            if (writing && rank == 1 && row.EnumerateObject().Count() == 3) flags = activityFlags;
+            RequireOfficialAnnouncementObject(row, ["rankValue", .. flags]);
+            foreach (var flag in flags)
+                if (OfficialRoleFlag(row.GetProperty(flag)) && !writing && rank == 1 && existingFlags.Contains(flag)) throw Invalid();
         }
-        if (seen.Count != 4) throw Invalid();
     }
     private static void ValidateGovernanceWriteResult(JsonElement row, HttpStatusCode status, JsonElement intent)
     {

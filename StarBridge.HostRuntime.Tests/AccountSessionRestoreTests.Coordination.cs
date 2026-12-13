@@ -7,7 +7,7 @@ internal static partial class AccountSessionRestoreTests
     {
         foreach (var outcome in new[] { "success", "invalid_client", "invalid_grant", "network", "timeout", "5xx" })
         {
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var vault = new RaceVault();
             var key = options.AuthorityId + ":subject-1";
             vault.SaveRefreshToken(key, "synthetic-refresh");
@@ -69,7 +69,7 @@ internal static partial class AccountSessionRestoreTests
 
     internal static async Task Concurrent401AndBackgroundRestore()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         vault.SaveRefreshToken(options.AuthorityId + ":subject-1", "synthetic-refresh");
         var refreshes = 0;
@@ -107,7 +107,7 @@ internal static partial class AccountSessionRestoreTests
 
     private static async Task UnauthorizedJoiningMemoryRestoreMustRefresh()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         vault.SaveRefreshToken(options.AuthorityId + ":subject-1", "synthetic-refresh");
         var refreshes = 0;
@@ -143,7 +143,7 @@ internal static partial class AccountSessionRestoreTests
 
     internal static async Task LogoutAndAccountSwitchDoNotResurrect()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         var firstKey = options.AuthorityId + ":subject-1";
         var secondKey = options.AuthorityId + ":subject-2";

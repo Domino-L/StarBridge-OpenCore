@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 
 import '../design_system/icons/icon_semantic.dart';
+import '../platform/bridge/activity_protocol.dart';
 import 'routing/coming_soon_destination.dart';
 export '../design_system/icons/icon_semantic.dart';
 
@@ -59,11 +60,13 @@ final class FeatureDescriptor {
     this.attentionDetail,
     this.buildNavigationPanel,
     this.onPrimaryNavigation,
+    this.prepareExplicitOpen,
     this.onSearchShortcut,
     this.primaryNavigationSelected,
     this.prefetch,
     this.onDispose,
     this.openSection,
+    this.openActivity,
     this.runtimePromptBuilder,
     this.appScopeBuilder,
   }) : assert(
@@ -102,6 +105,8 @@ final class FeatureDescriptor {
   // A feature with child destinations may give its primary item a distinct
   // landing action and selection state, without changing shortcut activation.
   final Future<void> Function()? onPrimaryNavigation;
+  final Future<void> Function(bool Function() current)? Function()?
+  prepareExplicitOpen;
 
   /// What the global search shortcut (Ctrl+K) does after opening this
   /// destination. Kept apart from [onPrimaryNavigation] so an ordinary visit
@@ -118,9 +123,9 @@ final class FeatureDescriptor {
   final VoidCallback? onDispose;
 
   /// A part of the destination a route asks for with `?section=` (a
-  /// notification opening 我的交易 or 交易消息). The shell calls it before
-  /// selecting the destination; unknown sections are ignored.
+  /// notification opening 我的交易 or 交易消息). Unknown sections are ignored.
   final void Function(String section)? openSection;
+  final void Function(ActivityOpening opening)? openActivity;
 
   bool ownsNavigationSelection(FeatureDescriptor selected) =>
       identical(this, selected) || selected.navigationParentId == id;
@@ -167,8 +172,14 @@ final class FeatureRegistry {
     (item) => item.navigationRegion == NavigationRegion.brand,
   );
 
-  FeatureDescriptor byRoute(String route) =>
-      _descriptors.singleWhere((item) => item.route == route);
+  FeatureDescriptor byRoute(String route) {
+    if (route == '/settings/usage-mode' || route == '/settings/setup') {
+      for (final descriptor in _descriptors) {
+        if (descriptor.route == '/settings/account') return descriptor;
+      }
+    }
+    return _descriptors.singleWhere((item) => item.route == route);
+  }
 
   List<FeatureDescriptor> inRegion(NavigationRegion region) {
     final result = _descriptors

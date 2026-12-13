@@ -1,7 +1,11 @@
+import '../../app/routing/chat_window_entry.dart';
+import 'marketplace_control_label.dart';
 import 'marketplace_trade_chat_entry.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
 import '../../shared/remote_image.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
@@ -15,6 +19,8 @@ import 'marketplace_trade_copy.dart';
 import 'marketplace_trade_locations.dart';
 import 'marketplace_trade_details.dart';
 import 'marketplace_trade_feedback.dart';
+import 'marketplace_identity_avatar.dart';
+import 'marketplace_recovery.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_details.dart';
 import 'marketplace_time.dart';
@@ -59,6 +65,14 @@ class TradeSheet extends StatelessWidget {
     builder: (context, _) {
       final t = c.trades, r = t.detail;
       if (r == null) return SizedBox.shrink();
+      final blockLabel = tradeText(
+        context,
+        r['blockedByMe'] == true ? 'tradeAlreadyBlocked' : '拉黑',
+      );
+      final menuLabel = tradeText(
+        context,
+        t.pending ? 'tradeMenuSubmitting' : '更多',
+      );
       final action = tradeAction(r), cancelled = r['deliveryStatus'] == 4;
       final steps = cancelled
           ? [tradeText(context, '发起'), tradeText(context, '已取消')]
@@ -78,7 +92,8 @@ class TradeSheet extends StatelessWidget {
           ? steps.indexOf(tradeText(context, '待发货'))
           : r['deliveryStatus'] == 2
           ? steps.indexOf(tradeText(context, '已发货'))
-          : r['${r['actorRole']}CommentId'] != null
+          : (r['${r['actorRole']}CommentId'] != null ||
+                r['reviewedLocally'] == true)
           ? steps.length
           : steps.indexOf(tradeText(context, '评价'));
       Widget info(String label, Object? value, {bool time = false}) =>
@@ -121,52 +136,59 @@ class TradeSheet extends StatelessWidget {
                 ],
               ),
             );
+      // No right padding outside the list: the desktop scrollbar sits on the
+      // sheet's edge, and the header and list keep their own 20 px inset, so
+      // the bar never covers right-aligned values (user, b109).
       return Padding(
-        padding: EdgeInsets.all(20),
+        padding: EdgeInsets.fromLTRB(20, 20, 0, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Text(
-                  tradeText(context, '交易单'),
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                Spacer(),
-                if (r['transactionNumber'] is String) ...[
-                  Flexible(
-                    child: Text(
-                      r['transactionNumber'] as String,
-                      maxLines: 1,
-                      overflow: fadeOverflow(context),
-                      softWrap: false,
-                      style: TextStyle(
-                        fontFamily: context.tokens.typography.monoFamily,
-                        fontSize: 11,
-                        color: context.tokens.colors.textSecondary,
+            Padding(
+              padding: EdgeInsets.only(right: 20),
+              child: Row(
+                children: [
+                  Text(
+                    tradeText(context, '交易单'),
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Spacer(),
+                  if (r['transactionNumber'] is String) ...[
+                    Flexible(
+                      child: Text(
+                        r['transactionNumber'] as String,
+                        maxLines: 1,
+                        overflow: fadeOverflow(context),
+                        softWrap: false,
+                        style: TextStyle(
+                          fontFamily: context.tokens.typography.monoFamily,
+                          fontSize: 11,
+                          color: context.tokens.colors.textSecondary,
+                        ),
                       ),
                     ),
+                    SizedBox(width: 10),
+                  ],
+                  TradeStatusPill(r),
+                  StarBridgeNativeIconAction(
+                    controlKey: const Key('market-trade-sheet-close'),
+                    label: tradeText(context, '关闭'),
+                    onActivate: t.pending
+                        ? null
+                        : (source) => dismissStarBridgeDialog<void>(
+                            context,
+                            source: source,
+                          ),
+                    consumeHintEscape: false,
+                    icon: MarketplaceIcon(MarketplaceGlyph.close, size: 18),
                   ),
-                  SizedBox(width: 10),
                 ],
-                TradeStatusPill(r),
-                StarBridgeNativeIconAction(
-                  controlKey: const Key('market-trade-sheet-close'),
-                  label: tradeText(context, '关闭'),
-                  onActivate: t.pending
-                      ? null
-                      : (source) => dismissStarBridgeDialog<void>(
-                          context,
-                          source: source,
-                        ),
-                  consumeHintEscape: false,
-                  icon: MarketplaceIcon(MarketplaceGlyph.close, size: 18),
-                ),
-              ],
+              ),
             ),
             SizedBox(height: 20),
             Expanded(
               child: ListView(
+                padding: EdgeInsets.only(right: 20),
                 children: [
                   Semantics(
                     label: tradeText(context, 'accessibleStep', {
@@ -207,8 +229,11 @@ class TradeSheet extends StatelessWidget {
                   TradeDeadline(r),
                   TradeContents(r),
                   if (r['hasReported'] == true)
-                    Text(tradeReportStatus(r) == '已举报' ? tradeText(context, '已举报') :
-                      '${tradeText(context, '已举报')} · ${tradeText(context, tradeReportStatus(r))}')
+                    Text(
+                      tradeReportStatus(r) == '已举报'
+                          ? tradeText(context, '已举报')
+                          : '${tradeText(context, '已举报')} · ${tradeText(context, tradeReportStatus(r))}',
+                    )
                   else if (tradeReportExpired(r))
                     Text(tradeText(context, '已超过 7 天，不能举报')),
                   if (r['deliveryStatus'] == 2 && tradeReceiptExpired(r))
@@ -218,10 +243,7 @@ class TradeSheet extends StatelessWidget {
                     padding: EdgeInsets.all(12),
                     child: Row(
                       children: [
-                        SizedBox.square(
-                          dimension: 56,
-                          child: MarketArt.of(r),
-                        ),
+                        SizedBox.square(dimension: 56, child: MarketArt.of(r)),
                         SizedBox(width: 12),
                         Expanded(
                           child: Column(
@@ -283,8 +305,10 @@ class TradeSheet extends StatelessWidget {
                           width: 36,
                           height: 36,
                           alignment: Alignment.center,
+                          // Avatars are never round (user 11-20): the hall's
+                          // rounded square, radius 6.
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
+                            borderRadius: BorderRadius.circular(6),
                             color: context.tokens.surfaces.raised.fill,
                             border: Border.all(
                               color: context.tokens.surfaces.panel.border,
@@ -306,7 +330,8 @@ class TradeSheet extends StatelessWidget {
                               ),
                               if (r['counterpartyAvatar'] case final String a
                                   when a.startsWith('https://'))
-                                ClipOval(
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(6),
                                   child: RemoteImage(
                                     a,
                                     key: const ValueKey(
@@ -370,39 +395,69 @@ class TradeSheet extends StatelessWidget {
                             ],
                           ),
                         ),
-                        Semantics(container: true, child: StarBridgeMenuAnchor(
-                          semanticLabel: tradeText(context, '更多'),
-                          consumeOutsideTaps: true,
-                          enabled: !t.pending,
-                          entries: [
-                            StarBridgeMenuEntry(
-                              id: 'market-trade-block',
-                              controlKey: const Key('market-trade-sheet-block'),
-                              label: tradeText(context, '拉黑'),
-                              onActivate: t.pending ? null : (source) => unawaited(
-                                runStarBridgeActivation<void>(source,
-                                  () => tradeDialog(context, c, 'block', r)),
-                              ),
-                              child: SizedBox(
-                                width: 88,
-                                height: 48,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(tradeText(context, '拉黑'),
-                                    style: Theme.of(context).textTheme.labelLarge),
+                        DefaultTextStyle.merge(
+                          style: TextStyle(
+                            color: context.tokens.colors.textSecondary,
+                          ),
+                          child: MarketControlLabel(
+                            t.pending ? menuLabel : '',
+                            reserve: [
+                              tradeText(context, 'tradeMenuSubmitting'),
+                            ],
+                          ),
+                        ),
+                        Semantics(
+                          container: true,
+                          child: StarBridgeMenuAnchor(
+                            semanticLabel: menuLabel,
+                            consumeOutsideTaps: true,
+                            enabled: !t.pending,
+                            entries: [
+                              StarBridgeMenuEntry(
+                                id: 'market-trade-block',
+                                controlKey: const Key(
+                                  'market-trade-sheet-block',
+                                ),
+                                label: blockLabel,
+                                onActivate:
+                                    t.pending || r['blockedByMe'] == true
+                                    ? null
+                                    : (source) => unawaited(
+                                        runStarBridgeActivation<void>(
+                                          source,
+                                          () => tradeDialog(
+                                            context,
+                                            c,
+                                            'block',
+                                            r,
+                                          ),
+                                        ),
+                                      ),
+                                child: SizedBox(
+                                  width: 88,
+                                  height: 48,
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      blockLabel,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                          builder: (context, controller, focus, toggle) =>
-                              StarBridgeNativeIconAction(
-                                key: const Key('market-trade-sheet-more'),
-                                label: tradeText(context, '更多'),
-                                focusNode: focus,
-                                onActivate: t.pending ? null : toggle,
-                                icon: MarketplaceIcon(MarketplaceGlyph.more),
-                              ),
-                        )),
+                            ],
+                            builder: (context, controller, focus, toggle) =>
+                                StarBridgeNativeIconAction(
+                                  key: const Key('market-trade-sheet-more'),
+                                  label: menuLabel,
+                                  focusNode: focus,
+                                  onActivate: t.pending ? null : toggle,
+                                  icon: MarketplaceIcon(MarketplaceGlyph.more),
+                                ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -419,15 +474,21 @@ class TradeSheet extends StatelessWidget {
                     }[r['deliveryMethod']],
                   ),
                   if ((marketNumber(r['shippingFee']) ?? 0) > 0)
-                    info(tradeText(context, '运费'), '${marketMoney(r['shippingFee'])} UEC'),
+                    info(
+                      tradeText(context, '运费'),
+                      '${marketMoney(r['shippingFee'])} UEC',
+                    ),
                   SizedBox(height: 12),
                   Text(
                     tradeText(context, '进度记录'),
                     style: TextStyle(fontSize: 12),
                   ),
                   info(tradeText(context, '发起'), r['createTime'], time: true),
-                  info(tradeText(context, '发货（约）'),
-                    tradeApproximateShipment(r)?.toIso8601String(), time: true),
+                  info(
+                    tradeText(context, '发货（约）'),
+                    tradeApproximateShipment(r)?.toIso8601String(),
+                    time: true,
+                  ),
                   info(
                     tradeText(context, '收货'),
                     r['completionTime'],
@@ -462,58 +523,102 @@ class TradeSheet extends StatelessWidget {
                         padding: EdgeInsets.only(top: 14),
                         child: MarketSurface(
                           padding: EdgeInsets.all(12),
-                          child: Text(
-                            '${role == 'buyer' ? tradeText(context, '买家') : tradeText(context, '卖家')}${tradeText(context, '评价')}  ${'★' * (r['${role}Rating'] as int)}\n${r['${role}Content'] ?? ''}',
+                          child: Row(
+                            children: [
+                              if (r['${role}ReviewerName']
+                                  case final String name)
+                                Padding(
+                                  padding: EdgeInsets.only(right: 8),
+                                  child: SizedBox.square(
+                                    dimension: 32,
+                                    child: MarketplaceIdentityAvatar(
+                                      name,
+                                      avatar:
+                                          r['${role}ReviewerAvatar'] as String?,
+                                    ),
+                                  ),
+                                ),
+                              Expanded(
+                                child: Text(
+                                  '${r['${role}ReviewerName'] ?? tradeText(context, role == 'buyer' ? '买家' : '卖家')}'
+                                  '${tradeText(context, '评价')}  ${'★' * (r['${role}Rating'] as int).clamp(0, 5)}\n'
+                                  '${r['${role}Content'] ?? ''}',
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                  if (t.error != null || t.writeUncertain)
+                  if (t.pendingTrade(r['transactionNumber'] as String?)
+                      case final write?)
+                    MarketplacePendingActions(
+                      onCheck: t.inspectingWrite || t.pending
+                          ? null
+                          : () => t.inspectPendingWrite(write),
+                      onAbandon: t.pending
+                          ? null
+                          : () => t.abandonUncertainWrite(write),
+                    )
+                  else if (t.error != null)
                     TradeFailure(
                       c,
-                      retry: () {
-                        if (t.writeUncertain) {
-                          t.inspectUncertainWrite(r['transactionNumber'] as String);
-                        } else {
-                          t.open(r['transactionNumber'] as String);
-                        }
-                      },
+                      retry: () => t.open(r['transactionNumber'] as String),
+                      uncertain: false,
                     ),
                 ],
               ),
             ),
             SizedBox(height: 12),
-            Row(
-              children: [
-                if (tradeCanCancel(r))
-                  marketButtonAction(TextButton(
-                    onPressed: t.pending
-                        ? null
-                        : () => tradeDialog(context, c, 'cancel', r),
-                    child: Text(tradeText(context, '取消交易')),
-                  ), key: const Key('market-trade-sheet-cancel')),
-                if (tradeCanReport(r))
-                  marketButtonAction(TextButton(
-                    onPressed: t.pending
-                        ? null
-                        : () => tradeDialog(context, c, 'report', r),
-                    child: Text(tradeText(context, '举报')),
-                  ), key: const Key('market-trade-sheet-report')),
-                // 0.7.2 G9: the trade's conversation, this order attached.
-                if (c.tradeChat != null && r['counterpartyChat'] is String)
-                  marketButtonAction(TextButton(
-                    onPressed: () => messageTradeCounterparty(context, c, r),
-                    child: Text(tradeChatEntryText(context, '私信对方')),
-                  ), key: const Key('market-trade-sheet-message')),
-                Spacer(),
-                if (action != null)
-                  marketButtonAction(FilledButton(
-                    style: tradePrimaryStyle(context),
-                    onPressed: t.pending
-                        ? null
-                        : () => tradeDialog(context, c, action, r),
-                    child: Text(tradeText(context, tradeLabels[action]!)),
-                  ), key: const Key('market-trade-sheet-main')),
-              ],
+            Padding(
+              padding: EdgeInsets.only(right: 20),
+              child: Row(
+                children: [
+                  if (tradeCanCancel(r))
+                    marketButtonAction(
+                      TextButton(
+                        onPressed: t.pending
+                            ? null
+                            : () => tradeDialog(context, c, 'cancel', r),
+                        child: Text(tradeText(context, '取消交易')),
+                      ),
+                      key: const Key('market-trade-sheet-cancel'),
+                    ),
+                  if (tradeCanReport(r))
+                    marketButtonAction(
+                      TextButton(
+                        onPressed: t.pending
+                            ? null
+                            : () => tradeDialog(context, c, 'report', r),
+                        child: Text(tradeText(context, '举报')),
+                      ),
+                      key: const Key('market-trade-sheet-report'),
+                    ),
+                  // 0.7.2 G9: the trade's conversation, this order attached.
+                  if (c.tradeChat != null && r['counterpartyChat'] is String)
+                    marketButtonAction(
+                      TextButton(
+                        onPressed:
+                            ChatWindowScope.disabledReason(context) != null
+                            ? null
+                            : () => messageTradeCounterparty(context, c, r),
+                        child: Text(tradeChatEntryText(context, '私信对方')),
+                      ),
+                      key: const Key('market-trade-sheet-message'),
+                    ),
+                  Spacer(),
+                  if (action != null)
+                    marketButtonAction(
+                      FilledButton(
+                        style: tradePrimaryStyle(context),
+                        onPressed: t.pending
+                            ? null
+                            : () => tradeDialog(context, c, action, r),
+                        child: Text(tradeText(context, tradeLabels[action]!)),
+                      ),
+                      key: const Key('market-trade-sheet-main'),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -572,7 +677,11 @@ class _StepNode extends StatelessWidget {
               border: Border.all(color: ring, width: 1.5),
             ),
             child: done
-                ? MarketplaceIcon(MarketplaceGlyph.check, size: 13, color: t.colors.onAccent)
+                ? MarketplaceIcon(
+                    MarketplaceGlyph.check,
+                    size: 13,
+                    color: t.colors.onAccent,
+                  )
                 : Text(
                     cancelled ? '×' : '${index + 1}',
                     style: TextStyle(

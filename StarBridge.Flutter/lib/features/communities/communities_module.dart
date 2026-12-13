@@ -5,24 +5,31 @@ import 'package:flutter/foundation.dart';
 import 'communities_port.dart';
 import 'community_workspace_session.dart';
 import 'community_workspace_port.dart';
+import '../../platform/bridge/activity_protocol.dart';
 import 'community_chat_attention.dart';
 import 'community_cached_presentation_port.dart';
 import 'community_directory_models.dart';
 import 'community_cached_page.dart';
 import 'community_directory_images.dart';
 import 'community_directory_read_owner.dart';
+import 'community_retired_actions.dart';
 import '../../shared/downloadable_image_cache.dart';
+import '../../shared/remote_image_disk_cache.dart';
+
+import 'communities_activity_entry.dart';
 
 export 'community_directory_models.dart';
 export 'communities_port.dart';
 
 final class CommunitiesModule extends ChangeNotifier
+    with CommunitiesActivityEntry
     implements DownloadableImageCache {
   CommunitiesModule(
     this.port, {
     DateTime Function()? now,
     this.onOrganizationRenamed,
     this.onWorkspaceFocused,
+    this.activityImageCache,
   }) : _now = now ?? DateTime.now {
     _subscription = port.invalidations.listen((_) => _invalidateAccount());
     if (port is CommunityCachedPresentationPort) {
@@ -37,7 +44,9 @@ final class CommunitiesModule extends ChangeNotifier
           });
     }
   }
+  @override
   final CommunitiesPort port;
+  final RemoteImageDiskCache? activityImageCache;
   late final CommunityDirectoryReadOwner _directoryReads =
       CommunityDirectoryReadOwner(port, _images, notifyListeners);
   late final _images = CommunityDirectoryImages(
@@ -62,8 +71,10 @@ final class CommunitiesModule extends ChangeNotifier
     _joinedRead = null;
     _lastOrganizationKey = null;
     accountRevision++;
+    joinedDirectoryRequested = false;
+    activityDestination = settingsDestination = null;
     _directoryReads.clearNames();
-    _retiredActionRefs.clear();
+    _retiredActions.clear();
     _directoryReadAt = null;
     workspaceSession.clear();
     directory = null;
@@ -181,17 +192,26 @@ final class CommunitiesModule extends ChangeNotifier
   }
 
   late final chatAttention = CommunityChatAttention(port);
+  void _pruneSidebarPresence(List<CommunityCard> rows, Object? next) =>
+      workspaceSession.reads.sidebarPresence.retainListed(rows, next);
+
   late final workspaceSession = CommunityWorkspaceSession(
+    activityImageCache: activityImageCache,
     now: _now,
     attention: chatAttention,
   );
   bool get overviewAvailable => !_closed && !writing;
   final DateTime Function() _now;
   DateTime? _directoryReadAt;
+  @override
   List<CommunityCard> get joined => _directoryReads.joined;
   set joined(List<CommunityCard> value) => _directoryReads.joined = value;
-  String? joinedNext, filters;
-  bool joinedLoaded = false, joinedBusy = false;
+  @override
+  String? joinedNext;
+  String? filters;
+  @override
+  bool joinedLoaded = false;
+  bool joinedBusy = false;
   String? joinedError;
   DateTime? joinedCachedAtUtc;
   DateTime? _joinedReadAt;
@@ -201,6 +221,7 @@ final class CommunitiesModule extends ChangeNotifier
   int _joinedEpoch = 0;
   Future<void>? _joinedRead;
   String? _lastOrganizationKey;
+  @override
   Future<void> refreshJoined({bool next = false}) {
     if (_closed ||
         const {
@@ -262,11 +283,12 @@ final class CommunitiesModule extends ChangeNotifier
       );
       joinedNext = result.next;
       joinedLoaded = true;
+      if (!next) _pruneSidebarPresence(result.items, result.next);
       joinedCachedAtUtc = result.cachedAtUtc;
       joinedCacheComplete = result.cacheComplete;
       joinedCacheVersion = result.displayVersion;
       _joinedReadAt = result.cachedAtUtc ?? _now().toUtc();
-      _retiredActionRefs.removeWhere(
+      _retiredActions.restoreWhere(
         (reference) =>
             items.any((row) => !row.displayOnly && row.targetRef == reference),
       );
@@ -301,7 +323,7 @@ final class CommunitiesModule extends ChangeNotifier
   void _joinedFailed(String code) {
     chatAttention.clear();
     joinedError = code;
-    _retireActions(joined.map((row) => row.targetRef));
+    _retiredActions.retire(joined.map((row) => row.targetRef));
     if (code == 'readTransient' && joinedLoaded && _joinedReadAt != null) {
       joinedCacheComplete = joinedCacheComplete && joinedNext == null;
       joined = List.unmodifiable(joined.map((row) => row.asDisplayOnly()));
@@ -319,27 +341,22 @@ final class CommunitiesModule extends ChangeNotifier
   late final StreamSubscription<void> _subscription;
   StreamSubscription<CommunityCachedLogo>? _cachedPresentation;
   StreamSubscription<CommunityCachedSelectionChange>? _cachedSelection;
-  int _epoch = 0, accountRevision = 0;
-  bool _closed = false, writing = false;
+  int _epoch = 0;
+  @override
+  int accountRevision = 0;
+  bool _closed = false;
+  @override
+  bool writing = false;
   bool _silentRead = false;
   bool get showDirectoryProgress => _reading != null && !_silentRead;
   // Existing epoch, exposed read-only for presentation. No request is started.
   int? get directoryReadEpoch => _reading == null ? null : _epoch;
-  final _retiredActionRefs = <String>{};
+  final _retiredActions = CommunityRetiredActions();
   bool canExecute(CommunityCard card) =>
       !_closed &&
       !writing &&
       !card.displayOnly &&
-      !_retiredActionRefs.contains(card.targetRef);
-
-  void _retireActions(Iterable<String> references) {
-    for (final reference in references.where((value) => value.isNotEmpty)) {
-      _retiredActionRefs.add(reference);
-      if (_retiredActionRefs.length > 256) {
-        _retiredActionRefs.remove(_retiredActionRefs.first);
-      }
-    }
-  }
+      !_retiredActions.contains(card.targetRef);
 
   ({String view, String query, String? after, String? filters})? _reading;
   int _selectionRevision = 0;
@@ -348,18 +365,16 @@ final class CommunitiesModule extends ChangeNotifier
   final primaryNavigationSelected = ValueNotifier<bool>(true);
   Future<bool> Function()? confirmWorkspaceLeave;
 
+  @override
   Future<bool> confirmLeave() async =>
       await confirmWorkspaceLeave?.call() ?? true;
 
   Future<void> openDiscovery() async {
     final revision = accountRevision;
-    if (!await confirmLeave() ||
-        _closed ||
-        writing ||
-        revision != accountRevision) {
-      return;
-    }
+    if (!await confirmLeave()) return;
+    if (_closed || writing || revision != accountRevision) return;
     selected = null;
+    activityDestination = settingsDestination = null;
     _selectionRevision++;
     notifyListeners();
     if (view == 'discover') {
@@ -368,6 +383,22 @@ final class CommunitiesModule extends ChangeNotifier
       return;
     }
     unawaited(refresh(newView: 'discover'));
+  }
+
+  bool joinedDirectoryRequested = false; // Page skips its 发现 default once.
+  Future<bool> openJoinedDirectory() async {
+    final revision = accountRevision;
+    if (!await confirmLeave()) return false;
+    if (_closed || writing || revision != accountRevision) return false;
+    joinedDirectoryRequested = true;
+    selected = null;
+    activityDestination = settingsDestination = null;
+    _selectionRevision++;
+    if (view != 'mine' || query.isNotEmpty || directory == null) {
+      unawaited(refresh(newView: 'mine', newQuery: ''));
+    }
+    notifyListeners();
+    return true;
   }
 
   /// Intent-based warming never opens an organization or discards its editor.
@@ -418,43 +449,28 @@ final class CommunitiesModule extends ChangeNotifier
       return joinedLoaded;
     }
     final revision = accountRevision;
-    final candidates = [
-      ?selected,
-      ...joined.where((row) => row.key != selected?.key),
-    ];
-    // Idle media speculation is limited to the first eligible workspace (the
-    // selected one, else the first joined). Device traces showed ~260 media
-    // reads per 7 minutes when every joined organization prepared all media,
-    // competing with page reads for the Host's request workers.
-    var mediaCandidate = true;
-    for (final row in candidates) {
-      if (_closed || revision != accountRevision) return false;
-      if (row.organizationRef == null ||
-          !const {'owner', 'member'}.contains(row.relationship)) {
-        continue;
-      }
-      final includeMedia = mediaCandidate;
-      mediaCandidate = false;
-      if (await workspaceSession.prepareNext(
-        port as CommunityWorkspacePort,
-        row.targetRef,
-        row.organizationRef!,
-        culture,
-        includeMedia: includeMedia,
-      )) {
-        return true;
-      }
-    }
-    return false;
+    return workspaceSession.prepareNextJoined(
+      port as CommunityWorkspacePort,
+      [?selected, ...joined.where((row) => row.key != selected?.key)],
+      culture,
+      current: () => !_closed && revision == accountRevision,
+    );
   }
 
-  Future<void> openJoined(CommunityCard card) async {
-    if (card.displayOnly) return;
-    if (selected?.key == card.key) return;
-    final revision = accountRevision;
-    if (!await confirmLeave() || _closed || revision != accountRevision) return;
-    open(card);
-  }
+  @override
+  (String, int, ActivityOpening?)? activityDestination;
+  @override
+  bool get activityEntryClosed => _closed;
+  @override
+  int get activitySelectionRevision => _selectionRevision;
+
+  Future<void> openJoined(
+    CommunityCard card, {
+    Future<bool> Function()? activate,
+    bool Function()? current,
+  }) => openJoinedEntry(card, activate: activate, current: current);
+  Future<void> openActivity(String code, {ActivityOpening? opening}) =>
+      openActivityEntry(code, opening: opening);
 
   Future<void> refreshCurrentMembership() async {
     final key = selected?.key;
@@ -495,6 +511,7 @@ final class CommunitiesModule extends ChangeNotifier
   final List<String?> _pages = [];
   CommunityDirectory? get directory => _directoryReads.directory;
   set directory(CommunityDirectory? value) => _directoryReads.directory = value;
+  @override
   CommunityCard? get selected => _directoryReads.selected;
   set selected(CommunityCard? value) => _directoryReads.selected = value;
   bool get canPrevious => _pages.isNotEmpty;
@@ -578,7 +595,7 @@ final class CommunitiesModule extends ChangeNotifier
       _images.acceptedRead(imageEpoch);
       // Only an authoritative fresh read can make an action usable again.
       // Example/local ports may reuse addresses; no write is automatically replayed.
-      _retiredActionRefs.removeWhere(
+      _retiredActions.restoreWhere(
         (reference) => result.items.any((row) => row.targetRef == reference),
       );
       _directoryReadAt = _now();
@@ -596,6 +613,7 @@ final class CommunitiesModule extends ChangeNotifier
         joined = result.items;
         joinedNext = result.next;
         joinedLoaded = true;
+        _pruneSidebarPresence(result.items, result.next);
         joinedError = null;
         _joinedRead = null;
         _joinedReadAt = result.cachedAtUtc ?? _directoryReadAt?.toUtc();
@@ -623,7 +641,9 @@ final class CommunitiesModule extends ChangeNotifier
       if (!_closed && epoch == _epoch) {
         error = failure.code;
         final previous = directory;
-        _retireActions(previous?.items.map((row) => row.targetRef) ?? const []);
+        _retiredActions.retire(
+          previous?.items.map((row) => row.targetRef) ?? const [],
+        );
         directory = failure.code == 'readTransient'
             ? previous?.asDisplayOnly(previousReadAt)
             : null;
@@ -663,9 +683,11 @@ final class CommunitiesModule extends ChangeNotifier
     }
   }
 
+  @override
   void open(CommunityCard? card) {
     if (card?.displayOnly == true) return;
     if (!_closed && !writing) {
+      if (card?.key != activityDestination?.$1) activityDestination = null;
       if (card != null &&
           !const {'owner', 'member'}.contains(card.relationship)) {
         workspaceSession.clear();
@@ -707,7 +729,7 @@ final class CommunitiesModule extends ChangeNotifier
     final epoch = ++_epoch;
     _reading = null;
     writing = true;
-    _retireActions([card.targetRef]);
+    _retiredActions.retire([card.targetRef]);
     // In-flight reads from before this write must not restore an old membership.
     _directoryReadAt = null;
     workspaceSession.clear();

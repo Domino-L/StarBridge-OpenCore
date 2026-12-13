@@ -109,6 +109,7 @@ class _TradeChatDialog extends StatelessWidget {
             chat,
             header: header,
             recentOrders: chat.recentOrders,
+            contextMenu: false,
           ),
         ),
       ),

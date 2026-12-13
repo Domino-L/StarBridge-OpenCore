@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'app_composition.dart';
+import 'conversation_draft_composition.dart';
 
 /// Keep the original synchronous teardown order. The borrowed Bridge lifetime
 /// ends only after all primary and independent-window image IO actually exits.
@@ -21,7 +22,6 @@ void disposeAppComposition(
   composition.handleMismatch.dispose();
   releaseSharingStatus?.call();
   unawaited(composition.userInteractions?.close());
-  composition.directMessageRequests?.dispose();
   composition.tradeChat?.dispose();
   composition.tradeChatPort?.dispose();
   composition.directMessageRefresh?.dispose();
@@ -34,6 +34,7 @@ void disposeAppComposition(
   composition.gameplayTime?.dispose();
   composition.gameLog?.dispose();
   composition.features.dispose();
+  retireConversationDrafts(composition.account);
   composition.account.dispose();
   composition.personalProfile.dispose();
   composition.officialFleet.dispose();
@@ -48,6 +49,7 @@ void disposeAppComposition(
   composition.syncPrivacy.dispose();
   composition.socialPrivacy?.dispose();
   composition.localPrivacy?.dispose();
+  composition.globalQuiet.dispose();
   composition.notificationSettings.dispose();
   composition.notificationInbox.dispose();
   composition.applicationSupport.dispose();

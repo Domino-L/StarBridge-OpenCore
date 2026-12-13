@@ -1,6 +1,7 @@
 namespace StarBridge.NativeBridge;
 
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 public sealed record BridgeAccountContext(
     string Environment,
@@ -138,4 +139,13 @@ public static class BridgePayload
             ? element.Clone()
             : JsonSerializer.SerializeToElement(value ?? new Dictionary<string, object?>(), BridgeProtocol.JsonOptions);
     }
+
+    private static readonly JsonSerializerOptions KeepNullOptions =
+        new(BridgeProtocol.JsonOptions) { DefaultIgnoreCondition = JsonIgnoreCondition.Never };
+
+    /// <summary>The same wire as <see cref="From"/>, except that null members are
+    /// written instead of omitted. For replies whose reader requires every key and
+    /// allows null values; the whole value, nested objects included, keeps nulls.</summary>
+    public static JsonElement KeepNulls(object value) =>
+        JsonSerializer.SerializeToElement(value, KeepNullOptions);
 }

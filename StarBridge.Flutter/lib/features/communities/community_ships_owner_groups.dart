@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../common/organization_ship_owner.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -7,6 +9,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/organization_holo.dart';
 import '../../shared/ships/ship_category_colors.dart';
 import 'community_catalog_ship_image.dart';
+import 'community_ship_context_menu.dart';
 import 'community_image_decoder.dart';
 import 'community_ship_owner_avatar.dart';
 import 'community_ship_row_surface.dart';
@@ -27,6 +30,9 @@ class CommunityShipsOwnerGroups extends StatelessWidget {
     this.avatarOf,
     this.avatarLoading,
     this.controller,
+    this.targetRef = '',
+    this.ownerTargetFactory,
+    this.includeSocialActions = true,
     super.key,
   });
 
@@ -37,6 +43,12 @@ class CommunityShipsOwnerGroups extends StatelessWidget {
   final Uint8List? Function(String memberRef)? avatarOf;
   final bool Function(String memberRef)? avatarLoading;
   final ScrollController? controller;
+
+  /// D554/D565: with a target the owner's name opens their profile, through
+  /// the same factory as the ship rows (official refs are never padded).
+  final String targetRef;
+  final OrganizationShipOwnerTargetFactory? ownerTargetFactory;
+  final bool includeSocialActions;
 
   static const _tileMinWidth = 168.0, _tileGap = 8.0;
 
@@ -138,13 +150,27 @@ class CommunityShipsOwnerGroups extends StatelessWidget {
                       child: Row(
                         children: [
                           Flexible(
-                            child: Text(
-                              '${name.isEmpty ? t('owner') : name}${first.ownerIsSelf ? ' · ${t('self')}' : ''}',
-                              maxLines: 1,
-                              overflow: fadeOverflow(context),
-                              softWrap: false,
-                              style: text.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
+                            child: OrganizationShipOwner(
+                              key: ValueKey(
+                                'community-ships-owner-name-${first.ownerMemberRef}',
+                              ),
+                              targetRef: targetRef,
+                              ship: first,
+                              name: name,
+                              avatarBytes: bytes,
+                              targetFactory: targetRef.isEmpty
+                                  ? null
+                                  : ownerTargetFactory,
+                              includeSocialActions: includeSocialActions,
+                              listPresenceKey: presence,
+                              child: Text(
+                                '${name.isEmpty ? t('owner') : name}${first.ownerIsSelf ? ' · ${t('self')}' : ''}',
+                                maxLines: 1,
+                                overflow: fadeOverflow(context),
+                                softWrap: false,
+                                style: text.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ),
@@ -225,106 +251,112 @@ class _OwnerShipTile extends StatelessWidget {
     final name = ship.displayName.isEmpty ? ship.code : ship.displayName;
     final size = communityShipDisplayText(context, ship.displaySpec);
     final role = communityShipDisplayText(context, ship.displayRole);
-    return SizedBox(
-      width: width,
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: name,
-        child: GestureDetector(
-          key: ValueKey('community-ships-owner-tile-${ship.shipRef}'),
-          behavior: HitTestBehavior.opaque,
-          onTap: onSelect,
-          child: CommunityShipRowSurface(
-            card: true,
-            selected: selected,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  // The art keeps its shape as the tile widens.
-                  height: width * 78 / 168,
-                  child: Container(
-                    color: tokens.surfaces.raised.fill,
-                    child: Stack(
-                      fit: StackFit.expand,
+    // Right-click (context menu step 5): 查看档案 / 复制船名.
+    return CommunityShipMenuRegion(
+      ship: ship,
+      details: onSelect,
+      rowButtons: false,
+      child: SizedBox(
+        width: width,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: name,
+          child: GestureDetector(
+            key: ValueKey('community-ships-owner-tile-${ship.shipRef}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onSelect,
+            child: CommunityShipRowSurface(
+              card: true,
+              selected: selected,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    // The art keeps its shape as the tile widens.
+                    height: width * 78 / 168,
+                    child: Container(
+                      color: tokens.surfaces.raised.fill,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Edge to edge with the name over the art, as the
+                          // approved preview (2026-10-29).
+                          CommunityCatalogShipImage(
+                            model: ship.code,
+                            asset:
+                                ship.catalogImageAsset ??
+                                ship.catalogThumbnailAsset,
+                            compact: true,
+                          ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    tokens.surfaces.ground.fill.withValues(
+                                      alpha: 0,
+                                    ),
+                                    tokens.surfaces.ground.fill.withValues(
+                                      alpha: .92,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: fadeOverflow(context),
+                                softWrap: false,
+                                style: text.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 5, 8, 7),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Edge to edge with the name over the art, as the
-                        // approved preview (2026-10-29).
-                        CommunityCatalogShipImage(
-                          model: ship.code,
-                          asset:
-                              ship.catalogImageAsset ??
-                              ship.catalogThumbnailAsset,
-                          compact: true,
-                        ),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  tokens.surfaces.ground.fill.withValues(
-                                    alpha: 0,
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: '$size · '),
+                              TextSpan(
+                                text: role,
+                                style: TextStyle(
+                                  color: shipCategoryColor(
+                                    context,
+                                    ship.displayCategory?.toLowerCase() ??
+                                        'unknown',
                                   ),
-                                  tokens.surfaces.ground.fill.withValues(
-                                    alpha: .92,
-                                  ),
-                                ],
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              name,
-                              maxLines: 1,
-                              overflow: fadeOverflow(context),
-                              softWrap: false,
-                              style: text.bodySmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: fadeOverflow(context),
+                          softWrap: false,
+                          style: text.labelSmall?.copyWith(
+                            color: tokens.colors.textSecondary,
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 5, 8, 7),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(text: '$size · '),
-                            TextSpan(
-                              text: role,
-                              style: TextStyle(
-                                color: shipCategoryColor(
-                                  context,
-                                  ship.displayCategory?.toLowerCase() ??
-                                      'unknown',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: fadeOverflow(context),
-                        softWrap: false,
-                        style: text.labelSmall?.copyWith(
-                          color: tokens.colors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

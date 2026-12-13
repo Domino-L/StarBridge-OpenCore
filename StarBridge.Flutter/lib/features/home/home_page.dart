@@ -1,6 +1,9 @@
-import '../../design_system/styles/home_scene_palette.dart';
+import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../app/localization/app_strings.dart';
 import '../../app/presence/manual_presence.dart';
@@ -9,11 +12,24 @@ import '../../app/shell/chrome/presence_label.dart';
 import '../../app/shell/chrome/shell_chrome_port.dart';
 import '../../app/shell/chrome/shell_chrome_projection.dart';
 import '../../design_system/appearance/appearance_scope.dart';
+import '../../design_system/styles/home_scene_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../party_rooms/party_rooms_module.dart';
+import '../tools/mission_records_controller.dart';
+import '../../platform/window/native_viewport_visibility.dart';
+import 'home_live_data.dart';
+import 'home_live_session.dart';
+import 'home_today_shelf.dart';
+import 'home_scroll_cues.dart';
+import 'home_shelf_data.dart';
+import 'home_shelf_preferences.dart';
+import 'home_shelves.dart';
+import 'home_tools_shelf.dart';
+import 'home_personal_shelf.dart';
+import 'home_social_shelf.dart';
+import 'home_trade_shelf.dart';
 import 'home_scene_video.dart';
 import 'home_scene.dart';
-import '../../shared/guide/guide_checklist.dart';
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
 
@@ -25,6 +41,14 @@ class HomePage extends StatefulWidget {
     this.backdrop,
     this.now,
     this.presence,
+    this.additionalShelves = const [],
+    this.shelfContributions,
+    this.shelfStore,
+    this.shelfOwner,
+    this.gameInForeground,
+    this.liveData,
+    this.dailySign,
+    this.coreSpaces = false,
     super.key,
   });
 
@@ -34,89 +58,341 @@ class HomePage extends StatefulWidget {
   final HomeScene? backdrop;
   final DateTime? now;
   final ManualPresenceController? presence;
+  final List<HomeShelfData> additionalShelves;
+  final ValueListenable<List<HomeShelfData>>? shelfContributions;
+  final HomeShelfStore? shelfStore;
+  final String? shelfOwner;
+  final ValueListenable<bool>? gameInForeground;
+  final HomeLiveData? liveData;
+  final ValueListenable<HomeDailySign?>? dailySign;
+  final bool coreSpaces;
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  final _scroll = ScrollController(keepScrollOffset: false);
+  final _metrics = ValueNotifier<ScrollMetrics?>(null);
+  AppLifecycleState? _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    _lifecycle = binding.lifecycleState;
+    binding.addObserver(this);
+    _scroll.addListener(_recordScroll);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    setState(() => _lifecycle = state);
+  }
+
+  void _recordScroll() {
+    if (_scroll.offset > 0) homeScrolledThisRun.value = true;
+    if (_scroll.position.haveDimensions) {
+      _metrics.value = _scroll.position.copyWith();
+    }
+  }
+
+  String? _owner(ShellChromeProjection chrome) {
+    if (widget.shelfOwner case final owner?) return owner;
+    // The existing Host presence projection carries (generation, environment,
+    // authority, subject). The stable part scopes preferences across launches.
+    final scope = widget.presence?.snapshot.scope;
+    if (scope case (
+      int _,
+      String environment,
+      String authority,
+      String subject,
+    )) {
+      return jsonEncode([environment, authority, subject]);
+    }
+    return chrome.accountSignedIn || chrome.accountIdentityUnconfirmed
+        ? null
+        : 'local';
+  }
+
+  void _openShelves(double heroHeight, bool still) {
+    final target = heroHeight.clamp(0.0, _scroll.position.maxScrollExtent);
+    if (still) {
+      _scroll.jumpTo(target);
+    } else {
+      unawaited(
+        _scroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scroll.dispose();
+    _metrics.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.chrome.projection, widget.presence]),
+      listenable: Listenable.merge([
+        widget.chrome.projection,
+        widget.presence,
+        widget.gameInForeground,
+        widget.shelfContributions,
+      ]),
       builder: (context, _) {
         final chrome = widget.chrome.projection.value;
         final backdrop = widget.backdrop ?? HomeScenes.forLaunch;
-        final now = widget.now ?? DateTime.now();
+        final now = widget.now;
+        // The desktop window loses focus when the game takes the foreground.
+        final inactive = switch (_lifecycle) {
+          AppLifecycleState.inactive ||
+          AppLifecycleState.hidden ||
+          AppLifecycleState.paused => true,
+          _ => false,
+        };
+        final gameInForeground = widget.gameInForeground?.value == true;
+        final still =
+            gameInForeground ||
+            inactive ||
+            MediaQuery.disableAnimationsOf(context) ||
+            context.tokens.motion.surfaceEnter == Duration.zero;
+        // Shown: this page is on screen. Active: shown and in the foreground.
+        final shown =
+            NativeViewportScope.isActive(context) &&
+            TickerMode.valuesOf(context).enabled &&
+            ModalRoute.isCurrentOf(context) != false;
+        final active =
+            shown &&
+            !inactive &&
+            _lifecycle != AppLifecycleState.detached &&
+            !gameInForeground;
         return LayoutBuilder(
           builder: (context, constraints) {
-            // Follow the visible viewport, not a capped width-derived banner.
-            // Short windows can scroll so the greeting stays readable.
-            final availableHeight = constraints.hasBoundedHeight
+            final heroHeight = constraints.hasBoundedHeight
                 ? constraints.maxHeight
                 : MediaQuery.sizeOf(context).height;
-            final heroHeight = (availableHeight * .62).clamp(
-              250.0,
-              double.infinity,
-            );
-            final content = SingleChildScrollView(
-              key: const Key('home-page-scroll'),
-              child: Column(
-                children: [
-                  SizedBox(
-                    key: const Key('home-hero'),
-                    height: heroHeight,
-                    child: _Hero(
-                      chrome: chrome,
-                      presence: widget.presence,
-                      now: now,
-                      scene:
-                          widget.scene ??
-                          HomeSceneVideo(
-                            key: ValueKey(backdrop.id),
-                            scene: backdrop,
+            final width = constraints.maxWidth;
+            final compact = width < 1300;
+            final inset = width < 1000 ? 28.0 : (compact ? 48.0 : 70.0);
+            final data = widget.liveData;
+            Widget workspace([
+              ValueListenable<int>? ticks,
+              MissionRecordsController? records,
+              VoidCallback? retryHangar,
+              ValueListenable<bool>? live,
+            ]) => Stack(
+              fit: StackFit.expand,
+              children: [
+                NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (notice) {
+                    if (notice.depth == 0 &&
+                        notice.metrics.axis == Axis.vertical) {
+                      _metrics.value = notice.metrics;
+                    }
+                    return false;
+                  },
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context)
+                        .copyWith(scrollbars: false),
+                    child: ListView.builder(
+                      key: const Key('home-page-scroll'),
+                      controller: _scroll,
+                      physics: const ClampingScrollPhysics(),
+                      padding: EdgeInsets.zero,
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+                      itemCount: 2,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return _KeepHomePart(
+                            child: SizedBox(
+                              key: const Key('home-hero'),
+                              height: heroHeight,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  _Hero(
+                                    chrome: chrome,
+                                    presence: widget.presence,
+                                    now: now,
+                                    inset: inset,
+                                    greetingSize: width < 1000
+                                        ? 26
+                                        : (compact ? 30 : null),
+                                    scene:
+                                        widget.scene ??
+                                        HomeSceneVideo(
+                                          key: ValueKey(backdrop.id),
+                                          scene: backdrop,
+                                        ),
+                                    sceneLocationKey: backdrop.locationKey,
+                                  ),
+                                  Align(
+                                    alignment: Alignment.bottomCenter,
+                                    child: ValueListenableBuilder<bool>(
+                                      valueListenable: homeScrolledThisRun,
+                                      builder: (context, scrolled, _) =>
+                                          HomeScrollHint(
+                                            key: const Key('home-scroll-hint'),
+                                            // A timer drives the pulse, so TickerMode cannot
+                                            // mute it: rest unless on screen and in front.
+                                            still: still || !active || scrolled,
+                                            onPressed: () =>
+                                                _openShelves(heroHeight, still),
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }
+                        return _KeepHomePart(
+                          child: HomeLiveBuilder(
+                            live: live,
+                            listenable: Listenable.merge([
+                              ticks,
+                              data?.accountChanges,
+                              data?.rally,
+                              data?.hangar,
+                              data?.tools,
+                              data?.marketAttention,
+                              data?.overlayChanges,
+                              data?.totalHours,
+                              data?.listings,
+                              data?.favoriteShips,
+                              data?.playtime,
+                              data?.friends,
+                              records,
+                              if (data != null) widget.rooms,
+                              widget.dailySign,
+                            ]),
+                            builder: (context) {
+                              final kind = data?.accountKind();
+                              final hangar = homeHangarStatus(data?.hangar);
+                              return HomeShelfMotion(
+                                still: still,
+                                readStill: () =>
+                                    widget.gameInForeground?.value == true ||
+                                    switch (_lifecycle) {
+                                      AppLifecycleState.inactive ||
+                                      AppLifecycleState.hidden ||
+                                      AppLifecycleState.paused => true,
+                                      _ => false,
+                                    } ||
+                                    MediaQuery.disableAnimationsOf(context) ||
+                                    context.tokens.motion.surfaceEnter ==
+                                        Duration.zero,
+                                child: HomeShelves(
+                                  owner: _owner(chrome),
+                                  store: widget.shelfStore,
+                                  inset: inset,
+                                  compact: compact,
+                                  reduceMotion: still,
+                                  shelves: [
+                                    ...widget.additionalShelves,
+                                    ...?widget.shelfContributions?.value,
+                                    if (data != null &&
+                                        kind != HomeAccountKind.local)
+                                      homeTodayShelf(
+                                        context,
+                                        data: data,
+                                        dailySign: widget.dailySign?.value,
+                                        room: widget.rooms.currentRoom,
+                                        hangar: hangar,
+                                        retryHangar: data.hangar == null
+                                            ? null
+                                            : retryHangar,
+                                        compact: compact,
+                                      ),
+                                    homeToolsShelf(
+                                      context,
+                                      widget.rooms,
+                                      compact: compact,
+                                      liveData: data,
+                                      hangar: hangar,
+                                      records: records,
+                                      coreSpaces: widget.coreSpaces,
+                                    ),
+                                    if (data != null) ...[
+                                      ?homeSocialShelf(
+                                        context,
+                                        data: data,
+                                        rooms: widget.rooms,
+                                        compact: compact,
+                                      ),
+                                      ?homeTradeShelf(
+                                        context,
+                                        data: data,
+                                        compact: compact,
+                                      ),
+                                      ?homePersonalShelf(
+                                        context,
+                                        data: data,
+                                        compact: compact,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
                           ),
-                      sceneLocationKey: backdrop.locationKey,
+                        );
+                      },
                     ),
                   ),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.density.pagePadding,
-                      tokens.space.md,
-                      tokens.density.pagePadding,
-                      tokens.density.pagePadding,
-                    ),
-                    child: guideChecklist(
-                      context,
-                      fallback: SizedBox(
-                        width: double.infinity,
-                        height: 160,
-                        child: Center(
-                          child: Text(
-                            AppStrings.of(context)
-                                .text('home.moreInDevelopment'),
-                            key: const Key('home-more-in-development'),
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(color: tokens.colors.textSecondary),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+                HomeScrollCues(metrics: _metrics),
+              ],
             );
             return LoadingContentProbe(
               route: '/',
               status: LoadingContentStatus.data,
               items: 1,
-              child: content,
+              child: data == null
+                  ? workspace()
+                  : HomeLiveSession(
+                      key: ObjectKey(data),
+                      data: data,
+                      rooms: widget.rooms,
+                      active: active,
+                      shown: shown,
+                      scrollMetrics: _metrics,
+                      builder: workspace,
+                    ),
             );
           },
         );
       },
     );
+  }
+}
+
+class _KeepHomePart extends StatefulWidget {
+  const _KeepHomePart({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepHomePart> createState() => _KeepHomePartState();
+}
+
+class _KeepHomePartState extends State<_KeepHomePart>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
@@ -127,24 +403,33 @@ class _Hero extends StatelessWidget {
     required this.scene,
     required this.sceneLocationKey,
     required this.presence,
+    required this.inset,
+    this.greetingSize,
   });
 
   final ShellChromeProjection chrome;
-  final DateTime now;
+  final DateTime? now;
   final Widget scene;
   final String sceneLocationKey;
   final ManualPresenceController? presence;
+  final double inset;
+  final double? greetingSize;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final strings = AppStrings.of(context);
+    // A holiday boundary can rebuild just this inherited-scope consumer.
+    // Read the current civil date here instead of retaining the parent's date.
+    final now = this.now ?? DateTime.now();
     final account = chrome.accountSignedIn ? chrome.accountLabel.trim() : '';
     final greeting = strings.text(_greetingKey(now.hour));
     final title = strings.text(_titleKey(account, now));
     final layers = AppearanceScope.of(context);
     final blessing = layers.holidayActive
-        ? strings.text(layers.holiday!.blessingKey)
+        ? strings
+              .text(layers.holiday!.blessingKey)
+              .replaceAll('{year}', '${now.year}')
         : null;
     final english = Localizations.localeOf(context).languageCode == 'en';
     final opening = english
@@ -196,8 +481,8 @@ class _Hero extends StatelessWidget {
           ),
         ),
         Positioned(
-          left: tokens.density.pagePadding * 1.35,
-          right: tokens.density.pagePadding,
+          left: inset,
+          right: inset,
           bottom: tokens.space.xl,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -214,7 +499,7 @@ class _Hero extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: Colors.white,
-                  fontSize: tokens.typography.display,
+                  fontSize: greetingSize ?? tokens.typography.display,
                   fontWeight: tokens.typography.displayWeight,
                   letterSpacing: tokens.typography.displayTracking,
                   // 系统回退会先碰到 Segoe UI Symbol，它的南瓜和圣诞树是单色的。
@@ -222,9 +507,9 @@ class _Hero extends StatelessWidget {
                       ? null
                       : [
                           'Segoe UI Emoji',
-                          ...?DefaultTextStyle.of(
-                            context,
-                          ).style.fontFamilyFallback,
+                          ...?DefaultTextStyle.of(context)
+                              .style
+                              .fontFamilyFallback,
                         ],
                   shadows: const [
                     Shadow(color: HomeScenePalette.textShadow, blurRadius: 16),
@@ -233,6 +518,7 @@ class _Hero extends StatelessWidget {
               ),
               SizedBox(height: tokens.space.xs),
               Wrap(
+                key: const Key('home-hero-status'),
                 spacing: tokens.space.sm,
                 runSpacing: tokens.space.xs,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -256,9 +542,12 @@ class _Hero extends StatelessWidget {
                       ),
                     ),
                     _HeroMeta(text: presenceText),
-                    const _HeroDivider(),
+                    const _HeroDivider(key: Key('home-hero-divider')),
                   ],
-                  _HeroMeta(text: strings.text(sceneLocationKey)),
+                  _HeroMeta(
+                    key: const Key('home-hero-location'),
+                    text: strings.text(sceneLocationKey),
+                  ),
                 ],
               ),
             ],
@@ -270,7 +559,7 @@ class _Hero extends StatelessWidget {
 }
 
 class _HeroMeta extends StatelessWidget {
-  const _HeroMeta({this.text, this.child});
+  const _HeroMeta({this.text, this.child, super.key});
   final String? text;
   final Widget? child;
   @override
@@ -288,7 +577,7 @@ class _HeroMeta extends StatelessWidget {
 }
 
 class _HeroDivider extends StatelessWidget {
-  const _HeroDivider();
+  const _HeroDivider({super.key});
   @override
   Widget build(BuildContext context) => Container(
     width: context.tokens.stroke.regular,

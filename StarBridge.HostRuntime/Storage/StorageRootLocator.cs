@@ -27,23 +27,36 @@ public static class StorageRootLocator
         return Normalize(value.Trim().TrimStart('\uFEFF'));
     }
 
-    internal static void Write(string bootstrap, string destination)
+    internal static void Write(string bootstrap, string destination, StoragePreflightGuard? preflight = null)
     {
         var path = Path.Combine(Normalize(bootstrap), FileName);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        try
         {
-            stream.Write(Utf8.GetBytes(Normalize(destination) + Environment.NewLine));
-            stream.Flush(flushToDisk: true);
+            preflight?.Check();
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                preflight?.Check();
+                stream.Write(Utf8.GetBytes(Normalize(destination) + Environment.NewLine));
+                preflight?.Check();
+                stream.Flush(flushToDisk: true);
+            }
+            void Publish()
+            {
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            if (preflight is null) Publish(); else preflight.Publish(Publish);
         }
-        File.Move(temporary, path, overwrite: true);
+        finally { if (preflight?.Abandoned != true && File.Exists(temporary)) File.Delete(temporary); }
     }
 
     internal static string Normalize(string path)
     {
-        var expanded = Environment.ExpandEnvironmentVariables(path.Trim());
-        if (string.IsNullOrWhiteSpace(expanded) || !Path.IsPathFullyQualified(expanded) || expanded.Contains('\uFFFD'))
+        // Selected folders and persisted locators are literal, including percent signs.
+        var literal = path.Trim();
+        if (string.IsNullOrWhiteSpace(literal) || !Path.IsPathFullyQualified(literal) || literal.Contains('\uFFFD'))
             throw new InvalidDataException("Data root must be a valid absolute path.");
-        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(expanded));
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(literal));
     }
 }

@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 
 import '../../design_system/styles/marketplace_palette.dart';
 
@@ -220,8 +221,9 @@ class MarketPrice extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
         children: [
-          Text(
-            marketMoney(value),
+          MarketChangeText(
+            marketMoney(value), numeric: true,
+            key: ValueKey(marketNumber(value) != null),
             style: TextStyle(
               fontFamily: context.tokens.typography.monoFamily,
               fontSize: size == 22

@@ -225,11 +225,11 @@ void main() {
             );
             await fire(t, source, avatar);
             await frames(t);
-            expect(find.text('查看个人页面'), findsOneWidget);
-            expect(h.calls, isEmpty);
-            final entry = find.text('查看个人页面');
-            await fire(t, source, entry);
-            await frames(t);
+            // 2acc58cbf made the avatar a context-menu anchor: its primary
+            // reader tap now opens the profile, like left-click and Enter.
+            // Secondary activation still has its own menu; this test exercises
+            // primary activation and must not require selecting a menu item.
+            expect(find.text('查看个人页面'), findsNothing);
             expect(h.calls, [('profile', 'c1', origin(source))]);
             expect(h.kinds, isEmpty);
             await fire(
@@ -566,8 +566,12 @@ void main() {
         await t.pump();
         await t.sendKeyEvent(LogicalKeyboardKey.enter);
         await frames(t);
-        expect(find.text('查看个人页面'), findsOneWidget);
-        expect(h.calls, hasLength(1));
+        // D565: Enter on the avatar opens the profile directly, no menu.
+        expect(find.text('查看个人页面'), findsNothing);
+        expect(h.calls, [
+          ('select', 'c1', InteractionSource.keyboard),
+          ('profile', 'c1', InteractionSource.keyboard),
+        ]);
         expect(t.takeException(), isNull);
       },
     );

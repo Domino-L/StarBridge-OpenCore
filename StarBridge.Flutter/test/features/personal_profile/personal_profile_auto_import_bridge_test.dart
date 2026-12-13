@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart'
+    show SuitePressable;
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/composition/menu_profile_page.dart';
@@ -400,6 +402,89 @@ void main() {
       expect(h.connection.writes, hasLength(5));
     },
   );
+
+  test('lossy import is not resent for the same page version', () async {
+    final h = _Harness();
+    h.connection
+      ..rejectedGroup = 'introduction'
+      ..lossyField = 'introduction'
+      ..additionalEligible.add('avatarStyle')
+      ..content!['avatarStyle'] = 2;
+    final first = await h.main.read();
+    expect(first.local?.autoImportPending, isTrue);
+    expect(first.about, 'Saved locally');
+    expect(h.connection.writtenGroups, [
+      ['introduction', 'avatarStyle'],
+    ]);
+
+    final repeat = await h.main.read();
+    expect(repeat.local?.autoImportPending, isTrue);
+    expect(h.connection.writes, hasLength(1));
+
+    h.connection
+      ..rejectedGroup = null
+      ..lossyField = null
+      ..content!['introduction'] = 'Changed local introduction';
+    final changed = await h.main.read();
+    expect(changed.local?.autoImportPending, isTrue);
+    expect(changed.about, 'Changed local introduction');
+    expect(h.connection.writes, hasLength(1));
+
+    h.connection.sourceVersion = 'a' * 64;
+    expect((await h.main.read()).local?.autoImportPending, isFalse);
+    expect(h.connection.writtenGroups, [
+      ['introduction', 'avatarStyle'],
+      ['introduction', 'avatarStyle'],
+    ]);
+  });
+
+  for (final (field, message) in const [
+    ('availabilityTimeZoneId', '这个时区服务器存不了，请换一个相近的时区。'),
+    ('introduction', '服务器存不了这项内容，请修改后再保存。'),
+  ]) {
+    testWidgets('manual lossy save keeps the editor draft for $field', (
+      tester,
+    ) async {
+      size(tester, const Size(1600, 1400));
+      final h = _Harness();
+      h.connection
+        ..eligibleOrigin = 'custom'
+        ..rejectedGroup = 'introduction'
+        ..lossyField = field;
+      await tester.pumpWidget(
+        StarBridgeApp(
+          composition: AppComposition.forTest(
+            windowChrome: InMemoryWindowChrome(),
+            accountPort: InMemoryAccountAdapter.forReview(
+              AccountReviewState.signedIn,
+            ),
+            personalProfilePort: h.main,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, 'account-command');
+      await _tap(tester, 'account-menu-personal-profile');
+      await _tap(tester, 'profile-edit');
+      final introduction = find.byKey(const Key('profile-about-field'));
+      await tester.ensureVisible(introduction);
+      await tester.enterText(introduction, 'Draft after rejection');
+      await _tap(tester, 'profile-save');
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('Draft after rejection'), findsOneWidget);
+      expect(h.connection.writtenGroups, [
+        ['introduction'],
+      ]);
+      expect(h.connection.pageAbout, 'Previous page');
+      expect(
+        tester
+            .widget<SuitePressable>(find.byKey(const Key('profile-save')))
+            .onActivate,
+        isNotNull,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   for (final uncertain in [false, true]) {
     for (final sourceOnly in [false, true]) {

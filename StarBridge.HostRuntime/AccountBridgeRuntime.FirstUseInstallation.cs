@@ -49,6 +49,13 @@ public sealed partial class AccountBridgeRuntime
         }
 
         internal AccountBridgeRuntime Owner => _owner;
+        internal bool InstalledIdentityChanged =>
+            _owner._host is Account.ScmAccountBridgeHost { FirstUseInstalledIdentityChanged: true };
+        internal event Action? InstalledIdentityLost
+        {
+            add { if (_owner._host is Account.ScmAccountBridgeHost scm) scm.FirstUseInstalledIdentityLost += value; }
+            remove { if (_owner._host is Account.ScmAccountBridgeHost scm) scm.FirstUseInstalledIdentityLost -= value; }
+        }
         internal bool HasCompletedCandidateExit =>
             _owner._firstUseCandidateRetirement is { IsCompletedSuccessfully: true, Result: true };
 
@@ -76,6 +83,23 @@ public sealed partial class AccountBridgeRuntime
         internal bool OwnsLiveGraph => Volatile.Read(ref _state) is 3 or 4 && IsOriginal && _scm.IsActive &&
             !_configuration.IsClosed && !_requests.IsClosed;
         internal bool IsActive => Volatile.Read(ref _state) == 4 && OwnsLiveGraph;
+        internal bool CanRenewOwner => Volatile.Read(ref _state) == 4 && IsOriginal &&
+            !_configuration.IsClosed && !_requests.IsClosed && _scm.CanRenewLocalDataOwner;
+
+        internal bool CanRenewOwnerFor(BridgeEnvelope request) => CanRenewOwner &&
+            request.MessageType == BridgeMessageTypes.Request && request.SessionGeneration == _owner.Generation &&
+            (request.AccountContext == _owner._host.CurrentContext && request.AccountContext is not null ||
+                request.Name == "account.getCurrent" && request.AccountContext is null) &&
+            (request.Name == "account.getCurrent" || request.Name == "gameLog.read" ||
+                request.Name.StartsWith("gameplayTime.", StringComparison.Ordinal));
+
+        internal async Task RenewOwnerAsync(CancellationToken token)
+        {
+            using var work = _requests.Enter(token);
+            if (work is null || !CanRenewOwner || _owner._host is not ScmAccountBridgeHost host) return;
+            await host.EnsureRequestedLocalDataOwnerAsync(work.Token).ConfigureAwait(false);
+        }
+        internal AsyncWorkRetirement? ActiveRequestLifetime => IsActive ? _requests : null;
         private bool IsConfiguring => Volatile.Read(ref _state) == 1 &&
             Volatile.Read(ref _configurationThread) == Environment.CurrentManagedThreadId &&
             Volatile.Read(ref _configurationTask) == (Task.CurrentId ?? -1) && PreparationCurrent;
@@ -88,11 +112,20 @@ public sealed partial class AccountBridgeRuntime
             return work;
         }
 
+        internal bool ConfigureBusiness(Action<AccountBridgeRuntime> configure)
+        {
+            using var work = EnterConfiguration();
+            if (work is null) return Configure(configure);
+            configure(_owner);
+            return work.IsCurrent && IsConfiguring;
+        }
+
         internal bool Configure(Action<AccountBridgeRuntime> configure)
         {
             ArgumentNullException.ThrowIfNull(configure);
             lock (_gate)
             {
+                if (_state == 4) return IsActive;
                 if (_state == 2) return PreparationCurrent;
                 if (_state != 0 || !PreparationCurrent || _configuration.IsClosed) return false;
                 _state = 1; _configurationThread = Environment.CurrentManagedThreadId;
@@ -134,8 +167,11 @@ public sealed partial class AccountBridgeRuntime
                 lock (_gate)
                 {
                     if (_state != 3 || !work.IsCurrent || !OwnsLiveGraph) return false;
-                    _state = 4; return true;
+                    Volatile.Write(ref _state, 4);
                 }
+                _owner.ObservePointsReadiness(_owner.Generation);
+                Support.IdentityGateJournal.Event("business-release", "reason=installed-candidate");
+                return true;
             }
             catch { _ = RetireAsync(); throw; }
             finally { if (Volatile.Read(ref _state) == 3) _ = RetireAsync(); }
@@ -163,6 +199,7 @@ public sealed partial class AccountBridgeRuntime
 
         internal Task SealAndDrainAsync()
         {
+            _owner._localRecords?.Stop();
             TaskCompletionSource completion;
             NativeAccountRuntimeBinding.InstalledNativeCallbacks? native;
             lock (_gate)
@@ -189,6 +226,11 @@ public sealed partial class AccountBridgeRuntime
         public async ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(request);
+            try
+            {
+                if (!IsActive && CanRenewOwnerFor(request)) await RenewOwnerAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
             if (!IsActive || request.Name is AccountBridgeRequestNames.Login or AccountBridgeRequestNames.CancelLogin or
                 AccountBridgeRequestNames.LoginLegacy or AccountBridgeRequestNames.Logout)
                 return new(BridgeEnvelope.ErrorResponse(request, new BridgeError("firstUse.candidate_not_attached",
@@ -201,11 +243,24 @@ public sealed partial class AccountBridgeRuntime
             var generation = _owner.Generation;
             try
             {
+                var pointsOwnership = _owner.CapturePointsOwnershipRequest(request);
                 var result = await _owner.DispatchCoreAsync(request, work.Token).ConfigureAwait(false);
                 _owner.ObserveOfflineAccount(request, result.Response,
                     () => work.IsCurrent && IsActive && generation == _owner.Generation);
-                return work.IsCurrent && IsActive && generation == _owner.Generation
-                    ? result : new(BridgeEnvelope.CancelledResponse(request), []);
+                // Sealed or retired by this installation, or its owner disposed: never revive events.
+                if (_requests.IsClosed || _owner._disposed)
+                    return new(BridgeEnvelope.CancelledResponse(request), []);
+                // The reply is cancelled (caller cancellation) or belongs to an ended session: a 401
+                // that needs reauthorization ends the SCM session, so the installation is no longer
+                // active, and moves the generation. The real account transition collected during its
+                // IO must still reach the client, as on the root dispatch path (TODO 119). Only the
+                // account.changed of one generation snapshot; no other events.
+                var current = _owner.Generation;
+                if (!work.IsCurrent || !IsActive || generation != current)
+                    return new(BridgeEnvelope.CancelledResponse(request), result.Events.Where(e =>
+                        e.Name == "account.changed" && e.SessionGeneration == current).ToArray());
+                _owner.CompletePointsOwnershipRequest(request, pointsOwnership, result.Response);
+                return result;
             }
             catch (OperationCanceledException) when (!work.IsCurrent || !IsActive)
             { return new(BridgeEnvelope.CancelledResponse(request), []); }

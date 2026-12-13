@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/features/onboarding/bridge_online_review_adap
 import 'package:starbridge_flutter/features/onboarding/onboarding_copy.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_models.dart';
 import 'package:starbridge_flutter/features/onboarding/online_review_controller.dart';
+import 'package:starbridge_flutter/features/onboarding/online_review_failure.dart';
 import 'package:starbridge_flutter/features/onboarding/online_review_port.dart';
 
 import 'onboarding_page_test.dart' show pumpSetup;
@@ -31,6 +32,37 @@ void main() {
     }.entries) {
       await (FontLoader(font.key)..addFont(rootBundle.load(font.value))).load();
     }
+  });
+  testWidgets('guide review shows a selectable code only while in error', (
+    tester,
+  ) async {
+    final port = FakeOnlinePort()
+      ..onRead = () async =>
+          throw OnlineReviewRequestFailure('client:wire.handle');
+    final online = OnlineReviewController(port);
+    addTearDown(online.dispose);
+    addTearDown(port.close);
+    await pumpSetup(
+      tester,
+      step: OnboardingStep.mode,
+      mode: OnboardingMode.online,
+      port: FakeOnboardingPort(
+        facts(confirmed: true, onlineSetupPending: true, matched: false),
+      ),
+      onlineReview: online,
+    );
+    final code = find.text('错误码： client:wire.handle');
+    expect(
+      find.ancestor(of: code, matching: find.byType(SelectableText)),
+      findsOneWidget,
+    );
+    expect(find.text('取消切换'), findsNothing);
+    port.onRead = null;
+    final retry = find.byKey(const Key('online-review-refresh'));
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(code, findsNothing);
   });
   for (final locale in [
     const Locale('zh', 'CN'),
@@ -350,7 +382,7 @@ void main() {
     },
   );
   testWidgets(
-    'authorization keeps cancellation available and blocks route close and mode changes until actual return',
+    'authorization keeps cancellation available and blocks route close until actual return without mode choices',
     (tester) async {
       final port = FakeOnlinePort();
       final online = OnlineReviewController(port);
@@ -387,14 +419,8 @@ void main() {
             .onPressed,
         null,
       );
-      expect(
-        tester
-            .widget<RadioListTile<OnboardingMode>>(
-              find.byKey(const Key('onboarding-mode-local')),
-            )
-            .enabled,
-        false,
-      );
+      expect(find.byKey(const Key('onboarding-mode-local')), findsNothing);
+      expect(find.byKey(const Key('onboarding-mode-online')), findsNothing);
       final stop = find.byKey(const Key('online-review-cancel'));
       await tester.ensureVisible(stop);
       await tester.tap(stop);

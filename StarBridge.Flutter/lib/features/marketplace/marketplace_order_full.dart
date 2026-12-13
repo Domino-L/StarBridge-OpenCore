@@ -1,11 +1,15 @@
 import 'marketplace_port.dart';
+import 'marketplace_quote_quantities.dart';
 import 'package:flutter/foundation.dart';
 
 /// Only explicit detail/confirmation entry points call this cache.
 /// Both successes and failures live for five minutes; retries are user driven.
 final class MarketOrderFull extends ChangeNotifier {
-  MarketOrderFull(this.port, {required this.language, DateTime Function()? clock})
-      : clock = clock ?? DateTime.now;
+  MarketOrderFull(this.port, {required this.language, DateTime Function()? clock,
+      MarketQuoteQuantities? quantities})
+      : clock = clock ?? DateTime.now,
+        _quantities = quantities ?? MarketQuoteQuantities();
+  final MarketQuoteQuantities _quantities;
 
   final MarketplacePort port;
   final String Function() language;
@@ -36,6 +40,14 @@ final class MarketOrderFull extends ChangeNotifier {
       (row['chatSnapshot'] == true || row['displayType'] == 2 || row['displayType'] == 3) &&
       row['itemsComplete'] != true;
 
+  void invalidate(String number) {
+    // In-flight reads started before a reservation can no longer populate cache.
+    _revision++;
+    _inflight.clear();
+    _cache.remove(number);
+    _recent.remove(number);
+  }
+
   void clear({bool forgetRecent = false}) {
     _revision++;
     _cache.clear();
@@ -58,8 +70,8 @@ final class MarketOrderFull extends ChangeNotifier {
 
   Future<MarketRow?> fullOrder(MarketRow row,
       {bool retry = false, bool quantity = false}) async {
-    if (!quantity && !needs(row)) return row;
     final number = row['orderNumber'];
+    if (!quantity && !needs(row)) return row;
     if (number is! String || number.isEmpty) return null;
     // Entries belong to one account session: a new generation must never see
     // another session's cached or in-flight answer, even before
@@ -92,6 +104,7 @@ final class MarketOrderFull extends ChangeNotifier {
     MarketRow? data;
     if (revision != _revision || generation != port.generation) return null;
     try {
+      final started = _quantities.beginRead();
       final result = await port.read('order',
           keyword: number, language: language());
       // A barter answer without a wanted list is not a known-empty list:
@@ -103,7 +116,9 @@ final class MarketOrderFull extends ChangeNotifier {
               result.data['wantedItems'] is! List) {
         throw const FormatException('Incomplete order');
       }
-      data = {...result.data};
+      if (revision == _revision && generation == port.generation) {
+        data = _quantities.accept(result.data, started);
+      }
     } on Object {
       data = null;
     } finally {

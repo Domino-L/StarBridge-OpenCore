@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../account/account_models.dart';
 import '../onboarding/connection_mode_port.dart';
 import '../communities/community_logo_port.dart';
+import 'local_hangar_image_scope_port.dart';
 import 'local_hangar_images.dart';
 import 'local_hangar_cloud.dart';
 import 'local_hangar_port.dart';
@@ -13,6 +14,9 @@ import 'local_hangar_read_scope.dart';
 import 'ship_specifications_port.dart';
 import 'local_hangar_view_state.dart';
 export 'local_hangar_view_state.dart';
+
+/// Why the display shows cached ships without reading.
+enum HangarDisplayWait { signedOut, accountChanging, connecting }
 
 /// Bounded presentation across one proven restore. Business IO remains with
 /// the original readonly selection and the newly scoped local inventory owner.
@@ -31,6 +35,7 @@ final class HangarDisplaySession extends ChangeNotifier
     required this.retainedFactory,
     required this.localFactory,
     this.mode,
+    this.readDeadline = const Duration(seconds: 30),
   }) {
     account.addListener(_reconcile);
     mode?.addListener(_reconcile);
@@ -40,6 +45,9 @@ final class HangarDisplaySession extends ChangeNotifier
   final LocalHangarPort Function(String) retainedFactory;
   final LocalHangarPort Function() localFactory;
   final ConnectionModeControl? mode;
+
+  /// Total limit for one read; the bridge steps behind it run in series.
+  final Duration readDeadline;
   LocalHangarPort? _source;
   LocalHangarSnapshot? _snapshot;
   ({int generation, String id, Object mode})? _selection;
@@ -47,6 +55,7 @@ final class HangarDisplaySession extends ChangeNotifier
   Object? _freshKey, _confirmedMode;
   int? _confirmedGeneration;
   Future<LocalHangarSnapshot>? _pending;
+  ({Future<LocalHangarSnapshot> result, int writesAtStart})? _inflight;
   int _epoch = 0, _mediaEpoch = 0, _writeEpoch = 0;
   bool _disposed = false,
       _activated = false,
@@ -55,6 +64,9 @@ final class HangarDisplaySession extends ChangeNotifier
       _reading = false,
       _waiting = false;
   bool failed = false;
+
+  /// Code of the last read failure, when the failure carried one.
+  String? failureCode;
   @override
   int viewEpoch = 0;
   int contentEpoch = 0;
@@ -62,7 +74,17 @@ final class HangarDisplaySession extends ChangeNotifier
   LocalHangarViewState view = LocalHangarViewState();
   LocalHangarSnapshot? get snapshot => _snapshot;
   bool get canDisplay => !_disposed && (_source != null || _snapshot != null);
-  bool get refreshing => _reading || _waiting;
+  bool get refreshing => _reading || _waiting && _source != null;
+
+  /// Why a proven display waits with no read in flight; null otherwise.
+  HangarDisplayWait? get waitReason {
+    if (_disposed || !_waiting || _reading || _source != null) return null;
+    if (!account.value.isSignedIn) return HangarDisplayWait.signedOut;
+    return _online
+        ? HangarDisplayWait.accountChanging
+        : HangarDisplayWait.connecting;
+  }
+
   bool get canRefresh =>
       !_disposed &&
       _source != null &&
@@ -126,6 +148,7 @@ final class HangarDisplaySession extends ChangeNotifier
     ++_epoch;
     ++_mediaEpoch;
     _pending = null;
+    _inflight = null;
     _source = null;
     _reading = false;
     _freshKey = null;
@@ -142,6 +165,7 @@ final class HangarDisplaySession extends ChangeNotifier
     _retained = false;
     _waiting = false;
     failed = false;
+    failureCode = null;
     view = LocalHangarViewState();
     ++viewEpoch;
     ++contentEpoch;
@@ -199,22 +223,21 @@ final class HangarDisplaySession extends ChangeNotifier
         _retireSource();
         _retained = false;
       }
-      _waiting = true;
       if (_online &&
           current.isSignedIn &&
           current.generation == proof.generation) {
         final key = (current.generation, _mode());
-        if (key != _freshKey) {
-          _retireSource();
-          _freshKey = key;
-          _source = localFactory();
-          notifyListeners();
-          _readIfActive();
-          return;
-        }
-      } else if (_source != null) {
+        if (key == _freshKey) return;
         _retireSource();
+        _freshKey = key;
+        _source = localFactory();
+        _waiting = true;
+        notifyListeners();
+        _readIfActive();
+        return;
       }
+      if (_source != null) _retireSource();
+      _waiting = true;
       notifyListeners();
       return;
     }
@@ -237,100 +260,125 @@ final class HangarDisplaySession extends ChangeNotifier
   }
 
   Future<LocalHangarSnapshot> _read(LocalHangarPort source, int epoch) async {
-    final writesAtStart = _writeEpoch;
+    final writesAtStart = _inflight?.writesAtStart ?? _writeEpoch;
     _reading = true;
     failed = false;
+    failureCode = null;
     // First activation may originate in a child's initState. Notify after
     // that build so its owning HangarPage is never dirtied mid-rebuild.
     scheduleMicrotask(() {
       if (!_disposed && epoch == _epoch) notifyListeners();
     });
     try {
-      final result = await source.read();
-      if (_disposed ||
-          epoch != _epoch ||
-          !identical(source, _source) ||
-          !canRefresh) {
-        throw const LocalHangarFailure('hangar.account_changed');
-      }
-      // A refresh admitted before a local edit cannot roll back its receipt or
-      // invalidate its still-current image leases when that old read arrives.
-      if (writesAtStart != _writeEpoch &&
-          confirmed &&
-          _snapshot != null &&
-          result.revision <= _snapshot!.revision) {
-        _reading = false;
-        notifyListeners();
-        return _snapshot!;
-      }
-      if (!_retained) {
-        final proof = _proof;
-        final receipt = source is LocalHangarReadScopeSource
-            ? (source as LocalHangarReadScopeSource).readScope
-            : null;
-        if (proof == null ||
-            receipt?.matches(proof) != true ||
-            account.value.generation != proof.generation ||
-            !account.value.isSignedIn) {
-          throw const LocalHangarFailure('hangar.account_changed');
-        }
-        _confirmedGeneration = proof.generation;
-        _confirmedMode = _mode();
-        _waiting = false;
-        ++_mediaEpoch;
-        ++contentEpoch;
-      } else {
-        _materialized = true;
-      }
-      _snapshot = LocalHangarSnapshot(
-        revision: result.revision,
-        ships: List.unmodifiable(result.ships),
-        formerShips: List.unmodifiable(result.formerShips),
-        savedAt: result.savedAt,
-        inventorySavedAt: result.inventorySavedAt,
-        operationId: result.operationId,
-        partial: result.partial,
-        fromLegacyProfile: result.fromLegacyProfile,
+      // The caller's deadline leaves the underlying read in flight.
+      final inflight = _inflight ??= (
+        result: _completeRead(source, epoch, writesAtStart),
+        writesAtStart: writesAtStart,
       );
-      _reading = false;
-      notifyListeners();
-      return _snapshot!;
+      return await inflight.result.timeout(
+        readDeadline,
+        onTimeout: () => throw const LocalHangarFailure(
+          'hangar.read_timeout',
+          retryable: true,
+        ),
+      );
     } catch (error) {
-      final transientAfterWrite = source is LocalHangarReadFailures
+      if (_disposed || epoch != _epoch) rethrow;
+      final transient = source is LocalHangarReadFailures
           ? (source as LocalHangarReadFailures).isTransientReadFailure(error)
           : isRecoverableLocalHangarRead(error);
-      if (transientAfterWrite &&
-          !_disposed &&
-          epoch == _epoch &&
+      _reading = false;
+      _waiting = false;
+      if (transient &&
           writesAtStart != _writeEpoch &&
           confirmed &&
           _snapshot != null) {
-        _reading = false;
         notifyListeners();
         return _snapshot!;
       }
-      if (!_disposed && epoch == _epoch) {
-        _reading = false;
-        _waiting = false;
-        failed = true;
-        final transient = source is LocalHangarReadFailures
-            ? (source as LocalHangarReadFailures).isTransientReadFailure(error)
-            : isRecoverableLocalHangarRead(error);
-        if (!transient) {
-          _snapshot = null;
-          _materialized = false;
-          _confirmedGeneration = null;
-          ++_mediaEpoch;
-          ++viewEpoch;
-          ++contentEpoch;
-          view = LocalHangarViewState();
-        }
-        notifyListeners();
+      failed = true;
+      failureCode = error is LocalHangarFailure ? error.code : null;
+      if (!transient) {
+        _snapshot = null;
+        _materialized = false;
+        _confirmedGeneration = null;
+        ++_mediaEpoch;
+        ++viewEpoch;
+        ++contentEpoch;
+        view = LocalHangarViewState();
       }
+      notifyListeners();
       rethrow;
     } finally {
       if (epoch == _epoch) _pending = null;
     }
+  }
+
+  Future<LocalHangarSnapshot> _completeRead(
+    LocalHangarPort source,
+    int epoch,
+    int writesAtStart,
+  ) async {
+    final LocalHangarSnapshot result;
+    try {
+      result = await Future<LocalHangarSnapshot>.sync(source.read);
+    } finally {
+      if (epoch == _epoch) _inflight = null;
+    }
+    if (_disposed ||
+        epoch != _epoch ||
+        !identical(source, _source) ||
+        !canRefresh) {
+      throw const LocalHangarFailure('hangar.account_changed');
+    }
+    // A refresh admitted before a local edit cannot roll back its receipt or
+    // invalidate its still-current image leases when that old read arrives.
+    if (writesAtStart != _writeEpoch &&
+        confirmed &&
+        _snapshot != null &&
+        result.revision <= _snapshot!.revision) {
+      _finishRead();
+      notifyListeners();
+      return _snapshot!;
+    }
+    if (!_retained) {
+      final proof = _proof;
+      final receipt = source is LocalHangarReadScopeSource
+          ? (source as LocalHangarReadScopeSource).readScope
+          : null;
+      if (proof == null ||
+          receipt?.matches(proof) != true ||
+          account.value.generation != proof.generation ||
+          !account.value.isSignedIn) {
+        throw const LocalHangarFailure('hangar.account_changed');
+      }
+      _confirmedGeneration = proof.generation;
+      _confirmedMode = _mode();
+      ++_mediaEpoch;
+      ++contentEpoch;
+    } else {
+      _materialized = true;
+    }
+    _snapshot = LocalHangarSnapshot(
+      revision: result.revision,
+      ships: List.unmodifiable(result.ships),
+      formerShips: List.unmodifiable(result.formerShips),
+      savedAt: result.savedAt,
+      inventorySavedAt: result.inventorySavedAt,
+      operationId: result.operationId,
+      partial: result.partial,
+      fromLegacyProfile: result.fromLegacyProfile,
+    );
+    _finishRead();
+    notifyListeners();
+    return _snapshot!;
+  }
+
+  void _finishRead() {
+    _reading = false;
+    _waiting = false;
+    failed = false;
+    failureCode = null;
   }
 
   void _requireConfirmed([int? mediaEpoch]) {
@@ -438,7 +486,7 @@ final class HangarDisplaySession extends ChangeNotifier
       (_source as LocalHangarReconciliationPort).reconciliationAvailable;
 
   @override
-  Future<List<LocalHangarRemovalGroup>> previewRemovals(
+  Future<LocalHangarRemovalPreview> previewRemovals(
     String operationId,
     int expectedRevision,
   ) async {
@@ -551,7 +599,8 @@ final class HangarDisplaySession extends ChangeNotifier
   }
 }
 
-final class _ScopedHangarImage implements LocalHangarImagePort {
+final class _ScopedHangarImage
+    implements LocalHangarImagePort, LocalHangarImageScopePort {
   _ScopedHangarImage(this._source, this._check);
   final LocalHangarImagePort _source;
   final void Function() _check;
@@ -585,4 +634,24 @@ final class _ScopedHangarImage implements LocalHangarImagePort {
       _run(() => _source.cropLogo(sourceRef, x, y, size));
   @override
   Future<void> clearLogo() => _run(_source.clearLogo);
+  @override
+  bool get imageScopeAvailable {
+    try {
+      _check();
+      if (_source case final LocalHangarImageScopePort scoped) {
+        return scoped.imageScopeAvailable;
+      }
+      return false;
+    } on LocalHangarFailure {
+      return false;
+    }
+  }
+
+  @override
+  Future<LocalHangarImageScopeResult> setImageScope(String scope) async {
+    if (_source case final LocalHangarImageScopePort scoped) {
+      return _run(() => scoped.setImageScope(scope));
+    }
+    throw const LocalHangarFailure('hangar.unavailable');
+  }
 }

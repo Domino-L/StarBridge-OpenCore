@@ -28,12 +28,17 @@ public sealed record OverlaySceneContext(
 {
     // A complete privacy projection, including self; no local enrichment downstream.
     internal bool SharedFieldsOnly { get; init; }
+    internal bool UsesRuntimePersonKeys { get; init; }
+    internal string? ViewerPreferenceKey { get; init; }
     // The viewer's own place from the local game log, for the "you are here" line on
     // their own screen. Never counted into the organization's numbers or sent anywhere.
     internal string? LocalOwnPlace { get; init; }
     // The source's realtime went stale: every member it sent is unknown. Decided from the source rows, before the local
     // self row is filled in from the game log, which would otherwise hide it (review CX-VISOR-UNKNOWN-073-R1).
     internal bool RealtimeUnknown { get; init; }
+    internal bool WaitingForAutomaticCandidate { get; init; }
+    // Chat read only from the main fleet: its title says main fleet chat, not organization chat (user 11-27).
+    internal bool IsMainFleetChat { get; init; }
 
     public static OverlaySceneContext Fleet(OverlayScenePreference preference, bool isFallback = false) =>
         new(preference, OverlaySceneKind.Fleet, "舰队", isFallback);
@@ -74,12 +79,15 @@ public sealed record OverlaySceneSnapshot(
 
 // Native presentation is independent for each module. A room member list must
 // never become the input for an organization overview or announcement receipt.
+internal readonly record struct OverlayChatRowSource(string? Label, System.Windows.Media.Color? Color);
+
 internal sealed record OverlayModuleScene(OverlaySceneSnapshot Scene, OverlayCommandState Command,
     IReadOnlyList<OverlayChatMessage> Chat, string? SourceLabel, bool Available, string? Identity)
 {
     internal string? ResourceKey { get; init; }
     internal OverlayModuleEmptyState? EmptyMessage { get; init; }
     internal IReadOnlyList<string>? ChatSourceKeys { get; init; }
+    internal IReadOnlyDictionary<string, OverlayChatRowSource>? ChatRowSources { get; init; }
     // The module has its own source instead of following the shared choice.
     internal bool OwnSource { get; init; }
 }
@@ -117,7 +125,7 @@ internal sealed record OverlayModuleSourceLabels(string? Notice = null, string? 
     // repeated on each row; a shared source is already named by the header.
     internal string? RowPrefix(OverlayModuleFlags module, string? label) => IsOwn(module) ? label : null;
     internal static string Prefix(string title, string? label, bool deviceLocal) =>
-        deviceLocal || string.IsNullOrWhiteSpace(label) ? title : $"[{label}] {title}";
+        deviceLocal || string.IsNullOrWhiteSpace(label) ? title : title.Length == 0 ? $"[{label}]" : $"[{label}] {title}";
 }
 
 internal sealed record OverlayModulePresentation(OverlayModuleScene Notice, OverlayModuleScene Overview,
@@ -127,15 +135,33 @@ internal sealed record OverlayModulePresentation(OverlayModuleScene Notice, Over
     // expiry even when it can avoid rebuilding the ViewModel and render state.
     internal DateTimeOffset? NextValidationAt { get; init; }
     internal bool HasSameContent(OverlayModulePresentation? other) => other is not null &&
-        ScopeKey == other.ScopeKey && Same(Notice, other.Notice) && Same(Overview, other.Overview) &&
-        Same(Members, other.Members) && Same(Chat, other.Chat) && Same(Events, other.Events);
+        SameExceptChat(other) && Same(Chat, other.Chat);
 
-    private static bool Same(OverlayModuleScene left, OverlayModuleScene right) =>
+    internal bool OnlyChatSourceColorsChanged(OverlayModulePresentation? previous) =>
+        previous is not null && (Chat.ChatRowSources?.Count ?? 0) > 1 &&
+        SameExceptChat(previous) && Same(Chat, previous.Chat, compareSourceColors: false) &&
+        !Same(Chat, previous.Chat);
+
+    private bool SameExceptChat(OverlayModulePresentation other) =>
+        ScopeKey == other.ScopeKey && Same(Notice, other.Notice) && Same(Overview, other.Overview) &&
+        Same(Members, other.Members) && Same(Events, other.Events);
+
+    private static bool Same(OverlayModuleScene left, OverlayModuleScene right, bool compareSourceColors = true) =>
         left.Available == right.Available && left.Identity == right.Identity && left.ResourceKey == right.ResourceKey && left.SourceLabel == right.SourceLabel && left.EmptyMessage == right.EmptyMessage &&
         left.OwnSource == right.OwnSource &&
         (left.ChatSourceKeys ?? []).SequenceEqual(right.ChatSourceKeys ?? []) &&
+        SameChatRowSources(left.ChatRowSources, right.ChatRowSources, compareSourceColors) &&
         left.Scene.HasContent == right.Scene.HasContent && left.Scene.Context == right.Scene.Context &&
-        left.Scene.Players.SequenceEqual(right.Scene.Players) && left.Command == right.Command && left.Chat.SequenceEqual(right.Chat);
+        left.Scene.Players.SequenceEqual(right.Scene.Players) && left.Command == right.Command &&
+        (compareSourceColors ? left.Chat.SequenceEqual(right.Chat) :
+            left.Chat.Count == right.Chat.Count && left.Chat.Zip(right.Chat).All(pair =>
+                pair.First == (pair.Second with { SourceColor = pair.First.SourceColor })));
+
+    private static bool SameChatRowSources(IReadOnlyDictionary<string, OverlayChatRowSource>? left,
+        IReadOnlyDictionary<string, OverlayChatRowSource>? right, bool compareSourceColors) =>
+        (left?.Count ?? 0) == (right?.Count ?? 0) &&
+        (left is null || left.All(pair => right is not null && right.TryGetValue(pair.Key, out var source) &&
+            pair.Value.Label == source.Label && (!compareSourceColors || pair.Value.Color == source.Color)));
 }
 
 public static partial class OverlaySceneResolver

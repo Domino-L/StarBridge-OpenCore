@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+
+import '../../design_system/brand/brand_lockup.dart';
 
 /// Approved V2: a white star travels to the actual logo, revealing the menu.
 /// This does not use the rejected star-shaped clipping experiment.
@@ -47,7 +50,11 @@ class _TrayStarArrivalState extends State<TrayStarArrival>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final frame = _frame.currentContext?.findRenderObject();
-      final logo = widget.logoKey.currentContext?.findRenderObject();
+      final logoContext = widget.logoKey.currentContext;
+      final logoBox = logoContext?.findRenderObject();
+      final logo = logoContext?.widget is BrandLockup && logoBox != null
+          ? _firstImage(logoBox) ?? logoBox
+          : logoBox;
       if (frame is RenderBox && logo is RenderBox) {
         _landing = frame.globalToLocal(
           logo.localToGlobal(logo.size.center(Offset.zero)),
@@ -57,6 +64,14 @@ class _TrayStarArrivalState extends State<TrayStarArrival>
         _finish();
       }
     });
+  }
+
+  // In BrandLockup the star is the first image, followed by the wordmarks.
+  RenderImage? _firstImage(RenderObject object) {
+    if (object is RenderImage) return object;
+    RenderImage? image;
+    object.visitChildren((child) => image ??= _firstImage(child));
+    return image;
   }
 
   @override

@@ -23,11 +23,12 @@ final class CommunityActivity {
   CommunityActivity(
     this.session, {
     this.onlineAllowed,
+    this.visible,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     changes = StreamController<void>.broadcast(
       onListen: _start,
-      onCancel: _stop,
+      onCancel: () => _stop(resumeRead: true),
     );
     _events = session.events.listen((event) {
       if (!_closed && event.name == 'account.presentationChanged') {
@@ -48,6 +49,10 @@ final class CommunityActivity {
   }
   final BridgeClientSession session;
   final bool Function()? onlineAllowed;
+
+  /// The owner must call reconcileAdmission on visibility/lifecycle changes.
+  /// A null callback preserves admission for existing callers.
+  final bool Function()? visible;
   final DateTime Function() _now;
   String? _officialSource;
   CommunityActivityHintStrategy? _hintStrategy;
@@ -92,9 +97,11 @@ final class CommunityActivity {
   void _hint() {
     _lastHint = _now();
     changes.add(null);
+    _armHintFallback();
   }
 
   void reconcileAdmission() {
+    if (visible?.call() == false) _resumeHint = true;
     _stop();
     _onlinePaused = false;
     if (changes.hasListener) _start();
@@ -105,6 +112,8 @@ final class CommunityActivity {
   late final StreamSubscription<void> _capabilities;
   BridgeRequestOperation? _pending;
   Timer? _timer;
+  Timer? _hintFallback;
+  bool _resumeHint = false;
   DateTime? _lastReply;
   bool _presenceEvents = false;
   int _epoch = 0, _version = -1, _failures = 0;
@@ -121,14 +130,53 @@ final class CommunityActivity {
   /// Above the relay's 25 s hold and the Host's budget around it.
   static const _officialReplyFresh = Duration(seconds: 60);
 
-  void _start() => _schedule(Duration.zero, _epoch);
+  // Relay holds for 8 s plus Host SCM checks before/after it: about 13-15 s.
+  // Leave headroom for that complete round trip, not just the relay hold.
+  static const _runtimeHintWaitTimeout = Duration(seconds: 25);
+  static const _hintReadInterval = Duration(seconds: 15);
+
+  bool get _readAllowed =>
+      !_closed &&
+      !_onlinePaused &&
+      changes.hasListener &&
+      onlineAllowed?.call() != false &&
+      visible?.call() != false;
+
+  void _start() {
+    if (!_readAllowed) return;
+    if (_resumeHint && _hintStrategy != null) {
+      _resumeHint = false;
+      _hint();
+    }
+    _armHintFallbackIfIdle();
+    _schedule(Duration.zero, _epoch);
+  }
+
+  void _armHintFallbackIfIdle() {
+    if (_hintFallback?.isActive != true) _armHintFallback();
+  }
+
+  // The readback deadline is independent of the long poll: heartbeats and
+  // failures neither extend nor cancel it, only a real hint re-arms it, so the
+  // 30 s data lifetime never waits on a slow wait cycle.
+  void _armHintFallback() {
+    _hintFallback?.cancel();
+    _hintFallback = null;
+    if (_hintStrategy == null || !_readAllowed) return;
+    final epoch = _epoch;
+    _hintFallback = Timer(_hintReadInterval, () {
+      if (epoch != _epoch) return;
+      if (!_readAllowed) {
+        _stop(resumeRead: true);
+        return;
+      }
+      backgroundLoadingRead(() async => _hint());
+    });
+  }
+
   void _schedule(Duration delay, int epoch) {
     if (_hintMode && _hintStrategy == null) return;
-    if (!_closed &&
-        !_onlinePaused &&
-        onlineAllowed?.call() != false &&
-        epoch == _epoch &&
-        changes.hasListener) {
+    if (_readAllowed && epoch == _epoch) {
       _timer?.cancel();
       final supported =
           session.hostCapabilities.contains(
@@ -142,10 +190,7 @@ final class CommunityActivity {
       } else if (_scoped) {
         // Explicit old Host/Relay fallback, still owned by this same worker.
         _timer = Timer(const Duration(seconds: 15), () {
-          if (_closed ||
-              epoch != _epoch ||
-              !changes.hasListener ||
-              onlineAllowed?.call() == false) {
+          if (!_readAllowed || epoch != _epoch) {
             return;
           }
           _hint();
@@ -155,9 +200,11 @@ final class CommunityActivity {
     }
   }
 
-  void _stop() {
+  void _stop({bool resumeRead = false}) {
+    if (resumeRead && _hintStrategy != null) _resumeHint = true;
     _epoch++;
     _timer?.cancel();
+    _hintFallback?.cancel();
     unawaited(_pending?.cancel());
     _pending = null;
     _lastReply = null;
@@ -170,11 +217,8 @@ final class CommunityActivity {
 
   Future<void> _wait(int epoch) async {
     var delay = const Duration(milliseconds: 150);
-    bool current() =>
-        !_closed &&
-        epoch == _epoch &&
-        changes.hasListener &&
-        onlineAllowed?.call() != false;
+    bool current() => epoch == _epoch && _readAllowed;
+    if (!current()) return;
     try {
       _pending = session.beginRequest(
         'account.getCurrent',
@@ -191,7 +235,7 @@ final class CommunityActivity {
       _pending = session.beginRequest(
         _waitName,
         timeout: _hintStrategy != null
-            ? const Duration(seconds: 12)
+            ? _runtimeHintWaitTimeout
             : _officialSource != null
             ? _officialReplyFresh
             : null,
@@ -270,11 +314,16 @@ final class CommunityActivity {
         _lastReply = null;
         if (_scoped) {
           errors.add(switch (error) {
-            BridgeClientException(code: 'communities.notAllowed') =>
+            BridgeClientException(
+              code: 'communities.notAllowed' || 'official_fleet.read_forbidden',
+            ) =>
               'notAllowed',
             BridgeClientException(
               code: 'communities.identityUnavailable' ||
-                  'account.reauthorization_required',
+                  'official_fleet.identity_unavailable' ||
+                  'account.reauthorization_required' ||
+                  'bridge.stale_generation' ||
+                  'bridge.account_context_required',
             ) =>
               'identityUnavailable',
             FormatException() => 'dataInvalid',

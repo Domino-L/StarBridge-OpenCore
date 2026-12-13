@@ -1,13 +1,20 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
+import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
+import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
+import 'package:starbridge_flutter/features/hangar/local_hangar_page.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/hangar/hangar_display_session.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_port.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_read_scope.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_images.dart';
 import 'package:starbridge_flutter/features/communities/community_logo_port.dart';
+import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
 
 const _id = '0123456789abcdef0123456789abcdef';
 const _route = AccountRoute(
@@ -145,13 +152,52 @@ class _Image implements LocalHangarImagePort {
   ) async => 'fixture';
 }
 
+class _Mode extends ChangeNotifier
+    implements ConnectionModeControl, ConnectionModeDisplayContinuitySource {
+  @override
+  ConnectionModeSnapshot snapshot = const ConnectionModeSnapshot(
+    revision: 1,
+    state: ConnectionModeState.online,
+  );
+  @override
+  OnlineModeDisplayContinuity? displayContinuity;
+  @override
+  bool get busy => false;
+  @override
+  bool get failed => false;
+  @override
+  bool get allowsOnlineTraffic => snapshot.state == ConnectionModeState.online;
+  @override
+  bool get canEnterOffline => false;
+  @override
+  Future<bool> enterOffline() async => false;
+
+  void disconnect() {
+    snapshot = const ConnectionModeSnapshot(
+      scope: 1,
+      state: ConnectionModeState.unavailable,
+    );
+    displayContinuity = const OnlineModeDisplayContinuity(
+      sourceGeneration: 0,
+      generation: 1,
+      revision: 1,
+    );
+    notifyListeners();
+  }
+}
+
 class _Harness {
+  _Harness({this.deadline = const Duration(seconds: 30), this.mode});
+  final Duration deadline;
+  final _Mode? mode;
   final account = ValueNotifier(projection(id: _id));
   final cached = _Port(), fresh = _Port();
   late final display = HangarDisplaySession(
     account: account,
     retainedFactory: (_) => cached,
     localFactory: () => fresh,
+    mode: mode,
+    readDeadline: deadline,
   );
   Future<void> load() async {
     final pending = display.read();
@@ -186,10 +232,201 @@ class _Harness {
   void dispose() {
     display.dispose();
     account.dispose();
+    mode?.dispose();
   }
 }
 
 void main() {
+  test('waiting without a read names its reason instead of loading', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    await h.load();
+    h.handoff();
+    expect(h.display.waitReason, HangarDisplayWait.signedOut);
+    expect(h.display.refreshing, isFalse);
+    expect(h.display.snapshot, isNotNull);
+    expect(h.fresh.reads, isEmpty);
+    // Signed in on the proof's source generation: the switch is not done.
+    h.account.value = projection(signedIn: true, proof: _proof);
+    expect(h.display.waitReason, HangarDisplayWait.accountChanging);
+    expect(h.display.refreshing, isFalse);
+    h.signIn();
+    expect(h.display.waitReason, isNull);
+    expect(h.display.refreshing, isTrue);
+    expect(h.fresh.reads, hasLength(1));
+    await h.completeFresh();
+    expect(h.display.confirmed, isTrue);
+    expect(h.display.refreshing, isFalse);
+  });
+
+  test(
+    'a timeout preserves cached ships and retry waits on the same read',
+    () async {
+      final h = _Harness(deadline: const Duration(milliseconds: 20));
+      addTearDown(h.dispose);
+      await h.load();
+      h.handoff();
+      h.signIn();
+      await expectLater(h.display.read(), throwsA(isA<LocalHangarFailure>()));
+      expect(h.display.failed, isTrue);
+      expect(h.display.failureCode, 'hangar.read_timeout');
+      expect(h.display.refreshing, isFalse);
+      expect(h.display.snapshot!.ships.single.title, 'Cached ship');
+      final retry = h.display.read();
+      expect(h.fresh.reads, hasLength(1));
+      expect(h.display.refreshing, isTrue);
+      expect(h.display.failureCode, isNull);
+      await h.completeFresh();
+      expect((await retry).ships.single.title, 'Fresh ship');
+      expect(h.display.failed, isFalse);
+    },
+  );
+
+  test(
+    'a late success confirms the new snapshot and notifies listeners',
+    () async {
+      final h = _Harness(deadline: const Duration(milliseconds: 20));
+      addTearDown(h.dispose);
+      await h.load();
+      h.handoff();
+      h.signIn();
+      await expectLater(h.display.read(), throwsA(isA<LocalHangarFailure>()));
+      expect(h.display.failed, isTrue);
+      expect(h.display.confirmed, isFalse);
+      var notifiedOfRecovery = false;
+      h.display.addListener(() {
+        notifiedOfRecovery =
+            h.display.confirmed &&
+            !h.display.failed &&
+            h.display.snapshot?.ships.single.title == 'Fresh ship';
+      });
+      await h.completeFresh();
+      expect(h.display.failed, isFalse);
+      expect(h.display.failureCode, isNull);
+      expect(h.display.snapshot!.ships.single.title, 'Fresh ship');
+      expect(h.display.confirmed, isTrue);
+      expect(notifiedOfRecovery, isTrue);
+    },
+  );
+
+  test('a repeated handoff after timeout leaves failure visible', () async {
+    final h = _Harness(deadline: const Duration(milliseconds: 20));
+    addTearDown(h.dispose);
+    await h.load();
+    h.handoff();
+    h.signIn();
+    await expectLater(h.display.read(), throwsA(isA<LocalHangarFailure>()));
+    h.signIn();
+    expect(h.display.refreshing, isFalse);
+    expect(h.display.failed, isTrue);
+    expect(h.display.failureCode, 'hangar.read_timeout');
+    expect(h.fresh.reads, hasLength(1));
+    await h.completeFresh();
+  });
+
+  test('retrying a late read preserves a newer local write', () async {
+    final h = _Harness(deadline: const Duration(milliseconds: 20));
+    addTearDown(h.dispose);
+    await h.load();
+    h.handoff();
+    h.signIn();
+    await h.completeFresh();
+    final stale = h.display.read();
+    final saved = await h.display.savePersonalData(
+      'ship',
+      '北辰',
+      '备注',
+      1,
+      operationId: 'test',
+    );
+    expect(await stale, same(saved));
+    final retry = h.display.read();
+    expect(h.fresh.reads, hasLength(2));
+    await h.completeFresh();
+    expect(await retry, same(saved));
+    expect(h.display.snapshot, same(saved));
+  });
+
+  test(
+    'a signed-in handoff with unavailable mode waits for connection',
+    () async {
+      final mode = _Mode();
+      final h = _Harness(mode: mode);
+      addTearDown(h.dispose);
+      await h.load();
+      h.handoff();
+      mode.disconnect();
+      h.signIn();
+      expect(h.display.waitReason, HangarDisplayWait.connecting);
+      expect(h.display.refreshing, isFalse);
+      expect(h.fresh.reads, isEmpty);
+    },
+  );
+
+  testWidgets('page shows wait reasons and disables refresh and retry', (
+    tester,
+  ) async {
+    final mode = _Mode();
+    final h = _Harness(deadline: const Duration(milliseconds: 20), mode: mode);
+    addTearDown(h.dispose);
+    await tester.runAsync(h.load);
+    h.handoff();
+    const locale = Locale('zh', 'CN');
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: locale,
+        supportedLocales: const [locale],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildStarBridgeTheme(
+          FutureRestraintStyle.resolve(AppearanceMode.dark),
+          locale,
+        ),
+        home: Scaffold(body: LocalHangarPage(port: h.display, onRead: null)),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('正在读取本机机库…'), findsNothing);
+    expect(find.byKey(const Key('hangar-refresh-progress')), findsNothing);
+    expect(find.byKey(const Key('hangar-wait-notice')), findsOneWidget);
+    expect(find.textContaining('登录后可用'), findsOneWidget);
+    final refresh = tester.widget<StarBridgeActionButton>(
+      find.ancestor(
+        of: find.byKey(const Key('local-hangar-refresh')),
+        matching: find.byType(StarBridgeActionButton),
+      ),
+    );
+    expect(refresh.onActivate, isNull);
+
+    h.signIn();
+    await tester.pump(h.deadline);
+    final retry = find.ancestor(
+      of: find.byKey(const Key('local-hangar-retry')),
+      matching: find.byType(StarBridgeActionButton),
+    );
+    expect(tester.widget<StarBridgeActionButton>(retry).onActivate, isNotNull);
+    mode.disconnect();
+    await tester.pump();
+    expect(find.text('正在连接，连上后会自动读取。'), findsOneWidget);
+    expect(tester.widget<StarBridgeActionButton>(retry).onActivate, isNull);
+    h.fresh.reads.single.complete(_fresh);
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('a late answer after dispose is ignored', () async {
+    final h = _Harness(deadline: const Duration(milliseconds: 20));
+    await h.load();
+    h.handoff();
+    h.signIn();
+    final pending = h.display.read();
+    final rejected = expectLater(pending, throwsA(isA<LocalHangarFailure>()));
+    h.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await rejected;
+    h.fresh.reads.last.complete(_fresh);
+    await Future<void>.delayed(Duration.zero);
+  });
+
   for (final forbidden in [false, true]) {
     test(
       'metadata edit still accepts newer inventory and honors access failure: $forbidden',

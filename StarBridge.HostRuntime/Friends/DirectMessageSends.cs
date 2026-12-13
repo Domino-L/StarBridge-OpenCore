@@ -13,20 +13,35 @@ internal sealed partial class FriendsReader
 {
     // Never replay an uncertain POST. Cached outcomes are scoped to the authenticated owner,
     // recipient and immutable intent, not a UI conversation reference that can be refreshed.
-    private readonly Dictionary<string, (string Text, DirectSendView Result)> _chatSends = new();
+    // Base = the r52 text-only intent; Intent also covers the reply (closing A).
+    private readonly Dictionary<string, (string Base, string Intent, DirectSendView Result)> _chatSends = new();
+    /// <summary>Whether this account scope has seen the relay's reply feature on (todo 60).</summary>
+    internal Func<string, bool>? RepliesObserved { get; set; }
 
     internal static (string Reference, string Id, string Text) ParseChatSend(JsonElement payload)
     {
+        var (reference, id, text, _, _) = ParseChatSendWithReply(payload);
+        return (reference, id, text);
+    }
+
+    internal static (string Reference, string Id, string Text, string? ReplyTo, bool ReplyKey) ParseChatSendWithReply(JsonElement payload)
+    {
         try {
             var names = payload.EnumerateObject().Select(p => p.Name).ToArray();
-            if (names.Length != 4 || names.Distinct().Count() != 4 ||
-                names.Any(n => n is not ("schemaVersion" or "targetRef" or "clientMessageId" or "text")) ||
+            var reply = names.Contains("replyToMessageId");
+            if (names.Length != (reply ? 5 : 4) || names.Distinct().Count() != names.Length ||
+                names.Any(n => n is not ("schemaVersion" or "targetRef" or "clientMessageId" or "text" or "replyToMessageId")) ||
                 payload.GetProperty("schemaVersion").GetInt32() != 1) throw ChatError("invalid_request");
             var reference = Text(payload, "targetRef", 32); var id = Text(payload, "clientMessageId", 32);
             var text = MessageText(payload, "text", 1000).Trim();
+            // A malformed reply value is dropped silently; the key's presence is gated later.
+            string? replyTo = null;
+            if (reply && payload.GetProperty("replyToMessageId") is { ValueKind: JsonValueKind.String } raw &&
+                raw.GetString() is { Length: > 0 and <= 256 } value && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+                replyTo = value;
             if (!Guid.TryParseExact(reference, "N", out _) || !Guid.TryParseExact(id, "N", out _) || text.Length == 0)
                 throw ChatError("invalid_request");
-            return (reference, id, text);
+            return (reference, id, text, replyTo, reply);
         } catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or FormatException or OverflowException ||
             e is AccountBridgeHostException a && a.Code != "directMessages.invalid_request") { throw ChatError("invalid_request"); }
     }
@@ -34,8 +49,11 @@ internal sealed partial class FriendsReader
     internal async Task<DirectSendView> SendChatAsync(string bearer, JsonElement payload, CancellationToken token,
         string scope, Action? ensureCurrent = null)
     {
-        var (reference, id, text) = ParseChatSend(payload);
+        var (reference, id, text, replyTo, replyKey) = ParseChatSendWithReply(payload);
         DirectSendView Rejected(string reason) => new(reference, "rejected", reason);
+        var repliesOn = RepliesObserved?.Invoke(scope) == true;
+        // The cached intent covers the reply too; an empty reply keeps the old key shape.
+        var intent = replyTo is null ? text : text + "\0reply:" + replyTo;
         if (!await _commandGate.WaitAsync(0, token)) return Rejected("busy");
         try {
             ConversationTarget? target;
@@ -44,8 +62,11 @@ internal sealed partial class FriendsReader
                     return Rejected("target_changed");
             }
             var key = target.Owner + ":" + target.Id + ":" + id;
+            // An already submitted request is answered first: full intent while replies are on, text while off.
             if (_chatSends.TryGetValue(key, out var previous))
-                return previous.Text == text ? previous.Result with { TargetRef = reference } : Rejected("invalid_request");
+                return (repliesOn ? previous.Intent == intent : previous.Base == text) ? previous.Result with { TargetRef = reference } : Rejected("invalid_request");
+            // A new send may name the reply key only after this scope has seen the feature on.
+            if (replyKey && !repliesOn) return Rejected("invalid_request");
             if (_chatSends.Count >= 2048) return Rejected("limit");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(12));
@@ -72,11 +93,14 @@ internal sealed partial class FriendsReader
                 if (!_conversations.TryGetValue(reference, out var active) || active != target) return Rejected("target_changed");
             }
             var unknown = new DirectSendView(reference, "unknown", "outcome_unknown");
-            _chatSends[key] = (text, unknown); // Consume before any write; cancellation also leaves an uncertain outcome.
+            _chatSends[key] = (text, intent, unknown); // Consume before any write; cancellation also leaves an uncertain outcome.
             try {
                 using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_origin, "/api/friends/chat/messages"));
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-                request.Content = JsonContent.Create(new { targetAccountId = target.Id, text, clientMessageId = id, origin = "friend_center" });
+                request.Content = replyTo is null
+                    ? JsonContent.Create(new { targetAccountId = target.Id, text, clientMessageId = id, origin = "friend_center" })
+                    : JsonContent.Create(new { targetAccountId = target.Id, text, clientMessageId = id, origin = "friend_center",
+                        extensions = new { replyToMessageId = replyTo } });
                 using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or
                     HttpStatusCode.TooManyRequests or HttpStatusCode.BadRequest or HttpStatusCode.Conflict) {
@@ -100,7 +124,7 @@ internal sealed partial class FriendsReader
                 var sequence = message.GetProperty("sequence").GetInt64();
                 if (sequence <= 0) return unknown;
                 var result = new DirectSendView(reference, status, Message: new(sequence, id, false, text, message.GetProperty("createdAt").GetDateTimeOffset(), null));
-                _chatSends[key] = (text, result);
+                _chatSends[key] = (text, intent, result);
                 return result;
             } catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException or JsonException or
                 InvalidOperationException or KeyNotFoundException or FormatException or OverflowException or AccountBridgeHostException) { return unknown; }

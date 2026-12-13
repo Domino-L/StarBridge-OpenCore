@@ -365,6 +365,10 @@ class _HangarPageState extends State<HangarPage> {
                 ),
                 const SizedBox(height: 10),
                 Text(copy.intro),
+                if (!_hasAccount) ...[
+                  const SizedBox(height: 8),
+                  Text(copy.readRequiresSignIn),
+                ],
                 const SizedBox(height: 24),
                 if (_testAvailable) ...[
                   StarBridgeActionButton(
@@ -486,123 +490,132 @@ class _HangarPageState extends State<HangarPage> {
                   color: tokens.surfaces.panel.fill,
                   border: Border(left: BorderSide(color: tone, width: 3)),
                 ),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 16,
-                  runSpacing: 12,
-                  children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 650),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              copy.status(reader.phase),
-                              style: TextStyle(color: tone),
-                            ),
-                            if (reader.view.isNotEmpty) ...[
-                              const SizedBox(height: 6),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 16,
+                    runSpacing: 12,
+                    children: [
+                      ConstrainedBox(
+                        constraints: constraints.maxWidth < 760
+                            ? BoxConstraints.tightFor(
+                                width: constraints.maxWidth,
+                              )
+                            : const BoxConstraints(maxWidth: 650),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
                               Text(
-                                copy.progress(
-                                  reader.view['pagesRead'] as int? ?? 0,
-                                  reader.view['totalPages'] as int?,
-                                  reader.view['shipCount'] as int? ?? 0,
-                                ),
-                                style: Theme.of(context).textTheme.bodySmall,
+                                copy.status(reader.phase),
+                                style: TextStyle(color: tone),
                               ),
+                              if (reader.view.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  copy.progress(
+                                    reader.view['pagesRead'] as int? ?? 0,
+                                    reader.view['totalPages'] as int?,
+                                    reader.view['shipCount'] as int? ?? 0,
+                                  ),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        // Only a remembered sign-in, or one a clear missed,
-                        // has anything to clear.
-                        if (remember || uncleared || unknown)
-                          GuideAnchor(
-                            id: 'hangar.clear',
-                            child: StarBridgeActionButton(
-                              controlKey: const Key('hangar-reader-clear'),
-                              onActivate:
-                                  reader.canAct &&
-                                      !reader.busy &&
-                                      !_clearFlowActive
-                                  ? (source) =>
-                                        unawaited(_confirmClear(reader, source))
-                                  : null,
-                              child: Text(copy.clearData),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          // Only a remembered sign-in, or one a clear missed,
+                          // has anything to clear.
+                          if (remember || uncleared || unknown)
+                            GuideAnchor(
+                              id: 'hangar.clear',
+                              child: StarBridgeActionButton(
+                                controlKey: const Key('hangar-reader-clear'),
+                                onActivate:
+                                    reader.canAct &&
+                                        !reader.busy &&
+                                        !_clearFlowActive
+                                    ? (source) => unawaited(
+                                        _confirmClear(reader, source),
+                                      )
+                                    : null,
+                                child: Text(copy.clearData),
+                              ),
                             ),
-                          ),
-                        if (reader.busy && reader.phase != 'clearing')
-                          StarBridgeActionButton(
-                            controlKey: const Key('hangar-reader-cancel'),
-                            onActivate: (_) => unawaited(reader.cancel()),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const StarBridgeIcon(
-                                  StarBridgeIconSemantic.windowClose,
-                                ),
-                                const SizedBox(width: 8),
-                                Flexible(child: Text(copy.cancel)),
-                              ],
-                            ),
-                          )
-                        else if (_hasAccount)
-                          GuideAnchor(
-                            id: 'hangar.action',
-                            child: StarBridgeActionButton(
-                              controlKey: const Key('hangar-reader-action'),
-                              kind: StarBridgeActionKind.primary,
-                              onActivate: !reader.canAct
-                                  ? null
-                                  : reader.browserOpen && !complete
-                                  ? (source) =>
-                                        _readerAction(source, reader.read)
-                                  : (source) =>
-                                        _readerAction(source, reader.open),
+                          if (reader.busy && reader.phase != 'clearing')
+                            StarBridgeActionButton(
+                              controlKey: const Key('hangar-reader-cancel'),
+                              onActivate: (_) =>
+                                  unawaited(reader.cancelReading()),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  StarBridgeIcon(
-                                    reader.browserOpen && !complete
-                                        ? StarBridgeIconSemantic.forward
-                                        : StarBridgeIconSemantic.hangar,
+                                  const StarBridgeIcon(
+                                    StarBridgeIconSemantic.windowClose,
                                   ),
                                   const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      reader.browserOpen && !complete
-                                          ? reader.paused
-                                                ? copy.resume
-                                                : copy.start
-                                          : reader.phase == 'idle'
-                                          ? copy.open
-                                          : copy.retry,
-                                    ),
-                                  ),
+                                  Flexible(child: Text(copy.cancel)),
                                 ],
                               ),
+                            )
+                          else if (_hasAccount)
+                            GuideAnchor(
+                              id: 'hangar.action',
+                              child: StarBridgeActionButton(
+                                controlKey: const Key('hangar-reader-action'),
+                                kind: StarBridgeActionKind.primary,
+                                onActivate: !reader.canAct
+                                    ? null
+                                    : reader.browserOpen && !complete
+                                    ? (source) =>
+                                          _readerAction(source, reader.read)
+                                    : (source) =>
+                                          _readerAction(source, reader.open),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    StarBridgeIcon(
+                                      reader.browserOpen && !complete
+                                          ? StarBridgeIconSemantic.forward
+                                          : StarBridgeIconSemantic.hangar,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Flexible(
+                                      child: Text(
+                                        reader.browserOpen && !complete
+                                            ? reader.paused
+                                                  ? copy.resume
+                                                  : copy.start
+                                            : reader.phase == 'idle'
+                                            ? copy.open
+                                            : copy.retry,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        if (reader.browserOpen && !reader.busy && !complete)
-                          StarBridgeActionButton(
-                            controlKey: const Key('hangar-reader-reopen'),
-                            onActivate: reader.canAct
-                                ? (source) => _readerAction(source, reader.open)
-                                : null,
-                            child: Text(copy.retry),
-                          ),
-                      ],
-                    ),
-                  ],
+                          if (reader.browserOpen && !reader.busy && !complete)
+                            StarBridgeActionButton(
+                              controlKey: const Key('hangar-reader-reopen'),
+                              onActivate: reader.canAct
+                                  ? (source) =>
+                                        _readerAction(source, reader.open)
+                                  : null,
+                              child: Text(copy.retry),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
               SizedBox(
@@ -620,32 +633,36 @@ class _HangarPageState extends State<HangarPage> {
               if (complete &&
                   reader.view['canSave'] == true &&
                   widget.localFactory != null) ...[
-                GuideAnchor(
-                  id: 'hangar.save',
-                  child: LocalHangarSavePanel(
-                    key: ValueKey(reader.view['operationId']),
-                    port: widget.localFactory!(),
-                    view: reader.view,
-                    initialSource: _readerSource,
-                    onSaved: () {
-                      GuideScope.maybeOf(context)?.controller
-                          .markDone('hangar');
-                      guideReport(context, 'hangar.saved');
-                      _localRevision++;
-                      _back(finished: true);
-                    },
+                _completedReaderContent(
+                  GuideAnchor(
+                    id: 'hangar.save',
+                    child: LocalHangarSavePanel(
+                      key: ValueKey(reader.view['operationId']),
+                      port: widget.localFactory!(),
+                      view: reader.view,
+                      initialSource: _readerSource,
+                      onSaved: () {
+                        GuideScope.maybeOf(context)?.controller
+                            .markDone('hangar');
+                        guideReport(context, 'hangar.saved');
+                        _localRevision++;
+                        _back(finished: true);
+                      },
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),
               ],
               Expanded(
                 child: complete
-                    ? GuideAnchor(
-                        id: 'hangar.results',
-                        child: HangarReaderResults(
-                          view: reader.view,
-                          complete: true,
-                          arrivals: reader.arrivals,
+                    ? _completedReaderContent(
+                        GuideAnchor(
+                          id: 'hangar.results',
+                          child: HangarReaderResults(
+                            view: reader.view,
+                            complete: true,
+                            arrivals: reader.arrivals,
+                          ),
                         ),
                       )
                     : LayoutBuilder(
@@ -766,3 +783,16 @@ class _HangarPageState extends State<HangarPage> {
     );
   }
 }
+
+Widget _completedReaderContent(Widget child) => LayoutBuilder(
+  builder: (context, constraints) => constraints.maxWidth < 900
+      ? child
+      : Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: 760,
+            height: constraints.hasBoundedHeight ? constraints.maxHeight : null,
+            child: child,
+          ),
+        ),
+);

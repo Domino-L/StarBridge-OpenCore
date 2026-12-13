@@ -419,12 +419,14 @@ class _PreviewPageState extends State<OverlayAppearancePreviewPage>
     final snapshot = p.snapshot!;
     // Trial selection is not a value in the normal saved settings schema.
     final settings = p.settings!;
-    // 0.7.3 overlay v2: hidden appearances are not offered to try on.
+    // 0.7.3 overlay v2: hidden appearances are not offered to try on; nor
+    // (0.7.4, not yet) a visor appearance, which the card's motion shows.
     final appearances = snapshot.appearances
         .where(
           (a) =>
               a.isPreviewAvailable &&
-              !overlayAppearancesHiddenUntilV2.contains(a.id),
+              !overlayAppearancesHiddenUntilV2.contains(a.id) &&
+              !overlayVisorAppearances.contains(a.id),
         )
         .toList();
     final selected = appearances.where((a) => a.id == _skin).firstOrNull;
@@ -432,7 +434,6 @@ class _PreviewPageState extends State<OverlayAppearancePreviewPage>
       theme: settings['theme']! as String,
       startupTransition: settings['startupTransitionStyle']! as String,
       locksTheme: selected?.locksTheme ?? false,
-      supportsBloom: selected?.supportsBloom ?? false,
     );
     final fields = overlayWorkspaceFieldSpecs
         .where(
@@ -442,8 +443,6 @@ class _PreviewPageState extends State<OverlayAppearancePreviewPage>
               f.field != 'skin' &&
               (!(selected?.locksTheme ?? false) ||
                   !const {'theme', 'autoThemeByShip'}.contains(f.field)) &&
-              (f.field != 'nightShadowBloom' ||
-                  selected?.supportsBloom == true) &&
               f.userVisible,
         )
         .toList();
@@ -547,9 +546,6 @@ class _PreviewPageState extends State<OverlayAppearancePreviewPage>
                   options: p.appearanceOptions,
                   placementStates: _session.placementStates,
                   enabled: _editable && snapshot.appearanceOptionsEnabled,
-                  collectionTryOn: snapshot.appearanceProgressIds.contains(
-                    _skin,
-                  ),
                   onChanged: widget.module.updateAppearanceOptions,
                 ),
               ),

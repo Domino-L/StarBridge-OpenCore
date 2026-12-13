@@ -20,6 +20,17 @@ internal sealed partial class AchievementRuntime
     // Sampling already atomically persisted the completed run and pending observation.
     internal void ContractQueued() { Interlocked.Exchange(ref _nextAttempt, 0); Wake(); }
 
+    internal string? MissingGauntletPrerequisite(ContractObservation observation)
+    {
+        if (!observation.IsValid || ContractAchievementPolicy.GauntletAward(observation.Contract) is not { } id ||
+            !AchievementPrerequisitePolicy.Rules.TryGetValue(id, out var rule) ||
+            rule.Prerequisites.Count != 1 || ReadPublished(_current()) is not { } local)
+            return null;
+        var earned = local.Snapshot.EarnedAt;
+        return !earned.ContainsKey(id) && observation.PredictGauntletAward(earned) is null
+            ? rule.Prerequisites[0] : null;
+    }
+
     private async Task<AchievementSnapshot> UpdateContractsAsync(BridgeAccountContext owner, long generation,
         AchievementSnapshot snapshot, Func<bool> current, CancellationToken token)
     {
@@ -38,15 +49,28 @@ internal sealed partial class AchievementRuntime
                 token.ThrowIfCancellationRequested(); if (!current()) return snapshot;
                 receipt.Validate();
                 if (!receipt.EarnedAt.ContainsKey("contract-first")) throw new InvalidDataException("Contract acknowledgement is missing.");
+                var confirmed = snapshot.MergeConfirmed(receipt.Snapshot);
                 if (acknowledged is null)
                 {
                     try { _contractRecords?.Confirm(owner, observation, receipt, current); }
                     catch (Exception error) when (ContractRecordStore.IsStorageError(error)) { }
-                    foreach (var id in receipt.NewlyEarned)
-                        if (ContractAchievementPolicy.IsAward(id) && current()) _seriesEarned?.Invoke(generation, id, 0, receipt.EarnedAt[id]);
+                    // A skipped run still gets its acknowledgement and collection update.
+                    if (ContractAchievementPolicy.GauntletAward(observation.Contract) is null ||
+                        observation.PredictGauntletAward(confirmed.EarnedAt) is not null)
+                        foreach (var id in receipt.NewlyEarned)
+                            if (current() && AchievementPrerequisitePolicy.IsSatisfied(id, confirmed.EarnedAt,
+                                id == ContractAchievementPolicy.GauntletGraduate ? receipt.EarnedAt[id] : observation.CompletedAt))
+                                _seriesEarned?.Invoke(generation, id, 0, receipt.EarnedAt[id]);
+                    // D503: x/5 step of an unfinished veteran award, counted by the server for this run's family only.
+                    var veteran = observation.CompleteRun && ContractAchievementPolicy.TsgContracts.Contains(observation.Contract) ? "contract-tsg-veteran"
+                        : observation.CompleteRun && ContractAchievementPolicy.IsHyperion(observation.Contract) ? "contract-hyperion-veteran" : null;
+                    if (veteran is not null && current() && !confirmed.EarnedAt.ContainsKey(veteran) &&
+                        receipt.Snapshot.Progress?.GetValueOrDefault(veteran) is int done and >= 1 and < 5 &&
+                        done > (snapshot.Progress?.GetValueOrDefault(veteran) ?? 0))
+                        _progressObserved?.Invoke(generation, veteran, observation.CompletedAt, new(done, 5));
                 }
                 acknowledged = receipt;
-                snapshot = snapshot.MergeConfirmed(receipt.Snapshot);
+                snapshot = confirmed;
                 using var lease = _contractStore.Open(owner); var state = lease.Read();
                 lease.Save(new(state.Runs.Select(r => r.MissionId == observation.MissionId && r.Pending == observation
                     ? r with { Pending = null, Confirmed = true } : r).ToArray()), current);

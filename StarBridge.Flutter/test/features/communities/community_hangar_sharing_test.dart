@@ -106,6 +106,10 @@ void main() {
       'editRef': 'a' * 32,
       'selectedRefs': ['b' * 32, 'c' * 32],
       'inventoryMode': 'auto',
+      // JOIN-SHARING FIX5: the write names the expected membership so the
+      // Host can reject it if the member left and rejoined in between.
+      'membershipRef': 'c' * 32,
+      'joinedAt': '2026-09-12T12:34:56.1234567+00:00',
     });
   });
   test('join choices keep the authoritative community code', () {

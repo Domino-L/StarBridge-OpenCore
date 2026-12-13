@@ -7,6 +7,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../common/social_read_activity.dart';
@@ -218,8 +219,9 @@ class _CommunityPresetDialogState extends State<CommunityPresetDialog> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
-    child: AlertDialog(
-      title: Text(t(_import ? 'importPreset' : 'sharePreset')),
+    child: StarBridgeAlertDialog(
+      title: t(_import ? 'importPreset' : 'sharePreset'),
+      maxWidth: 440,
       content: SizedBox(
         width: 440,
         child: ConstrainedBox(
@@ -299,27 +301,24 @@ class _CommunityPresetDialogState extends State<CommunityPresetDialog> {
         ),
       ),
       actions: [
-        StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
-          onActivate: _busy
-              ? null
-              : (source) => dismissStarBridgeDialog(context, source: source),
-          child: Text(t('close')),
-        ),
+        if (_busy)
+          StarBridgeDialogAction(label: t('close'), onActivate: null)
+        else
+          StarBridgeDialogAction.close(label: t('close')),
         if (_catalog == null &&
             !_invalidated &&
             !_uncertain &&
             _imported == null)
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: t('retry'),
             kind: StarBridgeActionKind.quiet,
             onActivate: _busy ? null : (_) => _load(),
-            child: Text(t('retry')),
           ),
         if (_import && _catalog != null && _imported == null)
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: t('importPreset'),
             kind: StarBridgeActionKind.primary,
             onActivate: _busy || _invalidated || _uncertain ? null : _apply,
-            child: Text(t('importPreset')),
           ),
       ],
     ),

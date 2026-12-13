@@ -5,6 +5,7 @@ import '../../platform/bridge/bridge_envelope.dart';
 import '../../platform/bridge/bridge_account_access.dart';
 import '../onboarding/connection_mode_port.dart';
 import 'communities_module.dart';
+import 'menu_directory_failure_policy.dart';
 import 'community_own_avatar.dart';
 import 'community_ships_port.dart';
 import 'community_activity.dart';
@@ -22,6 +23,7 @@ abstract class CommunityBridgeTransport
     this.ownAvatar,
     this.connectionMode,
     this.scmOnly,
+    this.relayedDirectoryRead = false,
   }) {
     _activity = CommunityActivity(
       session,
@@ -42,6 +44,7 @@ abstract class CommunityBridgeTransport
   }
   final BridgeClientSession session;
   final ConnectionModeControl? connectionMode;
+  final bool relayedDirectoryRead;
 
   /// True for a SCM account without a linked legacy account. The relay cannot
   /// disband for it or deliver invitations to private chats and rooms, so those
@@ -167,7 +170,16 @@ abstract class CommunityBridgeTransport
     Map<String, Object?> payload, {
     Duration? timeout,
     bool Function()? officialAnnouncementCurrent,
+    bool Function()? menuDirectoryCurrent,
   }) async {
+    void checkMenuDirectoryCurrent() {
+      if (name == 'communities.read' && menuDirectoryCurrent?.call() == false) {
+        // Keep a catch-up read owed to this page. Its retry owner schedules
+        // nothing while hidden, and showing it again uses a fresh scope.
+        throw const CommunityFailure('readTransient');
+      }
+    }
+
     final officialAnnouncement = _officialAnnouncementCommands.contains(name);
     if (officialAnnouncementCurrent != null && !officialAnnouncement) {
       throw ArgumentError.value(name, 'name');
@@ -220,6 +232,7 @@ abstract class CommunityBridgeTransport
             'communities.chatDetail' => 'communities.chatDetail',
             'communities.markChatRead' => 'communities.markChatRead',
             'communities.sendChat' => 'communities.sendChat',
+            'communities.chatFeatures' => 'communities.chatFeatures',
             'overlay.getWorkspace' ||
             'overlay.updateWorkspace' => 'overlay.presetSharing',
             'communities.admissions' => 'communities.admissions',
@@ -251,7 +264,10 @@ abstract class CommunityBridgeTransport
             _ => 'communities.commands',
           };
     if (_closed || !session.hostCapabilities.contains(capability)) {
-      throw const CommunityFailure('unavailable');
+      throw CommunityFailure.beforeDispatch(
+        'unavailable',
+        reason: _closed ? 'closed' : 'capability',
+      );
     }
     if (!onlineTrafficAllowed) {
       if (connectionMode?.failed == false &&
@@ -261,22 +277,59 @@ abstract class CommunityBridgeTransport
             ConnectionModeState.signInRequired,
             ConnectionModeState.recoveryRequired,
           }.contains(connectionMode?.snapshot.state)) {
-        throw const BridgeClientException('account.local_mode');
+        throw const _CommunityLocalModeBeforeDispatch();
       }
-      throw const CommunityFailure('unavailable');
+      throw const CommunityFailure.beforeDispatch(
+        'unavailable',
+        reason: 'mode',
+      );
     }
-    final accountRequest = session.beginRequest(
-      'account.getCurrent',
-      timeout: remaining(),
-      payload: const {'schemaVersion': 1},
-    );
-    _pending.add(accountRequest);
-    final account = await accountRequest.future.whenComplete(
-      () => _pending.remove(accountRequest),
-    );
-    if (_closed ||
-        epoch != _epoch ||
-        account.payload['schemaVersion'] != 1 ||
+    final BridgeEnvelope account;
+    checkMenuDirectoryCurrent();
+    try {
+      final accountRequest = session.beginRequest(
+        'account.getCurrent',
+        timeout: remaining(),
+        payload: const {'schemaVersion': 1},
+      );
+      _pending.add(accountRequest);
+      account = await accountRequest.future.whenComplete(
+        () => _pending.remove(accountRequest),
+      );
+    } catch (error) {
+      if (error is BridgeClientException &&
+          error.code == 'account.local_mode') {
+        throw const _CommunityLocalModeBeforeDispatch();
+      }
+      if (relayedDirectoryRead && name == 'communities.read') {
+        if (_closed) {
+          throw const CommunityFailure.beforeDispatch(
+            'unavailable',
+            reason: 'closed',
+          );
+        }
+        checkMenuDirectoryCurrent();
+        if (error is BridgeClientException &&
+            MenuDirectoryFailurePolicy.classifies(error.code)) {
+          rethrow;
+        }
+        if (!MenuDirectoryFailurePolicy.retries(error, accountRead: true)) {
+          if (error is BridgeClientException) rethrow;
+          throw const CommunityFailure('dataInvalid');
+        }
+      }
+      throw const CommunityFailure.beforeDispatch(
+        'unavailable',
+        reason: 'accountError',
+      );
+    }
+    checkMenuDirectoryCurrent();
+    if (relayedDirectoryRead &&
+        name == 'communities.read' &&
+        account.payload['schemaVersion'] != 1) {
+      throw const CommunityFailure('dataInvalid');
+    }
+    if (account.payload['schemaVersion'] != 1 ||
         (officialAnnouncement ||
                 _officialGovernanceManagementCommands.contains(name) ||
                 name.startsWith('officialFleet.governance.') ||
@@ -285,10 +338,19 @@ abstract class CommunityBridgeTransport
             ? account.payload['state'] != 'signedIn'
             : !hasRelayAccount(account)) ||
         account.accountContext == null) {
-      throw CommunityFailure(
+      throw CommunityFailure.beforeDispatch(
         accountTemporarilyUnavailable(account)
             ? 'unavailable'
             : 'identityUnavailable',
+        reason: _closed ? 'closed' : 'accountUnavailable',
+      );
+    }
+    if (_closed ||
+        epoch != _epoch ||
+        account.sessionGeneration != session.activeGeneration) {
+      throw CommunityFailure.beforeDispatch(
+        'unavailable',
+        reason: _closed ? 'closed' : 'scopeChanged',
       );
     }
     // Only the three official announcement commands have this local fence.
@@ -299,35 +361,45 @@ abstract class CommunityBridgeTransport
             officialAnnouncementCurrent?.call() != true)) {
       throw const OfficialAnnouncementNotDispatched._();
     }
-    final commandRequest = session.beginRequest(
-      name,
-      timeout:
-          remaining() ??
-          (name == 'communities.pickLogo' ||
-                  name == 'communities.saveHangarSharing' &&
-                      payload['includeImages'] == true
-              ? const Duration(minutes: 5)
-              : name == 'communities.sendInvite' ||
-                    name == 'communities.resumeInvite'
-              ? const Duration(seconds: 75)
-              : name == 'communities.ships'
-              ? const Duration(seconds: 45)
-              : name == 'communities.execute' ||
-                    name == 'communities.hangarSharing'
-              ? const Duration(seconds: 45)
-              : null),
-      // Overlay is device-local and rejects accountContext. Still gate its
-      // initiation and late response with the surrounding account/epoch checks.
-      accountContext:
-          name == 'overlay.getWorkspace' || name == 'overlay.updateWorkspace'
-          ? null
-          : account.accountContext,
-      payload: {'schemaVersion': 1, ...payload},
-    );
+    final BridgeRequestOperation commandRequest;
+    checkMenuDirectoryCurrent();
+    try {
+      commandRequest = session.beginRequest(
+        name,
+        timeout:
+            remaining() ??
+            (name == 'communities.pickLogo' ||
+                    name == 'communities.saveHangarSharing' &&
+                        payload['includeImages'] == true
+                ? const Duration(minutes: 5)
+                : name == 'communities.sendInvite' ||
+                      name == 'communities.resumeInvite'
+                ? const Duration(seconds: 75)
+                : name == 'communities.ships'
+                ? const Duration(seconds: 45)
+                : name == 'communities.execute' ||
+                      name == 'communities.hangarSharing'
+                ? const Duration(seconds: 45)
+                : null),
+        // Overlay is device-local and rejects accountContext. Still gate its
+        // initiation and late response with the surrounding account/epoch checks.
+        accountContext:
+            name == 'overlay.getWorkspace' || name == 'overlay.updateWorkspace'
+            ? null
+            : account.accountContext,
+        payload: {'schemaVersion': 1, ...payload},
+      );
+    } on BridgeDisconnectedException {
+      throw CommunityFailure.beforeDispatch(
+        'unavailable',
+        reason: _closed ? 'closed' : 'bridge',
+      );
+    }
     _pending.add(commandRequest);
     final response = await commandRequest.future.whenComplete(
       () => _pending.remove(commandRequest),
     );
+    checkMenuDirectoryCurrent();
     if (_closed || epoch != _epoch) {
       throw const CommunityFailure('identityUnavailable');
     }
@@ -354,6 +426,7 @@ abstract class CommunityBridgeTransport
         'communities.identityUnavailable' ||
         'account.reauthorization_required' => 'identityUnavailable',
         'communities.dataInvalid' => 'dataInvalid',
+        'communities.readTransient' => 'readTransient',
         'membershipEvidenceStale' => 'membershipEvidenceStale',
         'communities.mediaChanged' => 'mediaChanged',
         'communities.announcementsChanged' => 'announcementsChanged',
@@ -376,6 +449,17 @@ abstract class CommunityBridgeTransport
     await _changes.close();
     await _shipRefreshes.close();
   }
+}
+
+/// Classifies local failures before the organization command could be sent.
+bool isCommunityPreDispatchFailure(Object error) =>
+    // Only a failure raised before beginRequest proves nothing was sent; a
+    // post-dispatch Bridge error that maps to 'unavailable' stays unknown.
+    error is CommunityFailure && error.beforeDispatch ||
+    error is _CommunityLocalModeBeforeDispatch;
+
+final class _CommunityLocalModeBeforeDispatch extends BridgeClientException {
+  const _CommunityLocalModeBeforeDispatch() : super('account.local_mode');
 }
 
 /// A local proof that the official announcement command was not dispatched.

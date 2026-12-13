@@ -58,17 +58,22 @@ internal static class OfficialFleetReadModel
             var id = OfficialFleetPublicId.Read(row.GetProperty("userId"));
             if (id <= 0 || !ids.Add(id)) throw Invalid();
             var identity = identities is null ? null : identities.GetValueOrDefault(id) ?? throw OfficialFleetMemberIdentity.Invalid();
-            var linked = identity?.State == "visible";
-            var restricted = identity?.State == "restricted";
+            var moderatedCallsign = identity?.CallsignModerated == true;
+            var linked = identity?.State == "visible" && !moderatedCallsign;
+            var restricted = identity?.State == "restricted" || moderatedCallsign;
+            var unavailable = identity?.IsUnavailable == true;
             return new {
-                memberRef = reference(id), callsign = linked ? identity!.Callsign : restricted ? "—" : Text(row, "nickname", 256) ?? "—", gameId = "",
-                avatarUrl = linked || restricted ? null : AvatarUrl(row), officialRankName = Text(row, "organizationRank", 128),
-                identityState = linked ? "starBridge" : restricted ? "restricted" : "scm",
-                avatarImageData = linked ? identity!.AvatarImageData : null,
-                profileTargetRef = linked ? reference(id) : null,
+                memberRef = reference(id), callsign = moderatedCallsign ? "成员" :
+                    linked ? identity!.Callsign : Text(row, "nickname", 256) ?? (restricted ? "" : "—"), gameId = "",
+                avatarUrl = linked || moderatedCallsign ? null : AvatarUrl(row), officialRankName = Text(row, "organizationRank", 128),
+                identityState = linked ? "starBridge" : unavailable ? "unavailable" :
+                    moderatedCallsign && identity!.CanMatchRealtime ? "callsignModerated" : restricted ? "restricted" : "scm",
+                avatarImageData = linked || moderatedCallsign ? identity!.AvatarImageData : null,
+                profileTargetRef = identity?.CanOpenProfile == true ? reference(id) : null,
+                profileEntryAllowed = identity?.ProfileEntryAllowed == false || moderatedCallsign ? false : (bool?)null,
                 // Only a Java-verified visible link to the viewer's own business subject.
-                isSelf = linked && id == selfMemberId ? true : (bool?)null,
-                officialRankValue = (int?)null, presence = "unknown", starBridgeConnected = linked ? true : (bool?)null,
+                isSelf = identity?.HasBusinessIdentity == true && id == selfMemberId ? true : (bool?)null,
+                officialRankValue = (int?)null, presence = "unknown", starBridgeConnected = linked || identity?.CanMatchRealtime == true ? true : (bool?)null,
                 server = new { state = "unknown" }, ship = new { state = "unknown" }, location = new { state = "unknown" },
                 arrivalPending = false
             };

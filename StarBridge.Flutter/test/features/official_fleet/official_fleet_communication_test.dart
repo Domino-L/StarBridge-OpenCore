@@ -13,6 +13,7 @@ import 'package:starbridge_flutter/design_system/styles/future_restraint_style.d
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/common/organization_announcement_management_port.dart';
+import 'package:starbridge_flutter/features/common/organization_activity_layout.dart';
 import 'package:starbridge_flutter/features/common/organization_communication.dart';
 import 'package:starbridge_flutter/features/communities/community_activity_port.dart';
 import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
@@ -35,6 +36,9 @@ import 'package:starbridge_flutter/features/official_fleet/official_fleet_featur
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_models.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_port.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_page.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_rally.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_activity_section.dart';
+import 'package:starbridge_flutter/platform/bridge/activity_scope_handoff.dart';
 import 'package:starbridge_flutter/features/official_fleet/unavailable_official_fleet_overview_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/unavailable_official_fleet_ships_adapter.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
@@ -57,18 +61,39 @@ void main() {
     WidgetTester tester,
     _Harness host, {
     OrganizationAnnouncementManagementPort? management,
+    bool activeRally = false,
+    bool activities = false,
     Size window = const Size(2364, 1384),
   }) async {
     size(tester, window);
-    final initial = await InMemoryOfficialFleetAdapter.forReview(
-      signedIn: true,
-    ).read();
+    final initial = await InMemoryOfficialFleetAdapter.forReview(signedIn: true)
+        .read();
+    if (activities) {
+      host.activities = true;
+      host.session.acceptHostCapabilities([
+        ...host.session.hostCapabilities,
+        activityScopeMethod,
+        activityReadMethod,
+      ]);
+    }
+    if (activeRally) {
+      host.session.acceptHostCapabilities([
+        ...host.session.hostCapabilities,
+        BridgeOfficialFleetRallyPort.command,
+      ]);
+    }
     final module = createOfficialFleetModule(
       _Identity(initial),
       UnavailableOfficialFleetOverviewAdapter(),
       InMemoryOfficialFleetMembersAdapter.forReview(),
       UnavailableOfficialFleetShipsAdapter(),
       communicationFactory: (_) => host.adapter(),
+      rally: activeRally
+          ? OfficialFleetRallyController(
+              BridgeOfficialFleetRallyPort(host.session),
+              now: () => _rallyStart.add(const Duration(minutes: 1)),
+            )
+          : null,
     );
     if (management != null) {
       module.communication.configureAnnouncementManagement(
@@ -91,7 +116,22 @@ void main() {
           FutureRestraintStyle.resolve(AppearanceMode.dark),
           const Locale('zh', 'CN'),
         ),
-        home: Scaffold(body: OfficialFleetPage(module: module)),
+        // Open activities: the section gets an activity-capable session directly (the page's
+        // in-memory fleet port has no activity bridge, so it always shows the closed 0.7.3 page).
+        home: Scaffold(
+          body: activities
+              ? SingleChildScrollView(
+                  child: OfficialFleetActivitySection(
+                    rally: OfficialFleetRallyController(
+                      BridgeOfficialFleetRallyPort(host.session),
+                    ),
+                    communication: module.communication,
+                    fleet: module.projection.value.fleet!,
+                    session: host.session,
+                  ),
+                )
+              : OfficialFleetPage(module: module),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -274,11 +314,7 @@ void main() {
     tester,
   ) async {
     final host = _Harness();
-    final module = await pumpUpper(
-      tester,
-      host,
-      window: const Size(1084, 744),
-    );
+    final module = await pumpUpper(tester, host, window: const Size(1084, 744));
     expect(tile, findsNothing);
     expect(tester.takeException(), isNull);
     module.communication.reset();
@@ -295,7 +331,7 @@ void main() {
     expect(announce, findsOneWidget);
     await tester.tap(announce);
     await tester.pumpAndSettle();
-    expect(find.text('舰队活动'), findsOneWidget);
+    expect(find.byKey(const Key('organization-activity-page')), findsOneWidget);
     final create = find.byKey(
       const ValueKey('community-announcement-create-entry'),
     );
@@ -312,6 +348,129 @@ void main() {
     await tester.pump();
   });
 
+  for (final canPublish in [true, false]) {
+    testWidgets(
+      canPublish
+          ? 'an active rally keeps the publish action and opens its editor'
+          : 'an active rally hides the publish action from viewers without permission',
+      (tester) async {
+        final port = _AlignedManagement()..editorFailure = !canPublish;
+        // Main-fleet publishing comes from the management port; the read
+        // itself never claims management (the bridge rejects that).
+        final host = _Harness();
+        final module = await pumpUpper(
+          tester,
+          host,
+          management: port,
+          activeRally: true,
+        );
+        await tester.tap(
+          find.byKey(const Key('official-fleet-tab-broadcasts')),
+        );
+        await tester.pumpAndSettle();
+        final stage = find.byKey(const Key('organization-activity-page'));
+        expect(
+          find.descendant(
+            of: stage,
+            matching: find.byKey(const Key('official-fleet-rally-text-shown')),
+          ),
+          findsOneWidget,
+        );
+        final publish = find.descendant(
+          of: stage,
+          matching: find.byKey(
+            const Key('community-announcement-create-entry'),
+          ),
+        );
+        expect(publish, canPublish ? findsOneWidget : findsNothing);
+        if (canPublish) {
+          expect(
+            find.descendant(of: publish, matching: find.text('发布新公告')),
+            findsOneWidget,
+          );
+          await tester.ensureVisible(publish);
+          await tester.tap(publish);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('announcement-title')), findsOneWidget);
+          expect(port.managed, isEmpty);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        module.rally.bind(null);
+        module.communication.reset();
+        await tester.pump();
+      },
+    );
+  }
+
+  testWidgets(
+    'closed activities: announcement read failure replaces the old summary and refreshes in place',
+    (tester) async {
+      final host = _Harness();
+      final module = await pumpUpper(tester, host);
+      await tester.tap(find.byKey(const Key('official-fleet-tab-broadcasts')));
+      await tester.pumpAndSettle();
+      final title = find.text(announcementRow()['title'] as String);
+      expect(title, findsWidgets);
+      host.announcementFailure = 'communities.unavailable';
+      // Closed activities (this harness has no activity bridge) now use the same page as open
+      // ones (D204), so a failed refresh behaves the same way.
+      final entry = tester.widget<CommunityAnnouncementEntry>(
+        find.byType(CommunityAnnouncementEntry, skipOffstage: false).first,
+      );
+      await entry.controller!.refresh();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('activity-announcement-read-error')),
+        findsOneWidget,
+      );
+      expect(title, findsNothing);
+      host.announcementFailure = null;
+      await tester.tap(find.byKey(const Key('announcement-entry-refresh')));
+      await tester.pumpAndSettle();
+      expect(title, findsWidgets);
+      expect(
+        find.byKey(const Key('activity-announcement-read-error')),
+        findsNothing,
+      );
+      module.communication.reset();
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'open activities: announcement read failure replaces the old summary and refreshes in place',
+    (tester) async {
+      final host = _Harness();
+      final module = await pumpUpper(tester, host, activities: true);
+      final title = find.text(announcementRow()['title'] as String);
+      expect(title, findsWidgets);
+      host.announcementFailure = 'communities.unavailable';
+      final entry = tester.widget<CommunityAnnouncementEntry>(
+        find.ancestor(
+          of: find.byKey(
+            const Key('organization-activity-page'),
+            skipOffstage: false,
+          ),
+          matching: find.byType(CommunityAnnouncementEntry),
+        ),
+      );
+      await entry.controller!.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('这个组织还没有活动'), findsNothing);
+      expect(title, findsNothing);
+      expect(
+        find.byKey(const Key('activity-announcement-read-error')),
+        findsOneWidget,
+      );
+      host.announcementFailure = null;
+      await tester.tap(find.byKey(const Key('announcement-entry-refresh')));
+      await tester.pumpAndSettle();
+      expect(title, findsWidgets);
+      module.communication.reset();
+      await tester.pump();
+    },
+  );
+
   testWidgets('a viewer who may not manage sees the page without publishing', (
     tester,
   ) async {
@@ -320,7 +479,7 @@ void main() {
     final module = await pumpUpper(tester, host, management: port);
     await tester.tap(find.byKey(const Key('official-fleet-tab-broadcasts')));
     await tester.pumpAndSettle();
-    expect(find.text('舰队活动'), findsOneWidget);
+    expect(find.byKey(const Key('organization-activity-page')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('community-announcement-history-entry')),
       findsOneWidget,
@@ -331,6 +490,28 @@ void main() {
     );
     expect(find.byKey(const Key('official-fleet-rally-start')), findsNothing);
     expect(find.textContaining('即将推出'), findsNothing);
+    expect(tester.takeException(), isNull);
+    module.communication.reset();
+    await tester.pump();
+  });
+
+  testWidgets('without activity methods the page still fills the panel', (
+    tester,
+  ) async {
+    // D296: the page used to sit in a scroll viewport here, fell back to a
+    // fixed 550 height and left the lower half of the panel empty.
+    final host = _Harness();
+    final module = await pumpUpper(tester, host);
+    await tester.tap(find.byKey(const Key('official-fleet-tab-broadcasts')));
+    await tester.pumpAndSettle();
+    final page = find.byKey(const Key('organization-activity-page'));
+    expect(page, findsOneWidget);
+    expect(
+      find.ancestor(of: page, matching: find.byType(Scrollable)),
+      findsNothing,
+    );
+    final layout = tester.getRect(find.byType(OrganizationActivityLayout));
+    expect(layout.height, greaterThan(800));
     expect(tester.takeException(), isNull);
     module.communication.reset();
     await tester.pump();
@@ -1492,7 +1673,9 @@ void main() {
                   .toImage();
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
           final output = Directory(
-            developmentFixturePath('StarBridge-Reviews/official-fleet-collaboration-20261014/screenshots'),
+            developmentFixturePath(
+              'StarBridge-Reviews/official-fleet-collaboration-20261014/screenshots',
+            ),
           );
           await output.create(recursive: true);
           await File('${output.path}/chat-${viewport.width.toInt()}.png')
@@ -1529,12 +1712,38 @@ void main() {
       await tester.pump();
     });
   }
+  test('TODO 77: a reconnect recovery reopens a read-only main fleet chat; '
+      'off by default unless the composition turns it on', () async {
+    final host = _Harness();
+    final communication = OrganizationCommunication(
+      (_) => host.adapter(),
+      rereadOnReconnect: true,
+    );
+    addTearDown(host.close);
+    addTearDown(communication.dispose);
+    await communication.open('officialFleet:7');
+    expect(communication.reconnectRecovery, isNotNull);
+    communication.retainReadOnly();
+    expect(communication.readOnly, isTrue);
+    await communication.reconnectRecovery!.recover();
+    expect(
+      communication.readOnly,
+      isFalse,
+      reason: 'as refreshReadback: read-only reopens, not a silent read',
+    );
+    final menu = OrganizationCommunication((_) => host.adapter());
+    addTearDown(menu.dispose);
+    await menu.open('officialFleet:7');
+    expect(menu.reconnectRecovery, isNull);
+  });
 }
 
 const _renewalRef = 'c1111111111111111111111111111111';
 const _renewalSender = 'd2222222222222222222222222222222';
+final _rallyStart = DateTime.utc(2026, 10, 22, 12);
 
 final class _Harness {
+  bool activities = false;
   _Harness() {
     final pair = InMemoryBridgeConnection.createPair();
     host = pair.host;
@@ -1554,8 +1763,81 @@ final class _Harness {
         activityWaits.add(request);
         return;
       }
+      if (activities &&
+          (request.name == activityScopeMethod ||
+              request.name == activityReadMethod)) {
+        final closing =
+            request.payload.containsKey('scopeRef') &&
+            request.name == activityScopeMethod;
+        await host.send(
+          BridgeEnvelope(
+            protocolVersion: 1,
+            messageType: 'response',
+            name: request.name,
+            correlationId: request.correlationId,
+            sessionGeneration: request.sessionGeneration,
+            accountContext: context,
+            payload: request.name == activityReadMethod
+                ? const {
+                    'schemaVersion': 1,
+                    'complete': true,
+                    'organizations': [],
+                  }
+                : closing
+                ? const {'schemaVersion': 1, 'closed': true}
+                : const {
+                    'schemaVersion': 1,
+                    'scopeRef': 'fleet-activity-scope',
+                  },
+            status: 'ok',
+          ),
+        );
+        return;
+      }
       final action = request.payload['action'];
-      if (action == 'chat' && chatFailure != null) {
+      if (request.name == BridgeOfficialFleetRallyPort.command) {
+        await host.send(
+          BridgeEnvelope(
+            protocolVersion: 1,
+            messageType: 'response',
+            name: request.name,
+            correlationId: request.correlationId,
+            sessionGeneration: request.sessionGeneration,
+            accountContext: context,
+            payload: {
+              'schemaVersion': 1,
+              'sourceRef': sourceRef,
+              'onlineCount': 4,
+              if (action == 'eligibility') ...{
+                'canStart': false,
+                'remainingThisHour': 0,
+              } else
+                'rally': {
+                  'rallyId': 'b' * 32,
+                  'text': 'Fixture rally',
+                  'minutes': 30,
+                  'startedAt': _rallyStart.toIso8601String(),
+                  'expiresAt': _rallyStart
+                      .add(const Duration(minutes: 30))
+                      .toIso8601String(),
+                  'state': 'active',
+                  'coming': 1,
+                  'cannot': 0,
+                  'pending': 3,
+                  'response': null,
+                },
+            },
+            status: 'ok',
+          ),
+        );
+        return;
+      }
+      final readFailure = switch (action) {
+        'chat' => chatFailure,
+        'announcements' => announcementFailure,
+        _ => null,
+      };
+      if (readFailure != null) {
         await host.send(
           BridgeEnvelope(
             protocolVersion: 1,
@@ -1567,7 +1849,7 @@ final class _Harness {
             payload: const {},
             status: 'error',
             error: BridgeErrorBody(
-              code: chatFailure!,
+              code: readFailure,
               message: 'Synthetic read denial',
               retryable: false,
             ),
@@ -1679,7 +1961,9 @@ final class _Harness {
                     'hasAttachment': false,
                     'authorIdentityState': 'visible',
                     'authorIdentityVersion': 'b' * 64,
-                    'identityObservedAtUtc': DateTime.now().toUtc().toIso8601String(),
+                    'identityObservedAtUtc': DateTime.now()
+                        .toUtc()
+                        .toIso8601String(),
                     'identityValidUntilUtc': DateTime.now()
                         .toUtc()
                         .add(const Duration(seconds: 5))
@@ -1729,7 +2013,7 @@ final class _Harness {
       canChat = true;
   String targetRef = 'a' * 32;
   int unread = 0;
-  String? chatFailure;
+  String? chatFailure, announcementFailure;
   Object? officialActivity = false;
   bool activityFieldPresent = true;
   String sourceRef = 'officialFleet:7';

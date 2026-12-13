@@ -1,6 +1,9 @@
+import '../../design_system/interaction/starbridge_context_region.dart';
+import '../../design_system/interaction/starbridge_menu_anchor.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 
 import '../../design_system/styles/marketplace_palette.dart';
@@ -28,9 +31,13 @@ class MarketCard extends StatelessWidget {
     this.best,
     this.drawer,
     this.watched = false,
+    this.menu = const [],
     super.key,
   });
   final MarketRow row;
+
+  /// The card's right-click menu (context menu step 4); empty = none.
+  final List<StarBridgeMenuEntry> menu;
 
   /// A followed item: a small red heart in the top-right corner (G3).
   final bool watched;
@@ -47,7 +54,16 @@ class MarketCard extends StatelessWidget {
   /// known. Drives the 最低价 / 最高收购 tag; unknown shows no tag.
   final num? best;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => menu.isEmpty
+      ? _card(context)
+      : StarBridgeContextMenu(
+      mergeSemantics: false,
+          semanticLabel: marketText(context, 'menuItem'),
+          entries: menu,
+          child: _card(context),
+        );
+
+  Widget _card(BuildContext context) {
     final name = marketOrderTitle(context, row);
     final price = row[trending ? 'price' : 'unitPrice'];
     final colors = context.tokens.colors;
@@ -245,7 +261,7 @@ class MarketCard extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(12, 9, 12, 4),
                   child: SizedBox(
                     height: 36,
-                    child: Text(
+                    child: MarketChangeText(
                       name,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -295,8 +311,8 @@ class MarketCard extends StatelessWidget {
                           side: side,
                           price: price,
                           quantity:
-                              row['remainingQuantity'] ??
-                              row['availableQuantity'],
+                              row['availableQuantity'] ??
+                              row['remainingQuantity'],
                         )
                       else
                         MarketPrice(price),
@@ -415,17 +431,30 @@ class MarketCatalogCard extends StatelessWidget {
     this.cards = true,
     this.category = 0,
     this.drawer,
+    this.menu = const [],
     super.key,
   });
   final MarketRow row;
   final VoidCallback? open;
   final bool cards;
+
+  /// The card's right-click menu (context menu step 4); empty = none.
+  final List<StarBridgeMenuEntry> menu;
   final int category;
 
   /// Hover drawer content (方案 E), shown for the card layout only.
   final WidgetBuilder? drawer;
   @override
-  Widget build(BuildContext context) => MarketHoverCard(
+  Widget build(BuildContext context) => menu.isEmpty
+      ? _card(context)
+      : StarBridgeContextMenu(
+      mergeSemantics: false,
+          semanticLabel: marketText(context, 'menuItem'),
+          entries: menu,
+          child: _card(context),
+        );
+
+  Widget _card(BuildContext context) => MarketHoverCard(
     radius: 0,
     lift: cards,
     drawer: cards ? drawer : null,

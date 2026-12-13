@@ -70,8 +70,8 @@ class CommunityChatComposer extends StatelessWidget {
             onSend: onSend,
             child: StarBridgeFieldFrame(
               enabled: enabled,
-              builder: (_, focus) => CommunityChatTypingFlow(
-                controller: controller,
+              builder: (_, focus) => CommunityChatFocusLine(
+                focus: focus,
                 child: TextField(
                   focusNode: focus,
                   key: inputKey,
@@ -91,6 +91,7 @@ class CommunityChatComposer extends StatelessWidget {
                           '${communityChatText(context, 'keys')}',
                     ),
                   ),
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
             ),
@@ -106,7 +107,10 @@ class CommunityChatComposer extends StatelessWidget {
                 '${value.text.characters.length}/$maxLength',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   fontFamily: tokens.typography.monoFamily,
-                  color: tokens.colors.textDisabled,
+                  // D543: readable once there is a draft.
+                  color: value.text.isEmpty
+                      ? tokens.colors.textDisabled
+                      : tokens.colors.textSecondary,
                 ),
               ),
             ),
@@ -139,6 +143,7 @@ class CommunityChatComposer extends StatelessWidget {
             decoration: InputDecoration(
               labelText: communityChatText(context, 'draft'),
             ),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
       ),

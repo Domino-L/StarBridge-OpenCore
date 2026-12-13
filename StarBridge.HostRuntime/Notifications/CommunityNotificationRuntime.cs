@@ -17,7 +17,8 @@ internal sealed record CommunityNotificationNotice(BridgeAccountContext Owner, C
 internal sealed class CommunityNotificationRuntime(ICommunityNotificationReader reader,
     Func<(BridgeAccountContext? Context, long Generation)> owner,
     Func<CommunityNotificationNotice, CancellationToken, ValueTask> present, TimeProvider? time = null,
-    Action<long, int>? pendingManagement = null, AnnouncementNotificationObserver? announcements = null) : IDisposable
+    Action<long, int>? pendingManagement = null, AnnouncementNotificationObserver? announcements = null,
+    Action<BridgeAccountContext, long, CommunityNotificationFeed>? sidebarPolicies = null) : IDisposable
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly CommunityNotificationObserver _observer = new(time);
@@ -103,6 +104,8 @@ internal sealed class CommunityNotificationRuntime(ICommunityNotificationReader 
                     _pendingCounts[source.SourceKey] = (source.SourceKind, source.ManagementAvailable
                         ? source.Tasks.Select(task => task.Key).Distinct(StringComparer.Ordinal).Count() : 0);
                 if (Current()) pendingManagement?.Invoke(context.Generation, _pendingCounts.Values.Sum(value => value.Count));
+                if (Current() && feed.CommunitiesConfirmed)
+                    sidebarPolicies?.Invoke(context.Context, context.Generation, feed);
             }
             _failures = 0;
             var started = _time.GetTimestamp();

@@ -9,14 +9,13 @@ import '../hangar/local_hangar_manufacturers.dart';
 import 'community_ships_copy.dart';
 import 'community_ships_port.dart';
 
-/// The maker's Fan Kit logo in the art's lower-right corner, at the end of the
+/// The maker's mark in the art's lower-right corner, at the end of the
 /// name strip (user 11-05 option C; 11-14 "我是说图片的右下角"). The strip gives
 /// the logo its own slot beside the name, so the two never overlap, and the art
 /// keeps its fixed height, so the card's height never changes. The strip fades
 /// into the panel colour, so the logo follows the appearance like the name.
 /// Sized by height so thin word marks stay legible (user 10-29 "不要小图标").
-/// Fan Kit original only: contain, no tint, outline or effect. An unknown maker
-/// or an absent logo takes no space.
+/// An unknown maker or an absent mark takes no space.
 class CommunityShipMakerLogo extends StatefulWidget {
   const CommunityShipMakerLogo({
     required this.ship,
@@ -45,9 +44,7 @@ class _CommunityShipMakerLogoState extends State<CommunityShipMakerLogo> {
   @override
   Widget build(BuildContext context) {
     final maker = LocalHangarManufacturers.find(widget.ship.manufacturer);
-    final dark = context.tokens.isDark;
-    if (maker == null ||
-        !LocalHangarMakerLogos.instance.has(maker, dark: dark)) {
+    if (maker == null || !LocalHangarMakerLogos.instance.has(maker)) {
       return const SizedBox.shrink();
     }
     final ratio = MediaQuery.devicePixelRatioOf(context);
@@ -61,14 +58,20 @@ class _CommunityShipMakerLogoState extends State<CommunityShipMakerLogo> {
               maxWidth: widget.maxWidth,
               maxHeight: widget.height,
             ),
-            child: Image.asset(
-              LocalHangarMakerLogos.asset(maker.key, dark: dark),
-              height: widget.height,
-              fit: BoxFit.contain,
-              alignment: AlignmentDirectional.bottomEnd,
-              cacheHeight: (widget.height * ratio).ceil(),
-              excludeFromSemantics: true,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            child: ColorFiltered(
+              colorFilter: ColorFilter.mode(
+                context.tokens.colors.textPrimary,
+                BlendMode.srcIn,
+              ),
+              child: Image.asset(
+                LocalHangarMakerLogos.asset(maker.key),
+                height: widget.height,
+                fit: BoxFit.contain,
+                alignment: AlignmentDirectional.centerEnd,
+                cacheHeight: (widget.height * ratio).ceil(),
+                excludeFromSemantics: true,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
             ),
           ),
         ),

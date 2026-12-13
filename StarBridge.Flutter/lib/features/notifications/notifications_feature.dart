@@ -1,11 +1,11 @@
 import '../../app/feature_registry.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 final notificationsFeature = createNotificationsFeature();
 
 FeatureDescriptor createNotificationsFeature({
-  DestinationBuilder? buildContent,
   ValueListenable<int>? attentionCount,
 }) => FeatureDescriptor(
   id: 'notifications',
@@ -16,8 +16,6 @@ FeatureDescriptor createNotificationsFeature({
   navigationRegion: NavigationRegion.topBar,
   order: 20,
   attentionCount: attentionCount,
-  availability: buildContent == null
-      ? FeatureAvailability.comingSoon
-      : FeatureAvailability.available,
-  buildDestination: buildContent,
+  // 只开独立窗口：shell 拦截入口，这个主窗口空占位永远不会显示。
+  buildDestination: (_) => const SizedBox.shrink(),
 );

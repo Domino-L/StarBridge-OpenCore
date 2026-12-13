@@ -20,7 +20,12 @@ final class BridgeAppPreferencesStore implements AppPreferencesStore {
       );
       return _parse(response.payload);
     } on Object catch (error) {
-      throw _mapError(error, writing: false);
+      final mapped = _mapError(error, writing: false);
+      throw AppPreferencesStoreException(
+        mapped.failure,
+        retryable: mapped.retryable,
+        readCause: error,
+      );
     }
   }
 
@@ -49,6 +54,8 @@ final class BridgeAppPreferencesStore implements AppPreferencesStore {
         'holidayAppearance': patch.holidayAppearance,
       if (patch.performanceMode != null)
         'performanceMode': patch.performanceMode,
+      if (patch.showOrganizationPresence != null)
+        'showOrganizationPresence': patch.showOrganizationPresence,
       if (patch.readOwnHealth != null) 'readOwnHealth': patch.readOwnHealth,
       if (patch.readOwnHealthInBackground != null)
         'readOwnHealthInBackground': patch.readOwnHealthInBackground,
@@ -155,7 +162,15 @@ final class BridgeAppPreferencesStore implements AppPreferencesStore {
         'Holiday appearance preference is invalid.',
       ),
     };
-    // 旧 Host 没有这个字段：缺就按默认关；显式的 null 或其他类型报错。
+    // Older hosts omit this preference; their readback uses the default.
+    final showOrganizationPresence =
+        switch (values['showOrganizationPresence']) {
+          final bool value => value,
+          null when !values.containsKey('showOrganizationPresence') => true,
+          _ => throw const BridgeFormatException(
+            'Organization presence preference is invalid.',
+          ),
+        };
     final performanceMode = switch (values['performanceMode']) {
       final bool enabled => enabled,
       null when !values.containsKey('performanceMode') => false,
@@ -194,6 +209,7 @@ final class BridgeAppPreferencesStore implements AppPreferencesStore {
         applicationBehavior: applicationBehavior,
         holidayAppearance: holidayAppearance,
         performanceMode: performanceMode,
+        showOrganizationPresence: showOrganizationPresence,
         readOwnHealth: readOwnHealth,
         readOwnHealthInBackground: readOwnHealthInBackground,
       ),

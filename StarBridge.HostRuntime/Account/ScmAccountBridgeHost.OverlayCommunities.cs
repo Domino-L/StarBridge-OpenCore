@@ -121,20 +121,7 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayCommunityReader, IO
                     JsonSerializer.SerializeToElement(new { schemaVersion = 1, targetRef = target.Reference, after = 0L, before = 0L }), token));
                 if (generation != Generation) throw new BridgeStaleGenerationException(generation, Generation);
                 var notice = announcements.GetProperty("current");
-                var messages = chat.GetProperty("messages").EnumerateArray().Select(message =>
-                    new InformationOverlayRoomMessage(message.GetProperty("sequence").GetInt64(),
-                        message.GetProperty("senderCallsign").GetString() ?? "",
-                        message.GetProperty("senderGameId").GetString() ?? "",
-                        message.GetProperty("text").GetString() ?? "",
-                        message.GetProperty("createdAt").GetDateTimeOffset(),
-                        message.TryGetProperty("isSystem", out var system) && system.GetBoolean())
-                        {
-                            IsSelf = message.GetProperty("isSelf").GetBoolean(),
-                            // List metadata only confirms an attachment exists. Do not infer
-                            // its type or fetch a package just to render a HUD placeholder.
-                            AttachmentKind = message.TryGetProperty("hasAttachment", out var attachment) && attachment.GetBoolean()
-                                ? "attachment" : null
-                        }).ToArray();
+                var messages = chat.GetProperty("messages").EnumerateArray().Select(ProjectOverlayCommunityChatMessage).ToArray();
                 return new(target.Code, name, Array.AsReadOnly(members.ToArray()))
                 {
                     AnnouncementTitle = notice.ValueKind == JsonValueKind.Null ? "" : notice.GetProperty("title").GetString() ?? "",
@@ -150,6 +137,21 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayCommunityReader, IO
         // Never publish the first page as if it were the complete roster.
         throw new AccountBridgeHostException("overlay.source_too_large");
     }
+
+    internal static InformationOverlayRoomMessage ProjectOverlayCommunityChatMessage(JsonElement message) =>
+        new InformationOverlayRoomMessage(message.GetProperty("sequence").GetInt64(),
+            message.GetProperty("senderCallsign").GetString() ?? "",
+            message.GetProperty("senderGameId").GetString() ?? "",
+            message.GetProperty("text").GetString() ?? "",
+            message.GetProperty("createdAt").GetDateTimeOffset(),
+            message.TryGetProperty("isSystem", out var system) && system.GetBoolean())
+        {
+            IsSelf = message.GetProperty("isSelf").GetBoolean(),
+            // List metadata only confirms an attachment exists. Do not infer
+            // its type or fetch a package just to render a HUD placeholder.
+            AttachmentKind = message.TryGetProperty("hasAttachment", out var attachment) && attachment.GetBoolean()
+                ? "attachment" : null
+        };
 
     internal static InformationOverlayCommunityMember ProjectOverlayMember(JsonElement row)
     {

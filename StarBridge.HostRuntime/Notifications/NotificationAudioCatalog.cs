@@ -12,6 +12,13 @@ internal static class NotificationAudioCueIds
     internal const string Operation = "notify.operation";
     internal const string EmergencyBroadcast = "notify.emergency_broadcast";
     internal const string Achievement = "achievement.unlock";
+    internal const string AchievementSteel = "achievement.unlock.steel";
+    internal const string AchievementCyan = "achievement.unlock.cyan";
+    internal const string AchievementGold = "achievement.unlock.gold";
+    // 0.7.4 (D396): invitations and requests, and chat messages, each have
+    // their own cue; both fall back to Soft when the file is missing.
+    internal const string Invite = "notify.invite";
+    internal const string Message = "notify.message";
 
     internal static IReadOnlySet<string> All { get; } =
         new HashSet<string>(StringComparer.Ordinal)
@@ -22,7 +29,12 @@ internal static class NotificationAudioCueIds
             Trade,
             Operation,
             EmergencyBroadcast,
-            Achievement
+            Achievement,
+            AchievementSteel,
+            AchievementCyan,
+            AchievementGold,
+            Invite,
+            Message
         };
 }
 

@@ -2,6 +2,7 @@ using System.Windows.Media;
 using StarBridge.Core.Overlay;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
+using Color = System.Windows.Media.Color;
 
 namespace StarBridge.Desktop;
 
@@ -53,6 +54,10 @@ public sealed record OverlayChatMessage(
     string? SourceLabel = null,
     string? SourceKey = null)
 {
+    internal Color? SourceColor { get; init; }
+    // Main fleet chat (D289 丙): an author Host has not confirmed shows no name at all, never "未知成员".
+    internal bool IsMainFleet { get; init; }
+
     // Native-only author authority; never serialized or persisted.
     internal DateTimeOffset? AuthorValidUntil { get; init; }
 
@@ -60,6 +65,73 @@ public sealed record OverlayChatMessage(
         AuthorValidUntil is { } until && now >= until
             ? this with { SenderCallsign = "", SenderGameId = "", SenderColor = "" }
             : this;
+}
+
+internal static class OverlayChatSourcePalette
+{
+    internal static readonly Color Blue = Color.FromRgb(83, 190, 255);
+    internal static readonly Color Green = Color.FromRgb(125, 255, 176);
+    internal static readonly Color Amber = Color.FromRgb(255, 196, 107);
+    internal static readonly Color Purple = Color.FromRgb(185, 162, 255);
+
+    private static readonly Color[] Colors = [Blue, Green, Amber, Purple];
+
+    internal static Dictionary<string, Color> Assign(IEnumerable<string> resourceKeys,
+        IReadOnlyDictionary<string, Color>? retained = null)
+    {
+        var keys = resourceKeys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var result = new Dictionary<string, Color>(StringComparer.Ordinal);
+        var used = new HashSet<int>();
+        if (retained is not null)
+        {
+            foreach (var key in keys)
+            {
+                if (!retained.TryGetValue(key, out var color)) continue;
+                // R2: a colour shared while more than four sources were on is kept by one source only once four or
+                // fewer remain (the first in key order); the others look for a free colour below
+                if (!used.Add(Array.IndexOf(Colors, color)) && keys.Length <= Colors.Length) continue;
+                result.Add(key, color);
+            }
+        }
+        foreach (var key in keys)
+        {
+            if (result.ContainsKey(key)) continue;
+            // FNV-1a over UTF-8 keeps the preferred slot independent of process and generation.
+            uint hash = 2166136261;
+            foreach (var value in System.Text.Encoding.UTF8.GetBytes(key))
+                hash = unchecked((hash ^ value) * 16777619);
+
+            var slot = (int)(hash % (uint)Colors.Length);
+            if (used.Count < Colors.Length)
+            {
+                while (!used.Add(slot))
+                    slot = (slot + 1) % Colors.Length;
+            }
+            result.Add(key, Colors[slot]);
+        }
+        return result;
+    }
+}
+
+// Owned by the native runtime's control dispatcher.
+internal sealed class OverlayChatSourceAssignments
+{
+    private (string Owner, long Generation)? _scope;
+    private Dictionary<string, Color> _colors = new(StringComparer.Ordinal);
+
+    internal Dictionary<string, Color> Update(string owner, long generation, IEnumerable<string> keys)
+    {
+        var scope = (owner, generation);
+        _colors = OverlayChatSourcePalette.Assign(keys, _scope == scope ? _colors : null);
+        _scope = scope;
+        return _colors;
+    }
+
+    internal void Clear()
+    {
+        _scope = null;
+        _colors.Clear();
+    }
 }
 
 public sealed record MemberAvatarRow(

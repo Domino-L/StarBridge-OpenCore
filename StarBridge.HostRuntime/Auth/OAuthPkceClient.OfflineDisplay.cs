@@ -10,7 +10,6 @@ public sealed partial class OAuthPkceClient
     private ScmOfflineDisplayOwner? _offlineDisplayOwner;
     private volatile bool _offlineDisplayReady;
     private ScmRestoreDisplayRead? _restoreDisplayRead;
-    internal event Action<ScmRestoreDisplayRead>? RestoreDisplayPreparing;
 
     internal ScmOfflineDisplayOwner? ReadOfflineDisplayOwner()
     {
@@ -27,8 +26,8 @@ public sealed partial class OAuthPkceClient
         catch (Exception error) when (OfflineDisplayStorageFailure(error)) { return null; }
     }
 
-    private void CaptureOfflineDisplayOwner(ScmResumeCredential? credential, CancellationToken token, Task drained,
-        CancellationToken displayOwnerCancellation)
+    private void CaptureOfflineDisplayOwner(ScmResumeCredential? credential, CancellationToken token,
+        CancellationToken displayOwnerCancellation, Action<ScmRestoreDisplayRead>? observe)
     {
         Volatile.Write(ref _offlineDisplayOwner, null);
         if (credential is null || !credential.AccountKey.StartsWith(options.AuthorityId + ":", StringComparison.Ordinal)) return;
@@ -38,9 +37,9 @@ public sealed partial class OAuthPkceClient
         // that could adopt a replacement credential even with the same secret.
         var selected = new ScmOfflineDisplayOwner(options.AuthorityId, subject, credential.Version);
         Volatile.Write(ref _offlineDisplayOwner, selected);
-        if (tokenVault is WindowsTokenVault windows && RestoreDisplayPreparing is { } observe)
+        if (tokenVault is WindowsTokenVault windows && observe is not null && !displayOwnerCancellation.IsCancellationRequested)
         {
-            var read = new ScmRestoreDisplayRead(windows, selected, token, drained, displayOwnerCancellation);
+            var read = new ScmRestoreDisplayRead(windows, selected, token, displayOwnerCancellation);
             Volatile.Write(ref _restoreDisplayRead, read);
             observe(read);
         }

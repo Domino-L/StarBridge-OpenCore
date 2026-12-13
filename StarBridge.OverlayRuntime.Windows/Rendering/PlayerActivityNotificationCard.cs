@@ -28,6 +28,7 @@ internal sealed class PlayerActivityNotificationCard : Border
         };
         var labels = (player.Sources ?? []).Select(source => source switch {
             "friends" => Local("好友", "好友", "Friend"),
+            "officialFleet" => Local("主舰队成员", "主艦隊成員", "Main fleet member"),
             "room" => Local("同房间", "同房間", "Same room"),
             _ when source.StartsWith("organization:", StringComparison.Ordinal) =>
                 source[13..] + Local("成员", "成員", " member"),
@@ -36,13 +37,12 @@ internal sealed class PlayerActivityNotificationCard : Border
         string? groupMark = null;
         if (player.GroupNames is { Length: > 0 } names)
         {
-            // Grouped card: "3 位成员上线 · 在线 5/12", then the names.
             var count = names.Length;
             var online = player.Tracked > 0 ? Local($" · 在线 {player.OnlineNow}/{player.Tracked}",
                 $" · 在線 {player.OnlineNow}/{player.Tracked}", $" · {player.OnlineNow}/{player.Tracked} online") : "";
-            title = (player.Kind == "Online"
-                ? Local($"{count} 位成员上线", $"{count} 位成員上線", $"{count} members came online")
-                : Local($"{count} 位成员下线", $"{count} 位成員離線", $"{count} members went offline")) + online;
+            var officialFleet = player.Sources?.Contains("officialFleet") == true &&
+                player.Sources?.Contains("friends") != true;
+            title = GroupTitle(player.Kind, count, officialFleet, notice.Locale) + online;
             change = string.Join(Local("、", "、", ", "), names.Take(3)) + (count > 3 ? Local(" 等", " 等", " and others") : "");
             groupMark = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
@@ -77,6 +77,34 @@ internal sealed class PlayerActivityNotificationCard : Border
         frame.Children.Add(new Border { Name = "EventStripe", Width = 3, Background = eventColor,
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 6), CornerRadius = new(1.5) });
         frame.Children.Add(layout); Child = frame;
+    }
+    internal static string GroupTitle(string kind, int count, bool officialFleet, string locale)
+    {
+        var traditional = locale is "zh-TW" or "zh-Hant";
+        if (!locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            var audience = officialFleet ? "main fleet members" : "members";
+            var change = kind switch {
+                "Online" => "came online",
+                "Offline" => "went offline",
+                "StartedGame" => "started playing Star Citizen",
+                _ => "stopped playing Star Citizen"
+            };
+            return $"{count} {audience} {change}";
+        }
+        var members = officialFleet ? (traditional ? "主艦隊成員" : "主舰队成员") :
+            (traditional ? "成員" : "成员");
+        var status = (kind, traditional) switch {
+            ("Online", false) => "上线",
+            ("Online", true) => "上線",
+            ("Offline", false) => "下线",
+            ("Offline", true) => "離線",
+            ("StartedGame", false) => "开始游玩",
+            ("StartedGame", true) => "開始遊玩",
+            (_, false) => "结束游玩",
+            _ => "結束遊玩"
+        };
+        return $"{count} 位{members}{status}";
     }
     // Match Flutter's Future Restraint semantic event tokens in both themes.
     internal static string EventColor(string kind, bool light) => kind switch {

@@ -5,6 +5,9 @@ import 'official_fleet_governance_copy.dart';
 import 'official_fleet_governance_writer.dart';
 import 'official_fleet_role_editor.dart';
 
+bool fleetRoleGrantNeedsConfirmation(GovernanceRow grant, GovernanceRow role) =>
+    grant['permissionVersion'] != role['permissionVersion'];
+
 class OfficialFleetMemberRoleDialog extends StatefulWidget {
   const OfficialFleetMemberRoleDialog({
     required this.port,
@@ -99,9 +102,9 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
         widget.source,
         key,
       );
-      fresh = governanceRows(
-        page['roles'],
-      ).where((r) => r['roleKey'] == key).firstOrNull;
+      fresh = governanceRows(page['roles'])
+          .where((r) => r['roleKey'] == key)
+          .firstOrNull;
     } on FormatException {
       fresh = null;
     } on Object {
@@ -126,12 +129,7 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
     final page = _page;
     final role = _roles.where((r) => r['roleKey'] == _selected).firstOrNull;
     if (page == null || role == null) return;
-    final permissions = governanceRows(role['permissions'])
-        .where(
-          (p) =>
-              p['canUse'] == true &&
-              governancePermissions.contains(p['capability']),
-        )
+    final permissions = _assignablePermissions(role)
         .map(
           (p) => {
             'capability': p['capability'],
@@ -157,6 +155,13 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
       ],
     });
   }
+
+  Iterable<GovernanceRow> _assignablePermissions(GovernanceRow role) =>
+      governanceRows(role['permissions']).where(
+        (p) =>
+            p['canUse'] == true &&
+            allEditableGovernancePermissions.contains(p['capability']),
+      );
 
   @override
   void dispose() {
@@ -205,6 +210,9 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
                     ).where((g) => g['revoked'] == false && !_deleted(g)))
                       ListTile(
                         title: Text(_roleName(grant['roleKey'])),
+                        subtitle: _stale(grant)
+                            ? Text(t('roleNeedsConfirmation'))
+                            : null,
                         trailing: TextButton(
                           onPressed:
                               locked || !widget.port.supports('revokeRole')
@@ -215,7 +223,9 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
                                   'grantId': grant['grantId'],
                                   'expectedGrantVersion': grant['version'],
                                 }),
-                          child: Text(t('revoke')),
+                          child: Text(
+                            t(_stale(grant) ? 'roleRevokeStale' : 'revoke'),
+                          ),
                         ),
                       ),
                     DropdownButton<String>(
@@ -229,6 +239,7 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
                         ))
                           DropdownMenuItem(
                             value: role['roleKey'] as String,
+                            enabled: _assignablePermissions(role).isNotEmpty,
                             child: Text(fleetRoleName(context, role)),
                           ),
                       ],
@@ -241,6 +252,11 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
                       onPressed:
                           !locked &&
                               _selected != null &&
+                              _roles.any(
+                                (role) =>
+                                    role['roleKey'] == _selected &&
+                                    _assignablePermissions(role).isNotEmpty,
+                              ) &&
                               widget.port.supports('assignRole')
                           ? _assign
                           : null,
@@ -271,9 +287,16 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
       );
     },
   );
+
   /// A grant bound to a deleted role already gives nothing, so it isn't shown.
   bool _deleted(GovernanceRow grant) => _roles.any(
     (r) => r['roleKey'] == grant['roleKey'] && r['enabled'] != true,
+  );
+
+  bool _stale(GovernanceRow grant) => _roles.any(
+    (role) =>
+        role['roleKey'] == grant['roleKey'] &&
+        fleetRoleGrantNeedsConfirmation(grant, role),
   );
 
   String _roleName(Object? key) {

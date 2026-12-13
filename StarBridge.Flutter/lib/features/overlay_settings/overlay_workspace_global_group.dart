@@ -67,7 +67,14 @@ class OverlayWorkspaceGlobalGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final copy = AppStrings.of(context).text;
-    final profile = overlayWorkspaceAppearanceRule(settings);
+    final verdictUnavailable =
+        overlayWorkspaceShownSkin(settings) == 'Verdict' &&
+        appearances.isNotEmpty &&
+        overlayWorkspaceCurrentAppearanceId(settings, appearances) != 'Verdict';
+    final shownSettings = verdictUnavailable
+        ? settings.withValue('requestedSkin', 'Visor')
+        : settings;
+    final profile = overlayWorkspaceAppearanceRule(shownSettings);
     final specs = {
       for (final spec in overlayWorkspaceFieldSpecs)
         if (spec.group == group) spec.field: spec,
@@ -143,7 +150,11 @@ class OverlayWorkspaceGlobalGroup extends StatelessWidget {
               SizedBox(height: tokens.space.sm),
               if (section == 'color' && profile.locksTheme) ...[
                 OverlaySettingsHelp(
-                  copy('overlay.workspace.fixedPalette'),
+                  copy(
+                    overlayWorkspaceShownSkin(settings) == 'Verdict'
+                        ? 'overlay.workspace.disabled.verdictFixedPalette'
+                        : 'overlay.workspace.fixedPalette',
+                  ),
                   key: const Key('overlay-appearance-fixed-palette'),
                 ),
                 SizedBox(height: tokens.space.sm),

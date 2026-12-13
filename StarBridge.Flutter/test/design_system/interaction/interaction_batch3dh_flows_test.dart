@@ -156,9 +156,9 @@ void main() {
               const SnackBar(content: Text('previous')),
             );
             await t.pumpAndSettle();
-            await fire(t, input, 'help-copy-feedback-group');
+            await fire(t, input, 'help-copy-feedback-team-group');
             await t.pump();
-            expect(copied, ['534268220']);
+            expect(copied, ['588620092']);
             expect(find.text('previous'), findsOneWidget);
             pending.complete();
             await t.pumpAndSettle();
@@ -335,7 +335,7 @@ void main() {
           // the original clipboard failure intentionally propagates outward.
           final feature = t.widget<HelpSupportAction>(
             find.ancestor(
-              of: find.byKey(const Key('help-copy-feedback-group')),
+              of: find.byKey(const Key('help-copy-feedback-team-group')),
               matching: find.byType(HelpSupportAction),
             ),
           );
@@ -344,7 +344,7 @@ void main() {
             (error, _) => errors.add(error),
           );
           await t.pump();
-          expect(copied, ['534268220']);
+          expect(copied, ['588620092']);
           if (result == 'disposed') {
             await t.pumpWidget(const SizedBox());
           }

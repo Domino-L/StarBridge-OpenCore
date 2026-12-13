@@ -79,6 +79,16 @@ abstract interface class MarketplaceTradeEvents {
   Stream<void> get tradeChanges;
 }
 
+/// The Host's signal that the saved preferences moved (another window, such
+/// as the in-game menu, saved); the listener rereads them locally.
+abstract interface class MarketplacePreferenceEvents {
+  Stream<void> get preferenceChanges;
+}
+
+abstract interface class MarketplaceRealtimeEvents {
+  Stream<MarketRow> get realtimeChanges;
+}
+
 abstract interface class MarketplaceTradeProfilePort {
   Future<MarketRow> tradeProfile([MarketRow? changes]);
 }
@@ -97,6 +107,22 @@ abstract interface class MarketplaceChatPort {
   bool get chatSupported;
   Stream<MarketRow> get chatPushes;
   Future<MarketRow> chat(String operation, [MarketRow input = const {}]);
+}
+
+/// Carries per-request admission through asynchronous account lookup.
+abstract interface class MarketplaceChatReadPort {
+  Future<MarketRow> readChat(MarketRow input, bool Function() admitted);
+}
+
+Future<MarketRow> admittedTradeChatRead(
+  MarketplaceChatPort port,
+  MarketRow input,
+  bool Function() admitted,
+) {
+  if (!admitted()) return Future.value({'confirmed': false});
+  return port is MarketplaceChatReadPort
+      ? (port as MarketplaceChatReadPort).readChat(input, admitted)
+      : port.chat('read', input);
 }
 
 /// SCM contracts (0.7.2 G1): public list, mine, detail and the contract
@@ -139,9 +165,12 @@ final class BridgeMarketplacePort
         MarketplacePort,
         MarketplaceTradePort,
         MarketplaceTradeEvents,
+        MarketplacePreferenceEvents,
+        MarketplaceRealtimeEvents,
         MarketplaceTradeProfilePort,
         MarketplaceRecordsPort,
         MarketplaceChatPort,
+        MarketplaceChatReadPort,
         MarketplaceContractsPort,
         MarketplaceWarehousePort,
         MarketplaceNoticesPort {
@@ -160,6 +189,30 @@ final class BridgeMarketplacePort
   }
   final BridgeClientSession session;
   @override
+  Stream<MarketRow> get realtimeChanges => session.events
+      .where(
+        (event) =>
+            !_disposed &&
+            !_paused &&
+            event.name == 'marketplace.realtime' &&
+            event.sessionGeneration == generation &&
+            event.payload['schemaVersion'] == 1 &&
+            event.payload['push'] is Map,
+      )
+      .map((event) => (event.payload['push'] as Map).cast<String, Object?>());
+
+  @override
+  Stream<void> get preferenceChanges => session.events
+      .where(
+        (event) =>
+            event.name == 'marketplace.preferencesChanged' &&
+            event.sessionGeneration == generation &&
+            !_disposed &&
+            !_paused,
+      )
+      .map((_) {});
+
+  @override
   Stream<void> get tradeChanges => session.events
       .where(
         (event) =>
@@ -176,12 +229,37 @@ final class BridgeMarketplacePort
       !_disposed && session.hostCapabilities.contains('marketplace.read');
   @override
   int get generation => session.activeGeneration;
-  Future<MarketRow> _request(String name, MarketRow payload) async {
+  static bool _signedOut(ConnectionModeState? state) =>
+      state == ConnectionModeState.local ||
+      state == ConnectionModeState.signInRequired;
+  String _refusalCode(String name, String code) =>
+      name == 'marketplace.chat' && code == 'marketplace.sign_in_required'
+      ? 'marketplace.authorization_refused'
+      : code;
+  Future<MarketRow> _request(
+    String name,
+    MarketRow payload, {
+    bool Function()? admitted,
+  }) async {
+    if (admitted?.call() == false) {
+      return {
+        'data': {'confirmed': false},
+      };
+    }
+    final state = mode?.snapshot.state;
+    if (_accountScoped(name) &&
+        (state == ConnectionModeState.local ||
+            state == ConnectionModeState.signInRequired)) {
+      throw const MarketplaceTradeError('marketplace.sign_in_required');
+    }
     if (_disposed ||
         _paused ||
         !session.hostCapabilities.contains(name) ||
         session.connectionModeChanging ||
         name != 'marketplace.preferences' &&
+            // Signed-out browsing is public (D537); anything else that pauses
+            // traffic (e.g. a hidden menu) still sends nothing.
+            !(name == 'marketplace.read' && _signedOut(state)) &&
             mode?.allowsOnlineTraffic != true) {
       // Refused before anything is sent: callers may treat it as definite.
       throw const FormatException('marketplace.offline');
@@ -189,10 +267,23 @@ final class BridgeMarketplacePort
     final generation = this.generation;
     BridgeAccountContext? owner;
     if (_accountScoped(name)) {
-      final account = await session.request(
-        'account.getCurrent',
-        payload: {'schemaVersion': 1},
-      );
+      final BridgeEnvelope account;
+      try {
+        account = await session.request(
+          'account.getCurrent',
+          payload: {'schemaVersion': 1},
+        );
+      } on BridgeRemoteException catch (error) {
+        if (name == 'marketplace.chat') {
+          throw MarketplaceTradeError(_refusalCode(name, error.code));
+        }
+        rethrow;
+      }
+      if (admitted?.call() == false) {
+        return {
+          'data': {'confirmed': false},
+        };
+      }
       if (_disposed ||
           _paused ||
           this.generation != generation ||
@@ -205,9 +296,21 @@ final class BridgeMarketplacePort
           account.payload['schemaVersion'] != 1 ||
           account.payload['state'] != 'signedIn' ||
           account.accountContext == null) {
+        if (account.status == 'ok' &&
+            account.payload['schemaVersion'] == 1 &&
+            account.payload['state'] == 'credentialTemporarilyUnavailable') {
+          throw const MarketplaceTradeError(
+            'account.credential_temporarily_unavailable',
+          );
+        }
         throw const MarketplaceTradeError('marketplace.sign_in_required');
       }
       owner = account.accountContext;
+    }
+    if (admitted?.call() == false) {
+      return {
+        'data': {'confirmed': false},
+      };
     }
     final work = session.beginRequest(
       name,
@@ -223,13 +326,13 @@ final class BridgeMarketplacePort
       } on BridgeRemoteException catch (error) {
         // The session surfaces Host errors as exceptions; keep the stable code for account-scoped calls.
         if (_accountScoped(name)) {
-          throw MarketplaceTradeError(error.code);
+          throw MarketplaceTradeError(_refusalCode(name, error.code));
         }
         rethrow;
       }
       if (response.status == 'error' && (_accountScoped(name))) {
         throw MarketplaceTradeError(
-          response.error?.code ?? 'marketplace.unavailable',
+          _refusalCode(name, response.error?.code ?? 'marketplace.unavailable'),
         );
       }
       if (_disposed ||
@@ -330,13 +433,19 @@ final class BridgeMarketplacePort
       !_disposed && session.hostCapabilities.contains('marketplace.contracts');
 
   @override
-  Future<MarketRow> contracts(String operation, [MarketRow input = const {}]) async {
+  Future<MarketRow> contracts(
+    String operation, [
+    MarketRow input = const {},
+  ]) async {
     try {
       return await _hall('marketplace.contracts', operation, input);
     } on BridgeRemoteException catch (error) {
       // A Host offline response is not the local pre-send refusal.
-      throw MarketplaceTradeError(error.code == 'marketplace.offline'
-          ? 'marketplace.unavailable' : error.code);
+      throw MarketplaceTradeError(
+        error.code == 'marketplace.offline'
+            ? 'marketplace.unavailable'
+            : error.code,
+      );
     } on FormatException catch (error) {
       // _request rejects offline before sending; all other format errors are uncertain.
       if (error.message == 'marketplace.offline') {
@@ -396,6 +505,16 @@ final class BridgeMarketplacePort
       'schemaVersion': 1,
       'operation': operation,
     });
+    return Map<String, Object?>.from(response['data'] as Map);
+  }
+
+  @override
+  Future<MarketRow> readChat(MarketRow input, bool Function() admitted) async {
+    final response = await _request('marketplace.chat', {
+      ...input,
+      'schemaVersion': 1,
+      'operation': 'read',
+    }, admitted: admitted);
     return Map<String, Object?>.from(response['data'] as Map);
   }
 

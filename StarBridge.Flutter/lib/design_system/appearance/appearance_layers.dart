@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../tokens/color_tokens.dart';
 import '../tokens/starbridge_tokens.dart';
 import 'holiday_theme.dart';
+import 'shell_frame_backdrop.dart';
 import 'surface_print.dart';
 import 'user_background.dart';
 
@@ -38,6 +39,11 @@ final class AppearanceLayers {
 
   bool get holidayActive => holiday != null && (holidayEnabled || previewing);
 
+  /// 用户图片优先：本次暂不把 UserBackgroundImage 映射到外框。
+  /// 后续接入时在此先返回用户的 ShellFrameBackdrop，再选择节日来源。
+  ShellFrameBackdrop? get frameBackdrop =>
+      userBackground == null && holidayActive ? holiday!.frameBackdrop : null;
+
   String get iconVariant =>
       holidayActive ? holiday!.iconVariant : defaultIconVariant;
 
@@ -51,6 +57,10 @@ final class AppearanceLayers {
   /// [role] 这个面上要印的印花；不印就返回 null。
   SurfacePrintSpec? printFor(SurfaceRole role, AppearanceMode mode) {
     if (!holidayActive) return null;
+    if (frameBackdrop != null &&
+        (role == SurfaceRole.chrome || role == SurfaceRole.navigation)) {
+      return null;
+    }
     // 用户的图片上不印图案。
     if (userBackground != null && role == SurfaceRole.ground) return null;
     final spec = holiday!.printFor(mode);

@@ -1,3 +1,5 @@
+import 'overlay_workspace_appearance_table.dart';
+
 import 'package:flutter/foundation.dart';
 
 import 'overlay_workspace_visor_specs.dart';
@@ -82,7 +84,7 @@ const overlayWorkspaceNavigationGroupOrder = <String>[
   'startup',
 ];
 
-const overlayWorkspaceFieldSpecs = <OverlayWorkspaceFieldSpec>[
+final overlayWorkspaceFieldSpecs = <OverlayWorkspaceFieldSpec>[
   OverlayWorkspaceFieldSpec(
     'memberNameMode',
     'members',
@@ -201,9 +203,17 @@ const overlayWorkspaceFieldSpecs = <OverlayWorkspaceFieldSpec>[
     'appearance',
     OverlayWorkspaceFieldKind.choice,
     '界面皮肤',
-    options: ['Default', 'NightShadow', 'Verdict', 'HajiCitizen', 'Visor'],
-    // 0.7.3 overlay v2: only the visor; the others return when redone for v2.
-    selectableOptions: ['Visor'],
+    options: [
+      'Default',
+      'NightShadow',
+      'Verdict',
+      'HajiCitizen',
+      'Visor',
+      'NightfallSignal',
+    ],
+    // 0.7.3 overlay v2: the visor; 0.7.4 adds 夜影 (saved as the visor plus
+    // requestedSkin NightShadow). The others return when redone for v2.
+    selectableOptions: overlaySelectableAppearanceIds,
   ),
   OverlayWorkspaceFieldSpec(
     'theme',
@@ -257,6 +267,8 @@ const overlayWorkspaceFieldSpecs = <OverlayWorkspaceFieldSpec>[
     OverlayWorkspaceFieldKind.choice,
     '暗影主题辉光',
     options: ['Off', 'Standard', 'Strong'],
+    // Kept in the bridge settings schema for older hosts and saved presets.
+    userVisible: false,
   ),
   OverlayWorkspaceFieldSpec(
     'animationFrameRate',
@@ -270,7 +282,14 @@ const overlayWorkspaceFieldSpecs = <OverlayWorkspaceFieldSpec>[
     'appearance',
     OverlayWorkspaceFieldKind.choice,
     '指定皮肤',
-    options: ['Default', 'NightShadow', 'Verdict', 'HajiCitizen', 'Visor'],
+    options: [
+      'Default',
+      'NightShadow',
+      'Verdict',
+      'HajiCitizen',
+      'Visor',
+      'NightfallSignal',
+    ],
     userVisible: false,
   ),
 
@@ -378,6 +397,7 @@ const overlayWorkspaceFieldSpecs = <OverlayWorkspaceFieldSpec>[
       'NightShadowCrimsonFold',
       'VerdictProtocol',
     ],
+    selectableOptions: ['BridgeTerminal'],
   ),
   OverlayWorkspaceFieldSpec(
     'autoFocusGameWindowOnOpen',
@@ -458,6 +478,13 @@ const overlayWorkspaceFieldSpecs = <OverlayWorkspaceFieldSpec>[
     'events',
     OverlayWorkspaceFieldKind.eventTypes,
     '显示哪些事件',
+  ),
+  OverlayWorkspaceFieldSpec(
+    'contractEventTypes',
+    'events',
+    OverlayWorkspaceFieldKind.eventTypes,
+    '合约事件条目',
+    userVisible: false, // Rendered inside the Contracts category.
   ),
   OverlayWorkspaceFieldSpec(
     'eventNotificationMaxVisibleCount',
@@ -717,6 +744,7 @@ const overlayEventTypes = <(int, String)>[
   (128, '在线成员汇总'),
   (256, '主服务器变化'),
   (512, '死亡与重生'),
+  (2048, '合约'),
 ];
 
 const overlayDurationFields = <(String, String)>[
@@ -728,4 +756,17 @@ const overlayDurationFields = <(String, String)>[
   ('onlineSummary', '在线成员汇总'),
   ('primaryServer', '主服务器变化'),
   ('deathAndRespawn', '死亡与重生'),
+];
+
+const overlayContractEventDefault = 7;
+const overlayContractEventMask = 127;
+const overlayContractCategoryBit = 2048;
+const overlayContractEventOptions = <(int, String)>[
+  (1, 'teammates'),
+  (2, 'completed'),
+  (4, 'failed'),
+  (8, 'abandoned'),
+  (16, 'ended'),
+  (32, 'accepted'),
+  (64, 'limitReached'),
 ];

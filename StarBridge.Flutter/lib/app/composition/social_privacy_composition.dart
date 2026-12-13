@@ -8,7 +8,8 @@ import '../../platform/bridge/bridge_client_session.dart';
 
 final class SocialPrivacyComposition {
   SocialPrivacyComposition.connected(BridgeClientSession session)
-    : directMessages = DirectMessagePrivacyModule(
+    : directMessagesAvailable = !session.hostCapabilities.contains('directMessages.core'),
+      directMessages = DirectMessagePrivacyModule(
         BridgeDirectMessagePrivacy(session),
       ),
       friendRequests = FriendRequestPrivacyModule(
@@ -18,13 +19,14 @@ final class SocialPrivacyComposition {
         BridgeRecentlyPlayedPrivacy(session),
       );
 
+  final bool directMessagesAvailable;
   final DirectMessagePrivacyModule directMessages;
   final FriendRequestPrivacyModule friendRequests;
   final RecentlyPlayedPrivacyModule recentlyPlayed;
 
   Future<void> initialize() async {
     await Future.wait([
-      directMessages.initialize(),
+      if (directMessagesAvailable) directMessages.initialize(),
       friendRequests.initialize(),
       recentlyPlayed.initialize(),
     ]);

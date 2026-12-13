@@ -1,6 +1,25 @@
 import 'organization_notification_strings.dart';
 
 const simplifiedNotificationSettingsStrings = <String, String>{
+  'notification.inbox.partial': '站内消息暂时无法读取，仅显示部分通知',
+  'notification.inbox.loadMore': '加载更多',
+  'notification.inbox.historyLimit': '已到历史上限',
+  'notification.inbox.markReadFailed': '暂时无法标记为已读，点开通知可重试。',
+  'settings.notification.rallyHotkey.reserved': '这个组合由系统保留，请换一个快捷键。',
+  'settings.notification.rallyHotkey.accept': '马上到',
+  'settings.notification.rallyHotkey.decline': '来不了',
+  'settings.notification.rallyHotkey.capture': '请按快捷键',
+  'settings.notification.rallyHotkey.defaults': '恢复默认',
+  'settings.notification.rallyHotkey.duplicate': '两个召集快捷键不能相同。',
+  'settings.notification.rallyHotkey.menu': '这个组合已用于打开菜单。',
+  'settings.notification.rallyHotkey.information': '这个组合已用于打开信息浮层。',
+  'settings.notification.rallyHotkey.game': '这些键在游戏中绑定了 {actions}。游戏也会收到按键。',
+  'settings.notification.rallyHotkey.inUse.backup':
+      '与{conflict}冲突，本次使用 {accept} / {decline}。',
+  'settings.notification.rallyHotkey.inUse.unavailable':
+      '两组召集快捷键都与{conflict}冲突，召集时按键不可用，请修改。',
+  'settings.notification.rallyHotkey.inUse.information': '信息浮层快捷键',
+  'settings.notification.rallyHotkey.inUse.menu': '菜单快捷键',
   ...organizationNotificationZhCn,
   'settings.notification.activationUnavailable':
       '暂时无法打开这条提醒。可从通知页刷新查看；未读状态未改变。',
@@ -47,6 +66,11 @@ const simplifiedNotificationSettingsStrings = <String, String>{
       '暂未显示提醒。请检查系统免打扰、游戏或全屏状态；旧版 Windows 可能不支持。',
   'settings.notification.local.genericTitle': '新通知',
   'settings.notification.local.roomTitle': '房间提醒',
+  'settings.notification.local.groupTitle': '群邀请',
+  'settings.notification.local.groupSuffix': ' · 新群邀请 {groups}',
+  'settings.notification.local.roomOrGroupBody': '有新的房间请求或群邀请，请前往房间页查看。',
+  'settings.notification.local.groupBody': '有新的群邀请，请在消息页查看。',
+  'settings.notification.local.groupFullBody': '新群邀请 {groups}，请在消息页处理。',
   'settings.notification.local.directTitle': '收到新私信',
   'settings.notification.local.directFrom': '{sender} 发来私信',
   'settings.notification.local.directPreview': '{message}',
@@ -126,7 +150,6 @@ const simplifiedNotificationSettingsStrings = <String, String>{
   'settings.notification.organization.description': '选择这个组织的提醒方式。',
   'settings.notification.sources.count': '{count} 个来源',
   'settings.notification.sources.mode': '提醒模式',
-  'settings.notification.sources.noGlobalDnd': '可在每个舰队、组织、房间或行动中单独设置免打扰。',
   'settings.notification.sources.empty.title': '当前没有可管理的来源',
   'settings.notification.sources.empty.description':
       '加入 RSI 官网舰队、社区组织、房间或行动后，对应来源会出现在这里。',
@@ -144,9 +167,9 @@ const simplifiedNotificationSettingsStrings = <String, String>{
   'settings.notification.activity.enabled.title': '启用玩家动态桌面提醒',
   'settings.notification.activity.enabled.description': '所选玩家状态变化时显示桌面通知，默认关闭。',
   'settings.notification.activity.audiences.title': '谁的动态需要提醒',
-  'settings.notification.activity.audiences.description':
-      '来自好友、社区组织或当前房间；主舰队动态尚未接入。',
-  'settings.notification.activity.audience.officialFleet': '社区组织成员',
+  'settings.notification.activity.audiences.description': '选择要接收哪些成员的动态提醒。',
+  'settings.notification.activity.audience.organization': '社区组织成员',
+  'settings.notification.activity.audience.officialFleet': '主舰队成员',
   'settings.notification.activity.audience.friends': '好友',
   'settings.notification.activity.audience.room': '当前房间成员',
   'settings.notification.activity.events.title': '哪些变化需要提醒',
@@ -178,6 +201,25 @@ const simplifiedNotificationSettingsStrings = <String, String>{
 };
 
 const traditionalNotificationSettingsStrings = <String, String>{
+  'notification.inbox.partial': '站內訊息暫時無法讀取，僅顯示部分通知',
+  'notification.inbox.loadMore': '載入更多',
+  'notification.inbox.historyLimit': '已達歷史上限',
+  'notification.inbox.markReadFailed': '暫時無法標記為已讀，點開通知可重試。',
+  'settings.notification.rallyHotkey.reserved': '這個組合由系統保留，請換一個快捷鍵。',
+  'settings.notification.rallyHotkey.accept': '馬上到',
+  'settings.notification.rallyHotkey.decline': '來不了',
+  'settings.notification.rallyHotkey.capture': '請按快捷鍵',
+  'settings.notification.rallyHotkey.defaults': '恢復預設',
+  'settings.notification.rallyHotkey.duplicate': '兩個召集快捷鍵不能相同。',
+  'settings.notification.rallyHotkey.menu': '這個組合已用於開啟選單。',
+  'settings.notification.rallyHotkey.information': '這個組合已用於開啟資訊浮層。',
+  'settings.notification.rallyHotkey.game': '這些按鍵在遊戲中綁定了 {actions}。遊戲也會收到按鍵。',
+  'settings.notification.rallyHotkey.inUse.backup':
+      '與{conflict}衝突，本次使用 {accept} / {decline}。',
+  'settings.notification.rallyHotkey.inUse.unavailable':
+      '兩組召集快捷鍵都與{conflict}衝突，召集時按鍵不可用，請修改。',
+  'settings.notification.rallyHotkey.inUse.information': '資訊浮層快捷鍵',
+  'settings.notification.rallyHotkey.inUse.menu': '選單快捷鍵',
   ...organizationNotificationZhTw,
   'settings.notification.activationUnavailable':
       '暫時無法開啟這則提醒。可從通知頁重新整理查看；未讀狀態未改變。',
@@ -223,6 +265,11 @@ const traditionalNotificationSettingsStrings = <String, String>{
       '暫未顯示提醒。請檢查系統勿擾、遊戲或全螢幕狀態；舊版 Windows 可能不支援。',
   'settings.notification.local.genericTitle': '新通知',
   'settings.notification.local.roomTitle': '房間提醒',
+  'settings.notification.local.groupTitle': '群邀請',
+  'settings.notification.local.groupSuffix': ' · 新群邀請 {groups}',
+  'settings.notification.local.roomOrGroupBody': '有新的房間請求或群邀請，請前往房間頁查看。',
+  'settings.notification.local.groupBody': '有新的群組邀請，請在訊息頁查看。',
+  'settings.notification.local.groupFullBody': '新群組邀請 {groups}，請在訊息頁處理。',
   'settings.notification.local.directTitle': '收到新私訊',
   'settings.notification.local.directFrom': '{sender} 傳來私訊',
   'settings.notification.local.directPreview': '{message}',
@@ -302,7 +349,6 @@ const traditionalNotificationSettingsStrings = <String, String>{
   'settings.notification.organization.description': '選擇這個組織的提醒方式。',
   'settings.notification.sources.count': '{count} 個來源',
   'settings.notification.sources.mode': '提醒模式',
-  'settings.notification.sources.noGlobalDnd': '可在每個艦隊、組織、房間或行動中單獨設定勿擾。',
   'settings.notification.sources.empty.title': '目前沒有可管理的來源',
   'settings.notification.sources.empty.description':
       '加入 RSI 官網艦隊、社群組織、房間或行動後，對應來源會出現在這裡。',
@@ -320,9 +366,9 @@ const traditionalNotificationSettingsStrings = <String, String>{
   'settings.notification.activity.enabled.title': '啟用玩家動態桌面提醒',
   'settings.notification.activity.enabled.description': '所選玩家狀態變化時顯示桌面通知，預設關閉。',
   'settings.notification.activity.audiences.title': '誰的動態需要提醒',
-  'settings.notification.activity.audiences.description':
-      '來自好友、社群組織或目前房間；主艦隊動態尚未接入。',
-  'settings.notification.activity.audience.officialFleet': '社群組織成員',
+  'settings.notification.activity.audiences.description': '選擇要接收哪些成員的動態提醒。',
+  'settings.notification.activity.audience.organization': '社群組織成員',
+  'settings.notification.activity.audience.officialFleet': '主艦隊成員',
   'settings.notification.activity.audience.friends': '好友',
   'settings.notification.activity.audience.room': '目前房間成員',
   'settings.notification.activity.events.title': '哪些變化需要提醒',
@@ -354,6 +400,30 @@ const traditionalNotificationSettingsStrings = <String, String>{
 };
 
 const englishNotificationSettingsStrings = <String, String>{
+  'notification.inbox.partial':
+      'Station messages are unavailable. Showing partial notifications.',
+  'notification.inbox.loadMore': 'Load more',
+  'notification.inbox.historyLimit': 'History limit reached',
+  'notification.inbox.markReadFailed':
+      'Could not mark as read. Open the notification to retry.',
+  'settings.notification.rallyHotkey.reserved':
+      'Windows reserves this combination. Choose another shortcut.',
+  'settings.notification.rallyHotkey.accept': 'On my way',
+  'settings.notification.rallyHotkey.decline': 'Unable to come',
+  'settings.notification.rallyHotkey.capture': 'Press a shortcut',
+  'settings.notification.rallyHotkey.defaults': 'Restore defaults',
+  'settings.notification.rallyHotkey.duplicate':
+      'The two rally shortcuts must be different.',
+  'settings.notification.rallyHotkey.menu': 'This shortcut opens the menu.',
+  'settings.notification.rallyHotkey.information':
+      'This shortcut opens the information overlay.',
+  'settings.notification.rallyHotkey.game':
+      'These keys are bound to {actions}. The game also receives these keys.',
+  'settings.notification.rallyHotkey.inUse.backup': 'Conflicts with the {conflict}; rallies use {accept} / {decline} for now.',
+  'settings.notification.rallyHotkey.inUse.unavailable': 'Both rally shortcut pairs conflict with the {conflict}, so rallies have no keys. Change them.',
+  'settings.notification.rallyHotkey.inUse.information':
+      'information overlay shortcut',
+  'settings.notification.rallyHotkey.inUse.menu': 'menu shortcut',
   ...organizationNotificationEn,
   'settings.notification.activationUnavailable': 'This reminder could not be opened. Refresh the Notifications page to check it. Unread status is unchanged.',
   'settings.notification.desktopReason.disabled':
@@ -406,6 +476,15 @@ const englishNotificationSettingsStrings = <String, String>{
   'settings.notification.local.desktopFailed': 'Not shown. Check Do Not Disturb, games or full-screen apps. Older Windows versions may not support this feature.',
   'settings.notification.local.genericTitle': 'New notification',
   'settings.notification.local.roomTitle': 'Room notification',
+  'settings.notification.local.groupTitle': 'Group invitation',
+  'settings.notification.local.groupSuffix':
+      ' New group invitations: {groups}.',
+  'settings.notification.local.roomOrGroupBody':
+      'New room requests or group invitations. Open Rooms to view them.',
+  'settings.notification.local.groupBody':
+      'New group invitations. Open Messages to view them.',
+  'settings.notification.local.groupFullBody':
+      'New group invitations: {groups}. Open Messages to respond.',
   'settings.notification.local.directTitle': 'New direct message',
   'settings.notification.local.directFrom': 'Direct message from {sender}',
   'settings.notification.local.directPreview': '{message}',
@@ -508,7 +587,6 @@ const englishNotificationSettingsStrings = <String, String>{
       'Choose a different alert mode for each source.',
   'settings.notification.sources.count': '{count} sources',
   'settings.notification.sources.mode': 'Alert mode',
-  'settings.notification.sources.noGlobalDnd': 'Set Do not disturb separately for each fleet, community, room, or operation.',
   'settings.notification.sources.empty.title': 'No sources to manage yet',
   'settings.notification.sources.empty.description': 'Your RSI fleet, communities, active room, and operations will appear here when available.',
   'settings.notification.sourceKind.officialFleet': 'RSI fleet',
@@ -528,9 +606,11 @@ const englishNotificationSettingsStrings = <String, String>{
   'settings.notification.activity.enabled.description': 'Show desktop alerts when selected players change status. Off by default.',
   'settings.notification.activity.audiences.title':
       'Whose activity should alert you',
-  'settings.notification.activity.audiences.description': 'Sources are friends, community organizations and the current room. Main fleet activity is not connected yet.',
-  'settings.notification.activity.audience.officialFleet':
+  'settings.notification.activity.audiences.description':
+      'Choose whose activity you want to be notified about.',
+  'settings.notification.activity.audience.organization':
       'Community organization members',
+  'settings.notification.activity.audience.officialFleet': 'Main fleet members',
   'settings.notification.activity.audience.friends': 'Friends',
   'settings.notification.activity.audience.room': 'Current room members',
   'settings.notification.activity.events.title':
@@ -555,7 +635,8 @@ const englishNotificationSettingsStrings = <String, String>{
   'settings.notification.play.title': 'Continuous play reminders',
   'settings.notification.play.description':
       "Tells you how long you've been playing, at each interval.",
-  'settings.notification.play.enabled.title': "Tell me how long I've been playing",
+  'settings.notification.play.enabled.title':
+      "Tell me how long I've been playing",
   'settings.notification.play.enabled.description':
       'When enabled, reminders follow the intervals below.',
   'settings.notification.play.intervals.title': 'Reminder intervals',

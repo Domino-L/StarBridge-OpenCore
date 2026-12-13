@@ -38,6 +38,8 @@ class OrganizationHoloShell extends StatefulWidget {
     this.actions,
     this.enterLabel,
     this.upperExtra,
+    this.openLower,
+    this.flushSurface = false,
     super.key,
   });
 
@@ -65,15 +67,27 @@ class OrganizationHoloShell extends StatefulWidget {
   /// Organization commands next to the rail and in the bar.
   final Widget? actions;
   final String? enterLabel;
+  final int? openLower;
+  final bool flushSurface;
 
   @override
   State<OrganizationHoloShell> createState() => _OrganizationHoloShellState();
 }
 
 class _OrganizationHoloShellState extends State<OrganizationHoloShell> {
-  bool _lower = false, _entryPlayed = false, _bodyAtTop = true;
+  late bool _lower = widget.openLower != null;
+  bool _entryPlayed = false, _bodyAtTop = true;
   double _pan = 0;
   final _wheel = OfficialFleetWheelGate();
+
+  @override
+  void didUpdateWidget(OrganizationHoloShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.openLower != widget.openLower && widget.openLower != null) {
+      _lower = true;
+      _bodyAtTop = true;
+    }
+  }
 
   void _enter(OfficialFleetWorkspaceSection section) {
     setState(() {
@@ -228,6 +242,7 @@ class _OrganizationHoloShellState extends State<OrganizationHoloShell> {
                   child: NotificationListener<ScrollNotification>(
                     onNotification: _onBodyScroll,
                     child: OrganizationWorkspaceSurface(
+                      flush: widget.flushSurface,
                       child: widget.body(context, tabsInBar: barTabs),
                     ),
                   ),

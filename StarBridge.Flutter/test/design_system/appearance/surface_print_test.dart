@@ -3,11 +3,34 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/surface_print.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 
 void main() {
+  test('元旦深浅印花只使用已知图案并可绘制', () {
+    for (final spec in [
+      newyearHolidayTheme.printDark,
+      newyearHolidayTheme.printLight,
+    ]) {
+      expect(spec.stamps, isNotEmpty);
+      for (final stamp in spec.stamps) {
+        expect(const {
+          PrintMotif.firework,
+          PrintMotif.lantern,
+          PrintMotif.star,
+          PrintMotif.dot,
+        }, contains(stamp.motif));
+      }
+      final recorder = ui.PictureRecorder();
+      SurfacePrintPainter(
+        spec,
+        opacity: .2,
+      ).paint(Canvas(recorder), const Size(300, 200));
+      recorder.endRecording().dispose();
+    }
+  });
   test('每种图案都能画出来，不抛异常', () {
     final spec = SurfacePrintSpec(
       tileWidth: 80,
@@ -74,15 +97,19 @@ void main() {
 
   testWidgets('印花只预先画一次；同样的面共用一张，走了就释放', (tester) async {
     final spec = halloweenHolidayTheme.printDark;
-    ui.Image? tile(String role) => (tester
-            .widget<CustomPaint>(find.byKey(Key('surface-print-$role')))
-            .painter! as SurfacePrintPainter)
-        .tile;
+    ui.Image? tile(String role) =>
+        (tester
+                    .widget<CustomPaint>(find.byKey(Key('surface-print-$role')))
+                    .painter!
+                as SurfacePrintPainter)
+            .tile;
     Widget twice() => Directionality(
       textDirection: TextDirection.ltr,
       child: Column(
         children: [
-          Expanded(child: SurfacePrint(spec: spec, role: SurfaceRole.ground)),
+          Expanded(
+            child: SurfacePrint(spec: spec, role: SurfaceRole.ground),
+          ),
           Expanded(
             child: SurfacePrint(spec: spec, role: SurfaceRole.navigation),
           ),
@@ -107,6 +134,8 @@ void main() {
     for (final spec in [
       xmasHolidayTheme.printDark,
       halloweenHolidayTheme.printDark,
+      newyearHolidayTheme.printDark,
+      newyearHolidayTheme.printLight,
     ]) {
       const size = Size(620, 420);
       Future<ui.Image> render(ui.Image? tile) async {
@@ -142,12 +171,14 @@ void main() {
             ),
           ),
         );
-        final tile = (tester
-                .widget<CustomPaint>(
-                  find.byKey(const Key('surface-print-ground')),
-                )
-                .painter! as SurfacePrintPainter)
-            .tile!;
+        final tile =
+            (tester
+                        .widget<CustomPaint>(
+                          find.byKey(const Key('surface-print-ground')),
+                        )
+                        .painter!
+                    as SurfacePrintPainter)
+                .tile!;
         final vector = await (await render(null)).toByteData();
         final baked = await (await render(tile)).toByteData();
         // 第一块是矢量真值：统计亮度差，允许线条边缘有抗锯齿差异。

@@ -7,6 +7,14 @@ enum MotionPreference { followSystem, reduce }
 
 enum InteractionStyle { standard, rail, scan, glow }
 
+enum TrayLeftClick {
+  mainWindow,
+  quickCard;
+
+  static TrayLeftClick parse(Object? value) =>
+      value == quickCard.name ? quickCard : mainWindow;
+}
+
 @immutable
 final class ApplicationBehaviorPreferences {
   const ApplicationBehaviorPreferences({
@@ -69,8 +77,10 @@ final class AppPreferences {
     required this.motionPreference,
     this.interactionStyle = InteractionStyle.scan,
     this.applicationBehavior = ApplicationBehaviorPreferences.defaults,
+    this.trayLeftClick = TrayLeftClick.mainWindow,
     this.holidayAppearance = true,
     this.performanceMode = false,
+    this.showOrganizationPresence = true,
     this.readOwnHealth = false,
     this.readOwnHealthInBackground = false,
   });
@@ -81,6 +91,7 @@ final class AppPreferences {
   final MotionPreference motionPreference;
   final InteractionStyle interactionStyle;
   final ApplicationBehaviorPreferences applicationBehavior;
+  final TrayLeftClick trayLeftClick;
 
   /// 节日期间自动换上特别外观；关掉就一直是平时的样子。默认开。
   final bool holidayAppearance;
@@ -88,6 +99,7 @@ final class AppPreferences {
   /// 性能模式：开着时，检测到游戏运行就自动减少特效；没有游戏时保持完整效果。
   /// 关掉就一直画完整效果。默认关（用户 11-10 原话"性能模式默认关"）。
   final bool performanceMode;
+  final bool showOrganizationPresence;
 
   /// 读取自己的血量（截画面左下角头盔 HUD，只在本机）。单独开关，默认关。
   final bool readOwnHealth;
@@ -110,8 +122,10 @@ final class AppPreferences {
     MotionPreference? motionPreference,
     InteractionStyle? interactionStyle,
     ApplicationBehaviorPreferences? applicationBehavior,
+    TrayLeftClick? trayLeftClick,
     bool? holidayAppearance,
     bool? performanceMode,
+    bool? showOrganizationPresence,
     bool? readOwnHealth,
     bool? readOwnHealthInBackground,
   }) {
@@ -122,8 +136,11 @@ final class AppPreferences {
       motionPreference: motionPreference ?? this.motionPreference,
       interactionStyle: interactionStyle ?? this.interactionStyle,
       applicationBehavior: applicationBehavior ?? this.applicationBehavior,
+      trayLeftClick: trayLeftClick ?? this.trayLeftClick,
       holidayAppearance: holidayAppearance ?? this.holidayAppearance,
       performanceMode: performanceMode ?? this.performanceMode,
+      showOrganizationPresence:
+          showOrganizationPresence ?? this.showOrganizationPresence,
       readOwnHealth: readOwnHealth ?? this.readOwnHealth,
       readOwnHealthInBackground:
           readOwnHealthInBackground ?? this.readOwnHealthInBackground,

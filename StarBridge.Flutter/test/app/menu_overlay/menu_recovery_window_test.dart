@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_layout_sync.dart';
 import 'package:starbridge_flutter/platform/window/menu_recovery.dart';
 import 'package:starbridge_flutter/platform/window/menu_window_preferences.dart';
 import 'package:starbridge_flutter/platform/window/method_channel_menu_preview_window.dart';
@@ -103,6 +104,120 @@ void main() {
     });
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  testWidgets('restart skips known windows and keeps unknown open on save', (
+    tester,
+  ) async {
+    final store = preferences();
+    store.value = MenuWindowPreferences(
+      store.value.revision,
+      {
+        ...store.value.layout,
+        'open': ['friends', 'futureTool'],
+      },
+      {...store.value.settings, 'restoreAfterRestart': false},
+    );
+    final lifetime = MenuWindowLifetime();
+    final window = MethodChannelMenuPreviewWindow(
+      lifetime: lifetime,
+      preferences: store,
+      recovery: Recovery()..interrupted = false,
+      friends: (_) => Lease(),
+    );
+    await reveal(tester, window);
+    final args = calls.lastWhere((c) => c.method == 'preview').arguments as Map;
+    final shown = MenuWindowPreferences.parse(
+      jsonDecode(args['preferences'] as String),
+    )!;
+    expect(shown.layout['open'], isNot(contains('friends')));
+    await event('preferencesChanged', {
+      'opening': 7,
+      'payload': MenuLayoutSync.payload(
+        shown.withSettingsPatch({'showClock': false}),
+        {'version': 1, 'panels': [], 'open': []},
+      ),
+    });
+    await lifetime.completeExit();
+    expect(store.saved, hasLength(1));
+    expect(store.value.layout['open'], ['futureTool']);
+    expect(store.value.settings['showClock'], false);
+    window.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('drag with unknown tools coalesces writes for 350 ms', (
+    tester,
+  ) async {
+    final store = preferences();
+    store.value = MenuWindowPreferences(
+      store.value.revision,
+      {
+        ...store.value.layout,
+        'open': ['friends', 'futureTool'],
+        'panels': [
+          {
+            'id': 'friends',
+            'bounds': [10, 20, 340, 500],
+          },
+        ],
+      },
+      {
+        ...store.value.settings,
+        'restoreAfterRestart': true,
+        'toolbar': {
+          'order': ['futureTool'],
+          'hidden': ['futureTool'],
+          'density': 'standard',
+          'labels': 'auto',
+        },
+      },
+    );
+    store.value = MenuWindowPreferences.parse(store.value.toMap())!;
+    final window = MethodChannelMenuPreviewWindow(
+      lifetime: MenuWindowLifetime(),
+      preferences: store,
+      recovery: Recovery()..interrupted = false,
+      friends: (_) => Lease(),
+    );
+    await reveal(tester, window);
+    final args = calls.lastWhere((c) => c.method == 'preview').arguments as Map;
+    final shown = MenuWindowPreferences.parse(
+      jsonDecode(args['preferences'] as String),
+    )!;
+    Future<void> drag(int left) async {
+      await event('preferencesChanged', {
+        'opening': 7,
+        'payload': MenuLayoutSync.payload(shown, {
+          'version': 1,
+          'panels': [
+            {
+              'id': 'friends',
+              'bounds': [left, 20, 340, 500],
+            },
+          ],
+          'open': ['friends'],
+        }),
+      });
+    }
+
+    await drag(40);
+    expect(store.saved, isEmpty);
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag(70);
+    await tester.pump(const Duration(milliseconds: 349));
+    expect(store.saved, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(store.saved, hasLength(1));
+    expect(store.value.layout['open'], ['friends', 'futureTool']);
+    expect(store.value.layout['panels'], [
+      {
+        'id': 'friends',
+        'bounds': [70, 20, 340, 500],
+      },
+    ]);
+    window.dispose();
+    await tester.pump();
+  });
+
   for (final safe in [true, false]) {
     testWidgets(
       'startup mode protects saved layout and asks for no recovery or tools; verified=$safe',

@@ -205,8 +205,17 @@ internal static class FlutterUpdateMirrorTests
                 using var transport = new Handler { Manifest = _ => new StringContent(validJson), Package = _ => new ByteArrayContent(Bytes.Select(b => (byte)(b ^ 1)).ToArray()) };
                 using var source = Source(transport, null, []);
                 await source.CheckForUpdateAsync();
-                await RejectAsync(() => source.DownloadAsync(root, "0.7.3", Publisher), "all downloads failed silently");
+                var diagnostics = new FlutterUpdatePreparationDiagnostics();
+                await RejectAsync(() => source.DownloadAsync(root, "0.7.3", Publisher, diagnostics: diagnostics), "all downloads failed silently");
                 Require(!Directory.GetFiles(root).Any() && transport.Requests.Count == 3, "exhaustion residue");
+                Require(diagnostics.Step == "integrity" && diagnostics.LastMirrorFailure is InvalidDataException,
+                    "Mirror exhaustion lost its failing verification step.");
+                transport.Package = _ => throw new HttpRequestException("synthetic transport failure", null, System.Net.HttpStatusCode.BadGateway);
+                diagnostics = new FlutterUpdatePreparationDiagnostics();
+                await RejectAsync(() => source.DownloadAsync(root, "0.7.3", Publisher, diagnostics: diagnostics), "transport exhaustion succeeded");
+                Require(diagnostics.Step == "download" &&
+                    diagnostics.LastMirrorFailure is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadGateway },
+                    "Mirror exhaustion lost its HTTP status.");
             } finally { Directory.Delete(root); }
         }
         {

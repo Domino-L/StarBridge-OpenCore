@@ -53,10 +53,27 @@ class MenuClock extends StatefulWidget {
 
 class _MenuClockState extends State<MenuClock> {
   late DateTime now = DateTime.now();
-  late final Timer timer;
+  Timer? timer;
   @override
   void initState() {
     super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(MenuClock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTimer();
+  }
+
+  void _syncTimer() {
+    if (!widget.preferences.showClock && !widget.preferences.showDate) {
+      timer?.cancel();
+      timer = null;
+      return;
+    }
+    if (timer != null) return;
+    now = DateTime.now();
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       final updated = DateTime.now();
       if (updated.year != now.year ||
@@ -72,7 +89,7 @@ class _MenuClockState extends State<MenuClock> {
 
   @override
   void dispose() {
-    timer.cancel();
+    timer?.cancel();
     super.dispose();
   }
 

@@ -1,4 +1,5 @@
 using StarBridge.Core.Events;
+using StarBridge.HostRuntime.Notifications;
 using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Privacy;
@@ -37,15 +38,15 @@ internal sealed record SharedActivitySubscription(BridgeAccountContext? Owner, l
 // Receives only the currently authorized overlay context. Switching context,
 // reconnecting or changing accounts establishes a new baseline without alerts.
 internal sealed class SharedActivityReceiver(ISharedActivityReader reader, ISharedActivitySink sink,
-    Func<SharedActivitySubscription> current, TimeProvider? clock = null) : IDisposable
+    Func<SharedActivitySubscription> current, TimeProvider? clock = null, GlobalQuietRuntime? quiet = null) : IDisposable
 {
     internal SharedActivityReceiver(ISharedActivityReader reader, ISharedActivitySink sink,
-        Func<(BridgeAccountContext? Owner, long Generation, string? Scope, string? Id)> current, TimeProvider? clock = null)
+        Func<(BridgeAccountContext? Owner, long Generation, string? Scope, string? Id)> current, TimeProvider? clock = null, GlobalQuietRuntime? quiet = null)
         : this(reader, sink, () =>
         {
             var value = current();
             return new SharedActivitySubscription(value.Owner, value.Generation, value.Scope, value.Id);
-        }, clock) { }
+        }, clock, quiet) { }
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Lifecycle.AsyncWorkRetirement _retirement = new();
@@ -112,7 +113,9 @@ internal sealed class SharedActivityReceiver(ISharedActivityReader reader, IShar
                 bool Valid() => epoch == _epoch && StillCurrent(context) && DateTimeOffset.UtcNow < expires &&
                     Volatile.Read(ref _available).Contains(entry.Key);
                 if (!Valid()) return;
-                await sink.TryPresentActivityAsync(new(entry.Callsign, entry.Event, Valid)
+                if (quiet?.Admit(QuietKind.OverlayMemberActivity) is QuietAdmission.Hold or QuietAdmission.Drop) continue;
+                bool PresentationCurrent() => Valid() && quiet?.Peek(QuietKind.OverlayMemberActivity) is not (QuietAdmission.Hold or QuietAdmission.Drop);
+                await sink.TryPresentActivityAsync(new(entry.Callsign, entry.Event, PresentationCurrent)
                 {
                     PublisherKey = entry.PublisherKey,
                     SourceKey = context.Scope switch { "room" => "Room:" + context.Id, "organization" => "Community:" + context.Id, _ => null }

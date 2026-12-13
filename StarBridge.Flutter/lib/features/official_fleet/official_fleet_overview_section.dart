@@ -1,6 +1,10 @@
+import '../../design_system/interaction/starbridge_action_button.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../../design_system/components/starbridge_expandable_text.dart';
 
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
@@ -180,15 +184,25 @@ class _OverviewUnavailable extends StatelessWidget {
                           ?.copyWith(color: tokens.colors.textSecondary),
                     ),
                     SizedBox(height: tokens.space.md),
-                    OutlinedButton.icon(
-                      key: const Key('official-fleet-overview-retry'),
-                      onPressed: () => unawaited(onRetry()),
-                      icon: const StarBridgeIcon(
-                        StarBridgeIconSemantic.refresh,
-                      ),
-                      label: Text(
-                        AppStrings.of(context)
-                            .text('officialFleet.overview.retry'),
+                    // A failure card keeps a labelled retry, like the page
+                    // states; the icon-only refresh is for toolbars.
+                    StarBridgeActionButton(
+                      kind: StarBridgeActionKind.secondary,
+                      controlKey: const Key('official-fleet-overview-retry'),
+                      onActivate: (_) => unawaited(onRetry()),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          StarBridgeIcon(
+                            StarBridgeIconSemantic.refresh,
+                            size: tokens.icons.small,
+                          ),
+                          SizedBox(width: tokens.space.xs),
+                          Text(
+                            AppStrings.of(context)
+                                .text('officialFleet.overview.retry'),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -329,10 +343,10 @@ class _AnnouncementPanel extends StatelessWidget {
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     SizedBox(height: tokens.space.xs),
-                    Text(
+                    StarBridgeExpandableText(
                       value.summary,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
+                      collapsedLines: 3,
+                      viewportShare: .3,
                       style: Theme.of(context).textTheme.bodyMedium
                           ?.copyWith(color: tokens.colors.textSecondary),
                     ),
@@ -675,11 +689,21 @@ class _OperationsEntry extends StatelessWidget {
                 ?.copyWith(color: tokens.colors.textSecondary),
           ),
           SizedBox(height: tokens.space.md),
-          OutlinedButton.icon(
-            key: const Key('official-fleet-open-operations'),
-            onPressed: onOpen,
-            icon: const StarBridgeIcon(StarBridgeIconSemantic.forward),
-            label: Text(strings.text('officialFleet.overview.operations.open')),
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            controlKey: const Key('official-fleet-open-operations'),
+            onActivate: (_) => onOpen(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StarBridgeIcon(
+                  StarBridgeIconSemantic.forward,
+                  size: tokens.icons.small,
+                ),
+                SizedBox(width: tokens.space.xs),
+                Text(strings.text('officialFleet.overview.operations.open')),
+              ],
+            ),
           ),
         ],
       ),

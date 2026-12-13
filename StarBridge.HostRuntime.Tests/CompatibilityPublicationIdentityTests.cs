@@ -23,7 +23,7 @@ internal static class CompatibilityPublicationIdentityTests
             var http = new ScmHttpClient();
             var session = new ScmOAuthSession("fixture-scm", "fixture-subject", "Fixture", "synthetic-token",
                 DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: "FixturePilot", GameIdentityStatus: status);
-            using var host = new ScmAccountBridgeHost(new OAuthPkceClient(http, new Vault(), ScmOAuthOptions.CreateDefault()),
+            using var host = new ScmAccountBridgeHost(new OAuthPkceClient(http, new Vault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(), "fixture", () => useRecent ? null : detected, initialSession: session,
                 lastGameIdentityCheck: () => check, recentGameIdentity: () => useRecent ? detected : null);
             // SCM's verified identity is authoritative even while local setup
@@ -48,7 +48,7 @@ internal static class CompatibilityPublicationIdentityTests
             DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: "FixturePilot",
             GameIdentityStatus: ScmGameIdentityStatus.Verified);
         using var host = new ScmAccountBridgeHost(
-            new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+            new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
             new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
         using var runtime = new AccountBridgeRuntime(host,
             gameLog: new StarBridge.HostRuntime.Presence.GameLogSettingsStore(root));

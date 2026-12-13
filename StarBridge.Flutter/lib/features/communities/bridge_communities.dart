@@ -12,6 +12,7 @@ import 'community_logo_port.dart';
 import 'community_wide_image_port.dart';
 import 'community_image_data.dart';
 import 'community_workspace_port.dart';
+import 'community_sidebar_status.dart';
 import 'community_directory_metadata_port.dart';
 import 'community_visitor_profile_port.dart';
 import 'community_cached_presentation_port.dart';
@@ -19,11 +20,13 @@ import 'offline_community_reader.dart';
 import '../personal_profile/bridge_personal_profile_adapter.dart';
 import '../personal_profile/bridge_personal_profile_account_facts.dart';
 import '../personal_profile/personal_profile_models.dart';
+import '../common/bridge_public_visitor_profile.dart';
 
 import 'community_bridge_transport.dart';
 import 'community_bridge_communication.dart';
 import 'community_bridge_management.dart';
 import 'community_bridge_hangar.dart';
+import 'menu_directory_failure_policy.dart';
 
 final class BridgeCommunities extends CommunityBridgeTransport
     with
@@ -33,12 +36,14 @@ final class BridgeCommunities extends CommunityBridgeTransport
     implements
         DownloadableImageCache,
         CommunityVisitorProfilePort,
+        CommunityPublicOrganizationPort,
         CommunityCreationPort,
         CommunityLogoPort,
         CommunityWideImagePort,
         CommunityDirectoryMetadataPort,
         CommunityProgressiveDirectoryPort,
         CommunityCachedPresentationPort,
+        CommunitySidebarMutePort,
         CommunityWorkspacePort {
   BridgeCommunities(
     super.session, {
@@ -48,13 +53,34 @@ final class BridgeCommunities extends CommunityBridgeTransport
     this.retainedReadId,
     this.retainedPreviousReadId,
     this.retainedSelectionChanges,
-  }) {
+    this.onRelayedDirectoryFailure,
+    this.captureRelayedDirectoryRetry,
+  }) : super(relayedDirectoryRead: onRelayedDirectoryFailure != null) {
     _selection = (session.activeGeneration, retainedReadId?.call());
     retainedSelectionChanges?.addListener(_selectionChanged);
+    _sidebarMute = BridgeCommunitySidebarMute(session);
   }
+  late final BridgeCommunitySidebarMute _sidebarMute;
+
+  @override
+  ValueListenable<Map<String, bool>> get sidebarMuted =>
+      _sidebarMute.sidebarMuted;
+
+  @override
+  bool get hasSidebarMuteProjection => _sidebarMute.hasSidebarMuteProjection;
   final String? Function()? retainedReadId;
   final String? Function()? retainedPreviousReadId;
   final Listenable? retainedSelectionChanges;
+
+  /// Enables relay-specific directory recovery and reports sanitized failures.
+  final void Function(
+    String code,
+    String stage,
+    Duration elapsed,
+    String reason,
+  )?
+  onRelayedDirectoryFailure;
+  final bool Function() Function()? captureRelayedDirectoryRetry;
   int _imageEpoch = 0;
   bool _imagesPaused = false;
   @override
@@ -111,6 +137,7 @@ final class BridgeCommunities extends CommunityBridgeTransport
   @override
   Future<void> close() async {
     retainedSelectionChanges?.removeListener(_selectionChanged);
+    await _sidebarMute.close();
     await super.close();
     await _offline.close();
     await _selectionChanges.close();
@@ -120,6 +147,30 @@ final class BridgeCommunities extends CommunityBridgeTransport
   bool get visitorProfilesAvailable =>
       !isClosed &&
       session.hostCapabilities.contains('communities.memberPersonalProfile');
+
+  @override
+  bool get publicOrganizationsAvailable =>
+      !isClosed &&
+      session.hostCapabilities.contains('officialFleet.publicOrganization');
+
+  @override
+  Future<Map<String, Object?>?> readPublicOrganizationBySid(String sid) async {
+    if (!publicOrganizationsAvailable || session.connectionModeChanging) {
+      return null;
+    }
+    final generation = session.activeGeneration;
+    final current = requestEpoch;
+    final profile = await readPublicOrganization(
+      sid,
+      (name, payload) => session.request(name, payload: payload),
+    );
+    return publicOrganizationsAvailable &&
+            !session.connectionModeChanging &&
+            generation == session.activeGeneration &&
+            current == requestEpoch
+        ? profile
+        : null;
+  }
 
   @override
   Future<PersonalProfileSnapshot> readMemberPersonalProfile(
@@ -240,6 +291,20 @@ final class BridgeCommunities extends CommunityBridgeTransport
     bool Function()? imagesWanted,
   }) async {
     final epoch = requestEpoch;
+    final generation = session.activeGeneration;
+    final reportFailure = onRelayedDirectoryFailure;
+    final retryCurrent = captureRelayedDirectoryRetry?.call();
+    final menuPolicy = reportFailure == null
+        ? null
+        : MenuDirectoryFailurePolicy(
+            reportFailure,
+            () =>
+                !isClosed &&
+                !session.isClosed &&
+                epoch == requestEpoch &&
+                generation == session.activeGeneration &&
+                (retryCurrent?.call() ?? true),
+          );
     final imageEpoch = _imageEpoch;
     bool imagesCurrent() =>
         !_imagesPaused &&
@@ -263,12 +328,17 @@ final class BridgeCommunities extends CommunityBridgeTransport
       if (cached != null) {
         return imagesCurrent() ? cached : cached.withoutDownloadedLogos();
       }
-      final value = await sendRequest('communities.read', {
-        'view': view,
-        'query': query,
-        'after': ?after,
-        'filters': ?filters,
-      });
+      if (reportFailure != null && !onlineTrafficAllowed) {
+        throw const BridgeClientException('bridge.mode_changing');
+      }
+      Future<Map<String, Object?>> sendDirectory() => sendRequest(
+        'communities.read',
+        {'view': view, 'query': query, 'after': ?after, 'filters': ?filters},
+        menuDirectoryCurrent: retryCurrent,
+      );
+      final value =
+          await (menuPolicy?.read(sendDirectory, hasCursor: after != null) ??
+              sendDirectory());
       final result = parseCommunityDirectory(value);
       if (result.view != view || result.query != query.trim()) {
         throw const FormatException();
@@ -336,6 +406,9 @@ final class BridgeCommunities extends CommunityBridgeTransport
       }
       return await hydrate();
     } on BridgeClientException catch (e) {
+      menuPolicy?.reportBridge(e);
+      final menuFailure = menuPolicy?.classify(e);
+      if (menuFailure != null) throw menuFailure;
       throw CommunityFailure(switch (e.code) {
         'account.local_mode' => 'onlinePaused',
         'communities.upgradeRequired' => 'upgradeRequired',
@@ -347,8 +420,19 @@ final class BridgeCommunities extends CommunityBridgeTransport
         'communities.readTransient' => 'readTransient',
         _ => 'unavailable',
       });
-    } on FormatException {
-      throw const CommunityFailure('dataInvalid');
+    } on CommunityFailure catch (e) {
+      menuPolicy?.report(e.code, 'relay', reason: e.reason ?? 'bridge');
+      final menuFailure = menuPolicy?.classify(e);
+      if (menuFailure != null) throw menuFailure;
+      rethrow;
+    } on Object catch (e) {
+      if (e is FormatException ||
+          reportFailure != null && (e is TypeError || e is StateError)) {
+        menuPolicy?.report('communities.dataInvalid', 'parse');
+        throw const CommunityFailure('dataInvalid');
+      }
+      menuPolicy?.report('unknown', 'relay', reason: 'bridge');
+      rethrow;
     }
   }
 
@@ -466,19 +550,17 @@ final class BridgeCommunities extends CommunityBridgeTransport
         error: result['error'] is String ? result['error'] as String : null,
         organization: organization,
       );
-    } on BridgeClientException catch (e) {
-      // Explicit Host preflight rejection occurs before a network write. Timeouts and
-      // malformed replies still cannot prove whether the server committed the create.
-      if (e.code == 'communities.dataInvalid') {
+    } catch (error) {
+      if (error is BridgeClientException &&
+          error.code == 'communities.dataInvalid') {
         return const CommunityCreationOutcome(
           'rejected',
           error: 'invalidDraft',
         );
       }
-      return const CommunityCreationOutcome('unknown', error: 'outcomeUnknown');
-    } catch (_) {
-      // A transport failure cannot prove whether the server committed the create.
-      return const CommunityCreationOutcome('unknown', error: 'outcomeUnknown');
+      return isCommunityPreDispatchFailure(error)
+          ? const CommunityCreationOutcome('rejected', error: 'unavailable')
+          : const CommunityCreationOutcome('unknown', error: 'outcomeUnknown');
     }
   }
 
@@ -567,17 +649,19 @@ final class BridgeCommunities extends CommunityBridgeTransport
         image = source['previewImageData'],
         width = source['width'],
         height = source['height'];
+    // A 2048 px JPEG preview, display only; same budget as a crop result.
+    const prefix = 'data:image/jpeg;base64,';
     if (ref is! String ||
         !RegExp(r'^[a-f0-9]{32}$').hasMatch(ref) ||
         image is! String ||
-        !image.startsWith('data:image/png;base64,') ||
-        image.length > 700000 ||
+        !image.startsWith(prefix) ||
+        image.length > 2796236 ||
         width is! int ||
         height is! int ||
         width <= 0 ||
         height <= 0 ||
         width * height > 16 * 1024 * 1024 ||
-        base64Decode(image.substring(22)).isEmpty) {
+        base64Decode(image.substring(prefix.length)).isEmpty) {
       throw const FormatException();
     }
     return CommunityLogoSource(ref, image, width, height);

@@ -13,6 +13,21 @@ namespace StarBridge.HostRuntime.Privacy;
 public sealed class LocalPrivacyStore(string root)
 {
     internal PositivePublicationAdmission PositiveAdmission { get; } = new();
+    // Publisher _gate -> admission -> file lock -> observation monitor.
+    // Observation alone takes only this monitor and wakes publication after releasing it.
+    internal object PublicationObservationGate { get; } = new();
+    private readonly Dictionary<BridgeAccountContext, long> _publicationGenerations = new();
+
+    internal long PublicationGeneration(BridgeAccountContext owner)
+    {
+        lock (PublicationObservationGate) return _publicationGenerations.GetValueOrDefault(owner);
+    }
+
+    internal void InvalidatePublicationReceipts(BridgeAccountContext owner)
+    {
+        lock (PublicationObservationGate)
+            _publicationGenerations[owner] = _publicationGenerations.GetValueOrDefault(owner) + 1;
+    }
     internal Func<BridgeAccountContext, BridgeAccountContext>? ResolveOwner { get; set; }
     private string ResolvedHash(BridgeAccountContext owner) => OwnerHash(ResolveOwner?.Invoke(owner) ?? owner);
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "privacy-local-v1");
@@ -34,6 +49,12 @@ public sealed class LocalPrivacyStore(string root)
     internal bool IsPublicationRevoked(BridgeAccountContext owner) => ReadFile(owner)?.ConsentVersion == 0;
 
     internal sealed record PublicationMetadata(int? ConsentVersion, bool PublicationPaused);
+    internal sealed record PublicationReadSnapshot(LocalPrivacySnapshot Snapshot, PublicationMetadata Metadata);
+    internal PublicationReadSnapshot ReadPublicationSnapshot(BridgeAccountContext owner)
+    {
+        var file = ReadFile(owner);
+        return new(file?.Snapshot ?? new(0, null, null, null), new(file?.ConsentVersion, file?.PublicationPaused == true));
+    }
     internal PublicationMetadata ReadPublicationMetadata(BridgeAccountContext owner)
     {
         var file = ReadFile(owner);
@@ -42,13 +63,17 @@ public sealed class LocalPrivacyStore(string root)
 
     // null = not asked; 0 = declined/revoked; 1 = confirmed. A refusal is a
     // completed choice, never permission to publish or a reason to ask again.
-    internal bool NeedsFirstChoice(BridgeAccountContext owner) => ReadFile(owner) is null &&
-        !File.Exists(Path.Combine(root, "desktop.config")) &&
-        !File.Exists(Path.Combine(root, "onboarding.complete")) &&
-        !File.Exists(Path.Combine(root, "onboarding-introduction.read"));
+    internal bool NeedsFirstChoice(BridgeAccountContext owner) =>
+        ReadFile(owner) is null && !HasPriorInstallation(root);
+
+    internal static bool HasPriorInstallation(string root) =>
+        File.Exists(Path.Combine(root, "desktop.config")) ||
+        File.Exists(Path.Combine(root, "onboarding.complete")) ||
+        File.Exists(Path.Combine(root, "onboarding-introduction.read"));
 
     private SavedFile? ReadFile(BridgeAccountContext owner)
     {
+        BeforePublicationFileRead?.Invoke();
         var hash = ResolvedHash(owner);
         try
         {
@@ -81,6 +106,8 @@ public sealed class LocalPrivacyStore(string root)
         { throw new LocalPrivacyException("privacy_local.read_failed"); }
     }
 
+    internal Action? BeforePublicationFileRead { get; set; }
+
     public LocalPrivacySnapshot Save(BridgeAccountContext owner, long expectedRevision, string operationId,
         LocalPrivacySettings settings, Func<bool> canCommit, CancellationToken cancellation = default)
         => SaveAsync(owner, expectedRevision, operationId, settings, canCommit, cancellation).GetAwaiter().GetResult();
@@ -95,17 +122,21 @@ public sealed class LocalPrivacyStore(string root)
         }, canCommit, cancellation);
 
     internal LocalPrivacySnapshot SaveMerged(BridgeAccountContext owner, long expectedRevision, string operationId,
-        Func<LocalPrivacySnapshot, LocalPrivacySettings> merge, Func<bool> canCommit, CancellationToken cancellation = default)
-        => SaveMergedAsync(owner, expectedRevision, operationId, merge, canCommit, cancellation).GetAwaiter().GetResult();
+        Func<LocalPrivacySnapshot, LocalPrivacySettings> merge, Func<bool> canCommit, CancellationToken cancellation = default,
+        bool guardPublication = false)
+        => SaveCoreAsync(owner, expectedRevision, operationId, () => merge, canCommit, cancellation, guardPublication)
+            .GetAwaiter().GetResult();
 
     // Whatever a save retains from the saved file is taken from the revision it
     // replaces, under the write lock, and never from an earlier lease-free read.
     internal Task<LocalPrivacySnapshot> SaveMergedAsync(BridgeAccountContext owner, long expectedRevision, string operationId,
-        Func<LocalPrivacySnapshot, LocalPrivacySettings> merge, Func<bool> canCommit, CancellationToken cancellation = default)
-        => SaveCoreAsync(owner, expectedRevision, operationId, () => merge, canCommit, cancellation);
+        Func<LocalPrivacySnapshot, LocalPrivacySettings> merge, Func<bool> canCommit, CancellationToken cancellation = default,
+        bool guardPublication = false)
+        => SaveCoreAsync(owner, expectedRevision, operationId, () => merge, canCommit, cancellation, guardPublication);
 
     private async Task<LocalPrivacySnapshot> SaveCoreAsync(BridgeAccountContext owner, long expectedRevision, string operationId,
-        Func<Func<LocalPrivacySnapshot, LocalPrivacySettings>> prepare, Func<bool> canCommit, CancellationToken cancellation)
+        Func<Func<LocalPrivacySnapshot, LocalPrivacySettings>> prepare, Func<bool> canCommit, CancellationToken cancellation,
+        bool guardPublication = false)
     {
         using var admission = await PositiveAdmission.EnterAsync(cancellation).ConfigureAwait(false);
         var hash = ResolvedHash(owner);
@@ -138,16 +169,28 @@ public sealed class LocalPrivacyStore(string root)
             var consent = current.Settings?.PublicationEnabled == true && !settings.PublicationEnabled
                 ? 0 : saved?.ConsentVersion;
             var paused = saved?.PublicationPaused == true;
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new SavedFile(1, hash, next, Integrity(hash, next, consent, paused), consent, paused), Json);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new SavedFile(1, hash, next,
+                Integrity(hash, next, consent, paused), consent, paused), Json);
             if (bytes.Length > MaximumBytes) throw new LocalPrivacyException("privacy_local.invalid_request");
             temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             { stream.Write(bytes); stream.Flush(true); }
             CheckPath(_directory, true);
             CheckPath(path, false);
-            if (!canCommit()) throw new LocalPrivacyException("privacy_local.account_changed");
-            if (current.Revision == 0) File.Move(temporary, path);
-            else if (!StoreFileCommit.ReplaceIfUnchanged(temporary, path, CommitStillAllowed(path, canCommit), MaximumBytes, "Local privacy commit did not complete."))
+            var commitGate = guardPublication ? PublicationObservationGate : null;
+            if (commitGate is null && !canCommit()) throw new LocalPrivacyException("privacy_local.account_changed");
+            if (current.Revision == 0)
+            {
+                void Create()
+                {
+                    if (!canCommit()) throw new LocalPrivacyException("privacy_local.account_changed");
+                    File.Move(temporary, path);
+                }
+                if (commitGate is null) File.Move(temporary, path);
+                else lock (commitGate) Create();
+            }
+            else if (!StoreFileCommit.ReplaceIfUnchanged(temporary, path, CommitStillAllowed(path, canCommit), MaximumBytes,
+                    "Local privacy commit did not complete.", commitGate))
                 throw new LocalPrivacyException(canCommit() ? "privacy_local.conflict" : "privacy_local.account_changed");
             // A saved main fleet choice other than the refused one lifts the persisted
             // block here, whatever the publication, pause or visibility state is.
@@ -164,24 +207,17 @@ public sealed class LocalPrivacyStore(string root)
     }
 
     // Host-only consent metadata, not an editor field or a second settings store.
-    // Uses the same lock and atomic replacement; existing policy revisions stay
-    // unchanged. Only a pause or an actual withdrawal obligation creates a
-    // minimal, disabled policy when no saved policy exists.
+    // Uses the same lock and atomic replacement. Only a pause or an actual
+    // withdrawal obligation creates a minimal, disabled policy when none exists.
     internal void SetPublicationConsent(BridgeAccountContext owner, long revision, bool enabled, Func<bool> canCommit,
         CancellationToken cancellation = default)
         => SetPublicationConsentAsync(owner, revision, enabled, canCommit, cancellation).GetAwaiter().GetResult();
 
-    internal Task SetPublicationConsentAsync(BridgeAccountContext owner, long revision, bool enabled, Func<bool> canCommit,
+    internal Task<LocalPrivacySnapshot?> SetPublicationConsentAsync(BridgeAccountContext owner, long revision, bool enabled, Func<bool> canCommit,
         CancellationToken cancellation = default, bool withdrawalRequired = false, PublicationMetadata? expectedMetadata = null,
-        bool firstOfficialDefault = false, Action? requireFirstDefaultAllowed = null)
+        Action? requireGrantAllowed = null)
         => SetPublicationMetadataAsync(owner, revision, enabled, false, canCommit, cancellation, withdrawalRequired, expectedMetadata,
-            firstOfficialDefault, requireFirstDefaultAllowed);
-
-    internal static bool IsFirstOfficialDefault(LocalPrivacySettings settings) =>
-        settings.PublicationEnabled && settings.OfficialFleet is { MaximumRankValue: null } choice &&
-        choice.Fields == CommunityRealtimeScope.SupportedFields &&
-        settings.Fleet.Fields == PlayerSharedStateFields.None && settings.Room.Fields == PlayerSharedStateFields.None &&
-        settings.Communities is not { Length: > 0 } && settings.Events is null;
+            requireGrantAllowed);
 
     internal void SetPublicationPaused(BridgeAccountContext owner, long revision, bool paused, Func<bool> canCommit)
         => SetPublicationPausedAsync(owner, revision, paused, canCommit).GetAwaiter().GetResult();
@@ -190,9 +226,13 @@ public sealed class LocalPrivacyStore(string root)
         CancellationToken cancellation = default)
         => SetPublicationMetadataAsync(owner, revision, null, paused, canCommit, cancellation);
 
-    private async Task SetPublicationMetadataAsync(BridgeAccountContext owner, long revision, bool? enabled, bool paused,
+    internal Task ResumePublicationAsync(BridgeAccountContext owner, long revision, Func<bool> canCommit,
+        CancellationToken cancellation)
+        => SetPublicationMetadataAsync(owner, revision, null, false, canCommit, cancellation);
+
+    private async Task<LocalPrivacySnapshot?> SetPublicationMetadataAsync(BridgeAccountContext owner, long revision, bool? enabled, bool paused,
         Func<bool> canCommit, CancellationToken cancellation, bool withdrawalRequired = false, PublicationMetadata? expectedMetadata = null,
-        bool firstOfficialDefault = false, Action? requireFirstDefaultAllowed = null)
+        Action? requireGrantAllowed = null)
     {
         using var admission = await PositiveAdmission.EnterAsync(cancellation).ConfigureAwait(false);
         var hash = ResolvedHash(owner);
@@ -210,7 +250,7 @@ public sealed class LocalPrivacyStore(string root)
             // just like clearing a nonexistent pause. Validate revision first.
             // The publisher admits room-only pauses only after definite invisible
             // observation and confirmed membership/actual renewal activity.
-            if (file is null && !paused && !withdrawalRequired) return;
+            if (file is null && !paused && !withdrawalRequired) return null;
             CheckPath(_directory, true);
             Directory.CreateDirectory(_directory);
             var path = PathFor(hash);
@@ -226,19 +266,15 @@ public sealed class LocalPrivacyStore(string root)
             if (expectedMetadata is not null && (file?.ConsentVersion != expectedMetadata.ConsentVersion ||
                 (file?.PublicationPaused == true) != expectedMetadata.PublicationPaused))
                 throw new LocalPrivacyException("privacy_local.conflict");
-            if (firstOfficialDefault && (enabled != true || file?.ConsentVersion is not null ||
-                file?.PublicationPaused == true || file?.Snapshot.Settings is not { } firstSettings ||
-                !IsFirstOfficialDefault(firstSettings)))
-                throw new LocalPrivacyException("privacy_publication.consent_required");
-            if (firstOfficialDefault && requireFirstDefaultAllowed is not null)
+            if (requireGrantAllowed is not null)
             {
-                // Preserve durable metadata conflict precedence. Then check live
-                // observations under this same write lock and at every commit retry.
+                // D563: recheck live pause/invisible observations under this
+                // same write lock and at every commit retry.
                 var ownerCanCommit = canCommit;
                 canCommit = () =>
                 {
                     if (!ownerCanCommit()) return false;
-                    requireFirstDefaultAllowed();
+                    requireGrantAllowed();
                     return true;
                 };
                 if (!canCommit()) throw new LocalPrivacyException("privacy_local.account_changed");
@@ -256,7 +292,7 @@ public sealed class LocalPrivacyStore(string root)
             int? consent = enabled is null ? file.ConsentVersion : enabled.Value ? 1 : 0;
             // Revocation must not silently resume a durable room-only pause.
             if (enabled == false) paused |= file.PublicationPaused;
-            if (file.ConsentVersion == consent && file.PublicationPaused == paused) return;
+            if (file.ConsentVersion == consent && file.PublicationPaused == paused) return file.Snapshot;
             var next = file with { ConsentVersion = consent, PublicationPaused = paused,
                 Integrity = Integrity(hash, file.Snapshot, consent, paused) };
             var bytes = JsonSerializer.SerializeToUtf8Bytes(next, Json);
@@ -270,6 +306,11 @@ public sealed class LocalPrivacyStore(string root)
             if (creating) File.Move(temporary, path);
             else if (!StoreFileCommit.ReplaceIfUnchanged(temporary, path, CommitStillAllowed(path, canCommit), MaximumBytes, "Local privacy commit did not complete."))
                 throw new LocalPrivacyException(canCommit() ? "privacy_local.conflict" : "privacy_local.account_changed");
+            // Admission remains held until the durable pause or revocation
+            // has invalidated this account's outstanding publication receipts.
+            if (paused && !file.PublicationPaused || consent == 0 && file.ConsentVersion != 0)
+                InvalidatePublicationReceipts(owner);
+            return file.Snapshot;
         }
         catch (Exception e) when (StorageError(e)) { throw new LocalPrivacyException("privacy_local.write_failed"); }
         finally
@@ -311,7 +352,7 @@ public sealed class LocalPrivacyStore(string root)
             foreach (var item in value.EnumerateArray()) RejectDuplicates(item);
     }
 
-    private static bool CheckPath(string path, bool directory)
+    internal static bool CheckPath(string path, bool directory)
     {
         FileAttributes attributes;
         try { attributes = File.GetAttributes(path); }
@@ -321,7 +362,7 @@ public sealed class LocalPrivacyStore(string root)
             throw new IOException();
         return true;
     }
-    private static string OwnerHash(BridgeAccountContext owner)
+    internal static string OwnerHash(BridgeAccountContext owner)
     {
         if (owner is null || !owner.IsComplete || new[] { owner.Environment, owner.Authority, owner.Subject }
             .Any(v => v.Length > 2048 || v.Any(char.IsControl))) throw new LocalPrivacyException("privacy_local.account_changed");

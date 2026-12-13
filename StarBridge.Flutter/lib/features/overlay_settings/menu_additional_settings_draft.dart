@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 
+import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/window/menu_browser_resume.dart';
 import '../../platform/window/menu_screenshot_directory.dart';
 import '../../platform/window/menu_shortcut_settings.dart';
+
+enum MenuAdditionalItem { shortcut, resume, directory }
 
 typedef MenuAdditionalEdits = ({
   MenuShortcutSettings? shortcut,
@@ -16,11 +19,29 @@ typedef MenuAdditionalEdits = ({
 class MenuAdditionalSettingsDraft extends ChangeNotifier {
   MenuAdditionalSettingsDraft({
     this.shortcutPort,
-    this.resumePort,
+    MenuBrowserResumePort? resumePort,
     this.directoryPort,
-  });
+  }) : _boundResumePort = resumePort;
+  factory MenuAdditionalSettingsDraft.fromPreview(Object? preview) =>
+      MenuAdditionalSettingsDraft(
+        shortcutPort: switch (preview) {
+          MenuShortcutSettingsProvider p => p.shortcutSettings,
+          _ => null,
+        },
+        resumePort: switch (preview) {
+          MenuBrowserResumeProvider p => p.browserResume,
+          _ => null,
+        },
+        directoryPort: switch (preview) {
+          MenuScreenshotDirectoryProvider p => p.screenshotDirectory,
+          _ => null,
+        },
+      );
+
   final MenuShortcutSettingsPort? shortcutPort;
-  final MenuBrowserResumePort? resumePort;
+  MenuBrowserResumePort? _boundResumePort, _nextResumePort;
+  bool _rebindPending = false;
+  MenuBrowserResumePort? get resumePort => _boundResumePort;
   final MenuScreenshotDirectoryPort? directoryPort;
   MenuShortcutSettings? savedShortcut;
   MenuBrowserResume? _resume;
@@ -34,16 +55,48 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
   );
   VoidCallback? beforeChange;
   bool busy = false, failed = false, _closed = false;
+  final _sessionUnavailable = <MenuAdditionalItem>{};
+
+  bool sessionUnavailable(MenuAdditionalItem item) =>
+      _sessionUnavailable.contains(item);
+
+  void _readOrWriteFailed(MenuAdditionalItem item, Object error) {
+    if (_closed) return;
+    if (error is BridgeClientException &&
+        const {
+          'menuHotkey.session_unavailable',
+          'menuHotkey.stale_client',
+          'menuBrowserResume.session_unavailable',
+          'menuScreenshotDirectory.session_unavailable',
+          'menuSettings.session_unavailable',
+          'bridge.stale_generation',
+          'bridge.account_context_required',
+        }.contains(error.code)) {
+      _sessionUnavailable.add(item);
+    } else {
+      _sessionUnavailable.remove(item);
+      failed = true;
+    }
+  }
+
   MenuAdditionalEdits get edits => _edits;
-  MenuShortcutSettings? get shortcut => _edits.shortcut ?? savedShortcut;
-  MenuBrowserResume? get resume => _resume == null
+  MenuShortcutSettings? get shortcut =>
+      sessionUnavailable(MenuAdditionalItem.shortcut)
+      ? null
+      : _edits.shortcut ?? savedShortcut;
+  MenuBrowserResume? get resume =>
+      _resume == null || sessionUnavailable(MenuAdditionalItem.resume)
       ? null
       : MenuBrowserResume(
           _resume!.revision,
           _edits.resume ?? _resume!.enabled,
           _resume!.url,
+          scope: _resume!.scope,
         );
-  MenuScreenshotDirectory? get directory => _edits.directory == null
+  MenuScreenshotDirectory? get directory =>
+      sessionUnavailable(MenuAdditionalItem.directory)
+      ? null
+      : _edits.directory == null
       ? _directory
       : MenuScreenshotDirectory(
           revision: _directory!.revision,
@@ -59,6 +112,53 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
       _resume?.enabled == true && _edits.resume == false;
   bool get canChooseDirectory =>
       directoryPort is StagedMenuScreenshotDirectoryPort;
+
+  /// Local mode and the account keep separate browser memory. A scope change
+  /// rebinds only that item; unsaved shortcut and directory edits, their dirty
+  /// state and undo history stay. Deferred while a read or save is running so
+  /// an in-flight save keeps its own port (the Host rejects it by scope token).
+  void rebindResume(MenuBrowserResumePort? port) {
+    if (_closed) return;
+    _nextResumePort = port;
+    _rebindPending = true;
+    if (!busy) _applyRebind();
+  }
+
+  void _settled() {
+    if (_rebindPending && !_closed && !busy) _applyRebind();
+  }
+
+  void _applyRebind() {
+    _rebindPending = false;
+    final port = _boundResumePort = _nextResumePort;
+    _nextResumePort = null;
+    _resume = null;
+    _sessionUnavailable.remove(MenuAdditionalItem.resume);
+    if (_edits.resume != null) {
+      // A consent edit made for the previous scope never applies to the next.
+      _edits = (
+        shortcut: _edits.shortcut,
+        resume: null,
+        directory: _edits.directory,
+        resetDirectory: _edits.resetDirectory,
+      );
+    }
+    notifyListeners();
+    if (port == null) return;
+    port.read().then<void>(
+      (value) {
+        if (_closed || !identical(port, _boundResumePort)) return;
+        _resume = value;
+        _sessionUnavailable.remove(MenuAdditionalItem.resume);
+        notifyListeners();
+      },
+      onError: (Object error) {
+        if (_closed || !identical(port, _boundResumePort)) return;
+        _readOrWriteFailed(MenuAdditionalItem.resume, error);
+        notifyListeners();
+      },
+    );
+  }
 
   void restore(MenuAdditionalEdits value) {
     if (_closed || busy) return;
@@ -126,12 +226,13 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
           resetDirectory: false,
         ));
       }
-    } on Object {
-      if (!_closed) failed = true;
+    } on Object catch (error) {
+      _readOrWriteFailed(MenuAdditionalItem.directory, error);
     } finally {
       if (!_closed) {
         busy = false;
         notifyListeners();
+        _settled();
       }
     }
   }
@@ -152,12 +253,13 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
     notifyListeners();
     try {
       await directoryPort!.open(_directory!);
-    } on Object {
-      if (!_closed) failed = true;
+    } on Object catch (error) {
+      _readOrWriteFailed(MenuAdditionalItem.directory, error);
     } finally {
       if (!_closed) {
         busy = false;
         notifyListeners();
+        _settled();
       }
     }
   }
@@ -167,27 +269,31 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
     busy = true;
     failed = false;
     notifyListeners();
-    Future<void> read(Future<void> Function() action) async {
+    Future<void> read(
+      MenuAdditionalItem item,
+      Future<void> Function() action,
+    ) async {
       try {
         await action();
-      } on Object {
-        if (!_closed) failed = true;
+        if (!_closed) _sessionUnavailable.remove(item);
+      } on Object catch (error) {
+        _readOrWriteFailed(item, error);
       }
     }
 
     await Future.wait([
       if (shortcutPort != null)
-        read(() async {
+        read(MenuAdditionalItem.shortcut, () async {
           final v = await shortcutPort!.readShortcut();
           if (!_closed) savedShortcut = v;
         }),
       if (resumePort != null)
-        read(() async {
+        read(MenuAdditionalItem.resume, () async {
           final v = await resumePort!.read();
           if (!_closed) _resume = v;
         }),
       if (directoryPort != null)
-        read(() async {
+        read(MenuAdditionalItem.directory, () async {
           final v = await directoryPort!.read();
           if (!_closed) _directory = v;
         }),
@@ -195,6 +301,7 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
     if (!_closed) {
       busy = false;
       notifyListeners();
+      _settled();
     }
   }
 
@@ -207,17 +314,21 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
     busy = true;
     failed = false;
     notifyListeners();
-    Future<void> commit(Future<void> Function() action) async {
+    Future<void> commit(
+      MenuAdditionalItem item,
+      Future<void> Function() action,
+    ) async {
       if (_closed) return;
       try {
         await action();
-      } on Object {
-        if (!_closed) failed = true;
+        if (!_closed) _sessionUnavailable.remove(item);
+      } on Object catch (error) {
+        _readOrWriteFailed(item, error);
       }
     }
 
     if (shortcutDirty) {
-      await commit(() async {
+      await commit(MenuAdditionalItem.shortcut, () async {
         final latest = await shortcutPort!.readShortcut();
         if (_closed) return;
         final wanted = _edits.shortcut!;
@@ -247,18 +358,18 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
       });
     }
     if (resumeDirty) {
-      await commit(() async {
-        final latest = await resumePort!.read();
-        if (_closed) return;
-        final wanted = _edits.resume!;
+      final port = _boundResumePort!, wanted = _edits.resume!;
+      await commit(MenuAdditionalItem.resume, () async {
+        final latest = await port.read();
+        if (_closed || !identical(port, _boundResumePort)) return;
         // Remembering a newer URL is not a conflict with changing this permission.
         if (latest.enabled != _resume!.enabled && latest.enabled != wanted) {
           throw StateError('browser memory changed elsewhere');
         }
         final next = latest.enabled == wanted
             ? latest
-            : await resumePort!.setEnabled(latest, wanted);
-        if (_closed) return;
+            : await port.setEnabled(latest, wanted);
+        if (_closed || !identical(port, _boundResumePort)) return;
         _resume = next;
         _edits = (
           shortcut: _edits.shortcut,
@@ -269,7 +380,7 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
       });
     }
     if (directoryDirty) {
-      await commit(() async {
+      await commit(MenuAdditionalItem.directory, () async {
         final next = _edits.resetDirectory
             ? await directoryPort!.reset(_directory!)
             : await (directoryPort! as StagedMenuScreenshotDirectoryPort)
@@ -287,7 +398,9 @@ class MenuAdditionalSettingsDraft extends ChangeNotifier {
     if (_closed) return false;
     busy = false;
     notifyListeners();
-    return !dirty && !failed;
+    final result = !dirty && !failed;
+    _settled();
+    return result;
   }
 
   @override

@@ -45,15 +45,16 @@ internal sealed class GuideStateStore(string root)
         { return GuideState.Empty; }
     }
 
-    internal GuideState Update(string profile, JsonElement[] ops, Func<bool> current)
+    internal GuideState Update(string profile, JsonElement[] ops, Func<bool> current, GuideState? seed = null)
     {
         // Validate even when this is the first write; invalid requests create no directory or lock file.
-        _ = Apply(Read(profile), ops);
         var path = StatePath(profile); Safe(path); Safe(path + ".lock");
+        GuideState CurrentState() => seed is not null && !File.Exists(path) ? seed : Read(profile);
+        _ = Apply(CurrentState(), ops);
         if (!current()) throw new LocalFirstUseException("guide.context_changed");
         Directory.CreateDirectory(_directory);
         using var lease = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        var next = Apply(Read(profile), ops);
+        var next = Apply(CurrentState(), ops);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(next, Json);
         if (bytes.Length > 8192) Invalid();
         var temporary = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".tmp");

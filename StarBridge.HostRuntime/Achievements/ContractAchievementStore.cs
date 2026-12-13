@@ -9,6 +9,7 @@ namespace StarBridge.HostRuntime.Achievements;
 // Completion and enqueue cannot be separated by a Host crash. No raw lines or names are saved.
 internal sealed class ContractAchievementStore(string root)
 {
+    private readonly Support.UnchangedFileCache<State> _cache = new();
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "achievements-contract-v1");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, PropertyNameCaseInsensitive = false, MaxDepth = 16 };
@@ -17,7 +18,8 @@ internal sealed class ContractAchievementStore(string root)
         bool Historical = false, DateTimeOffset? AcceptedAt = null, bool Owner = false, bool Gap = false,
         string? Contract = null, string? DefinitionId = null, int Deaths = 0, DateTimeOffset? LastDeathAt = null,
         bool Dead = false, Objective[]? Objectives = null, DateTimeOffset? ArrivedAt = null, bool TravelClosed = false,
-        string? Outcome = null, DateTimeOffset? EndedAt = null, ContractObservation? Pending = null, bool Confirmed = false);
+        string? Outcome = null, DateTimeOffset? EndedAt = null, ContractObservation? Pending = null, bool Confirmed = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? HyperionArrival = null);
     internal sealed record State(Run[] Runs)
     {
         internal static State Empty => new([]);
@@ -41,14 +43,19 @@ internal sealed class ContractAchievementStore(string root)
         var hash = Hash(JsonSerializer.SerializeToUtf8Bytes(new[] { owner.Environment, owner.Authority, owner.Subject }));
         var path = Path.Combine(_directory, hash + ".json");
         CheckTree(path + ".lock");
-        return new(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        return new(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), _cache);
     }
-    internal sealed class Lease(string path, string owner, FileStream gate) : IDisposable
+    internal sealed class Lease(string path, string owner, FileStream gate, Support.UnchangedFileCache<State> cache) : IDisposable
     {
         internal State Read()
         {
             CheckTree(path);
             if (!File.Exists(path)) return State.Empty;
+            return cache.Read(path, ReadContent, value => new(value.Runs.Select(r =>
+                r with { Objectives = r.Objectives?.ToArray() }).ToArray()));
+        }
+        private State ReadContent()
+        {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length is <= 0 or > 16777216) throw new InvalidDataException();
             var bytes = new byte[(int)stream.Length]; stream.ReadExactly(bytes);

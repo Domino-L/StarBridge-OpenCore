@@ -19,7 +19,7 @@ internal static partial class LegacyPasswordLoginTests
             using var client = new LegacyPasswordLoginClient(new Uri("https://example.invalid/"), new Store(), http, new Store());
             GameLogRuntime? log = null;
             using var host = new ScmAccountBridgeHost(
-                new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+                new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(), "development", () => log?.DetectedHandle,
                 legacyPasswordLogin: client, recentGameIdentity: () => log?.RecentDetectedHandle);
             using var runtime = new AccountBridgeRuntime(host);
@@ -51,7 +51,7 @@ internal static partial class LegacyPasswordLoginTests
             var restored = await client.RestoreAsync(default);
             Check(restored.Identity?.Handle == "Pilot-New", "synthetic restart reads server-confirmed new Handle");
             using var scm = new ScmAccountBridgeHost(
-                new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+                new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(), "development", () => null,
                 initialSession: new ScmOAuthSession("scm", "subject", "Synthetic", "token", DateTimeOffset.UtcNow.AddHours(1), [],
                     GameIdentityVerified: true, GameIdentityHandle: "Scm-Pilot"),

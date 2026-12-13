@@ -45,6 +45,47 @@ OnboardingCheckpoint checkpoint() => const OnboardingCheckpoint(
 );
 
 void main() {
+  test('a client generation change stays an observation StateError', () async {
+    final fixture = Fixture();
+    addTearDown(fixture.close);
+    final seen = Completer<void>();
+    fixture.onRequest = (_) async => seen.complete();
+    final failure = expectLater(
+      fixture.adapter.read(),
+      throwsA(isA<OnboardingObservationChanged>()),
+    );
+    await seen.future;
+    fixture.session.advanceGeneration(4);
+    await failure;
+  });
+
+  test('every Host first-use error keeps its code', () async {
+    final fixture = Fixture();
+    addTearDown(fixture.close);
+    for (final code in [
+      'firstUse.evidence_changed',
+      'firstUse.evidence_limit',
+      'firstUse.context_changed',
+      'firstUse.unavailable',
+      'firstUse.unrecognized_fixture_code',
+    ]) {
+      fixture.onRequest = (request) =>
+          fixture.respond(request, errorCode: code);
+      await expectLater(
+        fixture.adapter.read(),
+        throwsA(
+          isA<BridgeClientException>()
+              .having(
+                (error) => error.runtimeType,
+                'runtimeType',
+                BridgeClientException,
+              )
+              .having((error) => error.code, 'code', code),
+        ),
+      );
+    }
+  });
+
   test('unfinished log setup is a Host fact tied to confirmed identity', () {
     final value = wire();
     final raw = value['facts']! as Map<String, Object?>;
@@ -76,7 +117,6 @@ void main() {
         'onboarding.startup.finish',
         'onboarding.executeAnything',
         'friends.read',
-        'gameLog.read',
       ]) {
         expect(
           () => BridgeRequestPolicy.requireAccountContext(name, null),
@@ -318,6 +358,7 @@ class Fixture {
   Future<void> respond(
     BridgeEnvelope request, {
     Map<String, Object?>? payload,
+    String? errorCode,
   }) => pair.host.send(
     BridgeEnvelope(
       protocolVersion: 1,
@@ -325,8 +366,15 @@ class Fixture {
       name: request.name,
       correlationId: request.correlationId,
       sessionGeneration: request.sessionGeneration,
-      status: 'ok',
-      payload: payload ?? wire(),
+      status: errorCode == null ? 'ok' : 'error',
+      payload: errorCode == null ? payload ?? wire() : const {},
+      error: errorCode == null
+          ? null
+          : BridgeErrorBody(
+              code: errorCode,
+              message: 'Fixture',
+              retryable: true,
+            ),
     ),
   );
   Future<void> close() async {

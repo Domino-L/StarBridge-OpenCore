@@ -4,6 +4,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import 'local_event_clear.dart';
@@ -80,11 +81,12 @@ class _LocalEventClearActionState extends State<LocalEventClearAction> {
       context,
       source: source,
       onRouteCreated: (route) => _confirmation = confirmation = route,
-      builder: (context) => AlertDialog(
-        title: Text(_text(context, 'confirm')),
-        content: Text(_text(context, 'scope')),
+      builder: (context) => StarBridgeAlertDialog(
+        title: _text(context, 'confirm'),
+        message: _text(context, 'scope'),
         actions: [
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: _text(context, 'cancel'),
             controlKey: const Key('history-clear-cancel'),
             kind: StarBridgeActionKind.quiet,
             onActivate: (source) {
@@ -93,12 +95,11 @@ class _LocalEventClearActionState extends State<LocalEventClearAction> {
               }
               dismissStarBridgeDialog(context, source: source, result: false);
             },
-            child: Text(_text(context, 'cancel')),
           ),
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: _text(context, 'clear'),
             controlKey: const Key('history-clear-confirm'),
-            kind: StarBridgeActionKind.quiet,
-            tone: ActionTone.danger,
+            kind: StarBridgeActionKind.danger,
             onActivate: (source) {
               if (!active() ||
                   !widget.enabled ||
@@ -108,7 +109,6 @@ class _LocalEventClearActionState extends State<LocalEventClearAction> {
               confirmedSource = source;
               dismissStarBridgeDialog(context, source: source, result: true);
             },
-            child: Text(_text(context, 'clear')),
           ),
         ],
       ),

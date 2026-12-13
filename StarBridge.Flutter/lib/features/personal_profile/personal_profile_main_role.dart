@@ -30,12 +30,14 @@ abstract final class ProfileMainRole {
     Object? mainRole,
   ) {
     if (mainRole is! String) return roles;
+    // A main role stored as a localized name marks the same role (TODO 43).
+    final mainId = ProfileCollaboration.canonicalId(mainRole, 'roles');
     var found = false;
     return [
       for (final role in roles)
         if (mainRole.isNotEmpty &&
             !found &&
-            ProfileCollaboration.idOf(role, 'roles') == mainRole)
+            ProfileCollaboration.idOf(role, 'roles') == mainId)
           (() {
             found = true;
             return PersonalProfileTagValue(
@@ -135,36 +137,14 @@ class ProfileMainRolePicker extends StatelessWidget {
   }
 }
 
-/// The owner's prompt in the header when no main role is set. Never shown to
-/// visitors or in the visitor preview.
+/// Prompts the owner to fill in an empty Play style section.
 class ProfileMainRoleHint extends StatelessWidget {
   const ProfileMainRoleHint({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    String copy(String key) => profileShowcaseCopy(context, key);
-    return Column(
-      key: const Key('profile-steam-main-role-hint'),
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(
-          copy('mainRoleHint'),
-          textAlign: TextAlign.end,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: tokens.colors.textPrimary,
-          ),
-        ),
-        Text(
-          copy('mainRoleWhere'),
-          textAlign: TextAlign.end,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12, color: tokens.colors.textSecondary),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Text(
+    profileShowcaseCopy(context, 'mainRoleWhere'),
+    key: const Key('profile-play-style-empty-hint'),
+    style: TextStyle(fontSize: 12, color: context.tokens.colors.textSecondary),
+  );
 }

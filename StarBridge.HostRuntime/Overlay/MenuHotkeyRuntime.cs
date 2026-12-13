@@ -28,4 +28,7 @@ public interface IMenuHotkeyRuntime
     ValueTask UpdateMenuWindowAsync(MenuHotkeyRegistration registration,
         long request, string phase, long window,
         CancellationToken cancellationToken = default);
+    // The menu's default-browser small window for the current request, 0 for none.
+    ValueTask UpdateMenuCompanionAsync(MenuHotkeyRegistration registration,
+        long request, long window, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart'
     show InteractionSource;
@@ -20,6 +22,8 @@ final class ShellNavigationController extends ChangeNotifier {
   FeatureDescriptor _selected;
   NavigationInteraction _lastInteraction = NavigationInteraction.keyboard;
 
+  int _revision = 0;
+  int get revision => _revision;
   FeatureDescriptor get selected => _selected;
   NavigationInteraction get lastInteraction => _lastInteraction;
 
@@ -27,6 +31,18 @@ final class ShellNavigationController extends ChangeNotifier {
   /// The shell rebuilds its own controls; this does not select/enter a page.
   void recordInteraction(NavigationInteraction interaction) {
     _lastInteraction = interaction;
+  }
+
+  VoidCallback? prepareExplicitOpen(
+    FeatureDescriptor destination,
+    bool Function() mounted,
+  ) {
+    final open = destination.prepareExplicitOpen?.call();
+    if (open == null) return null;
+    return () {
+      final selectedRevision = _revision;
+      unawaited(open(() => mounted() && _revision == selectedRevision));
+    };
   }
 
   void select(
@@ -37,6 +53,7 @@ final class ShellNavigationController extends ChangeNotifier {
       return;
     }
     _selected = descriptor;
+    _revision++;
     _lastInteraction = interaction;
     notifyListeners();
   }

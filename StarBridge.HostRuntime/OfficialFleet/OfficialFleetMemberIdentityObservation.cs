@@ -11,7 +11,8 @@ internal sealed record OfficialFleetMemberIdentityObservation(OfficialFleetMembe
     DateTimeOffset IdentityObservedAtUtc, DateTimeOffset IdentityValidUntilUtc)
 {
     internal static IReadOnlyDictionary<long, OfficialFleetMemberIdentityObservation> Parse(
-        JsonElement root, string sourceRef, IReadOnlyCollection<long> requested, DateTimeOffset now, bool checkTime = true)
+        JsonElement root, string sourceRef, IReadOnlyCollection<long> requested, DateTimeOffset now, bool checkTime = true,
+        bool blockedEntrySupported = false)
     {
         try
         {
@@ -30,8 +31,14 @@ internal sealed record OfficialFleetMemberIdentityObservation(OfficialFleetMembe
                 writer.WritePropertyName("members"); writer.WriteStartArray();
                 foreach (var row in rows.EnumerateArray())
                 {
+                    if (row.GetProperty("state").GetString() == "unavailable")
+                    {
+                        // V1 also validates the negotiated, timestamp-free shape.
+                        row.WriteTo(writer);
+                        continue;
+                    }
                     RequireProperties(row, ["memberId", "state", "identityObservedAtUtc", "identityValidUntilUtc"],
-                        ["businessSubjectId", "callsign", "avatarImageData"]);
+                        ["businessSubjectId", "callsign", "avatarImageData", "profileEntryAllowed"]);
                     var id = row.GetProperty("memberId").GetInt64();
                     if (!stamps.TryAdd(id, (Utc(row.GetProperty("identityObservedAtUtc")), Utc(row.GetProperty("identityValidUntilUtc")))))
                         throw OfficialFleetMemberIdentity.Invalid();
@@ -43,9 +50,12 @@ internal sealed record OfficialFleetMemberIdentityObservation(OfficialFleetMembe
                 writer.WriteEndArray(); writer.WriteEndObject();
             }
             using var identityDocument = JsonDocument.Parse(bytes.ToArray());
-            var identities = OfficialFleetMemberIdentity.Parse(identityDocument.RootElement, sourceRef, requested);
-            var result = identities.ToDictionary(p => p.Key, p => new OfficialFleetMemberIdentityObservation(
-                p.Value, stamps[p.Key].Observed, stamps[p.Key].Until));
+            var identities = OfficialFleetMemberIdentity.Parse(identityDocument.RootElement, sourceRef, requested, blockedEntrySupported);
+            var result = identities.ToDictionary(p => p.Key, p =>
+            {
+                var stamp = stamps.GetValueOrDefault(p.Key);
+                return new OfficialFleetMemberIdentityObservation(p.Value, stamp.Observed, stamp.Until);
+            });
             EnsureCurrent(result.Values, now, checkTime);
             return new ReadOnlyDictionary<long, OfficialFleetMemberIdentityObservation>(result);
         }
@@ -60,6 +70,7 @@ internal sealed record OfficialFleetMemberIdentityObservation(OfficialFleetMembe
         AccountReadTiming.Checkpoint(MemberReadCheckpoint.G1Deadline);
         foreach (var row in rows)
         {
+            if (row.Identity.IsUnavailable) continue;
             if (row.IdentityObservedAtUtc.Offset != TimeSpan.Zero || row.IdentityValidUntilUtc.Offset != TimeSpan.Zero ||
                 row.IdentityValidUntilUtc <= row.IdentityObservedAtUtc ||
                 row.IdentityValidUntilUtc - row.IdentityObservedAtUtc > TimeSpan.FromSeconds(5)) throw OfficialFleetMemberIdentity.Invalid();

@@ -1,3 +1,5 @@
+import 'achievement_hall_test_helpers.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +15,9 @@ import 'package:starbridge_flutter/features/account/in_memory_account_adapter.da
 import 'package:starbridge_flutter/features/achievements/achievements_feature.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
+
+import 'achievement_page_test_support.dart'
+    show settleAchievementHall, PageTestRecords;
 
 void main() {
   testWidgets('avatar menu opens the achievement route and can leave it', (
@@ -78,7 +83,9 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final account = createAccountModule(InMemoryAccountAdapter());
+        final account = createAccountModule(
+          InMemoryAccountAdapter.forReview(AccountReviewState.signedIn),
+        );
         addTearDown(account.dispose);
         await account.initialize();
         await tester.pumpWidget(
@@ -97,7 +104,10 @@ void main() {
             ),
             home: Scaffold(
               body: Builder(
-                builder: createAchievementsFeature(account).buildDestination,
+                builder: createAchievementsFeature(
+                  account,
+                  port: PageTestRecords({}),
+                ).buildDestination,
               ),
             ),
           ),
@@ -105,9 +115,11 @@ void main() {
         await tester.pumpAndSettle();
         final context = tester.element(find.byType(AchievementsPage));
         expect(AppStrings.of(context).text('navigation.achievements'), title);
-        expect(find.textContaining(title), findsWidgets);
-        final entry = find.byKey(const Key('achievement-entry-first-entry'));
-        await tester.ensureVisible(entry);
+        await settleAchievementHall(tester);
+        expect(find.text(title), findsNothing);
+        final entry = hallCard('first-entry');
+        await showHallCard(tester, entry);
+        await tester.pumpAndSettle();
         await tester.tap(entry);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('achievement-detail')), findsOneWidget);

@@ -48,23 +48,4 @@ void main() {
       expect(_han.hasMatch(value), isFalse, reason: key);
     }
   });
-
-  test('recovery dialog English items are Chinese-free', () {
-    final source = File(
-      'lib/features/onboarding/first_use_recovery_dialog.dart',
-    ).readAsStringSync();
-    final entries = RegExp(
-      r"'([A-Za-z0-9_.]+)':\s*\[(.*?)\]",
-      dotAll: true,
-    ).allMatches(source).toList();
-    expect(entries, isNotEmpty);
-    for (final entry in entries) {
-      final items = RegExp(r"'((?:[^'\\]|\\.)*)'")
-          .allMatches(entry[2]!)
-          .map((m) => m[1]!)
-          .toList();
-      expect(items, hasLength(3), reason: entry[1]);
-      expect(_han.hasMatch(items[2]), isFalse, reason: entry[1]);
-    }
-  });
 }

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../../design_system/brand/starbridge_app_icon.dart';
+import '../../design_system/appearance/appearance_scope.dart';
+import '../../design_system/brand/brand_lockup.dart';
+import '../../design_system/brand/brand_lockup_spec.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
@@ -11,14 +13,25 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_native_icon_action.dart';
 import 'tray_quick_panel_copy.dart';
 import '../shell/chrome/shell_chrome_projection.dart';
-import 'tray_presence_status.dart';
-import 'tray_command_button.dart';
-import 'tray_presence_menu.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
+
+import 'package:starbridge_interaction/starbridge_interaction.dart';
+
+import 'tray_now_row.dart';
+import 'tray_person_row.dart';
+import 'tray_presence_segments.dart';
 import '../presence/manual_presence.dart';
 
 enum TrayRuntimeState { running, background, unavailable }
 
-enum TrayOverlayState { enabled, disabled, opening, unavailable }
+enum TrayOverlayState {
+  enabled,
+  disabled,
+  opening,
+  unavailable,
+  graphicsUnsupported,
+}
 
 /// Host-projected facts only. No guessed identity, scene or version defaults.
 class TrayQuickPanelState {
@@ -27,10 +40,16 @@ class TrayQuickPanelState {
     this.overlay = TrayOverlayState.unavailable,
     this.version,
     this.scene,
+    this.person,
+    this.now,
   });
   final TrayRuntimeState runtime;
   final TrayOverlayState overlay;
   final String? version, scene;
+
+  /// 0.7.4 tray B: null hides the row (never a guessed placeholder).
+  final TrayPerson? person;
+  final TrayNowItem? now;
 }
 
 /// Content for the tray surface, not a second engine or a native-window owner.
@@ -45,23 +64,44 @@ class TrayQuickPanel extends StatefulWidget {
     this.onOverlaySettings,
     this.onToggleOverlay,
     this.onExit,
+    this.onOpenNow,
     this.logoKey,
+    this.quietRow,
     super.key,
   });
   final TrayQuickPanelState state;
   final Key? logoKey;
+  final Widget? quietRow;
   final ValueListenable<ShellChromeProjection>? chromeProjection;
   final ManualPresenceController? manualPresence;
   final VoidCallback onDismiss;
   final Future<void> Function()? onOpen,
       onOverlaySettings,
       onToggleOverlay,
-      onExit;
+      onExit,
+      onOpenNow;
   @override
   State<TrayQuickPanel> createState() => _TrayQuickPanelState();
 }
 
 class _TrayQuickPanelState extends State<TrayQuickPanel> {
+  /// 主按钮上的星标：节日期间换成节日版，其余时候是平时的星标图标。
+  Widget _openStar(BuildContext context, double size) {
+    final mark = AppearanceScope.of(context).mark;
+    if (mark == null) {
+      return StarBridgeIcon(StarBridgeIconSemantic.home, size: size);
+    }
+    return Image.asset(
+      mark.resolve(
+        surfaceBrightness: Brightness.dark,
+        physicalSize: size * (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1),
+      ),
+      width: size,
+      height: size,
+      filterQuality: FilterQuality.medium,
+    );
+  }
+
   bool _busy = false;
   bool _failed = false;
   Future<void> _run(Future<void> Function() action) async {
@@ -83,27 +123,29 @@ class _TrayQuickPanelState extends State<TrayQuickPanel> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final theme = Theme.of(context);
     String t(String key) => trayQuickPanelText(context, key);
     final state = widget.state;
-    Widget button(
-      String key,
-      StarBridgeIconSemantic icon,
-      Future<void> Function()? action, {
-      bool danger = false,
-    }) => TrayCommandButton(
-      controlKey: Key('tray-$key'),
-      onPressed: _busy || action == null ? null : () => _run(action),
-      style: danger
-          ? OutlinedButton.styleFrom(foregroundColor: tokens.colors.danger)
-          : null,
-      icon: StarBridgeIcon(icon),
-      label: t(key),
-    );
+    VoidCallback? guarded(Future<void> Function()? action) =>
+        _busy || action == null ? null : () => _run(action);
+    ValueChanged<InteractionSource>? activation(VoidCallback? run) =>
+        run == null ? null : (_) => run();
+    final gap = SizedBox(height: tokens.space.sm);
+    // 0.7.4 TODO 24, tray B quick card (user 11-20 "托盘b不错"): header,
+    // person, three presence choices, overlay switch, "now" (the update row
+    // is a later item of its own, 调度 11-22), then
+    // open / overlay settings / quit. Rows without confirmed facts are left
+    // out; "连接待确认" is never shown (10-22 rule).
     // Material's inherited text style has a separate implicit fade. Resolve
     // this panel's base text from the live theme so reduced motion settles
     // with that theme, without waiting for Scaffold's text tween.
+    final toggle =
+        state.overlay == TrayOverlayState.unavailable ||
+            state.overlay == TrayOverlayState.graphicsUnsupported
+        ? null
+        : guarded(widget.onToggleOverlay);
     return DefaultTextStyle(
-      style: Theme.of(context).textTheme.bodyMedium!,
+      style: theme.textTheme.bodyMedium!,
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): widget.onDismiss,
@@ -121,33 +163,29 @@ class _TrayQuickPanelState extends State<TrayQuickPanel> {
                   children: [
                     Row(
                       children: [
-                        StarBridgeAppIcon(key: widget.logoKey, size: 36),
-                        SizedBox(width: tokens.space.sm),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                t('brand'),
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              Text(
-                                t('runtime.${state.runtime.name}'),
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                              if (state.version case final version?)
-                                Text(
-                                  version,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: tokens.colors.textSecondary,
-                                      ),
-                                ),
-                            ],
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: BrandLockup(
+                              key: widget.logoKey,
+                              scale: BrandLockupScale.navigationExpanded,
+                              scm: ScmLockupPlacement.left,
+                            ),
                           ),
                         ),
+                        if (state.version case final version?)
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 104),
+                            child: Text(
+                              version,
+                              key: const Key('tray-version'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: tokens.colors.textSecondary,
+                              ),
+                            ),
+                          ),
                         StarBridgeNativeIconAction(
                           controlKey: const Key('tray-close'),
                           label: t('close'),
@@ -158,78 +196,86 @@ class _TrayQuickPanelState extends State<TrayQuickPanel> {
                         ),
                       ],
                     ),
-                    SizedBox(height: tokens.space.md),
-                    if (widget.manualPresence case final presence?)
-                      TrayPresenceMenu(controller: presence)
-                    else
-                      TrayPresenceStatus(projection: widget.chromeProjection),
-                    SizedBox(height: tokens.space.md),
-                    StarBridgeSurface(
-                      role: SurfaceRole.panel,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            t('overlay'),
-                            style: Theme.of(context).textTheme.labelMedium,
-                          ),
-                          SizedBox(height: tokens.space.xs),
-                          Text(
-                            t('overlay.${state.overlay.name}'),
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  color:
-                                      state.overlay == TrayOverlayState.enabled
-                                      ? tokens.colors.success
-                                      : tokens.colors.textSecondary,
-                                ),
-                          ),
-                          SizedBox(height: tokens.space.sm),
-                          button(
-                            state.overlay == TrayOverlayState.enabled
-                                ? 'disable'
-                                : state.overlay == TrayOverlayState.opening
-                                ? 'cancelOpening'
-                                : 'enable',
-                            StarBridgeIconSemantic.overlay,
-                            state.overlay == TrayOverlayState.unavailable
-                                ? null
-                                : widget.onToggleOverlay,
-                          ),
-                          SizedBox(height: tokens.space.sm),
-                          Text(
-                            t('scene'),
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: tokens.colors.textSecondary),
-                          ),
-                          Text(
-                            state.scene ?? t('unknown'),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
+                    const Divider(height: 1),
+                    gap,
+                    if (state.person case final person?) ...[
+                      TrayPersonRow(person: person),
+                      gap,
+                    ],
+                    if (widget.manualPresence case final presence?) ...[
+                      TrayPresenceSegments(controller: presence),
+                      gap,
+                    ],
+                    StarBridgeSwitch.tile(
+                      controlKey: const Key('tray-overlay-switch'),
+                      value:
+                          state.overlay == TrayOverlayState.enabled ||
+                          state.overlay == TrayOverlayState.opening,
+                      label: t('overlay'),
+                      subtitle: switch (state.overlay) {
+                        TrayOverlayState.opening => t('overlay.opening'),
+                        TrayOverlayState.graphicsUnsupported => t(
+                          'overlay.graphicsUnsupported',
+                        ),
+                        TrayOverlayState.unavailable => t(
+                          'overlay.unavailable',
+                        ),
+                        _ => null,
+                      },
+                      onChanged: toggle == null ? null : (_) => toggle(),
                     ),
-                    SizedBox(height: tokens.space.sm),
-                    button('open', StarBridgeIconSemantic.home, widget.onOpen),
-                    button(
-                      'settings',
-                      StarBridgeIconSemantic.settings,
-                      widget.onOverlaySettings,
-                    ),
-                    SizedBox(height: tokens.space.xs),
-                    const Divider(),
-                    button(
-                      'exit',
-                      StarBridgeIconSemantic.logout,
-                      widget.onExit,
-                      danger: true,
+                    ?widget.quietRow,
+                    if (state.now case final now?) ...[
+                      gap,
+                      TrayNowRow(item: now, onOpen: guarded(widget.onOpenNow)),
+                    ],
+                    SizedBox(height: tokens.space.md),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: StarBridgeActionButton(
+                            controlKey: const Key('tray-open'),
+                            // The tray's main action keeps its accent fill.
+                            kind: StarBridgeActionKind.primary,
+                            semanticLabel: t('open'),
+                            onActivate: activation(guarded(widget.onOpen)),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _openStar(context, tokens.icons.small),
+                                SizedBox(width: tokens.space.xs),
+                                Flexible(child: Text(t('open'))),
+                              ],
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: tokens.space.xs),
+                        StarBridgeNativeIconAction(
+                          controlKey: const Key('tray-settings'),
+                          label: t('settings'),
+                          onActivate: activation(
+                            guarded(widget.onOverlaySettings),
+                          ),
+                          icon: const StarBridgeIcon(
+                            StarBridgeIconSemantic.settings,
+                          ),
+                        ),
+                        StarBridgeActionButton(
+                          controlKey: const Key('tray-exit'),
+                          kind: StarBridgeActionKind.quiet,
+                          semanticLabel: t('exit'),
+                          onActivate: activation(guarded(widget.onExit)),
+                          child: Text(
+                            t('exit'),
+                            style: TextStyle(
+                              color: tokens.colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     if (_busy)
-                      Text(
-                        t('busy'),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
+                      Text(t('busy'), style: theme.textTheme.bodySmall),
                     if (_failed)
                       Text(
                         t('failed'),

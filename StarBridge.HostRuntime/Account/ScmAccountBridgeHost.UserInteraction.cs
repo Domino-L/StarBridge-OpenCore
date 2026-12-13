@@ -93,7 +93,7 @@ internal sealed partial class ScmAccountBridgeHost
         {
             if (!profileRead) throw new AccountBridgeHostException("users.invalid_request");
             if (session.Scm is null) throw new AccountBridgeHostException("profile.visitor_unavailable");
-            return ResolveMarketTrader(target.Reference, scope);
+            return await ResolveMarketTraderAsync(target.Reference, scope, context, generation, token).ConfigureAwait(false);
         }
         if (target.Source == "officialFleet")
             return await ResolveOfficialFleetProfileTargetAsync(target, context, generation, token);
@@ -118,7 +118,7 @@ internal sealed partial class ScmAccountBridgeHost
                 schemaVersion = 1, targetRef = target.Context, memberRef = target.Reference
             }), scope, session.Legacy?.AccountId, allowHistoricalProfile: profileRead && session.Scm is not null);
         }
-        if (target.Source == "room") return await ResolveRoomAvatarAsync(target.Reference, scope, session, context, generation, token);
+        if (target.Source == "room") return (await ResolveRoomAvatarAsync(target.Reference, scope, session, context, generation, token)).Id;
         return (_friends ?? throw new AccountBridgeHostException("friends.read_unavailable"))
             .ResolveAvatarTarget(target.Source, target.Reference, session.AccessToken, scope);
     }
@@ -156,7 +156,11 @@ internal sealed partial class ScmAccountBridgeHost
             throw new AccountBridgeHostException(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, retryable: true);
         if (_reauthorizationRequired)
             throw new AccountBridgeHostException("profile.visitor_unavailable");
-        var id = await ResolveAvatarAsync(target, session, FriendScope(context, generation), context, generation, token, profileRead: true);
+        var scope = FriendScope(context, generation);
+        var roomTarget = target.Source == "room"
+            ? await ResolveRoomAvatarAsync(target.Reference, scope, session, context, generation, token)
+            : null;
+        var id = roomTarget?.Id ?? await ResolveAvatarAsync(target, session, scope, context, generation, token, profileRead: true);
         if (session.Scm is { } scm)
         {
             try
@@ -222,6 +226,8 @@ internal sealed partial class ScmAccountBridgeHost
                     if (!string.Equals(id, currentId, StringComparison.Ordinal))
                         throw new AccountBridgeHostException("profile.visitor_unavailable");
                 }
+                if (roomTarget is { InvitationId: not null })
+                    await RequireRoomTargetAuthorityAsync(target.Reference, roomTarget, RequireRelaySession(context), context, generation, token);
                 // Only after every session and target recheck above: the public header is still a read.
                 if (restrictedHeader is not null)
                     throw new PersonalProfileRestrictedException(restrictedHeader);
@@ -256,6 +262,8 @@ internal sealed partial class ScmAccountBridgeHost
             if (!string.Equals(id, currentId, StringComparison.Ordinal))
                 throw new AccountBridgeHostException("profile.visitor_unavailable");
         }
+        if (roomTarget is { InvitationId: not null })
+            await RequireRoomTargetAuthorityAsync(target.Reference, roomTarget, RequireRelaySession(context), context, generation, token);
         return new(decoratedLegacy);
     }
 
@@ -279,8 +287,15 @@ internal sealed partial class ScmAccountBridgeHost
         }
         var result = await SendRelayRequestAsync(session, (active, ct) =>
             (_friends ?? throw new AccountBridgeHostException("friends.read_unavailable"))
-                .ReadAvatarSocialAsync(active.AccessToken, id, target.Query, scope, Current, ct), token);
+                .ReadAvatarSocialAsync(active.AccessToken, id, target.Query, scope, Current, ct,
+                    active.Scm is { } scm ? (q, cancellation) => _oauth.SearchParticipantsAsync(scm, q, cancellation) : null), token);
         Current();
-        return result.Result;
+        // The profile action must open the same Core peer as the friends list.
+        // This also strips Relay targets for non-friends and unmatched friends.
+        var view = UnifiedDirectEnabled
+            ? await WithCoreChatAsync(context, _friends!, result.ActiveSession.AccessToken, generation, result.Result, token)
+            : result.Result;
+        Current();
+        return view;
     }
 }

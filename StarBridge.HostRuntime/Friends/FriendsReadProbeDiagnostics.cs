@@ -15,6 +15,13 @@ internal static class FriendsReadProbeDiagnostics
     internal static void Record(FriendsProbePhase phase, int status = 0, Exception? error = null) =>
         ScmAuthDiagnostics.Write("friends-probe", "friends-probe", "observation", Format(phase, status, error));
 
+    internal static void RecordResult(FriendsProbePhase phase, TimeSpan elapsed, int count, Exception? error = null)
+    {
+        var status = error is AccountBridgeHostException { HttpStatus: { } http } ? (int)http : 0;
+        var observation = FormattableString.Invariant($"{Format(phase, status, error)} elapsedMs={elapsed.TotalMilliseconds:F0} count={count}");
+        ScmAuthDiagnostics.Write("friends-read", "friends-read", "observation", observation);
+    }
+
     [Conditional("STARBRIDGE_SESSION_PROBE")]
     internal static void DispatchFailure(string requestName, Exception error)
     {

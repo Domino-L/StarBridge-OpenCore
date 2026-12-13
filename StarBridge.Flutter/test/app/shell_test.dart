@@ -1,3 +1,6 @@
+import 'package:starbridge_flutter/app/shell/widgets/navigation_item.dart';
+import 'package:starbridge_flutter/app/shell/widgets/navigation_pane.dart';
+
 import 'dart:async';
 
 import 'package:starbridge_flutter/features/common/user_interaction.dart';
@@ -11,7 +14,7 @@ import '../features/friends/social_layout_test.dart' show capture, loadFonts;
 
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart'
-    show SuitePressable;
+    show SuitePressable, SuiteSideNav, SuiteSideNavState;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -30,7 +33,6 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_tooltip.
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 import 'package:starbridge_flutter/features/tools/tools_page.dart';
 import 'package:starbridge_flutter/features/tools/exec_hangar_page.dart';
@@ -43,6 +45,42 @@ Finder shellHint(String message) => find.byWidgetPredicate(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('头像菜单个人机库排在个人页面之后，打开机库侧栏无选中项', (tester) async {
+    await _pumpShell(tester);
+    final paneFinder = find.byType(StarBridgeNavigationPane);
+    expect(
+      find.descendant(of: paneFinder, matching: find.text('个人机库')),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const Key('account-command')));
+    await tester.pumpAndSettle();
+    final profile = find.text('个人页面');
+    final hangar = find.text('个人机库');
+    expect(profile, findsOneWidget);
+    expect(hangar, findsOneWidget);
+    expect(
+      tester.getCenter(hangar).dy,
+      greaterThan(tester.getCenter(profile).dy),
+    );
+    await tester.tap(hangar);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<StarBridgeNavigationPane>(paneFinder).selected.route,
+      '/hangar',
+    );
+    final rows = tester.widgetList<ShellNavigationItem>(
+      find.descendant(
+        of: paneFinder,
+        matching: find.byType(ShellNavigationItem),
+      ),
+    );
+    expect(rows.every((row) => !row.selected), isTrue);
+    final nav = tester.state<SuiteSideNavState>(
+      find.descendant(of: paneFinder, matching: find.byType(SuiteSideNav)),
+    );
+    expect(nav.indicatorRect, isNull);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'source label uses spare title-bar space and truncates only when needed',
     (tester) async {
@@ -117,10 +155,15 @@ void main() {
           );
         }
       });
-      await _pumpShell(tester);
+      await _pumpShell(
+        tester,
+        accountPort: InMemoryAccountAdapter.forReview(
+          AccountReviewState.signedIn,
+        ),
+      );
       await tester.tap(shellHint('好友'));
       await tester.pumpAndSettle();
-      expect(find.byType(FriendsPage), findsNothing);
+
       expect(calls.where((c) => c.method == 'show').length, 1);
       await tester.tap(shellHint('好友'));
       await tester.pumpAndSettle();
@@ -132,7 +175,7 @@ void main() {
       );
       await tester.tap(shellHint('消息'));
       await tester.pumpAndSettle();
-      expect(find.byType(FriendsPage), findsNothing);
+
       expect(socialCalls, ['messages']);
       await tester.tap(shellHint('通知'));
       await tester.pumpAndSettle();
@@ -215,10 +258,10 @@ void main() {
         StarBridgeApp(composition: composition, navigationRequests: requests),
       );
       await tester.pumpAndSettle();
-      requests.value = const OpenDestinationIntent('/friends');
+      requests.value = const OpenDestinationIntent('/marketplace');
       await tester.pumpAndSettle();
-      final original = tester.state(find.byType(FriendsPage));
-      final source = tester.element(find.byType(FriendsPage));
+      final original = tester.state(find.byType(MarketplacePage));
+      final source = tester.element(find.byType(MarketplacePage));
       final nav = UserInteractionScope.maybeOf(source)!.navigation;
       unawaited(
         nav.open!(
@@ -231,7 +274,7 @@ void main() {
       expect(find.text('Visitor full page'), findsOneWidget);
       expect(find.byType(StarBridgeShell), findsOneWidget);
       expect(find.byType(Dialog), findsNothing);
-      expect(find.byType(FriendsPage), findsNothing);
+      expect(find.byType(MarketplacePage), findsNothing);
       final visitorContext = tester.element(find.text('Visitor full page'));
       final leave = UserPageLeaveScope.maybeOf(visitorContext)!;
       var allowLeave = false;
@@ -247,7 +290,7 @@ void main() {
       await tester.tap(find.byKey(const Key('user-page-back')));
       await tester.pumpAndSettle();
       expect(
-        identical(tester.state(find.byType(FriendsPage)), original),
+        identical(tester.state(find.byType(MarketplacePage)), original),
         isTrue,
       );
       unawaited(
@@ -556,38 +599,26 @@ void main() {
     expect(chrome.projection.value.overlay.actualSceneId, 'default');
   });
 
-  testWidgets('top actions remain real route destinations', (tester) async {
-    await _pumpShell(tester);
+  testWidgets(
+    'unavailable top actions remain visible without selecting pages',
+    (tester) async {
+      await _pumpShell(tester);
+      for (final kind in ['friends', 'notifications', 'messages']) {
+        final button = find.byKey(ValueKey('top-action-$kind'));
+        expect(button, findsOneWidget);
+        expect(tester.widget<IconButton>(button).onPressed, isNull);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
 
-    await tester.tap(shellHint('好友'));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(FriendsPage), findsOneWidget);
-    for (final section in ['friends', 'incoming', 'outgoing', 'blocked']) {
-      expect(find.byKey(ValueKey('friends-nav-$section')), findsOneWidget);
-    }
-    expect(find.byType(TextField), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('shell-title-switcher')),
-        matching: find.text('好友'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('好友状态与好友申请'), findsNothing);
-    await tester.tap(find.byKey(const Key('friends-recent')));
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('shell-title-switcher')),
-        matching: find.text('消息'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('私信、消息请求与未读消息'), findsNothing);
-    expect(find.byKey(const Key('friends-nav-friends')), findsNothing);
-  });
-
+      expect(find.byKey(const Key('friends-roster-count')), findsNothing);
+      expect(
+        find.text('仅 Windows 版提供独立窗口'),
+        findsNothing,
+        reason: 'reason is shown on hover or keyboard focus',
+      );
+    },
+  );
   testWidgets('available marketplace and tools have truthful destinations', (
     tester,
   ) async {
@@ -601,7 +632,7 @@ void main() {
       findsNothing,
     );
 
-    await tester.tap(find.text('工具'));
+    await tester.tap(find.byKey(const ValueKey('/tools')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('tools-deferred-destination')), findsNothing);
     expect(find.byType(ToolsPage), findsOneWidget);

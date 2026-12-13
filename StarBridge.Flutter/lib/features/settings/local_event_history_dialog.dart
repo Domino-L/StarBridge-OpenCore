@@ -18,6 +18,8 @@ import 'local_event_export.dart';
 import 'local_event_export_action.dart';
 import 'local_event_clear.dart';
 import 'local_event_clear_action.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 
 Future<void> showLocalEventHistory(
   BuildContext context, {
@@ -151,279 +153,294 @@ class _LocalEventHistoryDialogState extends State<LocalEventHistoryDialog> {
                     InteractionSource.keyboard,
           );
           final rows = page?.entries ?? const <LocalHistoryEntry>[];
+          // The end padding moves into the list so its scrollbar sits on the
+          // surface edge; everything else keeps it.
+          final inset = tokens.density.panelPadding;
           final content = StarBridgeSurface(
             role: widget.embedded ? SurfaceRole.panel : SurfaceRole.floating,
+            padding: EdgeInsetsDirectional.fromSTEB(inset, inset, 0, inset),
             child: SizedBox(
-              width: 920,
+              width: 920 + inset,
               height: 690,
-              child: Stack(
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        t('title'),
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      Text(
-                        t('scope'),
-                        style: TextStyle(color: tokens.colors.textSecondary),
-                      ),
-                      SizedBox(height: tokens.space.md),
-                      Wrap(
-                        spacing: tokens.space.sm,
-                        runSpacing: tokens.space.sm,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: 180,
-                            child: StarBridgeSelectFormField<String>(
-                              identity: ('history-category', c, lease),
-                              controlKey: const Key('history-category-control'),
-                              key: const Key('history-category'),
-                              initialValue: value.category,
-                              isExpanded: true,
-                              decoration: InputDecoration(
-                                labelText: t('category'),
+              child: StarBridgeEdgeScroll(
+                end: inset,
+                child: Stack(
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: StarBridgeEdgeScroll.insetChildren([
+                        Text(
+                          t('title'),
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        Text(
+                          t('scope'),
+                          style: TextStyle(color: tokens.colors.textSecondary),
+                        ),
+                        SizedBox(height: tokens.space.md),
+                        Wrap(
+                          spacing: tokens.space.sm,
+                          runSpacing: tokens.space.sm,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: 180,
+                              child: StarBridgeSelectFormField<String>(
+                                identity: ('history-category', c, lease),
+                                controlKey: const Key(
+                                  'history-category-control',
+                                ),
+                                key: const Key('history-category'),
+                                initialValue: value.category,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: t('category'),
+                                ),
+                                items: [
+                                  for (final category in localEventCategories)
+                                    DropdownMenuItem(
+                                      value: category,
+                                      child: Text(t(category)),
+                                    ),
+                                ],
+                                onChanged: value.busy
+                                    ? null
+                                    : (category) {
+                                        if (category != null &&
+                                            category != c.value.category) {
+                                          _operate(
+                                            StarBridgeActivationOrigin.sourceOf(
+                                              context,
+                                            ),
+                                            c,
+                                            lease,
+                                            () => c.select(category),
+                                          );
+                                        }
+                                      },
                               ),
-                              items: [
-                                for (final category in localEventCategories)
-                                  DropdownMenuItem(
-                                    value: category,
-                                    child: Text(t(category)),
-                                  ),
-                              ],
-                              onChanged: value.busy
-                                  ? null
-                                  : (category) {
-                                      if (category != null &&
-                                          category != c.value.category) {
-                                        _operate(
-                                          StarBridgeActivationOrigin.sourceOf(
-                                            context,
-                                          ),
-                                          c,
-                                          lease,
-                                          () => c.select(category),
-                                        );
-                                      }
-                                    },
                             ),
+                            StarBridgeActionButton(
+                              controlKey: const Key('history-refresh'),
+                              onActivate: value.busy
+                                  ? null
+                                  : (source) =>
+                                        _operate(source, c, lease, c.refresh),
+                              child: Text(t('refresh')),
+                            ),
+                            if (widget.exportPort case final port?)
+                              LocalEventExportAction(
+                                port: port,
+                                enabled:
+                                    !value.busy &&
+                                    value.failure == null &&
+                                    page != null &&
+                                    page.state != 'unavailable' &&
+                                    page.totalCount > 0,
+                              )
+                            else
+                              StarBridgeTooltip(
+                                message: t('notAvailable'),
+                                consumeEscape: false,
+                                child: StarBridgeActionButton(
+                                  controlKey: const Key('history-export'),
+                                  onActivate: null,
+                                  child: Text(t('export')),
+                                ),
+                              ),
+                            if (widget.clearPort case final port?)
+                              LocalEventClearAction(
+                                port: port,
+                                refresh: c.refresh,
+                                enabled:
+                                    !value.busy &&
+                                    page != null &&
+                                    page.state != 'unavailable' &&
+                                    page.totalCount > 0,
+                              )
+                            else
+                              StarBridgeTooltip(
+                                message: t('notAvailable'),
+                                consumeEscape: false,
+                                child: StarBridgeActionButton(
+                                  controlKey: const Key('history-clear'),
+                                  kind: StarBridgeActionKind.quiet,
+                                  onActivate: null,
+                                  child: Text(t('clear')),
+                                ),
+                              ),
+                          ],
+                        ),
+                        SizedBox(height: tokens.space.sm),
+                        if (page != null && page.unavailableSources.isNotEmpty)
+                          Text(
+                            t(
+                              page.unavailableSources.length == 2
+                                  ? 'allSourcesUnavailable'
+                                  : '${page.unavailableSources.single}Unavailable',
+                            ),
+                            key: const Key('history-unavailable-sources'),
+                            style: TextStyle(color: tokens.colors.warning),
                           ),
+                        if (page?.state == 'recovered')
+                          Text(
+                            t('recovered'),
+                            key: const Key('history-backup'),
+                            style: TextStyle(color: tokens.colors.warning),
+                          ),
+                        if (value.changed)
+                          Text(t('changed'), key: const Key('history-changed')),
+                        if (value.hasUpdates)
                           StarBridgeActionButton(
-                            controlKey: const Key('history-refresh'),
+                            controlKey: const Key('history-new-events'),
+                            kind: StarBridgeActionKind.quiet,
                             onActivate: value.busy
                                 ? null
                                 : (source) =>
                                       _operate(source, c, lease, c.refresh),
-                            child: Text(t('refresh')),
+                            child: Text(t('newEvents')),
                           ),
-                          if (widget.exportPort case final port?)
-                            LocalEventExportAction(
-                              port: port,
-                              enabled:
-                                  !value.busy &&
-                                  value.failure == null &&
-                                  page != null &&
-                                  page.state != 'unavailable' &&
-                                  page.totalCount > 0,
-                            )
-                          else
-                            StarBridgeTooltip(
-                              message: t('notAvailable'),
-                              consumeEscape: false,
-                              child: StarBridgeActionButton(
-                                controlKey: const Key('history-export'),
-                                onActivate: null,
-                                child: Text(t('export')),
-                              ),
-                            ),
-                          if (widget.clearPort case final port?)
-                            LocalEventClearAction(
-                              port: port,
-                              refresh: c.refresh,
-                              enabled:
-                                  !value.busy &&
-                                  page != null &&
-                                  page.state != 'unavailable' &&
-                                  page.totalCount > 0,
-                            )
-                          else
-                            StarBridgeTooltip(
-                              message: t('notAvailable'),
-                              consumeEscape: false,
-                              child: StarBridgeActionButton(
-                                controlKey: const Key('history-clear'),
-                                kind: StarBridgeActionKind.quiet,
-                                onActivate: null,
-                                child: Text(t('clear')),
-                              ),
-                            ),
-                        ],
-                      ),
-                      SizedBox(height: tokens.space.sm),
-                      if (page != null && page.unavailableSources.isNotEmpty)
-                        Text(
-                          t(
-                            page.unavailableSources.length == 2
-                                ? 'allSourcesUnavailable'
-                                : '${page.unavailableSources.single}Unavailable',
+                        if (page != null && value.busy)
+                          InteractionScope(
+                            data: effective,
+                            child: SuiteBusyLabel(t('loading')),
                           ),
-                          key: const Key('history-unavailable-sources'),
-                          style: TextStyle(color: tokens.colors.warning),
-                        ),
-                      if (page?.state == 'recovered')
-                        Text(
-                          t('recovered'),
-                          key: const Key('history-backup'),
-                          style: TextStyle(color: tokens.colors.warning),
-                        ),
-                      if (value.changed)
-                        Text(t('changed'), key: const Key('history-changed')),
-                      if (value.hasUpdates)
-                        StarBridgeActionButton(
-                          controlKey: const Key('history-new-events'),
-                          kind: StarBridgeActionKind.quiet,
-                          onActivate: value.busy
-                              ? null
-                              : (source) =>
-                                    _operate(source, c, lease, c.refresh),
-                          child: Text(t('newEvents')),
-                        ),
-                      if (page != null && value.busy)
-                        InteractionScope(
-                          data: effective,
-                          child: SuiteBusyLabel(t('loading')),
-                        ),
-                      if (page != null && value.failure != null)
-                        Text(
-                          t('stale'),
-                          style: TextStyle(color: tokens.colors.warning),
-                        ),
-                      Expanded(
-                        child: value.busy && page == null
-                            ? Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    InteractionScope(
-                                      data: effective,
-                                      child: SuiteBusyLabel(t('loading')),
+                        if (page != null && value.failure != null)
+                          Text(
+                            t('stale'),
+                            style: TextStyle(color: tokens.colors.warning),
+                          ),
+                        Expanded(
+                          child: value.busy && page == null
+                              ? Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      InteractionScope(
+                                        data: effective,
+                                        child: SuiteBusyLabel(t('loading')),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : (value.failure != null && page == null) ||
+                                    page?.state == 'unavailable'
+                              ? Center(
+                                  child: Text(
+                                    t(
+                                      page?.state == 'unavailable'
+                                          ? 'unavailable'
+                                          : 'readFailed',
                                     ),
-                                  ],
-                                ),
-                              )
-                            : (value.failure != null && page == null) ||
-                                  page?.state == 'unavailable'
-                            ? Center(
-                                child: Text(
-                                  t(
-                                    page?.state == 'unavailable'
-                                        ? 'unavailable'
-                                        : 'readFailed',
+                                    key: const Key('history-failure'),
                                   ),
-                                  key: const Key('history-failure'),
-                                ),
-                              )
-                            : rows.isEmpty
-                            ? Center(
-                                child: Text(
-                                  t(
-                                    page != null && page.totalCount == 0
-                                        ? page.unavailableSources.isNotEmpty
-                                              ? 'unavailableEmpty'
-                                              : 'empty'
-                                        : 'filteredEmpty',
+                                )
+                              : rows.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    t(
+                                      page != null && page.totalCount == 0
+                                          ? page.unavailableSources.isNotEmpty
+                                                ? 'unavailableEmpty'
+                                                : 'empty'
+                                          : 'filteredEmpty',
+                                    ),
+                                    key: const Key('history-empty'),
                                   ),
-                                  key: const Key('history-empty'),
+                                )
+                              : Builder(
+                                  builder: (context) => ListView.separated(
+                                    key: ValueKey(
+                                      'history-list-${value.category}-${page?.offset}',
+                                    ),
+                                    padding: StarBridgeEdgeScroll.padding(
+                                      context,
+                                    ),
+                                    itemCount: rows.length,
+                                    separatorBuilder: (_, _) =>
+                                        const Divider(height: 1),
+                                    itemBuilder: (context, index) =>
+                                        _HistoryRow(entry: rows[index]),
+                                  ),
                                 ),
-                              )
-                            : ListView.separated(
-                                key: ValueKey(
-                                  'history-list-${value.category}-${page?.offset}',
-                                ),
-                                itemCount: rows.length,
-                                separatorBuilder: (_, _) =>
-                                    const Divider(height: 1),
-                                itemBuilder: (context, index) =>
-                                    _HistoryRow(entry: rows[index]),
+                        ),
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: tokens.space.sm,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (page != null &&
+                                page.state != 'unavailable' &&
+                                page.filteredCount > 0)
+                              Text(
+                                '${page.offset + 1}–${page.offset + rows.length} / ${page.filteredCount}',
+                                key: const Key('history-range'),
                               ),
-                      ),
-                      Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: tokens.space.sm,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (page != null &&
-                              page.state != 'unavailable' &&
-                              page.filteredCount > 0)
-                            Text(
-                              '${page.offset + 1}–${page.offset + rows.length} / ${page.filteredCount}',
-                              key: const Key('history-range'),
-                            ),
-                          StarBridgeActionButton(
-                            controlKey: const Key('history-previous'),
-                            kind: StarBridgeActionKind.quiet,
-                            onActivate:
-                                value.busy || page == null || page.offset == 0
-                                ? null
-                                : (source) =>
-                                      _operate(source, c, lease, c.previous),
-                            child: Text(t('previous')),
-                          ),
-                          StarBridgeActionButton(
-                            controlKey: const Key('history-next'),
-                            kind: StarBridgeActionKind.quiet,
-                            onActivate:
-                                value.busy || page == null || !page.hasMore
-                                ? null
-                                : (source) =>
-                                      _operate(source, c, lease, c.next),
-                            child: Text(t('next')),
-                          ),
-                          if (!widget.embedded)
                             StarBridgeActionButton(
-                              controlKey: const Key('history-close'),
+                              controlKey: const Key('history-previous'),
                               kind: StarBridgeActionKind.quiet,
-                              onActivate: (source) {
-                                if (!mounted ||
-                                    lease != _lease ||
-                                    !identical(c, widget.controller) ||
-                                    ModalRoute.of(context)?.isCurrent != true) {
-                                  return;
-                                }
-                                dismissStarBridgeDialog(
-                                  context,
-                                  source: source,
-                                );
-                              },
-                              child: Text(t('close')),
+                              onActivate:
+                                  value.busy || page == null || page.offset == 0
+                                  ? null
+                                  : (source) =>
+                                        _operate(source, c, lease, c.previous),
+                              child: Text(t('previous')),
                             ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: ExcludeSemantics(
-                        child: InteractionScope(
-                          data: effective,
-                          child: SuiteBusyFrame(
-                            key: ValueKey(lease),
-                            busy: value.busy,
-                            doneToken: _completed,
-                            doneOutcome:
-                                value.failure != null ||
-                                    page?.state == 'unavailable'
-                                ? TaskOutcome.failure
-                                : TaskOutcome.success,
-                            child: const SizedBox.expand(),
+                            StarBridgeActionButton(
+                              controlKey: const Key('history-next'),
+                              kind: StarBridgeActionKind.quiet,
+                              onActivate:
+                                  value.busy || page == null || !page.hasMore
+                                  ? null
+                                  : (source) =>
+                                        _operate(source, c, lease, c.next),
+                              child: Text(t('next')),
+                            ),
+                            if (!widget.embedded)
+                              StarBridgeActionButton(
+                                controlKey: const Key('history-close'),
+                                kind: StarBridgeActionKind.quiet,
+                                onActivate: (source) {
+                                  if (!mounted ||
+                                      lease != _lease ||
+                                      !identical(c, widget.controller) ||
+                                      ModalRoute.of(context)?.isCurrent !=
+                                          true) {
+                                    return;
+                                  }
+                                  dismissStarBridgeDialog(
+                                    context,
+                                    source: source,
+                                  );
+                                },
+                                child: Text(t('close')),
+                              ),
+                          ],
+                        ),
+                      ]),
+                    ),
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: ExcludeSemantics(
+                          child: InteractionScope(
+                            data: effective,
+                            child: SuiteBusyFrame(
+                              key: ValueKey(lease),
+                              busy: value.busy,
+                              doneToken: _completed,
+                              doneOutcome:
+                                  value.failure != null ||
+                                      page?.state == 'unavailable'
+                                  ? TaskOutcome.failure
+                                  : TaskOutcome.success,
+                              child: const SizedBox.expand(),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
@@ -493,11 +510,13 @@ class _HistoryRow extends StatelessWidget {
           SelectableText(
             entry.title,
             style: Theme.of(context).textTheme.labelLarge,
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
           if (entry.detail.isNotEmpty)
             SelectableText(
               entry.detail,
               style: TextStyle(color: tokens.colors.textSecondary),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
         ],
       ),

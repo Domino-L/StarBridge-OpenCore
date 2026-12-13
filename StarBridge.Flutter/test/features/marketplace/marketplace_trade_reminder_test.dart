@@ -11,6 +11,7 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_controller.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_port.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_trades_page.dart';
+import 'package:starbridge_flutter/features/marketplace/marketplace_unified.dart';
 import 'package:starbridge_flutter/platform/host/desktop_notification_port.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 
@@ -52,28 +53,38 @@ class _TradeDesktop extends DesktopFake
 
 /// Trades whose detail can also be read by a reminder's opaque ref.
 class _RefTrades extends TradesPort {
-  final refs = <String>[];
+  final detailQueries = <MarketRow>[];
   bool refFails = false;
+
+  MarketRow get completedTrade => {
+    ...row,
+    'transactionNumber': 'T7',
+    'transactionStatus': 2,
+  };
+
   @override
   Future<MarketRow> trade(String op, [MarketRow input = const {}]) {
-    if (op == 'detail' && input['transactionRef'] is String) {
-      refs.add(input['transactionRef'] as String);
-      if (refFails) {
-        return Future.error(
-          const MarketplaceTradeError('marketplace.not_found'),
-        );
+    if (op == 'detail') {
+      detailQueries.add(Map.of(input));
+      if (input['transactionRef'] is String) {
+        if (refFails) {
+          return Future.error(
+            const MarketplaceTradeError('marketplace.not_found'),
+          );
+        }
+        return Future.value(completedTrade);
       }
-      return Future.value({...row, 'transactionNumber': 'T7'});
-    }
-    if (op == 'detail' && input['transactionNumber'] is String) {
-      return Future.value({
-        ...row,
-        'transactionNumber': input['transactionNumber'],
-      });
+      if (input['transactionNumber'] == 'T7') {
+        return Future.value(completedTrade);
+      }
     }
     return super.trade(op, input);
   }
 }
+
+List<MarketRow> _targets(_RefTrades port) => [
+  for (final query in port.detailQueries) {...query}..remove('language'),
+];
 
 void main() {
   setUpAll(loadFonts);
@@ -115,14 +126,19 @@ void main() {
     await tester.pumpAndSettle();
     c.trades.requestOpen('b' * 32);
     await tester.pumpAndSettle();
-    expect(port.refs, ['b' * 32]);
+    // The controller also sends the reader's language; only the target matters here.
+    expect(_targets(port), [
+      {'transactionRef': 'b' * 32},
+      {'transactionNumber': 'T7'},
+    ]);
     expect(find.byType(TradeSheet), findsOneWidget);
     expect(c.trades.detail?['transactionNumber'], 'T7');
+    expect(c.trades.detail?['transactionStatus'], 2);
     expect(c.trades.pendingRef, isNull, reason: 'taken once');
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a ref that no longer resolves leaves the list as it was', (
+  testWidgets('a ref that no longer resolves selects trade history', (
     tester,
   ) async {
     final port = _RefTrades()..refFails = true;
@@ -134,7 +150,14 @@ void main() {
     await tester.pumpAndSettle();
     c.trades.requestOpen('c' * 32);
     await tester.pumpAndSettle();
+    expect(_targets(port), [
+      {'transactionRef': 'c' * 32},
+    ]);
     expect(find.byType(TradeSheet), findsNothing);
+    final tabs = tester.widget<MarketSubTabs>(
+      find.byKey(const Key('market-trades-history')),
+    );
+    expect(tabs.tabs.map((tab) => tab.selected), [false, false, true]);
     expect(tester.takeException(), isNull);
   });
 }

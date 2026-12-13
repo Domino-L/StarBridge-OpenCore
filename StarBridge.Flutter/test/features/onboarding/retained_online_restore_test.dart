@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/onboarding/bridge_online_installation_adapter.dart';
 import 'package:starbridge_flutter/features/onboarding/bridge_online_review_adapter.dart';
+import 'package:starbridge_flutter/features/onboarding/online_review_failure.dart';
 import 'package:starbridge_flutter/features/onboarding/retained_online_restore.dart';
-import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 
 import 'online_review_test_support.dart';
 import 'retained_online_review_test.dart' show retainedWire, retainedReview;
@@ -139,7 +139,13 @@ void main() {
       if (scenario == 'changed') {
         await expectLater(
           restore(),
-          throwsA(isA<BridgeStaleGenerationException>()),
+          throwsA(
+            isA<OnlineReviewFailure>().having(
+              (failure) => failure.code,
+              'code',
+              'client:generation',
+            ),
+          ),
         );
       } else {
         expect(

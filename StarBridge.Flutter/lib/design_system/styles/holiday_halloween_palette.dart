@@ -14,7 +14,7 @@ abstract final class HolidayHalloweenPalette {
   static const accentLight = Color(0xFFB8560F);
   static const accentSoftLight = Color(0xFFFBE6D3);
   static const onAccentLight = Color(0xFFFFFFFF);
-  static const focusRingLight = Color(0xFFD9721F);
+  static const focusRingLight = Color(0xFFB8611A);
 
   // 底色：夜紫。布局和文字都不变。
   static const navigationDark = Color(0xFF120D1C);

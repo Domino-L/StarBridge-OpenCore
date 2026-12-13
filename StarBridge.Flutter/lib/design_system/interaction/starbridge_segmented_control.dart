@@ -6,6 +6,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import 'starbridge_interaction_theme.dart';
 import 'starbridge_activation_origin.dart';
+import 'starbridge_native_ink.dart';
 import '../surfaces/light_visual_text.dart';
 
 @immutable
@@ -14,10 +15,15 @@ class StarBridgeSegment<T> {
     required this.value,
     required this.label,
     this.icon,
+    this.enabled = true,
   });
   final T value;
   final String label;
   final Widget? icon;
+
+  /// A choice that does not apply right now: shown greyed, never activated.
+  /// The owner says why next to the control (not applicable → grey + reason).
+  final bool enabled;
 }
 
 /// Single-choice presentation. The preferences owner supplies its projection
@@ -60,12 +66,14 @@ class StarBridgeSegmentedControl<T> extends StatefulWidget {
 class _StarBridgeSegmentedControlState<T>
     extends State<StarBridgeSegmentedControl<T>> {
   final _labels = <T, GlobalKey>{};
+  final _nativeInk = StarBridgeNativeInk();
+  final _nativeInkKey = GlobalKey();
   bool _hadNativeFocus = false;
   InteractionSource _nativeSource = InteractionSource.keyboard;
   bool get _enabled => widget.onActivate != null || widget.onChanged != null;
 
   void _activate(T value, InteractionSource source, {bool native = false}) {
-    if (!_enabled || value == widget.value) return;
+    if (!_enabled || value == widget.value || !_segmentEnabled(value)) return;
     void invoke() {
       if (widget.onActivate case final onActivate?) {
         onActivate(value, source);
@@ -81,11 +89,18 @@ class _StarBridgeSegmentedControlState<T>
     }
   }
 
+  bool _segmentEnabled(T value) => widget.segments.any(
+    (segment) => segment.value == value && segment.enabled,
+  );
+
   @override
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_updateNativeFocus);
+    _nativeInk.states.addListener(_refreshNativeInk);
   }
+
+  void _refreshNativeInk() => setState(() {});
 
   bool _isFocused(T value) {
     final context = _labels[value]?.currentContext;
@@ -102,7 +117,40 @@ class _StarBridgeSegmentedControlState<T>
   @override
   void dispose() {
     FocusManager.instance.removeListener(_updateNativeFocus);
+    _nativeInk.states.removeListener(_refreshNativeInk);
+    _nativeInk.dispose();
     super.dispose();
+  }
+
+  ButtonSegment<T> _nativeSegment(StarBridgeSegment<T> segment) =>
+      _NativeSegment<T>(
+        value: segment.value,
+        enabled: segment.enabled,
+        icon: segment.icon,
+        label: Text(
+          segment.label,
+          key: _labels.putIfAbsent(segment.value, GlobalKey.new),
+        ),
+      );
+
+  ButtonStyle _nativeStyle(BuildContext context, {required bool reduceMotion}) {
+    final style = widget.nativeStyle ?? const ButtonStyle();
+    if (!reduceMotion) return style.copyWith(animationDuration: Duration.zero);
+
+    final colors = Theme.of(context).colorScheme;
+    final defaults = SegmentedButton.styleFrom(
+      selectedBackgroundColor: colors.secondaryContainer,
+      foregroundColor: colors.onSurface,
+      selectedForegroundColor: colors.onSecondaryContainer,
+    );
+    final themeStyle =
+        SegmentedButtonTheme.of(context).style ?? const ButtonStyle();
+    return _nativeInk.resolveStyle(
+      context,
+      animated: false,
+      style: style,
+      themeStyle: themeStyle.merge(defaults),
+    );
   }
 
   void _activateFocused() {
@@ -149,37 +197,30 @@ class _StarBridgeSegmentedControlState<T>
           children: [
             Listener(
               onPointerDown: (_) => _nativeSource = InteractionSource.pointer,
-              child: ExcludeSemantics(
-                child: SegmentedButton<T>(
-                  key: widget.controlKey,
-                  showSelectedIcon: widget.showSelectedIcon,
-                  segments: [
-                    for (final segment in widget.segments)
-                      ButtonSegment<T>(
-                        value: segment.value,
-                        icon: segment.icon,
-                        label: Text(
-                          segment.label,
-                          key: _labels.putIfAbsent(
-                            segment.value,
-                            GlobalKey.new,
-                          ),
-                        ),
-                      ),
-                  ],
-                  selected: {widget.value},
-                  onSelectionChanged: !_enabled
-                      ? null
-                      : (selection) {
-                          final source = _nativeSource;
-                          _nativeSource = InteractionSource.keyboard;
-                          _activate(selection.single, source, native: true);
-                        },
-                  style: (widget.nativeStyle ?? const ButtonStyle()).copyWith(
-                    animationDuration: Duration.zero,
-                    splashFactory: data.reduceMotion
-                        ? NoSplash.splashFactory
-                        : null,
+              // InkHighlight has its own ticker even with a transparent overlay.
+              // Reparent the native subtree on a motion change to clear old ink
+              // features while retaining the segment focus nodes.
+              child: TickerMode(
+                key: ValueKey(data.reduceMotion),
+                enabled: !data.reduceMotion,
+                child: ExcludeSemantics(
+                  key: _nativeInkKey,
+                  child: SegmentedButton<T>(
+                    key: widget.controlKey,
+                    showSelectedIcon: widget.showSelectedIcon,
+                    segments: widget.segments.map(_nativeSegment).toList(),
+                    selected: {widget.value},
+                    onSelectionChanged: !_enabled
+                        ? null
+                        : (selection) {
+                            final source = _nativeSource;
+                            _nativeSource = InteractionSource.keyboard;
+                            _activate(selection.single, source, native: true);
+                          },
+                    style: _nativeStyle(
+                      context,
+                      reduceMotion: data.reduceMotion,
+                    ),
                   ),
                 ),
               ),
@@ -194,13 +235,13 @@ class _StarBridgeSegmentedControlState<T>
                     Expanded(
                       child: Semantics(
                         button: true,
-                        enabled: _enabled,
+                        enabled: _enabled && segment.enabled,
                         selected: segment.value == widget.value,
-                        focusable: _enabled,
+                        focusable: _enabled && segment.enabled,
                         focused: _isFocused(segment.value),
                         inMutuallyExclusiveGroup: true,
                         label: segment.label,
-                        onTap: !_enabled
+                        onTap: !_enabled || !segment.enabled
                             ? null
                             : () {
                                 _activate(
@@ -227,7 +268,7 @@ class _StarBridgeSegmentedControlState<T>
           TrackItem(
             id: 'segment-$i',
             label: widget.segments[i].label,
-            enabled: _enabled,
+            enabled: _enabled && widget.segments[i].enabled,
           ),
       ],
       selected: selected,
@@ -288,7 +329,9 @@ class _StarBridgeSegmentedControlState<T>
         minHeight: 28,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         baseRadius: 5,
-        onActivate: _enabled ? (source) => layout.activate(id, source) : null,
+        onActivate: _enabled && segment.enabled
+            ? (source) => layout.activate(id, source)
+            : null,
         builder: (context, visual) => Row(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
@@ -304,15 +347,15 @@ class _StarBridgeSegmentedControlState<T>
             ],
             Flexible(
               fit: FlexFit.loose,
-              child: Text(
+              // Bold when selected without changing width (D584).
+              child: SuiteSteadyLabel(
                 segment.label,
+                selected: selected,
                 maxLines: 1,
                 overflow: fadeOverflow(context),
                 softWrap: false,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: visual.foreground,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: visual.foreground),
               ),
             ),
           ],
@@ -320,4 +363,24 @@ class _StarBridgeSegmentedControlState<T>
       ),
     );
   }
+}
+
+// Keep Flutter's per-segment state controller when labels or icons rebuild.
+// The render object also compares segments to update its disabled borders.
+class _NativeSegment<T> extends ButtonSegment<T> {
+  const _NativeSegment({
+    required super.value,
+    required super.enabled,
+    required super.label,
+    super.icon,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is _NativeSegment<T> &&
+      other.value == value &&
+      other.enabled == enabled;
+
+  @override
+  int get hashCode => Object.hash(value, enabled);
 }

@@ -21,11 +21,15 @@ class SharingStatusNotice extends StatelessWidget {
     required this.status,
     required this.onOpenSettings,
     this.onRetry,
+    this.unconfirmedNames,
+    this.onReviewOrganizations,
     super.key,
   });
   final ValueListenable<String?> status;
   final VoidCallback onOpenSettings;
   final VoidCallback? Function()? onRetry;
+  final List<String> Function()? unconfirmedNames;
+  final VoidCallback? onReviewOrganizations;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<String?>(
@@ -46,11 +50,20 @@ class SharingStatusNotice extends StatelessWidget {
     final foreground = informational
         ? tokens.colors.info
         : tokens.colors.warning;
+    final needsConfirmation = issue == 'organizationPending';
     final settingsAction = StarBridgeActionButton(
       controlKey: const Key('sharing-status-settings'),
       kind: StarBridgeActionKind.quiet,
-      onActivate: (_) => onOpenSettings(),
-      child: Text(strings.text('privacy.notice.settings')),
+      onActivate: (_) => (needsConfirmation
+          ? onReviewOrganizations ?? onOpenSettings
+          : onOpenSettings)(),
+      child: Text(
+        strings.text(
+          needsConfirmation
+              ? 'privacy.community.review'
+              : 'privacy.notice.settings',
+        ),
+      ),
     );
     final showRetry =
         onRetry != null &&
@@ -122,7 +135,11 @@ class SharingStatusNotice extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        strings.text('privacy.notice.$messageIssue.title'),
+                        strings.text(
+                          needsConfirmation
+                              ? 'privacy.community.unconfirmed'
+                              : 'privacy.notice.$messageIssue.title',
+                        ),
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: foreground,
@@ -130,7 +147,10 @@ class SharingStatusNotice extends StatelessWidget {
                             ),
                       ),
                       Text(
-                        strings.text('privacy.notice.$messageIssue.body'),
+                        needsConfirmation
+                            ? (unconfirmedNames?.call() ?? const <String>[])
+                                  .join(' · ')
+                            : strings.text('privacy.notice.$messageIssue.body'),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],

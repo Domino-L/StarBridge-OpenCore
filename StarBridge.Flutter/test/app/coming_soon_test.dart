@@ -18,11 +18,7 @@ import '../features/friends/social_layout_test.dart'
 
 void main() {
   setUpAll(loadFonts);
-  for (final feature in [
-    operationsFeature,
-    marketplaceFeature,
-    notificationsFeature,
-  ]) {
+  for (final feature in [operationsFeature, marketplaceFeature]) {
     testWidgets('${feature.id} renders coming soon instead of blank content', (
       tester,
     ) async {
@@ -31,17 +27,38 @@ void main() {
       expect(feature.availability, FeatureAvailability.comingSoon);
       expect(find.byType(ComingSoonDestination), findsOneWidget);
       expect(find.text('即将推出'), findsOneWidget);
-      expect(find.byWidgetPredicate((w) => w is ButtonStyleButton), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        findsNothing,
+      );
     });
   }
-  testWidgets('working notifications keep their real content', (tester) async {
-    final feature = createNotificationsFeature(
-      buildContent: (_) => const Text('真实通知'),
-    );
+  testWidgets(
+    'default notifications entry is window-only instead of coming soon',
+    (tester) async {
+      await tester.pumpWidget(
+        app(Builder(builder: notificationsFeature.buildDestination)),
+      );
+      await tester.pumpAndSettle();
+      expect(notificationsFeature.availability, FeatureAvailability.available);
+      expect(find.byType(ComingSoonDestination), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        findsNothing,
+      );
+    },
+  );
+  testWidgets('notifications keep attention with a window-only placeholder', (
+    tester,
+  ) async {
+    final unread = ValueNotifier(2);
+    addTearDown(unread.dispose);
+    final feature = createNotificationsFeature(attentionCount: unread);
     await tester.pumpWidget(app(Builder(builder: feature.buildDestination)));
     await tester.pumpAndSettle();
     expect(feature.availability, FeatureAvailability.available);
-    expect(find.text('真实通知'), findsOneWidget);
+    expect(feature.attentionCount, same(unread));
+    expect(find.byType(SizedBox), findsWidgets);
     expect(find.byType(ComingSoonDestination), findsNothing);
   });
   for (final mode in AppearanceMode.values) {
@@ -116,19 +133,19 @@ void main() {
       await tester.pumpAndSettle();
       final section = find.byType(ComingSoonSection);
       expect(section, findsOneWidget);
-      for (final type in [
-        IconButton,
-        Switch,
-        Checkbox,
-        TextField,
-      ]) {
+      for (final type in [IconButton, Switch, Checkbox, TextField]) {
         expect(
           find.descendant(of: section, matching: find.byType(type)),
           findsNothing,
         );
       }
-      expect(find.descendant(of: section,
-        matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)), findsNothing);
+      expect(
+        find.descendant(
+          of: section,
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        ),
+        findsNothing,
+      );
       var opened = false;
       await tester.pumpWidget(
         app(

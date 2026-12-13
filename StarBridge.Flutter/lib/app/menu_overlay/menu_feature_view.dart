@@ -107,6 +107,7 @@ final class MenuFeatureView {
             'loading',
             'ready',
             'unavailable',
+            'signInRequired',
           }.contains(value['state'])) {
         throw const FormatException();
       }
@@ -282,7 +283,11 @@ final class MenuChannelView {
     this.outbox,
     this.ownAvatar,
     this.preset,
+    this.marks = const {},
   });
+
+  /// Todo 60: optional mention and quote facts per message index.
+  final Map<int, MenuChatMarks> marks;
   final String status;
   final String availability;
   final int revision;
@@ -309,6 +314,7 @@ final class MenuChannelView {
       throw const FormatException();
     }
     final systemMessages = <int>{};
+    final marks = <int, MenuChatMarks>{};
     final messages =
         <({bool self, DateTime time, String role, int? roleColor})>[];
     for (final row in raw['messages'] as List) {
@@ -321,6 +327,9 @@ final class MenuChannelView {
         throw const FormatException();
       }
       if (kind == 'system') systemMessages.add(messages.length);
+      if (MenuChatMarks.parse(row) case final value?) {
+        marks[messages.length] = value;
+      }
       if (role is! String ||
           role.length > 128 ||
           color != null &&
@@ -377,6 +386,7 @@ final class MenuChannelView {
       systemMessages: systemMessages,
       outbox: MenuChannelOutbox.parse(raw),
       preset: MenuRoomPresetView.parse(raw['preset']),
+      marks: Map.unmodifiable(marks),
       ownAvatar: raw['ownAvatar'] == null
           ? null
           : MenuFeatureView._avatar(raw['ownAvatar']),
@@ -384,6 +394,54 @@ final class MenuChannelView {
           const {'ready', 'denied', 'checking'}.contains(raw['availability'])
           ? raw['availability'] as String
           : 'denied',
+    );
+  }
+}
+
+/// Optional, display-only: malformed parts read as absent, never as an error.
+final class MenuChatMarks {
+  const MenuChatMarks({
+    this.mentions = const [],
+    this.mentionsMe = false,
+    this.replyExcerpt,
+    this.replyAuthor,
+    this.replySelf = false,
+    this.replyAvailable = false,
+  });
+  final List<({int start, int length, bool isSelf})> mentions;
+  final bool mentionsMe, replySelf, replyAvailable;
+  final String? replyExcerpt, replyAuthor;
+
+  static MenuChatMarks? parse(Map row) {
+    final mentions = <({int start, int length, bool isSelf})>[];
+    final raw = row['mentions'];
+    if (raw is List) {
+      for (final item in raw.take(10)) {
+        if (item is Map && item['start'] is int && item['length'] is int) {
+          mentions.add((
+            start: item['start'] as int,
+            length: item['length'] as int,
+            isSelf: item['self'] == true,
+          ));
+        }
+      }
+    }
+    final reply = row['reply'];
+    final excerpt = reply is Map && reply['excerpt'] is String
+        ? reply['excerpt'] as String
+        : null;
+    final author = reply is Map && reply['author'] is String
+        ? reply['author'] as String
+        : null;
+    final mentionsMe = row['mentionsMe'] == true;
+    if (mentions.isEmpty && !mentionsMe && excerpt == null) return null;
+    return MenuChatMarks(
+      mentions: List.unmodifiable(mentions),
+      mentionsMe: mentionsMe,
+      replyExcerpt: excerpt != null && excerpt.length <= 320 ? excerpt : null,
+      replyAuthor: author != null && author.length <= 512 ? author : null,
+      replySelf: reply is Map && reply['self'] == true,
+      replyAvailable: reply is Map && reply['available'] == true,
     );
   }
 }
@@ -425,7 +483,9 @@ class MenuFeaturePanel extends StatelessWidget {
               view.state == 'idle' ||
               view.refreshing)
             MenuLoading(feedback: view.readFeedback),
-          if (view.state != 'ready')
+          if (view.state == 'signInRequired')
+            BridgeCaption(menuText(context, 'menu.workspace.signInRequired'))
+          else if (view.state != 'ready')
             BridgeCaption(
               view.state == 'unavailable'
                   ? menuText(context, 'menu.overlay.errors.readFailed')

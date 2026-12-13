@@ -34,9 +34,11 @@ internal static partial class OfficialFleetIdentityTests
             !page.Payload.GetRawText().Contains(Subject) && !linked.TryGetProperty("userId", out _), "Only scoped opaque references cross Bridge");
         Check(unlinked.GetProperty("callsign").GetString() == "SCM-only Pilot" && unlinked.GetProperty("avatarUrl").GetString() == "https://robertsspaceindustries.com/scm.png" &&
             Absent(unlinked, "profileTargetRef"), "Confirmed unlinked members keep SCM presentation without a fake profile action");
-        Check(restricted.GetProperty("callsign").GetString() == "—" && restricted.GetProperty("identityState").GetString() == "restricted" &&
+        // 调度 11-30: profile visibility gates page modules only, not identity
+        Check(restricted.GetProperty("callsign").GetString() == "Private SCM Pilot" && restricted.GetProperty("identityState").GetString() == "restricted" &&
             Absent(restricted, "avatarUrl") && Absent(restricted, "profileTargetRef") &&
-            Absent(restricted, "starBridgeConnected"), "Privacy denial cannot fall back to SCM identity or expose a connected marker");
+            Absent(restricted, "starBridgeConnected") && Absent(restricted, "avatarImageData"),
+            "Moderation preserves the public SCM name without leaking restricted identity or profile authority");
         object Target(string r, string source = "officialFleet:7") => new { schemaVersion = 1, source = "officialFleet", reference = r, contextRef = source };
         async Task<BridgeEnvelope> Profile(object target) => (await runtime.DispatchAsync(
             BridgeEnvelope.Request("users.profile", Guid.NewGuid().ToString("N"), 1, target, owner))).Response;
@@ -158,7 +160,8 @@ internal static partial class OfficialFleetIdentityTests
             if (path == "/app-api/starbridge/v1/official-fleet/member-identities")
             {
                 IdentityReads++;
-                Check(request.Method == HttpMethod.Post, "Identity projection never registers accounts");
+                Check(request.Method == HttpMethod.Post && request.Headers.GetValues("X-StarBridge-Fleet-Identity").Single() == "blocked-entry-v1",
+                    "The V1 identity read declares the blocked-entry capability");
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 Check(body.RootElement.GetProperty("sourceRef").GetString() == "officialFleet:7", "Identity request is scoped to verified fleet");
                 if (Delay) { Started.TrySetResult(); await Release.Task.WaitAsync(token); }
@@ -170,7 +173,8 @@ internal static partial class OfficialFleetIdentityTests
                 if (Malformed == "missing") members = [];
                 if (Malformed == "duplicate") members = [members[0], members[0], members[0]];
                 if (Malformed == "hiddenFields") members[2] = new(103, "restricted", Subject, "Must stay hidden");
-                return Ok(new { schemaVersion = 1, sourceRef = Malformed == "wrongScope" ? "officialFleet:8" : "officialFleet:7", members });
+                return Ok(new { schemaVersion = 1, sourceRef = Malformed == "wrongScope" ? "officialFleet:8" : "officialFleet:7",
+                    members = members.Select(row => new { row.MemberId, row.State, row.BusinessSubjectId, row.Callsign, row.AvatarImageData }) });
             }
             if (path == "/app-api/starbridge/v1/personal-profile/visitor/" + Subject)
             {

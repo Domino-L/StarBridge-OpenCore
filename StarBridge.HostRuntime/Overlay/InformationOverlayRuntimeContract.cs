@@ -28,7 +28,6 @@ public sealed record InformationOverlayRuntimeWorkspace(
     OverlayTemporarySource? TemporarySource = null)
 {
     // Off: every shortcut is read through Raw Input and no hotkey is registered.
-    public bool UseRegisteredHotkey { get; init; }
     public bool UsesModuleSources => SourcePresetsEnabled || Sources is not null;
     public bool HasInvalidSourceConfiguration => UsesModuleSources && Sources is null;
     public bool IsPresetCorrupt { get; init; }
@@ -55,6 +54,8 @@ public sealed record InformationOverlayRuntimeSnapshot(
     string? FailureCode = null,
     bool Retryable = false)
 {
+    public long AppearanceRevision { get; init; }
+
     public static InformationOverlayRuntimeSnapshot Unavailable { get; } = new(
         "unavailable",
         IsVisible: false,

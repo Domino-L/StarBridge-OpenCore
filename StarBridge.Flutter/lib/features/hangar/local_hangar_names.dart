@@ -18,6 +18,7 @@ abstract final class LocalHangarNames {
       : model(locale, ship);
   static bool matches(LocalHangarShip ship, String query) => [
     ship.nickname,
+    ship.officialName,
     ship.notes,
     ship.title,
     ship.cn,

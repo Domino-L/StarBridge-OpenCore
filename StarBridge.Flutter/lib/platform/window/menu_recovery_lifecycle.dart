@@ -46,10 +46,10 @@ final class MenuRecoveryLifecycle {
                 throw const FormatException('No preference owner');
               }
               value = await preferencesPort.save(
-                MenuWindowPreferences(preferences.revision, {
+                preferences.withLayout({
                   ...preferences.layout,
                   'open': <String>[],
-                }, preferences.settings),
+                }),
               );
               if (!isCurrent()) {
                 return const MenuRecoveryOpening(null, true, true, false);
@@ -97,10 +97,12 @@ final class MenuRecoveryOpening {
   MenuWindowPreferences get presentation {
     final value = preferences ?? MenuWindowPreferences.defaults;
     return pending || !restore
-        ? MenuWindowPreferences(value.revision, {
+        ? value.withLayout({
             ...value.layout,
-            'open': <String>[],
-          }, value.settings)
+            'open': (value.layout['open'] as List)
+                .where((id) => !MenuWindowPreferences.panelIds.contains(id))
+                .toList(),
+          })
         : value;
   }
 }

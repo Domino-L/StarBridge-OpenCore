@@ -7,11 +7,13 @@ final class DataLocationMigrationResult {
     required this.state,
     required this.source,
     required this.destination,
+    this.refusalCode,
   });
   final String nonce;
   final String state;
   final String source;
   final String destination;
+  final String? refusalCode;
 }
 
 final class BridgeDataLocationResult {
@@ -23,7 +25,9 @@ final class BridgeDataLocationResult {
       'dataLocation.getMigrationResult',
       payload: const {'schemaVersion': 1},
     )).payload;
-    if (payload.length != 6 ||
+    if ((payload.length != 6 && payload.length != 7) ||
+        (payload.length == 7 && !payload.containsKey('refusalCode')) ||
+        (payload['refusalCode'] != null && payload['refusalCode'] is! String) ||
         payload['schemaVersion'] != 1 ||
         !const {
           'none',
@@ -36,7 +40,8 @@ final class BridgeDataLocationResult {
       if (payload['nonce'] != null ||
           payload['source'] != null ||
           payload['destination'] != null ||
-          payload['completedAt'] != null) {
+          payload['completedAt'] != null ||
+          payload['refusalCode'] != null) {
         throw const BridgeFormatException('Migration result is inconsistent.');
       }
       return null;
@@ -58,6 +63,7 @@ final class BridgeDataLocationResult {
       state: payload['state'] as String,
       source: source as String,
       destination: destination as String,
+      refusalCode: payload['refusalCode'] as String?,
     );
   }
 

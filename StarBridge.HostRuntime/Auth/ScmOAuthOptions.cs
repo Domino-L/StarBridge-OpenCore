@@ -26,7 +26,28 @@ public sealed record ScmOAuthOptions(
         "starbridge-api",
         "openid profile.read profile.write game_identity.read game_identity.verify organizations.read presence.write fleet_broadcast.read fleet_broadcast.write trade.read trade.write checklist.read checklist.write blocklist.read blocklist.write offline_access",
         "/oauth/callback",
-        route?.EffectiveWebSocketBaseUri ?? settings.EffectiveWebSocketBaseUri);
+        route?.EffectiveWebSocketBaseUri ?? settings.EffectiveWebSocketBaseUri)
+        {
+            // 0.7.4 (D371 B): direct messages, groups and rooms always use
+            // SCM Core through the Hong Kong gateway. Nothing switches back.
+            CoreDirectChat = true,
+            CoreSpacesChat = true
+        };
+
+    /// Which chat backend this options object uses. The production factory
+    /// above always sets both. No environment variable, configuration file,
+    /// command line or Host capability can set these. Only tests build
+    /// options with the retired Relay paths (until 0.8.0 removes them); a
+    /// source gate (ScmOAuthProductionCoreTests) keeps them out of every
+    /// production project, including the InternalsVisibleTo ones.
+    internal bool CoreDirectChat { get; init; }
+    internal bool CoreSpacesChat { get; init; }
+    internal bool UnifiedDirectEnabled => CoreDirectChat;
+    internal bool CoreSpacesEnabled => CoreSpacesChat;
+    internal const string CoreSpacesReadScope = "social.space.read";
+    internal const string CoreSpacesWriteScope = "social.space.write";
+    internal string SignInScope => Scope + (CoreDirectChat ? " social.chat.read social.chat.write" : "") +
+        (CoreSpacesChat ? $" {CoreSpacesReadScope} {CoreSpacesWriteScope}" : "");
 
     public Uri AuthorizeEndpoint => new(WebBaseUri, "oauth/authorize");
     public Uri TokenEndpoint => new(AuthorizationServerBaseUri, "open-api/oauth2/token");

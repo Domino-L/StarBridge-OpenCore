@@ -15,7 +15,13 @@ internal static class DailySupportTests
         var bytes = Encoding.UTF8.GetBytes("""
             {"schemaVersion":1,"outcome":"granted","receipt":{"id":"test","localDay":"2026-10-09","entitlement":"overlay.skin.night-shadow","expiresAt":"2026-10-10T00:00:00Z"},"temporaryEntitlements":[{"entitlement":"overlay.skin.night-shadow","expiresAt":"2026-10-10T00:00:00Z"}]}
             """);
-        Check(DailySupportClient.Parse(bytes).Outcome == "granted", "valid server receipt");
+        var view = DailySupportClient.Parse(bytes);
+        Check(view.Outcome == "granted", "valid server receipt");
+        var now = DateTimeOffset.Parse("2026-10-09T12:00:00Z");
+        var active = ScmAccountBridgeHost.ActiveSupportAppearanceGrants(
+            [.. view.TemporaryEntitlements, new("fixture.support.other", now.AddHours(1))], now);
+        Check(active.SequenceEqual(["fixture.support.other"]),
+            "retired Night Shadow trial does not qualify an appearance and other support grants survive");
         foreach (var malformed in new[] {
             "{\"schemaVersion\":1,\"outcome\":\"granted\",\"temporaryEntitlements\":[]}",
             "{\"schemaVersion\":1,\"outcome\":\"ready\",\"temporaryEntitlements\":[{}]}",

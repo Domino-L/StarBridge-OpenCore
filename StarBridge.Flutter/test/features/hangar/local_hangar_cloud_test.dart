@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/controls/semantic_action_style.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/hangar/cached_local_hangar.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_cloud.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_port.dart';
+
+import '../../design_system/interaction/snack_bar_test_support.dart';
 
 base class _Port implements LocalHangarCloudPort {
   _Port(this.state);
@@ -114,6 +117,11 @@ void main() {
       );
       expect(find.textContaining('仍然按你的共享设置'), findsOneWidget);
       expect(port.calls, contains('ack:firstUpload'));
+      await expectTimedReadout(
+        tester,
+        tone: ActionTone.success,
+        duration: const Duration(seconds: 10),
+      );
 
       final restored = _Port(
         const LocalHangarCloudState(available: true, restoredShips: 12),

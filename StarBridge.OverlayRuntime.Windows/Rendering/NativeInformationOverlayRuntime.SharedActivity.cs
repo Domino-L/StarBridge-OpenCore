@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using StarBridge.Core.Events;
 using StarBridge.Core.Overlay;
 using StarBridge.HostRuntime.Privacy;
+using StarBridge.HostRuntime.Notifications;
 using StarBridge.HostRuntime.Overlay;
 
 public sealed partial class NativeInformationOverlayRuntime : ISharedActivitySink
@@ -47,7 +48,7 @@ public sealed partial class NativeInformationOverlayRuntime : ISharedActivitySin
             return TryQueueSharedActivity(notice, workspace.Settings, true, workspace.Language, _localEventDelivery,
                 isSelf, players,
                 (category, title, detail, positive, current, currentDetail) => window.QueueGameEventNotification(
-                    category, title, detail, false, positive, current, currentDetail));
+                    category, title, detail, false, positive, current, currentDetail), GlobalQuiet);
         }, DispatcherPriority.Send, token);
         return await operation.Task.WaitAsync(token).ConfigureAwait(false);
     }
@@ -66,11 +67,13 @@ public sealed partial class NativeInformationOverlayRuntime : ISharedActivitySin
     internal static bool TryQueueSharedActivity(SharedActivityNotice notice, OverlayDisplaySettings settings,
         bool visible, string language, OverlayLocalEventDeliveryGate delivery, bool isSelf,
         IReadOnlyList<PlayerRow> players,
-        Action<OverlayEventNotificationTypes, string, string, bool, Func<bool>?, Func<IReadOnlyList<PlayerRow>, string>?> queue)
+        Action<OverlayEventNotificationTypes, string, string, bool, Func<bool>?, Func<IReadOnlyList<PlayerRow>, string>?> queue,
+        GlobalQuietRuntime? quiet = null)
     {
         var type = ActivityNotificationType(notice.Event.Type);
         if (!visible || !notice.IsCurrent() || !settings.ShowEventNotifications || type == 0 ||
             !settings.EventNotificationTypes.HasFlag(type)) return false;
+        if (quiet?.Peek(QuietKind.OverlayMemberActivity) is QuietAdmission.Hold or QuietAdmission.Drop) return false;
         if (!delivery.TryAcceptShared(notice.Event.Id, notice.PublisherKey, isSelf)) return false;
         var zh = language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         var traditional = language is "zh-TW" or "zh-Hant" or "zh-HK";
@@ -106,7 +109,10 @@ public sealed partial class NativeInformationOverlayRuntime : ISharedActivitySin
             (traditional ? " · 目前艦船：" : zh ? " · 当前舰船：" : " · Current ship: ") + value;
     }
 
-    internal static OverlayEventNotificationTypes ActivityNotificationType(string type) => SharedActivityEvent.Category(type) switch
+    // Shared sources keep the network allowlist. The local sink maps contract notices separately.
+    internal static OverlayEventNotificationTypes ActivityNotificationType(string type, bool deviceLocal = false) =>
+        deviceLocal && ContractNotificationType(type) != OverlayContractEventTypes.None
+            ? OverlayEventNotificationTypes.Contracts : SharedActivityEvent.Category(type) switch
             {
                 SharedActivityEventTypes.Presence => OverlayEventNotificationTypes.MemberPresence,
                 SharedActivityEventTypes.Server => OverlayEventNotificationTypes.MemberServer,
@@ -115,6 +121,18 @@ public sealed partial class NativeInformationOverlayRuntime : ISharedActivitySin
                 SharedActivityEventTypes.Life => OverlayEventNotificationTypes.DeathAndRespawn,
                 _ => OverlayEventNotificationTypes.None
             };
+
+    internal static OverlayContractEventTypes ContractNotificationType(string type) => type switch
+    {
+        "ContractShareAccepted" or "ContractShareLeft" => OverlayContractEventTypes.Teammates,
+        "ContractCompleted" => OverlayContractEventTypes.Completed,
+        "ContractFailed" => OverlayContractEventTypes.Failed,
+        "ContractAbandoned" => OverlayContractEventTypes.Abandoned,
+        "ContractClosed" => OverlayContractEventTypes.Ended,
+        "ContractOwnAccepted" => OverlayContractEventTypes.Accepted,
+        "ContractLimitReached" => OverlayContractEventTypes.LimitReached,
+        _ => OverlayContractEventTypes.None
+    };
 
     internal static (string, string, string) ActivityCopy(string type) => type switch
             {

@@ -22,7 +22,7 @@ internal static class CelebrationReceiptRecoveryTests
     {
         internal int Presented;
         private readonly AchievementCelebrationPlayback _playback;
-        internal Sink() => _playback = new(_ => { Presented++; return new Surface(); }, () => true, _ => true, () => { });
+        internal Sink() => _playback = new(_ => { Presented++; return new Surface(); }, () => true, (_, _) => true, () => { });
         public void Submit(AchievementCelebration notice)
         {
             // Same synchronous admission / STA split as Native, with a headless
@@ -51,7 +51,7 @@ internal static class CelebrationReceiptRecoveryTests
     private static void PausedDwell()
     {
         var allowed = true; var presented = 0;
-        using var playback = new AchievementCelebrationPlayback(_ => new Surface(), () => allowed, _ => true, () => { });
+        using var playback = new AchievementCelebrationPlayback(_ => new Surface(), () => allowed, (_, _) => true, () => { });
         playback.Submit(new AchievementCelebration("scm-1", DateTimeOffset.UtcNow, 1, () => true, DisplayName: "Synthetic") { Presented = () => presented++ });
         playback.Advance(0);
         allowed = false; playback.Advance(60); playback.Advance(60);
@@ -76,7 +76,7 @@ internal static class CelebrationReceiptRecoveryTests
             try
             {
                 using (var sink = new Sink())
-                using (var delivery = new AchievementCelebrationDelivery(() => owner, root))
+                using (var delivery = new AchievementCelebrationDelivery(() => owner, new ScmAchievementUnlockStore(root)))
                 using (var runtime = new ScmAchievementUnlockRuntime(root, () => owner, (_, _) => Task.CompletedTask,
                     (_, _) => Task.FromResult(Catalog()), (generation, earned, receipt) =>
                         delivery.ScmEarned(generation, earned.Id, earned.UnlockedAtUtc!.Value, earned.Name, null, receipt)))
@@ -105,7 +105,7 @@ internal static class CelebrationReceiptRecoveryTests
                 // Every receiving object is new. Only production files survive.
                 owner = (account, 3);
                 using var rebuiltSink = new Sink();
-                using var rebuiltDelivery = new AchievementCelebrationDelivery(() => owner, root);
+                using var rebuiltDelivery = new AchievementCelebrationDelivery(() => owner, new ScmAchievementUnlockStore(root));
                 rebuiltDelivery.Configure(rebuiltSink);
                 using var rebuiltRuntime = new ScmAchievementUnlockRuntime(root, () => owner, (_, _) => Task.CompletedTask,
                     (_, _) => Task.FromResult(Catalog()), (generation, earned, receipt) =>

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/styles/marketplace_palette.dart';
@@ -466,12 +467,12 @@ class _ItemRow extends StatelessWidget {
           ),
           SizedBox(
             width: 90,
-            child: Text('${r['onHand'] ?? 0}', style: _num(context)),
+            child: MarketChangeText('${r['onHand'] ?? 0}', numeric: true, style: _num(context)),
           ),
           SizedBox(
             width: 90,
-            child: Text(
-              reserved == 0 ? '—' : '$reserved',
+            child: MarketChangeText(
+              reserved == 0 ? '—' : '$reserved', numeric: true,
               style: _num(
                 context,
                 color: reserved == 0
@@ -482,7 +483,7 @@ class _ItemRow extends StatelessWidget {
           ),
           SizedBox(
             width: 90,
-            child: Text('${r['available'] ?? 0}', style: _num(context)),
+            child: MarketChangeText('${r['available'] ?? 0}', numeric: true, style: _num(context)),
           ),
           SizedBox(
             width: 180,
@@ -546,8 +547,8 @@ class _LedgerRow extends StatelessWidget {
           ),
           SizedBox(
             width: 130,
-            child: Text(
-              quantity,
+            child: MarketChangeText(
+              quantity, numeric: true,
               style: _num(
                 context,
                 color: delta > 0
@@ -632,8 +633,8 @@ class _EscrowRow extends StatelessWidget {
           ),
           SizedBox(
             width: 90,
-            child: Text(
-              '${r['quantity'] ?? 0}',
+            child: MarketChangeText(
+              '${r['quantity'] ?? 0}', numeric: true,
               style: _num(context, color: MarketplacePalette.attention),
             ),
           ),

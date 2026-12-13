@@ -195,7 +195,7 @@ internal static partial class OverlayHotkeyBindingPolicy
             }
 
             if (primaryKey != Key.None ||
-                !Enum.TryParse(part, ignoreCase: true, out primaryKey))
+                !Enum.TryParse(part is [>= '0' and <= '9'] ? "D" + part : part, ignoreCase: true, out primaryKey))
             {
                 return false;
             }

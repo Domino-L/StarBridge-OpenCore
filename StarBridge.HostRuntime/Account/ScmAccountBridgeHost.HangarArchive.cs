@@ -26,10 +26,17 @@ internal sealed partial class ScmAccountBridgeHost : IHangarArchiveRemote
     public Task<HangarArchiveReadResult> ReadArchiveAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
         WithHangarArchiveSession(owner, generation, (session, ready, ct) => _oauth.ReadHangarArchiveAsync(session, ct, ready), token);
 
-    public Task<HangarArchiveWriteResult> WriteArchiveAsync(BridgeAccountContext owner, long generation, long expectedRevision,
-        byte[] archiveJson, CancellationToken token) =>
-        WithHangarArchiveSession(owner, generation,
-            (session, ready, ct) => _oauth.WriteHangarArchiveAsync(session, expectedRevision, archiveJson, ct, ready), token);
+    public async Task<HangarArchiveWriteResult> WriteArchiveAsync(BridgeAccountContext owner, long generation, long expectedRevision,
+        byte[] archiveJson, CancellationToken token)
+    {
+        return await WithHangarArchiveSession(owner, generation, async (session, ready, ct) =>
+        {
+            var result = await _oauth.WriteHangarArchiveAsync(session, expectedRevision, archiveJson, ct, ready).ConfigureAwait(false);
+            if (result.Result.Outcome == HangarArchiveOutcome.Ok && Supports(owner, generation))
+                Interlocked.Increment(ref _profileUnlockArchiveRevision);
+            return result;
+        }, token).ConfigureAwait(false);
+    }
 
     public Task<HangarArchiveWriteResult> DeleteArchiveAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
         WithHangarArchiveSession(owner, generation, (session, ready, ct) => _oauth.DeleteHangarArchiveAsync(session, ct, ready), token);

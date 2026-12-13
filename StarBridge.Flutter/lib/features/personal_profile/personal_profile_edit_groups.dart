@@ -45,8 +45,42 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
       !listEquals(strings(wishlist), strings(content?['shipWishlist']))) {
     groups['wishlist'] = {'shipWishlist': wishlist};
   }
+  // R1 P1-2: the "show on profile" switch alone changes only the
+  // skilled-roles bit; nothing else in the stored layout is rewritten.
+  // R2 P1-1: a stored layout that is not valid already takes the ordinary
+  // path, which lays the page out again.
+  final switched =
+      fromEditor &&
+          content?['modules'] is List &&
+          changedLocalProfileFavoriteIds(displayed, edit) == null
+      ? PersonalProfileShowcases.skilledRolesToggle(
+          displayed.moduleLayout,
+          edit.moduleLayout,
+        )
+      : null;
+  final next = switched == null
+      ? null
+      : PersonalProfileShowcases.toggleSkilledRoles(
+          content?['modules'],
+          content?['showcases'],
+          visible: switched,
+          fallbackPosition: edit.moduleLayout
+              .where(
+                (item) =>
+                    item.moduleId == PersonalProfileModuleIds.skilledRoles,
+              )
+              .firstOrNull
+              ?.position,
+        );
+  final toggled = next == null ? null : switched;
+  if (next != null) {
+    groups['layout'] = {'modules': next.modules, 'showcases': ?next.showcases};
+  }
   var layout = edit.moduleLayout;
-  if (changedLocalProfileFavoriteIds(displayed, edit) case final ids?) {
+  final changedIds = toggled == null
+      ? changedLocalProfileFavoriteIds(displayed, edit)
+      : null;
+  if (changedIds case final ids?) {
     layout = ProfileFavoriteModules.materialize([
       for (final module in layout)
         PersonalProfileModuleLayoutItem(
@@ -96,7 +130,13 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
         jsonEncode(
           wire(PersonalProfileShowcases.modulesOf(baseline), compare: true),
         ))
-      'modules': modules,
+      'modules': fromEditor
+          ? PersonalProfileShowcases.preserveSideRailEntry(
+              modules,
+              content?['modules'],
+              modules: true,
+            )
+          : modules,
   };
   final showcases = PersonalProfileShowcases.wire(
     PersonalProfileLayout.normalize(layout),
@@ -107,7 +147,17 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
           PersonalProfileLayout.normalize(displayed.moduleLayout),
         ),
       )) {
-    layoutGroup['showcases'] = showcases;
+    final next = fromEditor
+        ? PersonalProfileShowcases.preserveSideRailEntry(
+            showcases,
+            content?['showcases'],
+            modules: false,
+          )
+        : showcases;
+    final saved = content?['showcases'];
+    if (jsonEncode(next) != jsonEncode(saved)) {
+      layoutGroup['showcases'] = next;
+    }
   }
   final picks = edit.achievementShowcase;
   if (picks != null &&
@@ -166,7 +216,32 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
     }
     if (extra != null) layoutGroup['favoriteShowcaseExtra'] = extra;
   }
-  if (layoutGroup.isNotEmpty) groups['layout'] = layoutGroup;
+  if (toggled != null && layoutGroup.containsKey('achievementShowcase')) {
+    groups['layout']!['achievementShowcase'] =
+        layoutGroup['achievementShowcase'];
+  }
+  if (toggled == null && layoutGroup.isNotEmpty) {
+    // A layout write that does not change the showcases still sends the
+    // server's saved list, minus entries this client never shows (a showcase
+    // without its module, retired ids), in their saved order and switches
+    // (TODO 43, R1). It can only shrink, so it stays within the server limit.
+    final saved = content?['showcases'];
+    if (!layoutGroup.containsKey('showcases') && saved is List) {
+      final shownIds = {for (final item in layout) item.moduleId};
+      final kept = [
+        for (final entry in saved)
+          if (entry is Map &&
+              entry['id'] is String &&
+              (PersonalProfileShowcaseIds.isShowcaseOnly(
+                    entry['id'] as String,
+                  ) ||
+                  shownIds.contains(entry['id'])))
+            entry,
+      ];
+      if (kept.length != saved.length) layoutGroup['showcases'] = kept;
+    }
+    groups['layout'] = layoutGroup;
+  }
   final style = changedPersonalProfilePlayStyle(displayed, edit.playStyle);
   if (style != null) {
     final changed = <String, Object?>{
@@ -178,6 +253,18 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
           displayed.presentation?.content.containsKey('mainRole') == true)
         'mainRole': style.mainRole,
     };
+    // A server main role stored as a localized name: a role list now sent
+    // as ids carries its id too, so the server does not clear it (TODO 43).
+    final storedMainRole = content?['mainRole'];
+    final roles = changed['skilledRoles'];
+    if (!changed.containsKey('mainRole') &&
+        roles is List &&
+        storedMainRole is String) {
+      final mainId = ProfileCollaboration.canonicalId(storedMainRole, 'roles');
+      if (mainId != storedMainRole && roles.contains(mainId)) {
+        changed['mainRole'] = mainId;
+      }
+    }
     if (changed.isNotEmpty) groups['playStyle'] = changed;
   }
   final schedule = edit.schedule;

@@ -1,22 +1,14 @@
+import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/app/localization/app_strings.dart';
-import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
-import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
-import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/friends/bridge_friends_adapter.dart';
 import 'package:starbridge_flutter/features/friends/friends_module.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
-import 'package:starbridge_flutter/shared/diagnostics/loading_content_probe.dart';
-import 'package:starbridge_flutter/shared/diagnostics/loading_metrics.dart';
 
 import 'friends_test.dart' show PendingPort;
 import '../direct_messages/direct_message_live_delivery_test.dart'
@@ -88,6 +80,8 @@ void main() {
         expect(module.refreshFailed, isTrue);
         expect(module.feedback, error);
         expect(module.feedbackSuccess, isFalse);
+        // The refusal is explained on the row it came from.
+        expect(module.outcomeFor(module.rows.single)?.error, error);
         final row = module.rows.single;
         expect(row.targetRef, isNull);
         expect(row.chatTargetRef, isNull);
@@ -114,7 +108,8 @@ void main() {
     final module = FriendsModule(port);
     addTearDown(module.dispose);
     final chatPort = IncomingPort();
-    final chat = module.chat(() => chatPort);
+    final chat = DirectMessagesModule(chatPort);
+    addTearDown(chat.dispose);
     await chat.openFriend(chatPort.peer);
     chat.editDraft('Unsent personal draft');
     final selected = chat.selected;
@@ -267,82 +262,6 @@ void main() {
       skip: _skipWire,
     );
   }
-  for (final locale in AppStrings.supportedLocales) {
-    testWidgets(
-      '$locale actual rejected command keeps visible content with dated feedback and no repeat action',
-      (tester) async {
-        final h = (await tester.runAsync(() async => _Native('rejected')))!;
-        addTearDown(() async {
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.runAsync(h.close);
-        });
-        await tester.runAsync(h.module.enter);
-        h.module.select(FriendsSection.incoming);
-        await tester.pumpWidget(
-          _app(
-            FriendsPage(
-              createPort: () => throw StateError('borrowed'),
-              module: h.module,
-            ),
-            locale,
-          ),
-        );
-        await tester.pumpAndSettle();
-        final row = h.module.rows.single;
-        await tester.tap(
-          find.byKey(ValueKey('friend-reject-${row.targetRef}')),
-        );
-        for (var i = 0; i < 20 && !h.command.isCompleted; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 1)),
-          );
-          await tester.pump();
-        }
-        expect(
-          h.command.isCompleted,
-          isTrue,
-          reason:
-              'The real async transport must reach the command before replying',
-        );
-        await tester.runAsync(h.finish);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('friend-card-0')), findsOneWidget);
-        expect(
-          find.text(AppStrings.resolve(locale).text('friends.rateLimited')),
-          findsOneWidget,
-        );
-        expect(find.byKey(const Key('friends-sync-failed')), findsOneWidget);
-        expect(find.byKey(const Key('friends-cached-display')), findsNothing);
-        expect(
-          tester
-              .widget<Text>(find.byKey(const Key('friends-sync-failed')))
-              .data,
-          contains('2026'),
-        );
-        expect(
-          tester
-              .widget<LoadingContentProbe>(find.byType(LoadingContentProbe))
-              .status,
-          LoadingContentStatus.partial,
-        );
-        expect(h.module.canExecute(row, 'reject'), isFalse);
-        expect(h.writes, 1);
-        await tester.tap(find.byKey(const Key('friends-refresh')));
-        for (var i = 0; i < 20 && h.module.reading; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 1)),
-          );
-          await tester.pump();
-        }
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('friend-card-0')), findsOneWidget);
-        expect(find.byKey(const Key('friends-sync-failed')), findsNothing);
-        expect(h.module.canExecute(h.module.rows.single, 'reject'), isTrue);
-        expect(h.writes, 1);
-      },
-      skip: _wirePath == '',
-    );
-  }
 }
 
 class _Commands extends PendingPort
@@ -430,21 +349,3 @@ final class _Native {
     await pair.host.close();
   }
 }
-
-Widget _app(Widget child, Locale locale) => MaterialApp(
-  locale: locale,
-  supportedLocales: AppStrings.supportedLocales,
-  localizationsDelegates: const [
-    AppStringsDelegate(),
-    ...GlobalMaterialLocalizations.delegates,
-  ],
-  theme: buildStarBridgeTheme(
-    FutureRestraintStyle.resolve(AppearanceMode.dark),
-    locale,
-  ),
-  builder: (context, child) => MediaQuery(
-    data: MediaQuery.of(context).copyWith(disableAnimations: true),
-    child: child!,
-  ),
-  home: Scaffold(body: child),
-);

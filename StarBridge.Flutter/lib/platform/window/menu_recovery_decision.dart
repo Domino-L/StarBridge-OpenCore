@@ -49,10 +49,7 @@ final class MenuRecoveryDecision {
           throw const FormatException('No preferences owner');
         }
         value = await preferences.save(
-          MenuWindowPreferences(value.revision, {
-            ...value.layout,
-            'open': <String>[],
-          }, value.settings),
+          value.withLayout({...value.layout, 'open': <String>[]}),
         );
       }
       if (!isCurrent() || epoch != _epoch) {

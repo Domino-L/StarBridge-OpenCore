@@ -8,7 +8,6 @@ import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dar
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/direct_messages/bridge_direct_messages.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/host/native_host_connector.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
@@ -35,7 +34,62 @@ ValueNotifier<AccountProjection> account(int generation) => ValueNotifier(
   ),
 );
 
+class CountingDirectory
+    implements
+        DirectMessagesPort,
+        DirectMessageActivityPort,
+        DirectMessageReadScopePort {
+  CountingDirectory(this.raw);
+  final BridgeDirectMessages raw;
+  int reads = 0;
+  @override
+  Stream<void> get changes => raw.changes;
+  @override
+  Stream<void> get invalidations => raw.invalidations;
+  @override
+  DirectMessageReadScope? get readScope => raw.readScope;
+  @override
+  void Function() observeReadScope(void Function(bool) changed) =>
+      raw.observeReadScope(changed);
+  @override
+  Future<List<Conversation>> directory() {
+    reads++;
+    return raw.directory();
+  }
+
+  @override
+  Future<DirectPage> history(String ref, {int before = 0, int after = 0}) =>
+      raw.history(ref, before: before, after: after);
+  @override
+  void cancel() => raw.cancel();
+  @override
+  Future<void> close() => raw.close();
+}
+
 void main() {
+  testWidgets(
+    'R2 P2-5 real receipt signal and explicit refresh read directory once',
+    (t) async {
+      final h = wire.Harness(receiptCapability: true);
+      final projection = account(4);
+      final counted = CountingDirectory(BridgeDirectMessages(h.session));
+      final owner = DirectMessageRefresh(counted, projection);
+      final view = owner.borrow(BridgeDirectMessages(h.session));
+      await view.directory();
+      await t.pump();
+      final before = counted.reads;
+      await (view as DirectReadReceiptPort).markRead(wire.reference, 1);
+      await t.pump();
+      expect(counted.reads - before, 1);
+      owner.dispose();
+      projection.dispose();
+      await t.runAsync(() async {
+        await view.close();
+        await h.close();
+      });
+      await t.pump();
+    },
+  );
   testWidgets('disposing reception fences new borrowed writes without closing '
       'the independent view transport', (t) async {
     final h = wire.Harness(sendCapability: true, receiptCapability: true),
@@ -102,22 +156,6 @@ void main() {
         window = composition.createWindowMessagesPort();
     expect(main, isA<DirectMessageReceptionPort>());
     expect(window, isA<DirectMessageReceptionPort>());
-    final routePorts = <DirectMessagesPort>[];
-    await t.pumpWidget(
-      Builder(
-        builder: (context) {
-          for (final route in ['/friends', '/messages']) {
-            final page =
-                composition.features.byRoute(route).buildDestination(context)
-                    as FriendsPage;
-            final port = page.createChatPort!();
-            routePorts.add(port);
-            expect(port, isA<DirectMessageReceptionPort>());
-          }
-          return const SizedBox();
-        },
-      ),
-    );
     await main.directory();
     final start = host.requests.length;
     await window.directory();
@@ -135,9 +173,6 @@ void main() {
     await t.runAsync(() async {
       await main.close();
       await window.close();
-      for (final port in routePorts) {
-        await port.close();
-      }
     });
     composition.dispose();
     await t.pump();

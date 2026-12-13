@@ -1,3 +1,4 @@
+using StarBridge.Core.Achievements;
 using StarBridge.HostRuntime.Notifications;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -18,27 +19,71 @@ internal static class AchievementCelebrationAudioTests
         Directory.CreateDirectory(root);
         try
         {
-            var wave = NotificationAudioTests.Wave(16);
-            File.WriteAllBytes(Path.Combine(root, "achievement.wav"), wave);
-            File.WriteAllText(Path.Combine(root, "cue-catalog.v1.json"), JsonSerializer.Serialize(new { schemaVersion = 1, assets = new[] {
-                new { assetId = "achievement-test", cueId = "achievement.unlock", fileName = "achievement.wav", tier = "approved", priority = 320, sha256 = Convert.ToHexString(SHA256.HashData(wave)) }
-            }}));
+            var waves = new Dictionary<string, byte[]>();
+            foreach (var (cue, sample) in new (string Cue, byte Sample)[]
+            {
+                ("achievement.unlock", 16), ("achievement.unlock.steel", 32),
+                ("achievement.unlock.cyan", 48), ("achievement.unlock.gold", 64)
+            })
+            {
+                var wave = NotificationAudioTests.Wave(16);
+                wave[^1] = sample;
+                waves.Add(cue, wave);
+                File.WriteAllBytes(Path.Combine(root, cue + ".wav"), wave);
+            }
+            File.WriteAllText(Path.Combine(root, "cue-catalog.v1.json"), JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                assets = waves.Select(pair => new
+                {
+                    assetId = pair.Key, cueId = pair.Key, fileName = pair.Key + ".wav",
+                    tier = "approved", priority = 320, sha256 = Convert.ToHexString(SHA256.HashData(pair.Value))
+                })
+            }));
             var settings = new NotificationAudioSettingsStore(root);
             var output = new Output();
             using var audio = new NotificationAudioBridgeDispatcher(root, NotificationAudioCatalog.Load(root), output, () => 1,
                 canNotify: () => false, canPlaySocial: () => false);
-            Require(!audio.TryPlayAchievement(() => true), "Explicitly muted sound remains muted");
+            Require(!audio.TryPlayAchievement(null, () => true), "Explicitly muted sound remains muted");
             settings.Save(0, true, .5, doNotDisturb: true);
-            Require(audio.TryPlayAchievement(() => true), "Achievement ignores DND and ordinary-message environment suppression");
-            Require(output.Wave!.SequenceEqual(NotificationWaveGain.Apply(wave, .5, 160)), "Original mother track receives one global gain with achievement-only short fade-in");
-            Require(!audio.TryPlayAchievement(() => true), "Single achievement sound track cannot overlap itself");
-            audio.StopAchievement();
-            Require(output.Wave is null && !audio.TryPlayAchievement(() => false), "Expired account cannot play and cancellation stops its sound");
+            foreach (var (quality, cue) in new (AchievementQuality? Quality, string Cue)[]
+            {
+                (AchievementQuality.Steel, "achievement.unlock.steel"),
+                (AchievementQuality.Cyan, "achievement.unlock.cyan"),
+                (AchievementQuality.Gold, "achievement.unlock.gold"),
+                (null, "achievement.unlock.steel")
+            })
+            {
+                Require(audio.TryPlayAchievement(quality, () => true), "Achievement ignores DND and ordinary-message environment suppression");
+                Require(output.Wave!.SequenceEqual(NotificationWaveGain.Apply(waves[cue], .5)),
+                    $"Expected {cue} with global volume applied once and no runtime fade-in");
+                Require(!audio.TryPlayAchievement(AchievementQuality.Gold, () => true), "Single achievement sound track cannot overlap itself");
+                audio.StopAchievement();
+            }
+            Require(output.Wave is null && !audio.TryPlayAchievement(null, () => false), "Expired account cannot play and cancellation stops its sound");
+            var currentChecks = 0;
+            Require(!audio.TryPlayAchievement(AchievementQuality.Cyan, () => ++currentChecks == 1) && currentChecks == 2 && output.Wave is null,
+                "Account expiry during preparation cancels before playback");
             settings.Save(1, true, 0, doNotDisturb: true);
-            Require(!audio.TryPlayAchievement(() => true), "Zero volume still mutes achievement sound");
+            Require(!audio.TryPlayAchievement(null, () => true), "Zero volume still mutes achievement sound");
             settings.Save(2, true, .5);
-            File.WriteAllBytes(Path.Combine(root, "achievement.wav"), [1, 2, 3]);
-            Require(!audio.TryPlayAchievement(() => true), "Corrupt achievement audio cannot bypass verified asset integrity");
+
+            var goldPath = Path.Combine(root, "achievement.unlock.gold.wav");
+            File.Delete(goldPath);
+            Require(audio.TryPlayAchievement(AchievementQuality.Gold, () => true) &&
+                output.Wave!.SequenceEqual(NotificationWaveGain.Apply(waves["achievement.unlock"], .5)),
+                "A missing quality WAV falls back to F1 with one gain");
+            audio.StopAchievement();
+
+            File.WriteAllBytes(goldPath, waves["achievement.unlock"]);
+            Require(!audio.TryPlayAchievement(AchievementQuality.Gold, () => true) && output.Wave is null,
+                "A valid WAV with the wrong hash must not fall back to F1");
+            File.WriteAllBytes(goldPath, [1, 2, 3]);
+            Require(!audio.TryPlayAchievement(AchievementQuality.Gold, () => true) && output.Wave is null,
+                "A corrupt quality WAV must not fall back to F1");
+            File.Delete(goldPath);
+            File.WriteAllBytes(Path.Combine(root, "achievement.unlock.wav"), [1, 2, 3]);
+            Require(!audio.TryPlayAchievement(AchievementQuality.Gold, () => true), "Corrupt fallback audio cannot bypass verified asset integrity");
         }
         finally { Directory.Delete(root, true); }
     }

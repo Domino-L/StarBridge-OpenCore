@@ -68,7 +68,11 @@ class _Port implements PersonalProfilePort {
   Future<void> close() => _changes.close();
 }
 
-Future<void> _show(WidgetTester tester, Map<String, Object?> payload, {double width = 1280}) async {
+Future<void> _show(
+  WidgetTester tester,
+  Map<String, Object?> payload, {
+  double width = 1280,
+}) async {
   tester.view.physicalSize = Size(width, 1400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -111,7 +115,11 @@ void main() {
       'editable': false,
       'restricted': true,
       'visibility': 'friendsOnly',
-      'publicHeader': {'callSign': 'Aster', 'avatarAssetId': null, 'tradeWindow': null},
+      'publicHeader': {
+        'callSign': 'Aster',
+        'avatarAssetId': null,
+        'tradeWindow': null,
+      },
     });
     expect(old.defaultedPage, isFalse);
     expect(old.nameMasked, isFalse);
@@ -145,77 +153,158 @@ void main() {
     );
   });
 
-  testWidgets('a never-saved person: masked name, every approved fact, no scope', (tester) async {
-    await _show(tester, _payload(facts: _facts()));
-    expect(find.text('S*****1'), findsOneWidget);
-    expect(find.text('下单成功后显示完整 Handle'), findsOneWidget);
-    for (final text in ['★ 128', '31', '5', '3', '2026 年 10 月 29 日', '2025 年 3 月 12 日',
-        '2018 年 11 月 3 日', '中文', 'UTC+08:00', '无', '账号资料', '交易资料']) {
-      expect(find.text(text), findsOneWidget, reason: text);
-    }
-    expect(find.text('其余内容未公开'), findsOneWidget);
-    expect(find.textContaining('可见范围'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'a never-saved person: masked name and public trading and account facts',
+    (tester) async {
+      await _show(tester, _payload(facts: _facts()));
+      expect(find.text('S*****1'), findsOneWidget);
+      expect(find.text('下单成功后显示完整 Handle'), findsOneWidget);
+      final trade = find.byKey(const Key('profile-rail-trade'));
+      expect(find.byKey(const Key('profile-trade-summary')), findsOneWidget);
+      expect(
+        find.byKey(const Key('profile-visitor-account-facts')),
+        findsOneWidget,
+      );
+      for (final text in [
+        '128',
+        '31',
+        '5',
+        '3',
+        '2026 年 10 月 29 日',
+        '2025 年 3 月 12 日',
+        '2018 年 11 月 3 日',
+        '中文',
+        'UTC+08:00',
+        '无',
+        '账号资料',
+      ]) {
+        expect(
+          find.descendant(of: trade, matching: find.text(text)),
+          findsOneWidget,
+          reason: text,
+        );
+      }
+      expect(find.text('其余内容未公开'), findsOneWidget);
+      expect(find.textContaining('可见范围'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('after a trade the name is whole and the hint is gone', (tester) async {
-    await _show(tester, _payload(facts: _facts(), masked: false, name: 'Starhopper_91'));
+  testWidgets('after a trade the name is whole and the hint is gone', (
+    tester,
+  ) async {
+    await _show(
+      tester,
+      _payload(facts: _facts(), masked: false, name: 'Starhopper_91'),
+    );
     expect(find.text('Starhopper_91'), findsOneWidget);
     expect(find.byKey(const Key('profile-masked-name-hint')), findsNothing);
-    expect(find.text('账号资料'), findsOneWidget);
+    expect(
+      find.byKey(const Key('profile-visitor-account-facts')),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('unknown facts are left out and a ban is plain', (tester) async {
-    await _show(tester, _payload(facts: {
-      'completedTrades': 2,
-      'lastOnlineDay': '2026-09-02',
-      'language': 'en',
-      'utcOffsetMinutes': -300,
-      'banned': true,
-      'banCount': 2,
-    }));
+  testWidgets('restricted profile shows only the available public fact rows', (
+    tester,
+  ) async {
+    await _show(
+      tester,
+      _payload(
+        facts: {
+          'completedTrades': 2,
+          'lastOnlineDay': '2026-09-02',
+          'language': 'en',
+          'utcOffsetMinutes': -300,
+          'banned': true,
+          'banCount': 2,
+        },
+      ),
+    );
     expect(find.text('游戏注册'), findsNothing);
     expect(find.text('交易日'), findsNothing);
     expect(find.text('SCM 信誉'), findsNothing);
-    expect(find.text('英文'), findsOneWidget);
-    expect(find.text('UTC-05:00'), findsOneWidget);
-    expect(find.text('封禁中 · 累计 2 次'), findsOneWidget);
+    final account = find.byKey(const Key('profile-visitor-account-facts'));
+    expect(find.byKey(const Key('profile-trade-summary')), findsOneWidget);
+    for (final text in ['英文', 'UTC-05:00', '封禁中 · 累计 2 次']) {
+      expect(
+        find.descendant(of: account, matching: find.text(text)),
+        findsOneWidget,
+        reason: text,
+      );
+    }
   });
 
   testWidgets('an unproved ban state is not called none', (tester) async {
-    await _show(tester, _payload(facts: {'completedTrades': 1, 'banned': null, 'banCount': 0}));
+    await _show(
+      tester,
+      _payload(facts: {'completedTrades': 1, 'banned': null, 'banCount': 0}),
+    );
     expect(find.text('封禁记录'), findsNothing);
     expect(find.text('无'), findsNothing);
   });
 
-  testWidgets('a past ban shows its count without the warning state', (tester) async {
-    await _show(tester, _payload(facts: {'completedTrades': 1, 'banned': false, 'banCount': 3}));
-    expect(find.text('累计 3 次'), findsOneWidget);
-    expect(find.textContaining('封禁中'), findsNothing);
-  });
+  testWidgets(
+    'restricted profile shows a past ban count without a current warning',
+    (tester) async {
+      await _show(
+        tester,
+        _payload(facts: {'completedTrades': 1, 'banned': false, 'banCount': 3}),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('profile-visitor-account-facts')),
+          matching: find.text('累计 3 次'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('封禁中'), findsNothing);
+    },
+  );
 
-  testWidgets('an explicit private choice stays exactly as it was', (tester) async {
-    await _show(tester, _payload(defaulted: false, masked: false, name: 'Halley_Wu', window: {
-      'days': [0, 0, 0, 0, 1, 1, 1],
-      'start': '20:00',
-      'end': '22:00',
-      'timezoneId': 77,
-      'ownerOffsetMinutes': 480,
-    }));
+  testWidgets('an explicit private choice stays exactly as it was', (
+    tester,
+  ) async {
+    await _show(
+      tester,
+      _payload(
+        defaulted: false,
+        masked: false,
+        name: 'Halley_Wu',
+        window: {
+          'days': [0, 0, 0, 0, 1, 1, 1],
+          'start': '20:00',
+          'end': '22:00',
+          'timezoneId': 77,
+          'ownerOffsetMinutes': 480,
+        },
+      ),
+    );
     expect(find.text('Halley_Wu'), findsOneWidget);
-    expect(find.byKey(const Key('profile-public-facts')), findsNothing);
+    expect(
+      find.byKey(const Key('profile-visitor-account-facts')),
+      findsNothing,
+    );
     expect(find.text('账号资料'), findsNothing);
     expect(find.textContaining('可见范围'), findsOneWidget);
   });
 
-  testWidgets('a screen reader can tell which trade days are on', (tester) async {
+  testWidgets('a screen reader can tell which trade days are on', (
+    tester,
+  ) async {
     final semantics = tester.ensureSemantics();
-    await _show(tester, _payload(facts: _facts(), window: {
-      'days': [1, 0, 0, 0, 0, 0, 0],
-      'start': '19:30',
-      'end': '23:00',
-      'ownerOffsetMinutes': 480,
-    }));
+    await _show(
+      tester,
+      _payload(
+        facts: _facts(),
+        window: {
+          'days': [1, 0, 0, 0, 0, 0, 0],
+          'start': '19:30',
+          'end': '23:00',
+          'ownerOffsetMinutes': 480,
+        },
+      ),
+    );
     expect(
       tester.getSemantics(find.text('一').first),
       isSemantics(isSelected: true),
@@ -229,16 +318,25 @@ void main() {
 
   for (final scale in [1.0, 2.0]) {
     for (final width in [420.0, 700.0, 900.0, 1280.0]) {
-      testWidgets('nothing overflows at $width wide, text $scale', (tester) async {
+      testWidgets('nothing overflows at $width wide, text $scale', (
+        tester,
+      ) async {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        await _show(tester, _payload(facts: _facts(banned: true, banCount: 12), window: {
-          'days': [1, 1, 0, 1, 1, 1, 1],
-          'start': '19:30',
-          'end': '23:00',
-          'timezoneId': 77,
-          'ownerOffsetMinutes': 60,
-        }), width: width);
+        await _show(
+          tester,
+          _payload(
+            facts: _facts(banned: true, banCount: 12),
+            window: {
+              'days': [1, 1, 0, 1, 1, 1, 1],
+              'start': '19:30',
+              'end': '23:00',
+              'timezoneId': 77,
+              'ownerOffsetMinutes': 60,
+            },
+          ),
+          width: width,
+        );
         expect(tester.takeException(), isNull);
       });
     }

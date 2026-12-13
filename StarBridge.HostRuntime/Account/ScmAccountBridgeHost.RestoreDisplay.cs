@@ -31,6 +31,8 @@ internal sealed partial class ScmAccountBridgeHost
         return next;
     }
     private bool WantsRestoreDisplay => _restoreDisplayObserver.Value?.Active == true;
+    // Observe the wait after releasing the mutation gate, including joiners.
+    internal Action? RestoreWaitStarted { get; init; }
     internal bool MayPrepareRestoreDisplay => !_disposed && !IsBusinessStartupDeferred && !_localModeSessionLoopsStopped &&
         _session is null && _legacySession is null && (!_restoreAttempted || _credentialTemporarilyUnavailable || _legacyRestoreUnavailable);
     private void PublishRestoredSession(ScmOAuthSession session, AccountRestoreDisplayScope? scope)

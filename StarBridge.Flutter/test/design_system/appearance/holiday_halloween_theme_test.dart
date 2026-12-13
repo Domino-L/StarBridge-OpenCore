@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
@@ -30,7 +31,7 @@ void main() {
     );
     expect(
       calendar.nextChangeAfter(DateTime(2026, 11, 2, 0, 0, 1)),
-      DateTime(2026, 12, 18),
+      DateTime(2026, 12, 11, 0),
     );
   });
 
@@ -46,6 +47,19 @@ void main() {
         reason: '$day',
       );
     }
+  });
+
+  test('圣诞在本地时间 12-31 生效，01-01 零点换元旦，元旦过后是万圣节', () {
+    expect(calendar.activeOn(DateTime(2026, 12, 31, 23, 59)), xmasHolidayTheme);
+    expect(calendar.activeOn(DateTime(2027, 1, 1, 0)), newyearHolidayTheme);
+    expect(
+      calendar.nextChangeAfter(DateTime(2027, 1, 1, 0, 0, 1)),
+      DateTime(2027, 1, 4, 0),
+    );
+    expect(
+      calendar.nextChangeAfter(DateTime(2027, 1, 4, 0, 0, 1)),
+      DateTime(2027, 10, 24),
+    );
   });
 
   test('图标是万圣节版', () {

@@ -14,7 +14,7 @@ internal static class GameplayExportIntegrationTests
         try
         {
             var dataRoot = Path.Combine(root.FullName, "data");
-            var host = new LocalAccountHost();
+            var host = new LocalAccountTestHost();
             using var account = new AccountBridgeRuntime(host, gameplayTime: new GameplayTimeStore(dataRoot));
             var picker = new Picker { Destination = Path.Combine(root.FullName, "output.json") };
             account.ConfigureGameplayExportPicker(picker, dataRoot);
@@ -68,28 +68,5 @@ internal static class GameplayExportIntegrationTests
         public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
         public ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token = default) => throw new InvalidOperationException("Wrong domain route");
         public void Dispose() { }
-    }
-    private sealed class LocalAccountHost : IAccountBridgeHost
-    {
-        public long Generation { get; private set; } = 1;
-        public BridgeAccountContext? CurrentContext => new("test", "starbridge-relay-fixture", "owner-" + Generation);
-        public event Action<long>? AccountChanged;
-        internal int NetworkCalls;
-        internal void Switch() { Generation++; AccountChanged?.Invoke(Generation); }
-        private Task<T> Block<T>() { NetworkCalls++; throw new InvalidOperationException("Unexpected network access"); }
-        public Task<AccountBridgeSessionProjection> GetCurrentAsync(CancellationToken t) => Block<AccountBridgeSessionProjection>();
-        public Task<AccountBridgeSessionProjection> LoginAsync(CancellationToken t) => Block<AccountBridgeSessionProjection>();
-        public Task CancelLoginAsync() => Task.CompletedTask;
-        public Task LogoutAsync(BridgeAccountContext c, CancellationToken t) => Block<bool>();
-        public Task<AccountBridgeProfileProjection> GetProfileAsync(BridgeAccountContext c, CancellationToken t) => Block<AccountBridgeProfileProjection>();
-        public Task<PersonalProfileDocumentContract> GetPersonalProfileAsync(BridgeAccountContext c, CancellationToken t) => Block<PersonalProfileDocumentContract>();
-        public Task<PersonalProfileDocumentContract> UpdatePersonalProfileAsync(BridgeAccountContext c, PersonalProfilePresentationUpdateContract p, CancellationToken t) => Block<PersonalProfileDocumentContract>();
-        public Task<AccountBridgeOfficialFleetProjection> GetOfficialFleetAsync(BridgeAccountContext c, CancellationToken t) => Block<AccountBridgeOfficialFleetProjection>();
-        public Task<AccountBridgeCompatibilityProjection> GetCompatibilityStateAsync(BridgeAccountContext c, CancellationToken t) => Block<AccountBridgeCompatibilityProjection>();
-        public Task<AccountBridgeCompatibilityProjection> LinkLegacyAccountAsync(BridgeAccountContext c, AccountBridgeLegacyCredential? p, CancellationToken t) => Block<AccountBridgeCompatibilityProjection>();
-        public Task<AccountBridgeCompatibilityProjection> CreateCompatibilityIdentityAsync(BridgeAccountContext c, CancellationToken t) => Block<AccountBridgeCompatibilityProjection>();
-        public Task<AccountBridgeProfileProjection> PatchPreferencesAsync(BridgeAccountContext c, AccountBridgePreferencePatch p, CancellationToken t) => Block<AccountBridgeProfileProjection>();
-        public Task<bool> ClearProfileCacheAsync(BridgeAccountContext c, CancellationToken t) => Block<bool>();
-        public Task<AccountBridgeIdentityProjection> GetGameIdentityPolicyAsync(BridgeAccountContext c, CancellationToken t) => Block<AccountBridgeIdentityProjection>();
     }
 }

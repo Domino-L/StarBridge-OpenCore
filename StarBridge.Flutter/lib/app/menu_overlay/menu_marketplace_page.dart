@@ -21,8 +21,8 @@ import '../../shared/inline_image_cache.dart';
 import '../../shared/remote_image.dart';
 import '../../shared/remote_image_loader.dart';
 import '../localization/app_strings.dart';
-import 'menu_loading.dart';
 import 'menu_page_relay.dart';
+import 'menu_relay_waiting.dart';
 import 'menu_trade_chat_host.dart';
 
 /// Owns the hall across menu openings: the workspace rebuilds its panels every
@@ -46,7 +46,8 @@ final class MenuMarketplaceOwner extends ChangeNotifier {
   BridgeClientSession? _session;
   final _inlineImages = InlineImageCache();
   Timer? _release;
-  bool _wasWanted = false, _failed = false, _disposed = false;
+  bool _wasWanted = false, _failed = false, _invalid = false, _disposed = false;
+  String? _problem;
 
   /// Retained content shows only after this opening's greeting proved the same
   /// session and account; until then the panel shows loading.
@@ -80,6 +81,16 @@ final class MenuMarketplaceOwner extends ChangeNotifier {
 
   void _changed() {
     if (_disposed) return;
+    // Repaint only for a new greeting problem (shown while retrying), not
+    // for every relay change (feedback 15).
+    // Stopping after five minutes repaints too (12-04).
+    final problem = relay.greetingStopped
+        ? 'stopped.${relay.greetingProblem}'
+        : relay.greetingProblem;
+    if (problem != _problem) {
+      _problem = problem;
+      if (_shown > 0) scheduleMicrotask(_notify);
+    }
     if (!relay.enabled) {
       _wasWanted = false;
       _release?.cancel();
@@ -117,7 +128,17 @@ final class MenuMarketplaceOwner extends ChangeNotifier {
   Future<void> _start() async {
     final start = ++_starts;
     _failed = false;
-    final session = await relay.connect(holder: this);
+    _invalid = false;
+    final BridgeClientSession? session;
+    try {
+      session = await relay.connect(holder: this);
+    } catch (_) {
+      // An unreadable hello reply must not leave the page loading (feedback 15).
+      if (_disposed || !_wanted || start != _starts) return;
+      _failed = _invalid = true;
+      notifyListeners();
+      return;
+    }
     if (_disposed || !_wanted || start != _starts) return;
     if (session == null) {
       _failed = true;
@@ -127,6 +148,9 @@ final class MenuMarketplaceOwner extends ChangeNotifier {
     final existing = _controller;
     if (existing != null && identical(session, _session)) {
       if (_context != relay.contextRevision) _clearContext();
+      unawaited(existing.trades.recheckHallConnection());
+      // Follows made in the main window meanwhile: a hidden menu heard no signal.
+      unawaited(existing.readPreferences());
       unawaited(existing.refreshHall());
       // No pushes reached a hidden menu: read the trade messages it missed.
       unawaited(_chat?.catchUp());
@@ -140,16 +164,16 @@ final class MenuMarketplaceOwner extends ChangeNotifier {
     final controller = MarketplaceController(
       BridgeMarketplacePort(session, relay),
     );
+    final scm = session; // promoted copy for the closure
     controller.openScm = (_) async {
-      await session.request(
-        'helpSupport.openScm',
-        payload: {'schemaVersion': 1},
-      );
+      await scm.request('helpSupport.openScm', payload: {'schemaVersion': 1});
     };
     controller.profileEditedInClient = true;
-    final chat = MarketplaceChatController(
-      controller.port as MarketplaceChatPort,
-    );
+    // The TEST composition opens the shared conversation in the main window.
+    // The independent in-game trading chat must not start a second thread.
+    final chat = session.hostCapabilities.contains('directMessages.core')
+        ? null
+        : MarketplaceChatController(controller.port as MarketplaceChatPort);
     bindTradeChat(controller, chat, session);
     _controller = controller;
     _chat = chat;
@@ -267,13 +291,17 @@ class _MenuMarketplacePageState extends State<MenuMarketplacePage> {
     final owner = widget.owner;
     final controller = owner._controller, images = owner._images;
     if (controller == null || images == null || !owner._verified) {
+      final strings = AppStrings.of(context);
       return Center(
         child: owner._failed
             ? Text(
-                AppStrings.of(context)
-                    .text('menu.overlay.window.marketplaceUnavailable'),
+                strings.text(
+                  owner._invalid
+                      ? 'menu.overlay.relay.invalid'
+                      : 'menu.overlay.window.marketplaceUnavailable',
+                ),
               )
-            : const MenuLoading(),
+            : MenuRelayWaiting(relay: owner.relay),
       );
     }
     return LayoutBuilder(

@@ -46,16 +46,23 @@ class MenuWorkspaceController extends ChangeNotifier {
   MenuWorkspaceController({
     required Object scope,
     required Iterable<MenuPanelSpec> panels,
+    this.retiredDefaults = const {},
     // Public named argument, private mutable storage.
     // ignore: prefer_initializing_formals
   }) : _scope = scope,
        _specs = _index(panels);
 
   Object _scope;
+
+  /// Exact first-open rectangles older releases persisted for unmoved windows;
+  /// restoring one is ignored so the current size tier applies.
+  final Map<String, Rect> retiredDefaults;
   final Object _owner = Object();
   Map<String, MenuPanelSpec> _specs;
   final _open = <String, MenuPanelLease>{};
   final _bounds = <String, Rect>{};
+  final _cascadeBounds = <String, Rect>{};
+  Size? _viewport;
   final _paintBounds = <MenuPanelLease, Rect>{};
   int _revision = 0;
   bool _visible = true;
@@ -98,6 +105,7 @@ class MenuWorkspaceController extends ChangeNotifier {
       _open.clear();
       _bounds.clear();
       _paintBounds.clear();
+      _cascadeBounds.clear();
       _panelsHidden = false;
     }
     _scope = scope;
@@ -105,12 +113,24 @@ class MenuWorkspaceController extends ChangeNotifier {
     _open.removeWhere((id, _) => !next.containsKey(id));
     _paintBounds.removeWhere((lease, _) => !isCurrent(lease));
     _bounds.removeWhere((id, _) => !next.containsKey(id));
+    _cascadeBounds.removeWhere((id, _) => !next.containsKey(id));
     _changed();
   }
 
   bool open(String id) {
     if (!allows(id)) return false;
     if (activeId == id && !_panelsHidden) return true;
+    if (!_open.containsKey(id) && !_bounds.containsKey(id)) {
+      if (_viewport case final viewport?) {
+        final initial = boundsFor(id, viewport);
+        final placed = MenuPanelGeometry.cascade(
+          initial,
+          viewport,
+          _peers(id, viewport).map((peer) => peer.topLeft).toList(),
+        );
+        if (placed != initial) _cascadeBounds[id] = placed;
+      }
+    }
     _panelsHidden = false;
     _open[id] = _open.remove(id) ?? MenuPanelLease._(id);
     _changed();
@@ -126,6 +146,7 @@ class MenuWorkspaceController extends ChangeNotifier {
     final lease = _open.remove(id);
     if (lease == null) return;
     _paintBounds.remove(lease);
+    _cascadeBounds.remove(id);
     _changed();
   }
 
@@ -134,6 +155,7 @@ class MenuWorkspaceController extends ChangeNotifier {
     if (!value && !retainPanels) {
       _open.clear();
       _paintBounds.clear();
+      _cascadeBounds.clear();
       _panelsHidden = false;
     }
     _visible = value;
@@ -149,11 +171,19 @@ class MenuWorkspaceController extends ChangeNotifier {
     _changed();
   }
 
+  /// The workspace supplies its logical viewport, even with no open panels.
+  void updateViewport(Size viewport) {
+    _viewport = MenuPanelGeometry.validSize(viewport) ? viewport : null;
+  }
+
   Rect boundsFor(String id, Size viewport) {
     final spec = _specs[id];
     if (spec == null) return Rect.zero;
     return MenuPanelGeometry.fit(
-      _bounds[id] ?? spec.viewportBounds?.call(viewport) ?? spec.initialBounds,
+      _bounds[id] ??
+          _cascadeBounds[id] ??
+          spec.viewportBounds?.call(viewport) ??
+          spec.initialBounds,
       viewport,
       spec.minimumSize,
     );
@@ -202,6 +232,7 @@ class MenuWorkspaceController extends ChangeNotifier {
       _peers(lease.id, viewport),
       (snap ?? snapWindows) ? 12 : 0,
     );
+    _cascadeBounds.remove(lease.id);
     _changed();
   }
 
@@ -221,6 +252,7 @@ class MenuWorkspaceController extends ChangeNotifier {
       _peers(lease.id, viewport),
       (snap ?? snapWindows) ? 12 : 0,
     );
+    _cascadeBounds.remove(lease.id);
     _changed();
   }
 
@@ -237,6 +269,7 @@ class MenuWorkspaceController extends ChangeNotifier {
       viewport,
       _specs[id]!.minimumSize,
     );
+    _cascadeBounds.remove(id);
     open(id);
     _changed();
   }
@@ -244,6 +277,7 @@ class MenuWorkspaceController extends ChangeNotifier {
   void resetPlacements() {
     if (_disposed || !_visible) return;
     _bounds.clear();
+    _cascadeBounds.clear();
     _changed();
   }
 
@@ -286,6 +320,7 @@ class MenuWorkspaceController extends ChangeNotifier {
       if (!_specs.containsKey(id)) continue;
       final rect = _decodeRect(entry['bounds']);
       if (rect == null || next.containsKey(id)) return false;
+      if (retiredDefaults[id] == rect) continue;
       next[id] = rect;
     }
     final open = value['open'];
@@ -298,6 +333,7 @@ class MenuWorkspaceController extends ChangeNotifier {
       ..addAll(next);
     if (reopenPanels) {
       _open.clear();
+      _cascadeBounds.clear();
       for (final id in open.whereType<String>()) {
         if (_specs.containsKey(id)) _open[id] = MenuPanelLease._(id);
       }
@@ -346,6 +382,7 @@ class MenuWorkspaceController extends ChangeNotifier {
     _disposed = true;
     _open.clear();
     _bounds.clear();
+    _cascadeBounds.clear();
     super.dispose();
   }
 }

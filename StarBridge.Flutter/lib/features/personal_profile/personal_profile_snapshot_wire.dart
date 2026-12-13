@@ -12,6 +12,7 @@ import 'personal_profile_public_header.dart';
 import 'personal_profile_wire_tags.dart';
 import 'profile_read_scope.dart';
 import 'profile_gameplay_observation.dart';
+import '../hangar/local_hangar_manufacturers.dart';
 import '../hangar/local_hangar_port.dart';
 import '../hangar/legacy_profile_hangar.dart';
 import '../../shared/ships/ship_catalog_display.dart';
@@ -39,7 +40,7 @@ PersonalProfileSnapshot parsePersonalProfileSnapshot(
   final identity = requireProfileWireMap(profile, 'identity');
   final content = requireProfileWireMap(profile, 'content');
   final hangar = _optionalMap(profile, 'hangar');
-  final ships = _parseShips(hangar?['ships']);
+  final ships = _parseShips(hangar?['ships'], visitor: !editable);
   final modules = _parseModules(content['modules']);
   // Visitors use only visible modules' 4th ships, everywhere below.
   final showcaseContent = editable
@@ -130,15 +131,18 @@ PersonalProfileSnapshot parsePersonalProfileSnapshot(
     activityRhythm: _parseActivityRhythm(
       _optionalString(content, 'activityRhythm'),
     ),
+    hasActivityRhythm: content['activityRhythm'] is String,
     roles: ProfileMainRole.mark(
       parseProfileTags(_stringList(content, 'skilledRoles')),
       content['mainRole'],
     ),
     participationInterests: parseProfileTags(
       _stringList(content, 'participationInterests'),
+      group: 'interests',
     ),
     supportCapabilities: parseProfileTags(
       _stringList(content, 'supportCapabilities'),
+      group: 'support',
     ),
     shipWishlist: parseProfileTags(_stringList(content, 'shipWishlist')),
     favoriteShips: shown.ships,
@@ -261,13 +265,14 @@ List<PersonalProfileAvailabilityWindow> _parseAvailability(
   return result;
 }
 
-List<_RelayShip> _parseShips(Object? raw) {
+List<_RelayShip> _parseShips(Object? raw, {required bool visitor}) {
   if (raw is! List) {
     return const [];
   }
   return [
     for (final item in raw)
-      if (item is Map) _RelayShip.fromMap(item.cast<String, Object?>()),
+      if (item is Map && item['fromLog'] != true)
+        _RelayShip.fromMap(item.cast<String, Object?>(), visitor: visitor),
   ];
 }
 
@@ -280,23 +285,25 @@ _RelayShip? _findShip(List<_RelayShip> ships, String code) {
   return null;
 }
 
-PersonalProfileShipSummary _toShipSummary(_RelayShip ship) =>
-    ship.presentation != null
-    ? projectProfileShip(ship.presentation!)
-    : PersonalProfileShipSummary(
-        identity: PersonalProfileShipIdentity(
-          runtimeId: ship.code,
-          englishName: ship.displayName,
-          simplifiedChineseName: ship.displayName,
-          traditionalChineseName: ship.displayName,
-        ),
-        manufacturer: '',
-        imageAsset: '',
-        roleKey: ship.roleCategory,
-        crewLabel: '',
-        sizeKey: '',
-        valueLabel: '',
-      );
+PersonalProfileShipSummary _toShipSummary(_RelayShip ship) {
+  final summary = ship.presentation != null
+      ? projectProfileShip(ship.presentation!)
+      : PersonalProfileShipSummary(
+          identity: PersonalProfileShipIdentity(
+            runtimeId: ship.code,
+            englishName: ship.displayName,
+            simplifiedChineseName: ship.displayName,
+            traditionalChineseName: ship.displayName,
+          ),
+          manufacturer: '',
+          imageAsset: '',
+          roleKey: ship.roleCategory,
+          crewLabel: '',
+          sizeKey: '',
+          valueLabel: '',
+        );
+  return ship.formerlyOwned ? summary.withFormerOwnership(true) : summary;
+}
 
 PersonalProfileHangarSummary _toHangarSummary(
   List<_RelayShip> ships, {
@@ -304,8 +311,17 @@ PersonalProfileHangarSummary _toHangarSummary(
   required int unresolvedFavoriteCount,
 }) {
   final counts = <String, int>{};
+  final manufacturers = <String>{};
   var knownCents = 0, unpriced = 0;
   for (final ship in ships) {
+    if (ship.presentation case final presentation?) {
+      final manufacturer =
+          LocalHangarManufacturers.of(presentation)?.en ??
+          presentation.manufacturer;
+      if (manufacturer != null && manufacturer.trim().isNotEmpty) {
+        manufacturers.add(manufacturer);
+      }
+    }
     final cents = ShipCatalogDisplay.cents(ship.presentation?.priceUsd);
     if (cents == null) {
       unpriced++;
@@ -344,7 +360,7 @@ PersonalProfileHangarSummary _toHangarSummary(
     isAvailable: isAvailable,
     unresolvedFavoriteCount: unresolvedFavoriteCount,
     shipCount: ships.length,
-    manufacturerCount: 0,
+    manufacturerCount: manufacturers.length,
     primaryRoleKey: categories.isEmpty ? '' : categories.first.labelKey,
     estimatedValueLabel: ships.isEmpty || unpriced == ships.length
         ? ''
@@ -497,10 +513,14 @@ final class _RelayShip {
     required this.syncedAt,
     required this.roleCategory,
     required this.isInventoryEntry,
+    required this.formerlyOwned,
     this.presentation,
   });
 
-  factory _RelayShip.fromMap(Map<String, Object?> value) {
+  factory _RelayShip.fromMap(
+    Map<String, Object?> value, {
+    required bool visitor,
+  }) {
     final code = requireProfileWireString(value, 'code');
     final p = _optionalMap(value, 'presentation');
     // Still part of the wire contract (validated), but not shown: it may be a
@@ -512,7 +532,10 @@ final class _RelayShip {
       syncedAt: DateTime.tryParse(_optionalString(value, 'syncedAt') ?? ''),
       roleCategory: _optionalString(value, 'roleCategory') ?? '',
       isInventoryEntry: value['isInventoryEntry'] != false,
-      presentation: p == null ? null : profileHangarShip(value, code),
+      formerlyOwned: visitor && value['formerlyOwned'] == true,
+      presentation: p == null
+          ? null
+          : profileHangarShip(value, code, includeManufacturer: visitor),
     );
   }
 
@@ -521,5 +544,6 @@ final class _RelayShip {
   final DateTime? syncedAt;
   final String roleCategory;
   final bool isInventoryEntry;
+  final bool formerlyOwned;
   final LocalHangarShip? presentation;
 }

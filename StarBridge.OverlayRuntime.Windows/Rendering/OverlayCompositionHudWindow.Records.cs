@@ -42,23 +42,7 @@ internal sealed partial class OverlayCompositionHudWindow
 {
     private readonly record struct BrushKey(byte R, byte G, byte B, byte A);
 
-    [Flags]
-    private enum NightShadowPanelJoin
-    {
-        None = 0,
-        Top = 1,
-        Bottom = 2,
-        TopLeftStep = 4,
-        TopRightStep = 8,
-        BottomLeftStep = 16,
-        BottomRightStep = 32,
-        TopLeftNeighborOutside = 64,
-        TopRightNeighborOutside = 128,
-        BottomLeftNeighborOutside = 256,
-        BottomRightNeighborOutside = 512
-    }
-
-    private readonly record struct HudColor(byte R, byte G, byte B, byte A)
+    internal readonly record struct HudColor(byte R, byte G, byte B, byte A)
     {
         public static HudColor FromRgb(byte red, byte green, byte blue, byte alpha = 255)
         {
@@ -111,7 +95,6 @@ internal sealed partial class OverlayCompositionHudWindow
         OverlayCompositionModuleStyle ChatStyle,
         IReadOnlyList<string> ModuleDrawOrder,
         OverlayEventNotificationSide EventSide,
-        OverlayNightShadowBloom NightShadowBloom,
         string FleetNoticeTitle,
         string FleetNotice,
         string NoticeTimerLabel,
@@ -165,6 +148,8 @@ internal sealed partial class OverlayCompositionHudWindow
         public string EmptyEventsTitle { get; init; } = "EVENTS";
         // Top notice slot extras: rally accent, a right-aligned hint/side mark, its colour.
         public bool NoticeAccent { get; init; }
+        /// <summary>When the rally holding the notice slot is due (null when no rally holds it).</summary>
+        public DateTimeOffset? NoticeExpiresAt { get; init; }
         public string? NoticeMeta { get; init; }
         public bool NoticeMetaAccent { get; init; }
         // Unread direct messages: a mark on the chat title, or beside the top slot.
@@ -172,12 +157,12 @@ internal sealed partial class OverlayCompositionHudWindow
         public string? NoticeUnread { get; init; }
         public OverlayMemberPagingFrame MemberPaging { get; init; } = OverlayMemberPagingFrame.Single;
         public OverlayOverviewFacts? OverviewFacts { get; init; }
+        public int? RoomSameServerCount { get; init; }
+        public string? OfficialFleetSameServerSummary { get; init; }
         /// <summary>Every member's realtime state is unknown (the read went stale).</summary>
         public bool RealtimeStatusUnknown { get; init; }
-        public bool NightShadowStyle => RenderKind == OverlaySkinRenderKind.NightShadow;
 
 
-        public bool VerdictStyle => RenderKind == OverlaySkinRenderKind.Verdict;
 
         public bool VisorStyle => RenderKind == OverlaySkinRenderKind.Visor;
     }
@@ -210,6 +195,8 @@ internal sealed partial class OverlayCompositionHudWindow
         HudColor AccentColor)
     {
         public OverlayAppearanceActivity AppearanceActivity { get; init; }
+        public System.Windows.Media.Color? ChatSourceColor { get; init; }
+        public bool IsDirectChat { get; init; }
         /// <summary>The view model's own row this snapshot was taken from: one event across frames, even when two events read the same.</summary>
         public object? Source { get; init; }
         /// <summary>The event kind and whether it is a loss: the visor colours the title by them (11-12).</summary>
@@ -217,12 +204,4 @@ internal sealed partial class OverlayCompositionHudWindow
         public bool Negative { get; init; }
     }
 
-    private readonly record struct NightShadowStartupReveal(
-        bool Applies,
-        double Opacity,
-        float ClipProgress,
-        float Progress)
-    {
-        public static NightShadowStartupReveal Inactive { get; } = new(false, 1, 1, 1);
-    }
 }

@@ -193,11 +193,14 @@ void main() {
         child: SizedBox.expand(),
       ),
     );
-    expect(find.byKey(const Key('guide-tip-rooms')), findsOneWidget);
+    expect(find.byKey(const Key('guide-marker-rooms')), findsOneWidget);
+    expect(find.byKey(const Key('guide-card-rooms')), findsNothing);
+    await tester.tap(find.byKey(const Key('guide-marker-rooms')));
+    await tester.pumpAndSettle();
     expect(find.text('临时组队与即时状态。'), findsOneWidget);
     await tester.tap(find.byKey(const Key('guide-tip-rooms-dismiss')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('guide-tip-rooms')), findsNothing);
+    expect(find.byKey(const Key('guide-marker-rooms')), findsNothing);
     expect(rig.port.writes, 1);
     expect((await rig.port.read()).seen, contains('tip.rooms'));
   });
@@ -213,7 +216,7 @@ void main() {
         child: SizedBox.expand(),
       ),
     );
-    expect(find.byType(GuideTipStrip), findsNothing);
+    expect(find.byKey(const Key('guide-marker-rooms')), findsNothing);
     await _pump(
       tester,
       const GuidePageSurface(
@@ -223,49 +226,51 @@ void main() {
       ),
       state: GuideState.unavailable,
     );
-    expect(find.byType(GuideTipStrip), findsNothing);
+    expect(find.byKey(const Key('guide-marker-rooms')), findsNothing);
   });
 
-  testWidgets(
-    'new users get the market tour automatically instead of the tip',
-    (tester) async {
-      final rig = await _pump(tester, _market());
-      expect(find.byKey(const Key('guide-tour-card')), findsOneWidget);
-      expect(find.byType(GuideTipStrip), findsNothing);
-      expect(find.text('先搜你想要的东西'), findsOneWidget);
-      if (!const bool.fromEnvironment('STARBRIDGE_PUBLIC_SOURCE')) {
-        await expectLater(
-          find.byKey(const Key('capture')),
-          matchesGoldenFile('goldens/tour-market-step1.png'),
-        );
-      }
-      for (var i = 0; i < 4; i++) {
-        await tester.tap(find.byKey(const Key('guide-tour-next')));
-        await tester.pumpAndSettle();
-      }
-      expect(find.text('交易由 SCM 托管'), findsOneWidget);
-      expect(find.text('开始使用'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('guide-tour-back')));
-      await tester.pumpAndSettle();
-      expect(find.text('交易都在这里跟进'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('guide-tour-skip')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('guide-tour-card')), findsNothing);
-      final saved = await rig.port.read();
-      expect(saved.seen, containsAll(['tour.market', 'tip.market']));
-      expect(
-        find.byType(GuideTipStrip),
-        findsNothing,
-        reason: 'tour retired the tip',
+  testWidgets('new users choose whether to start the market tour', (
+    tester,
+  ) async {
+    final rig = await _pump(tester, _market());
+    expect(find.byKey(const Key('guide-tour-card')), findsNothing);
+    await _startMarketTour(tester);
+    expect(find.byKey(const Key('guide-tour-card')), findsOneWidget);
+    expect(find.byKey(const Key('guide-marker-market')), findsNothing);
+    expect(find.text('先搜你想要的东西'), findsOneWidget);
+    if (!const bool.fromEnvironment('STARBRIDGE_PUBLIC_SOURCE')) {
+      await expectLater(
+        find.byKey(const Key('capture')),
+        matchesGoldenFile('goldens/tour-market-step1.png'),
       );
-    },
-  );
+    }
+    for (var i = 0; i < 4; i++) {
+      await tester.tap(find.byKey(const Key('guide-tour-next')));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('交易由 SCM 托管'), findsOneWidget);
+    expect(find.text('开始使用'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('guide-tour-back')));
+    await tester.pumpAndSettle();
+    expect(find.text('交易都在这里跟进'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('guide-tour-skip')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('guide-tour-card')), findsNothing);
+    final saved = await rig.port.read();
+    expect(saved.seen, containsAll(['tour.market', 'tip.market']));
+    expect(
+      find.byKey(const Key('guide-marker-market')),
+      findsNothing,
+      reason: 'tour retired the tip',
+    );
+  });
 
   testWidgets('a non-waiting step blocks the page under the scrim', (
     tester,
   ) async {
     var published = 0;
     await _pump(tester, _market(onPublish: () => published++));
+    await _startMarketTour(tester);
     await tester.tap(find.byKey(const Key('publish')), warnIfMissed: false);
     await tester.pump();
     expect(published, 0, reason: 'the tour never acts through the page');
@@ -274,15 +279,8 @@ void main() {
   testWidgets('old users start tours only from "带我走一遍"', (tester) async {
     final rig = await _pump(tester, _market(), state: _oldUser);
     expect(find.byKey(const Key('guide-tour-card')), findsNothing);
-    expect(find.byKey(const Key('guide-tip-market')), findsOneWidget);
-    if (!const bool.fromEnvironment('STARBRIDGE_PUBLIC_SOURCE')) {
-      await expectLater(
-        find.byKey(const Key('capture')),
-        matchesGoldenFile('goldens/tip-market-old-user.png'),
-      );
-    }
-    await tester.tap(find.byKey(const Key('guide-tip-market-tour')));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('guide-marker-market')), findsOneWidget);
+    await _startMarketTour(tester);
     expect(rig.hub.run.value?.spec.id, 'market');
     expect(find.text('先搜你想要的东西'), findsOneWidget);
   });
@@ -295,17 +293,22 @@ void main() {
       const GuidePageSurface(route: '/rooms', available: true, child: _Probe()),
     );
     await tester.enterText(find.byType(TextField), '草稿');
+    final body = find.byKey(const ValueKey('guide-page-body'));
+    final bodyRect = tester.getRect(body);
     expect(_Probe.inits, 1);
+    await tester.tap(find.byKey(const Key('guide-marker-rooms')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('guide-tip-rooms-dismiss')));
     await tester.pumpAndSettle();
     rig.controller.resetSeen();
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('guide-tip-rooms')), findsOneWidget);
+    expect(find.byKey(const Key('guide-marker-rooms')), findsOneWidget);
     expect(_Probe.inits, 1, reason: 'same State, no re-initialization');
     expect(find.text('草稿'), findsOneWidget, reason: 'unsaved input kept');
+    expect(tester.getRect(body), bodyRect);
   });
 
-  testWidgets('do-it tours start from the success event, not from clicks', (
+  testWidgets('do-it tours require a manual start and advance on success', (
     tester,
   ) async {
     final rig = await _pump(
@@ -322,6 +325,10 @@ void main() {
       isNull,
       reason: 'a click on a disabled button does nothing',
     );
+    rig.hub.report('rooms.formOpened');
+    await tester.pumpAndSettle();
+    expect(rig.hub.run.value, isNull);
+    rig.hub.start('rooms');
     rig.hub.report('rooms.formOpened');
     await tester.pumpAndSettle();
     expect(rig.hub.run.value?.index, 1, reason: 'the event already did step 1');
@@ -357,12 +364,14 @@ void main() {
     final rig = await _pump(tester, const SizedBox());
     rig.hub.visit('/hangar');
     await tester.pumpAndSettle();
+    rig.hub.start('hangar');
     rig.hub.report('hangar.readerOpened');
     await tester.pumpAndSettle();
     expect(rig.hub.run.value?.index, 1);
     rig.hub.flowClosed('hangar.reader'); // back out of the reader
     await tester.pumpAndSettle();
     expect(rig.hub.run.value, isNull);
+    rig.hub.start('hangar');
     rig.hub.report('hangar.readerOpened');
     await tester.pumpAndSettle();
     expect(rig.hub.run.value?.index, 1, reason: 'not recorded as seen');
@@ -372,14 +381,14 @@ void main() {
     expect((await rig.port.read()).seen, isNot(contains('tour.hangar')));
   });
 
-  testWidgets('a queued do-it start dies when its flow closes first', (
+  testWidgets('a flow opening and closing leaves a tour unstarted', (
     tester,
   ) async {
     final rig = await _pump(tester, const SizedBox());
     rig.hub.visit('/hangar');
     await tester.pumpAndSettle();
-    rig.hub.report('hangar.readerOpened'); // start queued for the next frame
-    rig.hub.flowClosed('hangar.reader'); // reader left before it ran
+    rig.hub.report('hangar.readerOpened');
+    rig.hub.flowClosed('hangar.reader');
     await tester.pumpAndSettle();
     expect(rig.hub.run.value, isNull);
     expect((await rig.port.read()).seen, isNot(contains('tour.hangar')));
@@ -392,6 +401,7 @@ void main() {
     tester,
   ) async {
     final rig = await _pump(tester, _market());
+    await _startMarketTour(tester);
     expect(rig.hub.run.value?.spec.id, 'market');
     rig.hub.visit('/rooms');
     await tester.pumpAndSettle();
@@ -464,6 +474,7 @@ void main() {
     final module = PartyRoomsModule(ExamplePartyRoomsAdapter());
     addTearDown(module.dispose);
     final rig = await _pump(tester, PartyRoomsPage(module: module));
+    rig.hub.start('rooms');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('room-create-open')));
     await tester.pumpAndSettle();
@@ -517,6 +528,7 @@ void main() {
     final module = PartyRoomsModule(ExamplePartyRoomsAdapter());
     addTearDown(module.dispose);
     final rig = await _pump(tester, PartyRoomsPage(module: module));
+    rig.hub.start('rooms');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('room-create-open')));
     await tester.pumpAndSettle();
@@ -535,6 +547,7 @@ void main() {
     final module = PartyRoomsModule(ExamplePartyRoomsAdapter());
     addTearDown(module.dispose);
     final rig = await _pump(tester, PartyRoomsPage(module: module));
+    rig.hub.start('rooms');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('room-create-open')));
     await tester.pumpAndSettle();
@@ -565,6 +578,7 @@ void main() {
     final module = PartyRoomsModule(ExamplePartyRoomsAdapter());
     addTearDown(module.dispose);
     final rig = await _pump(tester, PartyRoomsPage(module: module));
+    rig.hub.start('rooms');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('room-create-open')));
     await tester.pumpAndSettle();
@@ -576,17 +590,25 @@ void main() {
     expect(rig.hub.run.value?.index, 4);
   });
 
-  testWidgets('after "show tips again" the automatic tour comes back', (
+  testWidgets('resetting tips restores the marker without starting a tour', (
     tester,
   ) async {
-    final rig = await _pump(tester, _market());
-    await tester.tap(find.byKey(const Key('guide-tour-skip')));
-    await tester.pumpAndSettle();
-    expect(rig.hub.run.value, isNull);
+    final rig = await _pump(
+      tester,
+      _market(),
+      state: const GuideState(
+        available: true,
+        eligible: true,
+        seen: {'tip.market', 'tour.market'},
+      ),
+    );
+    final marker = find.byKey(const Key('guide-marker-market'));
+    expect(marker, findsNothing);
     rig.controller.resetSeen();
     await tester.pumpAndSettle();
-    rig.hub.visit('/marketplace');
-    await tester.pumpAndSettle();
+    expect(marker, findsOneWidget);
+    expect(rig.hub.run.value, isNull);
+    await _startMarketTour(tester);
     expect(rig.hub.run.value?.spec.id, 'market');
   });
 
@@ -678,6 +700,8 @@ void main() {
 
   testWidgets('the listing demo never posts', (tester) async {
     final rig = await _pump(tester, _market(), state: _oldUser);
+    await tester.tap(find.byKey(const Key('guide-marker-market')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('guide-tip-market-action')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('guide-listing-demo')), findsOneWidget);
@@ -780,4 +804,11 @@ void main() {
     expect(state.seen, isEmpty);
     expect(find.text('已重新打开'), findsOneWidget);
   });
+}
+
+Future<void> _startMarketTour(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('guide-marker-market')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('guide-tip-market-tour')));
+  await tester.pumpAndSettle();
 }

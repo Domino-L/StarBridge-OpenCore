@@ -51,6 +51,19 @@ internal static class MenuHotkeyBridgeTests
         Require(!dispatcher.IsMenuVisible, "closed opening cannot resurrect");
         await Window(6, "visible");
         Require(dispatcher.IsMenuVisible, "new opening can become visible");
+        // D346 A: the default-browser small window travels as a handle only.
+        Require(await Send("menuHotkey.companion", new { schemaVersion = 1, client = 1, request = 6, window = 77 }) == "ok" &&
+            runtime.Companions.SequenceEqual(new[] { (6L, 77L) }), "companion handle forwarded");
+        Require(await Send("menuHotkey.companion", new { schemaVersion = 1, client = 1, request = 6, window = 0 }) == "ok" &&
+            runtime.Companions[^1] == (6L, 0L), "zero clears the companion");
+        foreach (var bad in new object[] {
+            new { schemaVersion = 1, client = 1, request = 6, window = 77, url = "https://example.com" },
+            new { schemaVersion = 1, client = 1, request = 0, window = 77 },
+            new { schemaVersion = 1, client = 1, request = 6, window = -1 },
+            new { schemaVersion = 1, client = 9, request = 6, window = 77 } })
+            Require(await Send("menuHotkey.companion", bad) == "error", "invalid companion report rejected");
+        Require(runtime.Companions.Count == 2, "rejected reports never reach the runtime");
+        Require(!BridgeRequestPolicy.RequiresAccountContext("menuHotkey.companion"), "companion route is account-free");
         Require(await Send("menuHotkey.attach", Attach(3)) == "ok", "replace primary");
         Require(!dispatcher.IsMenuVisible, "new primary does not inherit visibility");
         Require(!old.IsCurrent(), "old primary synchronously revoked");
@@ -67,28 +80,34 @@ internal static class MenuHotkeyBridgeTests
         active.Trigger(new("close", 5, 0, 0));
         Require(events.Count == 1, "no event after logout");
         dispatcher.Invalidate();
-        Require(await Send("menuHotkey.attach", Attach(4), 3) == "error", "unsigned owner cannot attach");
+        Require(await Send("menuHotkey.attach", Attach(4), 3) == "ok", "device owner can attach");
+        runtime.Registration!.Trigger(new("open", 0, 44, 66));
+        Require(events.Count == 2 && events[^1].SessionGeneration == 3, "device intent is delivered in the device generation");
+        Require(await Send("menuHotkey.detach", new { schemaVersion = 1, client = 4 }, 2) == "error", "old generation cannot detach device lease");
         scope = ("second-synthetic", 4);
+        dispatcher.Invalidate();
         Require(await Send("menuHotkey.attach", Attach(4), 2) == "error", "old generation rejected");
-        Require(await Send("menuHotkey.attach", Attach(4), 4) == "ok", "new account");
+        Require(await Send("menuHotkey.attach", Attach(5), 4) == "ok", "new account");
         active.Trigger(new("open", 0, 44, 66));
-        Require(events.Count == 1, "old account callback cannot reopen");
-        Require(await Send("menuHotkey.detach", new { schemaVersion = 1, client = 4 }, 4) == "ok", "detach");
+        Require(events.Count == 2, "old account callback cannot reopen");
+        Require(await Send("menuHotkey.detach", new { schemaVersion = 1, client = 5 }, 4) == "ok", "detach");
         Require(runtime.Registration is null, "native listener revoked");
-        Require(await Send("menuHotkey.attach", Attach(4), 4) == "error", "detached client cannot resurrect");
+        Require(await Send("menuHotkey.attach", Attach(5), 4) == "error", "detached client cannot resurrect");
         runtime.FailConfiguration = true;
-        Require(await Send("menuHotkey.attach", Attach(5), 4) == "error", "failed native attach is reported");
+        Require(await Send("menuHotkey.attach", Attach(6), 4) == "error", "failed native attach is reported");
         Require(runtime.LastRegistration?.IsCurrent() == false, "failed attach leaves no authority");
         runtime.FailConfiguration = false;
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        Require((await dispatcher.DispatchAsync(Request("menuHotkey.attach", Attach(6), 4), cancelled.Token)).Response.Status == "cancelled",
+        Require((await dispatcher.DispatchAsync(Request("menuHotkey.attach", Attach(7), 4), cancelled.Token)).Response.Status == "cancelled",
             "cancelled request cannot attach");
-        Require(await Send("menuHotkey.attach", Attach(6), 4) == "ok", "retry after failure");
+        Require(await Send("menuHotkey.attach", Attach(7), 4) == "ok", "retry after failure");
         var final = runtime.Registration!;
         dispatcher.Dispose();
         Require(!final.IsCurrent(), "dispose revokes callbacks synchronously");
         await SettingsTransactions();
+        await DevicePreferenceRoundTrip();
+        DeviceScopeStaysLocalOnly();
         Console.WriteLine("PASS menu hotkey Host scope, generation, event sequence, replacement and revocation");
     }
     private static async Task SettingsTransactions()
@@ -123,6 +142,85 @@ internal static class MenuHotkeyBridgeTests
         Require((await Send("menuHotkey.settings.get", new { schemaVersion = 1, client = 1, token = "not-allowed" })).Status == "error", "get rejects extra fields");
         Require(!BridgeRequestPolicy.RequiresAccountContext("menuHotkey.settings.update"), "settings use Host-owned current scope");
     }
+    private static async Task DevicePreferenceRoundTrip()
+    {
+        var root = Directory.CreateTempSubdirectory("starbridge-menu-hotkey-").FullName;
+        try
+        {
+            (string? OwnerKey, long Generation) scope = (null, 1);
+            var store = new MenuPreferencesStore(root);
+            var runtime = new Runtime();
+            using var dispatcher = new MenuHotkeyBridgeDispatcher(runtime, () => scope,
+                (g, p) => BridgeEnvelope.Event("menuHotkey.intent", g, 1, p), 42, store);
+            async Task<BridgeEnvelope> Send(string name, object payload, long? generation = null) =>
+                (await dispatcher.DispatchAsync(BridgeEnvelope.Request("menuHotkey." + name,
+                    Guid.NewGuid().ToString("N"), generation ?? scope.Generation, payload))).Response;
+            async Task<BridgeEnvelope> Read(long client) =>
+                await Send("settings.get", new { schemaVersion = 1, client });
+            async Task Attach(long client) =>
+                Require((await Send("attach", new { schemaVersion = 1, client, binding = "Alt+M",
+                    enabled = true, closeWithHotkey = true })).Status == "ok", "attach current device or account");
+            async Task Save(long client, string binding)
+            {
+                var read = await Read(client);
+                Require(read.Payload.GetProperty("state").GetString() == "registered", "real registration state");
+                var updated = await Send("settings.update", new { schemaVersion = 1, client,
+                    expectedRevision = read.Payload.GetProperty("revision").GetInt64(),
+                    binding, enabled = true, closeWithHotkey = true });
+                Require(updated.Status == "ok", "save shortcut");
+            }
+
+            await Attach(1);
+            await Save(1, "F9");
+            scope = ("synthetic", 2);
+            dispatcher.Invalidate();
+            Require((await Send("settings.get", new { schemaVersion = 1, client = 1 }, 1)).Status == "error",
+                "login invalidates old device generation");
+            await Attach(2);
+            Require((await Read(2)).Payload.GetProperty("binding").GetString() == "F9", "login retains device binding");
+            await Save(2, "F10");
+
+            // Logout, reauthorization and unavailable credentials all project a null owner.
+            for (var generation = 3L; generation <= 5; generation++)
+            {
+                scope = (null, generation);
+                dispatcher.Invalidate();
+                await Attach(generation);
+                Require((await Read(generation)).Payload.GetProperty("binding").GetString() == "F10",
+                    "owner loss retains current local shortcut");
+            }
+            Require(File.Exists(Path.Combine(root, "menu-preferences.v1.json")) &&
+                new MenuPreferencesStore(root).ReadHotkey().Options.Binding == "F10",
+                "every scope writes the same persisted shortcut");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    // Reverse check: the owner-less device scope is wired only into the three
+    // device-setting dispatchers. Account sources (organizations, friends, chat,
+    // comms, sharing) keep the account scope and revoke on a null owner; their
+    // own suites (OverlayFleetSource, OverlayCommunitySource, RoomOverlaySession)
+    // assert that revocation.
+    private static void DeviceScopeStaysLocalOnly()
+    {
+        using var stream = typeof(MenuHotkeyBridgeTests).Assembly.GetManifestResourceStream("NativeHost.Program.cs")
+            ?? throw new InvalidOperationException("Missing production source: NativeHost.Program.cs");
+        var program = new StreamReader(stream).ReadToEnd();
+        var lines = program.Split('\n');
+        var uses = lines.Select((line, index) => (line, index))
+            .Where(item => item.line.Contains("DeviceOverlayScope", StringComparison.Ordinal)).ToArray();
+        Require(uses.Length == 3, "device scope has exactly three consumers");
+        string[] allowed = ["MenuBrowserResumeBridgeDispatcher", "MenuHotkeyBridgeDispatcher", "OverlayAppearanceLivePreviewDispatcher"];
+        foreach (var (_, index) in uses)
+        {
+            var window = string.Join('\n', lines[Math.Max(0, index - 3)..(index + 1)]);
+            Require(allowed.Any(name => window.Contains("new " + name + "(", StringComparison.Ordinal)),
+                "device scope only feeds device-setting dispatchers");
+        }
+        Require(program.Contains("owner => owner.CurrentOverlaySourceScope", StringComparison.Ordinal),
+            "account overlay sources keep the account scope");
+    }
+
     private sealed class Preferences : IMenuHotkeyPreferences
     {
         internal MenuHotkeyPreferences Value = new(4, new("F9"));
@@ -143,6 +241,9 @@ internal static class MenuHotkeyBridgeTests
         public bool FailConfiguration;
         public string? RejectedBinding;
         public int WindowUpdates;
+        public readonly List<(long Request, long Window)> Companions = [];
+        public ValueTask UpdateMenuCompanionAsync(MenuHotkeyRegistration registration, long request, long window, CancellationToken cancellationToken = default)
+        { Companions.Add((request, window)); return ValueTask.CompletedTask; }
         public ValueTask<string> ConfigureMenuHotkeyAsync(MenuHotkeyRegistration? registration, CancellationToken cancellationToken = default)
         {
             Registration = registration;

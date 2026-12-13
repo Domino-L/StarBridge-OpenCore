@@ -1,4 +1,6 @@
 using System.Text.Json;
+using StarBridge.HostRuntime.Communities;
+using StarBridge.HostRuntime.OfficialFleet;
 using StarBridge.HostRuntime.Overlay;
 using StarBridge.NativeBridge;
 
@@ -27,7 +29,7 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayFleetReader
         OverlayCommunityTarget target, Action<InformationOverlayCommunityContent>? rosterReady, bool communication, CancellationToken token)
     {
         var generation = Generation;
-        var rows = new List<InformationOverlayCommunityMember>();
+        var rows = new List<(InformationOverlayCommunityMember Member, DateTimeOffset? Deadline, int Page)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         int? total = null;
         var pages = 1;
@@ -35,8 +37,15 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayFleetReader
         {
             // This is exactly the page's privacy-projected runtime read. No raw
             // roster, profile, local game state or community enriches its fields.
-            var result = JsonSerializer.SerializeToElement(await GetOfficialFleetRuntimeMembersAsync(owner,
-                OverlayFleetQuery(target.Reference, page), token).ConfigureAwait(false));
+            var selfReferences = new HashSet<string>(StringComparer.Ordinal);
+            DateTimeOffset? deadline = null;
+            var query = OverlayFleetQuery(target.Reference, page);
+            var result = JsonSerializer.SerializeToElement(await ObserveOfficialMembers("official-runtime-members", owner, query,
+                () => WithFleetNavigationFailureAsync(owner, generation, use => ReadOfficialFleetRuntimeMembersCoreAsync(
+                    owner, query, false, use, token,
+                    (reference, self) => { if (self) selfReferences.Add(reference); },
+                    until => deadline = until)))
+                .ConfigureAwait(false));
             RequireFleetReadOwner(owner, generation);
             var count = result.GetProperty("totalCount").GetInt32();
             var pageCount = result.GetProperty("totalPages").GetInt32();
@@ -48,14 +57,39 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayFleetReader
             {
                 var reference = row.GetProperty("memberRef").GetString()!;
                 if (!seen.Add(reference)) throw new AccountBridgeHostException("overlay.source_changed", true);
-                rows.Add(ProjectOverlayFleetMember(row, OverlaySceneChoiceStore.Hash(owner) + "\n" + target.Reference));
+                var member = ProjectOverlayFleetMember(row, OverlaySceneChoiceStore.Hash(owner) + "\n" + target.Reference);
+                if (selfReferences.Contains(reference))
+                    member = member with { IsSelf = true };
+                rows.Add((member, member.RuntimePersonKey is null ? null : deadline, page));
             }
         }
-        if (rows.Count != total) throw new AccountBridgeHostException("overlay.source_changed", true);
+        if (seen.Count != total) throw new AccountBridgeHostException("overlay.source_changed", true);
         RequireFleetReadOwner(owner, generation); token.ThrowIfCancellationRequested();
         Volatile.Write(ref _overlayFleetWait, new(owner, generation, target.Reference, pages));
-        var roster = new InformationOverlayCommunityContent(OverlayCommunitySource.FleetId, target.Name, rows.AsReadOnly())
-        { SharedFieldsOnly = true };
+        var continuity = Guid.NewGuid();
+        InformationOverlayCommunityContent CurrentRoster()
+        {
+            var now = _oauth.OfficialFleetIdentityObservationClock.GetUtcNow();
+            bool Expired(DateTimeOffset? deadline) => deadline is { } until && OfficialFleetServerClock.IsExpired(until, now);
+            var latest = rows.Where(row => row.Member.RuntimePersonKey is not null)
+                .GroupBy(row => row.Member.RuntimePersonKey!, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
+            var members = rows.Select(row =>
+            {
+                if (Expired(row.Deadline)) return ClearOverlayFleetRealtime(row.Member);
+                if (row.Member.RuntimePersonKey is not { } key) return row.Member;
+                var newer = latest[key];
+                if (newer.Page == row.Page) return row.Member;
+                if (Expired(newer.Deadline)) return ClearOverlayFleetRealtime(row.Member);
+                if (OverlayFleetRealtimeFields(row.Member) == OverlayFleetRealtimeFields(newer.Member)) return row.Member;
+                return ClearOverlayFleetRealtime(row.Member, newer.Member.Presence == "Offline" ? "Offline" : "Unknown");
+            }).ToArray();
+            var viewerPreferenceKey = rows.Where(row => row.Member.IsSelf && row.Deadline is not null && !Expired(row.Deadline))
+                .OrderByDescending(row => row.Page).FirstOrDefault().Member?.PreferenceKey;
+            return new(OverlayCommunitySource.FleetId, target.Name, Array.AsReadOnly(members))
+            { ContinuityId = continuity, SharedFieldsOnly = true, UsesRuntimePersonKeys = true, ViewerPreferenceKey = viewerPreferenceKey };
+        }
+        var roster = CurrentRoster();
         rosterReady?.Invoke(roster);
         if (!communication) return roster;
         // Only the existing official communication channel. Rally is a separate
@@ -67,8 +101,8 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayFleetReader
             ? JsonSerializer.SerializeToElement(await OfficialFleetCommunicationAsync(owner, JsonSerializer.SerializeToElement(new
                 { schemaVersion = 1, sourceRef = target.Reference, action = "announcements", targetRef, offset = 0 }), token))
             : JsonSerializer.SerializeToElement(new { current = (object?)null });
-        // Match the main fleet page's opt-in. CommunityClient alone projects
-        // visible authors and keeps hidden/unavailable identities anonymous.
+        // Wait for the same batch author read as the main fleet page. Display
+        // names are passed separately from the page's identity proof fields.
         var chatQuery = new Dictionary<string, object?>
         {
             ["schemaVersion"] = 1, ["sourceRef"] = target.Reference, ["action"] = "chat",
@@ -80,11 +114,28 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayFleetReader
             chatQuery["observeMessageRefs"] = Array.Empty<string>();
         }
         var chat = opened.GetProperty("chatAvailable").GetBoolean()
-            ? JsonSerializer.SerializeToElement(await OfficialFleetCommunicationAsync(owner, JsonSerializer.SerializeToElement(chatQuery), token))
-            : JsonSerializer.SerializeToElement(new { latestSequence = 0L, messages = Array.Empty<object>() });
+            ? await ReadOverlayOfficialFleetChatAsync(owner, JsonSerializer.SerializeToElement(chatQuery), token)
+            : new OfficialFleetOverlayChat(JsonSerializer.SerializeToElement(new { latestSequence = 0L, messages = Array.Empty<object>() }));
         RequireFleetReadOwner(owner, generation); token.ThrowIfCancellationRequested();
-        return ProjectOverlayFleetCommunication(roster, announcements, chat);
+        return ProjectOverlayFleetCommunication(CurrentRoster(), announcements, chat);
     }
+
+    private static InformationOverlayCommunityMember ClearOverlayFleetRealtime(InformationOverlayCommunityMember member,
+        string presence = "Unknown") => member with
+    {
+        Presence = presence, Ship = "", Location = "", ServerRegion = "",
+        ServerShard = null, LocationHiddenReason = null, ArrivalPendingConfirmation = false, ArrivalTargetCode = null
+    };
+
+    private static (string Presence, string Ship, string Location, string Region, string? Shard,
+        string? HiddenReason, bool ArrivalPending, string? ArrivalTarget) OverlayFleetRealtimeFields(
+            InformationOverlayCommunityMember member) =>
+        (member.Presence, member.Ship, member.Location, member.ServerRegion, member.ServerShard,
+            member.LocationHiddenReason, member.ArrivalPendingConfirmation, member.ArrivalTargetCode);
+
+    internal async Task<OfficialFleetOverlayChat> ReadOverlayOfficialFleetChatAsync(BridgeAccountContext owner,
+        JsonElement query, CancellationToken token) =>
+        (OfficialFleetOverlayChat)await OfficialFleetCommunicationCoreAsync(owner, query, token, overlayChat: true);
 
     internal static InformationOverlayCommunityMember ProjectOverlayFleetMember(JsonElement row, string scope)
     {
@@ -107,11 +158,18 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayFleetReader
             arrivalTargetCode = Text("arrivalTargetCode"),
             hasServerSession = !row.TryGetProperty("hasServerSession", out var session) || session.ValueKind != JsonValueKind.False
         }));
-        return projected with { PreferenceKey = OverlayMemberIdentity.FromAccountId(scope + "\n" + Text("memberRef")) };
+        return projected with
+        {
+            PreferenceKey = OverlayMemberIdentity.FromAccountId(scope + "\n" + Text("memberRef")),
+            RuntimePersonKey = row.TryGetProperty("runtimePersonKey", out var person) ? person.GetString() : null
+        };
     }
 
     internal static InformationOverlayCommunityContent ProjectOverlayFleetCommunication(InformationOverlayCommunityContent roster,
-        JsonElement announcements, JsonElement chat)
+        JsonElement announcements, JsonElement chat) => ProjectOverlayFleetCommunication(roster, announcements, new OfficialFleetOverlayChat(chat));
+
+    internal static InformationOverlayCommunityContent ProjectOverlayFleetCommunication(InformationOverlayCommunityContent roster,
+        JsonElement announcements, OfficialFleetOverlayChat chat)
     {
         static bool IsRallyOrSystem(JsonElement value) =>
             value.TryGetProperty("isSystem", out var system) && system.ValueKind == JsonValueKind.True ||
@@ -119,21 +177,26 @@ internal sealed partial class ScmAccountBridgeHost : IOverlayFleetReader
                 kind.ValueKind == JsonValueKind.String && kind.GetString() is { } text && text.Contains("rally", StringComparison.OrdinalIgnoreCase));
         var notice = announcements.GetProperty("current");
         var showNotice = notice.ValueKind == JsonValueKind.Object && !IsRallyOrSystem(notice);
-        var messages = chat.GetProperty("messages").EnumerateArray().Where(message => !IsRallyOrSystem(message)).Select(message =>
-            new InformationOverlayRoomMessage(message.GetProperty("sequence").GetInt64(),
-                message.GetProperty("senderCallsign").GetString() ?? "", message.GetProperty("senderGameId").GetString() ?? "",
+        var messages = chat.Page.GetProperty("messages").EnumerateArray().Where(message => !IsRallyOrSystem(message)).Select(message =>
+        {
+            var sequence = message.GetProperty("sequence").GetInt64();
+            var author = chat.Authors?.GetValueOrDefault(sequence);
+            return new InformationOverlayRoomMessage(sequence,
+                author?.Callsign ?? "", message.GetProperty("senderGameId").GetString() ?? "",
                 message.GetProperty("text").GetString() ?? "", message.GetProperty("createdAt").GetDateTimeOffset(), false)
             {
                 IsSelf = message.GetProperty("isSelf").GetBoolean(),
-                AuthorValidUntil = message.TryGetProperty("identityValidUntilUtc", out var validity) &&
-                    validity.ValueKind == JsonValueKind.String && validity.TryGetDateTimeOffset(out var until) ? until : DateTimeOffset.MinValue,
+                AuthorValidUntil = null,
+                AuthorDisplay = author?.Display ?? "none",
+                ReadVisibleFleetAuthors = author is null ? null : chat.ReadVisibleAuthors,
                 AttachmentKind = message.TryGetProperty("hasAttachment", out var attachment) && attachment.ValueKind == JsonValueKind.True ? "attachment" : null
-            }).ToArray();
+            };
+        }).ToArray();
         return roster with
         {
             AnnouncementTitle = showNotice ? notice.GetProperty("title").GetString() ?? "" : "",
             AnnouncementText = showNotice ? notice.GetProperty("content").GetString() ?? "" : "",
-            LatestChatSequence = chat.GetProperty("latestSequence").GetInt64(), Messages = Array.AsReadOnly(messages)
+            LatestChatSequence = chat.Page.GetProperty("latestSequence").GetInt64(), Messages = Array.AsReadOnly(messages)
         };
     }
 

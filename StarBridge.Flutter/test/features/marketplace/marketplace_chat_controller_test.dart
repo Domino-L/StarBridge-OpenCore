@@ -67,18 +67,22 @@ int _count(_Port port, String operation) =>
     port.calls.where((x) => x.$1 == operation).length;
 
 void main() {
-  test('opening a trade counterparty clears a previous order attachment', () async {
-    final c = MarketplaceChatController(_Port());
-    addTearDown(c.dispose);
-    await c.loadConversations();
-    await c.open('p1');
-    c.attachment = const MarketChatAttachment('SO88', '#SO88');
-    expect(await c.openCounterparty('p1'), isTrue);
-    expect(c.attachment, isNull);
-  });
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'opening a trade counterparty clears a previous order attachment',
+    () async {
+      final c = MarketplaceChatController(_Port());
+      addTearDown(c.dispose);
+      await c.loadConversations();
+      await c.open('p1');
+      c.attachment = const MarketChatAttachment('SO88', '#SO88');
+      expect(await c.openCounterparty('p1'), isTrue);
+      expect(c.attachment, isNull);
+    },
+  );
 
   test(
-    'open reads newest, marks read, pages older; sends never repeat',
+    'open reads newest; real activity marks read; sends never repeat',
     () async {
       final port = _Port();
       final c = MarketplaceChatController(port);
@@ -86,9 +90,14 @@ void main() {
 
       await c.loadConversations();
       expect(c.unread, 2);
+      c.setVisible(true);
+      addTearDown(() => c.setVisible(false));
       await c.open('p1');
       expect(c.thread.first['id'], 6, reason: 'newest 20, oldest first');
       expect(c.thread.last['id'], 25);
+      expect(_count(port, 'read'), 0);
+      c.activity.userActivity();
+      await pumpEventQueue();
       expect(_count(port, 'read'), 1);
       await pumpEventQueue();
       expect(c.unread, 0);
@@ -142,16 +151,19 @@ void main() {
     },
   );
 
-  test('pushes show at once, without any read', () async {
+  test('pushes stay unread; only real activity reads', () async {
     final port = _Port();
     final c = MarketplaceChatController(port);
     addTearDown(c.dispose);
     await c.loadConversations();
+    c.setVisible(true);
+    addTearDown(() => c.setVisible(false));
     await c.open('p1');
+    c.activity.userActivity();
     await pumpEventQueue();
     final before = port.calls.length;
 
-    // Incoming in the open thread: appended, not counted unread.
+    // With no view acknowledgement, even foreground messages remain unread.
     port.pushes.add({
       'kind': 'message',
       'ref': 'p1',
@@ -160,7 +172,8 @@ void main() {
     });
     expect(c.thread.last['content'], '到了');
     expect(c.conversations.first['lastMessage'], '到了');
-    expect(c.conversations.first['unread'], 0);
+    await pumpEventQueue();
+    expect(c.conversations.first['unread'], 1);
 
     // Incoming in another conversation: moves it to the top, unread + 1.
     port.pushes.add({
@@ -184,8 +197,21 @@ void main() {
     expect(c.thread.last['mine'], isTrue);
 
     port.pushes.add({'kind': 'unread', 'count': 7});
-    expect(c.unread, 7, reason: 'SCM total wins');
-    expect(port.calls.length, before, reason: 'nothing above needed a read');
+    expect(
+      c.unread,
+      7,
+      reason: 'Foreground alone is not proof that a message was displayed',
+    );
+    expect(
+      port.calls.skip(before).where((x) => x.$1 == 'read'),
+      isEmpty,
+      reason: 'pushes do not request whole-conversation reads',
+    );
+    await c.open('p1');
+    expect(port.calls.skip(before).where((x) => x.$1 == 'read'), isEmpty);
+    c.activity.userActivity();
+    await pumpEventQueue();
+    expect(port.calls.skip(before).where((x) => x.$1 == 'read'), hasLength(1));
 
     // A brand-new conversation shows at once (full row reconciles later).
     port.pushes.add({

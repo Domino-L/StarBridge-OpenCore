@@ -9,6 +9,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../achievements/achievement_art.dart';
 import '../achievements/achievement_catalog.dart';
 import '../achievements/achievement_collection_port.dart';
+import '../achievements/achievement_presentation.dart';
 import 'personal_profile_public_facts.dart';
 import 'personal_profile_showcase_frame.dart';
 import 'personal_profile_showcases.dart';
@@ -45,73 +46,63 @@ class ProfileAchievementsScope extends InheritedWidget {
 typedef ProfileShownAchievement = ({
   AchievementDefinition definition,
   DateTime? earnedAt,
-  int rank,
 });
 
-/// Ranked achievements are stored as `<id>-<rank>`; the art and name belong
-/// to the base definition.
-AchievementDefinition? profileAchievementDefinition(
-  String id, [
-  List<AchievementDefinition> catalog = achievementCatalog,
-]) {
-  for (final definition in catalog) {
-    if (definition.id == id) return definition;
-  }
-  final ranked = RegExp(r'^(.*)-[1-5]$').firstMatch(id);
-  return ranked == null
-      ? null
-      : profileAchievementDefinition(ranked.group(1)!, catalog);
-}
+List<ProfileShownAchievement> _earnedAchievements(
+  AchievementCollection collection,
+) => [
+  for (final definition in recentAchievements(
+    collection.catalog.where((d) => collection.isEarned(d.id)).toList(),
+    collection,
+  ))
+    (definition: definition, earnedAt: collection.dateFor(definition.id)),
+];
 
-/// What the owner's showcase shows: the picks still earned, in pick order;
-/// with no picks, the most recent earned (same rule the server applies).
+/// Shows saved picks in order. Legacy series picks resolve to the highest
+/// earned level, and explicit level picks keep their original identity.
 List<ProfileShownAchievement> profileOwnerAchievements(
   AchievementCollection collection,
   List<String>? picks,
 ) {
   if (!collection.isReady) return const [];
-  final earned = [
-    for (final definition in collection.catalog)
-      if (collection.isEarned(definition.id))
-        (
-          definition: definition,
-          earnedAt: collection.dateFor(definition.id),
-          rank: collection.rank(definition.id),
-        ),
-  ];
-  if (picks != null && picks.isNotEmpty) {
-    return [
-      for (final id in picks)
-        ...earned.where((item) => item.definition.id == id),
-    ].take(PersonalProfileShowcases.maximumAchievements).toList();
+  final earned = _earnedAchievements(collection);
+  final limit = PersonalProfileShowcases.maximumAchievements;
+  if (picks == null || picks.isEmpty) return earned.take(limit).toList();
+  final byId = {for (final item in earned) item.definition.id: item};
+  final bySeries = <String, ProfileShownAchievement>{};
+  for (final item in earned) {
+    final series = item.definition.seriesId;
+    if (series == null) continue;
+    if (item.definition.level! > (bySeries[series]?.definition.level ?? 0)) {
+      bySeries[series] = item;
+    }
   }
-  earned.sort(
-    (a, b) => (b.earnedAt ?? DateTime(0)).compareTo(a.earnedAt ?? DateTime(0)),
-  );
-  return earned.take(PersonalProfileShowcases.maximumAchievements).toList();
+  final seen = <String>{};
+  return [
+    for (final id in picks)
+      if ((byId[id] ?? bySeries[id]) case final item?
+          when seen.add(item.definition.id))
+        item,
+  ].take(limit).toList();
 }
 
 List<ProfileShownAchievement> profileVisitorAchievements(
   List<PersonalProfilePublicAchievement> items,
-) => [
-  for (final item in items)
-    if (profileAchievementDefinition(item.id) case final definition?)
-      (
-        definition: definition,
-        earnedAt: item.earnedAt,
-        rank: definition.isSeries
-            ? int.tryParse(
-                    RegExp(r'-([1-5])$').firstMatch(item.id)?.group(1) ?? '',
-                  ) ??
-                  1
-            : 0,
-      ),
-];
+) {
+  final byId = {
+    for (final definition in achievementCatalog) definition.id: definition,
+  };
+  return [
+    for (final item in items)
+      if (byId[item.id] case final definition?)
+        (definition: definition, earnedAt: item.earnedAt),
+  ];
+}
 
 String profileAchievementName(
   BuildContext context,
   AchievementDefinition definition,
-) => definition.serverName ?? AppStrings.of(context).text(definition.nameKey);
+) => achievementDisplayName(definition, AppStrings.of(context));
 
 /// One large achievement and up to eight small ones (accepted preview).
 class ProfileAchievementShowcase extends StatelessWidget {
@@ -143,12 +134,7 @@ class ProfileAchievementShowcase extends StatelessWidget {
       key: const Key('profile-achievement-hero'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AchievementArt(
-          definition: hero.definition,
-          earned: true,
-          rank: hero.rank,
-          size: 196,
-        ),
+        AchievementArt(definition: hero.definition, earned: true, size: 196),
         SizedBox(height: tokens.space.xs),
         Text(
           profileAchievementName(context, hero.definition),
@@ -178,7 +164,6 @@ class ProfileAchievementShowcase extends StatelessWidget {
                     AchievementArt(
                       definition: item.definition,
                       earned: true,
-                      rank: item.rank,
                       size: size,
                     ),
                     const SizedBox(height: 4),
@@ -243,13 +228,20 @@ class _AchievementPicker extends StatefulWidget {
 }
 
 class _AchievementPickerState extends State<_AchievementPicker> {
-  late final _picked = [...widget.initial];
+  late final _picked = [
+    if (widget.initial.isNotEmpty)
+      for (final item in profileOwnerAchievements(
+        widget.collection,
+        widget.initial,
+      ))
+        item.definition.id,
+  ];
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
-    final earned = profileOwnerAchievements(widget.collection, null);
+    final earned = _earnedAchievements(widget.collection);
     final limit = PersonalProfileShowcases.maximumAchievements;
     return AlertDialog(
       key: const Key('profile-achievement-picker'),

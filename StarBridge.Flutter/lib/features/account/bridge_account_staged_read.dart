@@ -51,9 +51,10 @@ final class AccountStagedRead {
     BridgeEnvelope account,
     AccountHostSnapshot? previous,
     AccountProfileReadSnapshot? retention,
+    List<String> missingScopes,
   ) async {
     try {
-      return await _readCached(account, previous, retention);
+      return await _readCached(account, previous, retention, missingScopes);
     } on Object catch (error) {
       if (error is BridgeStaleGenerationException ||
           account.sessionGeneration != _session.activeGeneration) {
@@ -71,6 +72,7 @@ final class AccountStagedRead {
             subject: owner.subject,
           ),
           previous: retention,
+          missingAuthorizationScopes: missingScopes,
         ),
         error,
       );
@@ -81,6 +83,7 @@ final class AccountStagedRead {
     BridgeEnvelope account,
     AccountHostSnapshot? previous,
     AccountProfileReadSnapshot? retention,
+    List<String> missingScopes,
   ) async {
     clear();
     final owner = account.accountContext!;
@@ -134,6 +137,7 @@ final class AccountStagedRead {
     // that exact persisted observation. A miss/retirement cannot revive it.
     if (sameLive) {
       return previous.copyWith(
+        missingAuthorizationScopes: missingScopes,
         supportsPreferenceWrite: false,
         timeZoneOptions: const [],
       );
@@ -141,6 +145,7 @@ final class AccountStagedRead {
     return AccountHostSnapshot(
       generation: _generation,
       sessionState: AccountSessionState.signedIn,
+      missingAuthorizationScopes: missingScopes,
       route: AccountRoute(
         environment: owner.environment,
         authority: owner.authority,
@@ -299,6 +304,7 @@ final class AccountStagedRead {
           generation: _generation,
           route: baseline.route!,
           previous: retention,
+          missingAuthorizationScopes: baseline.missingAuthorizationScopes,
         );
         if (next.profile == null ||
             next.sessionState != AccountSessionState.signedIn) {

@@ -110,7 +110,7 @@ internal static class PublicationRetirementTests
         { Token = t; Interlocked.Increment(ref Reads); if (HoldRead) { Entered.TrySetResult(); await Release.Task; }
           return new(1, 1, Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, true, new(new(true, SharedActivityEventTypes.All), [])); }
         public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext o, long g, long r, string op,
-            bool enabled, SharedEventPreferences preferences, CancellationToken t) => throw new InvalidOperationException("Unexpected save.");
+            bool enabled, SharedEventPreferences preferences, CancellationToken t, Func<bool>? canDefault = null) => throw new InvalidOperationException("Unexpected save.");
         public async Task<EventFeedReceipt> WriteEventFeedAsync(BridgeAccountContext o, long g, string action, long r,
             string? session, long sequence, SharedActivityEvent[] events, CancellationToken t)
         { Interlocked.Increment(ref Writes);

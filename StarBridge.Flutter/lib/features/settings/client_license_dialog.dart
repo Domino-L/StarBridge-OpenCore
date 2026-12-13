@@ -11,6 +11,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import 'client_license.dart';
 import 'client_license_copy.dart';
 import 'help_support_waiting.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// This is document viewing, not an acceptance or entitlement action.
 class ClientLicenseButton extends StatefulWidget {
@@ -143,6 +144,7 @@ class _ClientLicenseDialogState extends State<ClientLicenseDialog> {
                             _document.text!,
                             key: const Key('client-license-body'),
                             style: Theme.of(context).textTheme.bodyMedium,
+                            contextMenuBuilder: starBridgeTextContextMenu,
                           )
                         : Text(
                             t(_document.state.name),

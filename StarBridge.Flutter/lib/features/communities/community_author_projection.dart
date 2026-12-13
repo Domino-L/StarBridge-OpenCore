@@ -64,14 +64,16 @@ final class CommunityAuthorProjection {
       avatarVersion = null,
       version = null,
       observedAt = null,
-      validUntil = null;
+      validUntil = null,
+      profileEntryAllowed = false;
   const CommunityAuthorProjection.hidden()
     : state = CommunityAuthorState.hidden,
       callsign = '',
       avatarVersion = null,
       version = null,
       observedAt = null,
-      validUntil = null;
+      validUntil = null,
+      profileEntryAllowed = false;
 
   /// A name this viewer saw before, unconfirmed: grants no profile or avatar
   /// read, and never counts as [visible].
@@ -80,18 +82,21 @@ final class CommunityAuthorProjection {
       avatarVersion = null,
       version = null,
       observedAt = null,
-      validUntil = null;
+      validUntil = null,
+      profileEntryAllowed = false;
   const CommunityAuthorProjection._(
     this.callsign,
     this.avatarVersion,
     this.version,
     this.observedAt,
     this.validUntil,
+    this.profileEntryAllowed,
   ) : state = CommunityAuthorState.visible;
   final CommunityAuthorState state;
   final String callsign;
   final String? avatarVersion, version;
   final DateTime? observedAt, validUntil;
+  final bool profileEntryAllowed;
   static const clockGrace = Duration(seconds: 10);
   // Local display retirement only; original wire timestamps remain unchanged.
   DateTime? get displayDeadline => validUntil?.add(clockGrace);
@@ -117,7 +122,9 @@ final class CommunityAuthorProjection {
       final version = row[chat ? 'authorIdentityVersion' : 'identityVersion'];
       final observed = _utc(row['identityObservedAtUtc']);
       final until = _utc(row['identityValidUntilUtc']);
-      if (name is! String ||
+      if (row.containsKey('profileEntryAllowed') &&
+              row['profileEntryAllowed'] != false ||
+          name is! String ||
           name.isEmpty ||
           name.trim() != name ||
           name.length > 128 ||
@@ -138,6 +145,7 @@ final class CommunityAuthorProjection {
         version as String,
         observed,
         until,
+        row['profileEntryAllowed'] != false,
       );
     } on Object {
       return const CommunityAuthorProjection.unavailable();
@@ -157,6 +165,7 @@ final class CommunityAuthorProjection {
       avatarVersion == other.avatarVersion;
   bool sameObservationAs(CommunityAuthorProjection other) =>
       sameIdentityAs(other) &&
+      profileEntryAllowed == other.profileEntryAllowed &&
       observedAt == other.observedAt &&
       validUntil == other.validUntil;
   Map<String, Object?> get personFields => {
@@ -168,6 +177,7 @@ final class CommunityAuthorProjection {
     'avatarVersion': avatarVersion,
     'identityState': state.name,
     'identityVersion': version,
+    if (visible && !profileEntryAllowed) 'profileEntryAllowed': false,
     'identityObservedAtUtc': observedAt?.toIso8601String(),
     'identityValidUntilUtc': validUntil?.toIso8601String(),
   };
@@ -180,6 +190,7 @@ final class CommunityAuthorProjection {
     'avatarVersion': avatarVersion,
     'authorIdentityState': state.name,
     'authorIdentityVersion': version,
+    if (visible && !profileEntryAllowed) 'profileEntryAllowed': false,
     'identityObservedAtUtc': observedAt?.toIso8601String(),
     'identityValidUntilUtc': validUntil?.toIso8601String(),
   };

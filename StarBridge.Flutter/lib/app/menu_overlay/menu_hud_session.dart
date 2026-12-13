@@ -93,7 +93,11 @@ final class MenuHudSession extends MenuFeatureSession {
     final view = workspace.projection.value;
     return {
       'title': _strings.text('menu.tools.hud'),
-      'notice': notice,
+      // The existing notice slot carries a reason key for neutral unavailable
+      // copy, rather than an action failure, in auxiliary surfaces.
+      'notice': view.runtime.graphicsUnsupported
+          ? 'menu.hudQuick.graphicsUnsupported'
+          : notice,
       'busy': _toggling || view.runtimeBusy,
       'hudEnabled': view.runtime.available ? view.runtime.enabled : null,
       'quick': menuHudQuickWire(
@@ -416,6 +420,7 @@ final class MenuHudSession extends MenuFeatureSession {
   }
 
   Future<void> _toggle() async {
+    if (workspace.projection.value.runtime.graphicsUnsupported) return;
     final epoch = _intentEpoch;
     _toggling = true;
     _publish();
@@ -428,6 +433,7 @@ final class MenuHudSession extends MenuFeatureSession {
         notice = _failureNotice;
         return;
       }
+      if (workspace.projection.value.runtime.graphicsUnsupported) return;
       if (workspace.projection.value.runtimeBusy) return;
       final opening = !workspace.projection.value.runtime.enabled;
       final result = opening

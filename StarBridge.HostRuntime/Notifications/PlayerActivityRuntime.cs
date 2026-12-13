@@ -15,11 +15,22 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
 {
     private static readonly TimeSpan UnknownEnvironmentGrace = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan UnknownEnvironmentRetry = TimeSpan.FromMilliseconds(250);
-    private sealed record DeferredActivity(DesktopNotification Notice, long Since);
+    private sealed record DeferredActivity(DesktopNotification Notice, long Since, Func<DesktopNotification?>? Rebuild = null);
+    // Settled game cards are rebuilt from the sources still eligible at delivery time if
+    // their delivery is parked, so a later revocation cannot ship stale fields (#67 R3).
+    private readonly Dictionary<Guid, Func<DesktopNotification?>> _rebuilders = [];
     internal static TimeSpan OfflineSettle { get; set; } = TimeSpan.FromSeconds(20);
     private sealed record PendingOffline(DesktopNotification Notice, PlayerActivityMemberState? Before,
         long Since, TimeSpan Settle, Func<bool> Valid);
     private readonly Dictionary<string, PendingOffline> _offline = new(StringComparer.Ordinal);
+    internal TimeSpan GameSettle { get; init; } = TimeSpan.FromSeconds(20);
+    private sealed record PendingGame(Func<string[], PlayerActivityMemberState?, DesktopNotification>? Create, PlayerPresenceKind Target, long Since, Func<bool> Valid);
+    // A source whose old observation was invalidated but whose replacement has not
+    // arrived yet is neither evidence for nor against a settling game edge (#67 R2).
+    internal TimeSpan GameReplacementGrace { get; init; } = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan GameReplacementPoll = TimeSpan.FromMilliseconds(250);
+    private readonly Dictionary<string, PendingGame> _game = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PlayerPresenceKind> _cancelledGame = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingOffline> _returning = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PlayerActivityMemberState> _lastMembers = new(StringComparer.Ordinal);
     private CancellationTokenSource? _offlineRetry;
@@ -35,6 +46,8 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
     private readonly TimeProvider _time;
     private readonly IDesktopNotificationSink? _sink;
     private readonly NotificationDeliveryJournal _delivery;
+    private readonly GlobalQuietRuntime? _quiet;
+    private bool QuietAllowsPresence() => _quiet is null || _quiet.Peek(QuietKind.CardPresence) == QuietAdmission.Allow;
     private readonly NotificationPolicyStore _policies;
     private Func<BridgeAccountContext?>? _policyOwner;
     private long _policyRevision = -1;
@@ -49,24 +62,34 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
     private readonly Lifecycle.AsyncWorkRetirement _accountRetirement = new();
     private volatile bool _accountRetired;
     private volatile bool _disposed;
-    public static IReadOnlyList<string> Capabilities { get; } = ["playerActivity.read", "playerActivity.save", "playerActivity.test"];
+    public static IReadOnlyList<string> Capabilities { get; } = ["playerActivity.read", "playerActivity.save", "playerActivity.test",
+        PlayerActivityPreferencesBridge.OfficialFleetCapability];
+    // Internal audience mask: WPF bits 1/2/4 plus the separate main fleet key (TODO 75).
+    private const int OfficialFleetScope = 8;
+    private static int Effective(PlayerActivityPreferences value) => (value.Scope & 7) | (value.OfficialFleet ? OfficialFleetScope : 0);
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
     public PlayerActivityRuntime(string root, Func<long> generation, IDesktopNotificationSink? sink,
-        Func<PlayerActivityEnvironment> environment, Func<long>? timestamp = null, TimeProvider? time = null)
+        Func<PlayerActivityEnvironment> environment, Func<long>? timestamp = null, TimeProvider? time = null, GlobalQuietRuntime? quiet = null)
     {
         _store = new(root); _policies = new(root); _appearance = new(root); _generation = generation; _sink = sink; _environment = environment;
         _timestamp = timestamp ?? Stopwatch.GetTimestamp;
         _time = time ?? TimeProvider.System;
+        _quiet = quiet;
         _delivery = new(root);
         _preferences = new(_store, generation, () => !_disposed && _sink is not null);
     }
-    public bool ShouldObserve()
+    public bool ShouldObserve() => ShouldObserve(officialFleetOnly: false);
+    internal bool ShouldObserveOfficialFleet() => ShouldObserve(officialFleetOnly: true);
+    internal event Action? ObservationPreferencesChanged;
+
+    private bool ShouldObserve(bool officialFleetOnly)
     {
         try {
             lock (_gate) {
                 var saved = _store.Read();
                 if (_revision is not null && (_revision != saved.Revision || _observedGeneration != _generation())) ResetLocked();
-                return !_disposed && !_accountRetired && _sink is not null && saved.Value.Enabled && !saved.DoNotDisturb;
+                return !_disposed && !_accountRetired && _sink is not null && saved.Value.Enabled && !saved.DoNotDisturb &&
+                    (!officialFleetOnly || saved.Value.OfficialFleet);
             }
         }
         catch { return false; }
@@ -83,7 +106,7 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
             lock (_gate)
             {
                 if (_disposed || _accountRetired || observation.Generation != _generation() || !observation.IsCurrent()) return;
-                if (observation.Source is not ("friends" or "organization" or "room") ||
+                if (observation.Source is not ("friends" or "organization" or "officialFleet" or "room") ||
                     observation.Members.Length > 10000 || !observation.IsComplete) return;
                 var saved = _store.Read();
                 if (_scope != observation.Scope || _revision != saved.Revision || _observedGeneration != observation.Generation)
@@ -92,9 +115,40 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
                 if (_policyRevision != policyRevision) { _tracker = new(); _epoch++; _held.Clear(); ClearOfflineLocked(); _policyRevision = policyRevision; _unknownEnvironmentAt = null; }
                 if (_sources.TryGetValue(observation.SourceKey, out var previous) && previous.Sequence >= observation.Sequence) return;
                 var firstSource = previous is null;
+                // A stale observation of the same account generation is kept until its own source
+                // replaces it, so a settling game edge can still tell a replacement is pending (#67 R3).
+                foreach (var key in _sources.Where(pair => pair.Key != observation.SourceKey && !pair.Value.IsCurrent() &&
+                        pair.Value.Generation != observation.Generation)
+                    .Select(pair => pair.Key).ToArray())
+                    _sources.Remove(key);
                 var sourceChanged = firstSource || !SameObservedPresence(previous!.Members, observation.Members);
                 _sources[observation.SourceKey] = observation;
-                ReconcileOfflineLocked(saved.Value.Scope);
+                if (observation.Source == "officialFleet")
+                {
+                    var now = _timestamp();
+                    if (observation.EstablishFleetBaseline || !observation.ConnectedFleet && previous is not null &&
+                        (previous.ConnectedFleet || !_fleetSeenAt.TryGetValue(observation.SourceKey, out var seenBefore) ||
+                            Stopwatch.GetElapsedTime(seenBefore, now) > FleetBaselineHold))
+                        _fleetRebaseline.UnionWith(observation.Members.Select(m => m.MemberKey));
+                    _fleetSeenAt[observation.SourceKey] = now;
+                }
+                ReconcileOfflineLocked(Effective(saved.Value));
+                if (_game.Count > 0 || _cancelledGame.Count > 0)
+                    ReconcileGameLocked(Members(Effective(saved.Value)), Effective(saved.Value));
+                if (!QuietAllowsPresence())
+                {
+                    // Consume snapshots as a baseline while muted, including when the native environment is unknown.
+                    _unknownRetry?.Cancel();
+                    _unknownRetry = null;
+                    _unknownEnvironmentAt = null;
+                    _deferred.Clear();
+                    _rebuilders.Clear();
+                    ClearOfflineLocked();
+                    _held.Clear();
+                    _tracker.Evaluate(Members(Effective(saved.Value)), new NotificationSettings(), new PlayerActivityNotificationContext(true, false, false),
+                        DateTimeOffset.UtcNow, establishBaselineOnly: true);
+                    return;
+                }
                 var env = _environment();
                 if (!env.Known)
                 {
@@ -124,12 +178,13 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
     {
         var output = new List<DesktopNotification>();
         NotificationDeliveryStage? stage = null;
-        var members = Members(saved.Value.Scope);
+        var members = Members(Effective(saved.Value));
         var settings = new NotificationSettings(
             EnablePlayerActivityNotifications: saved.Value.Enabled && !saved.DoNotDisturb,
-            PlayerActivityScope: (PlayerActivityNotificationScope)saved.Value.Scope,
+            PlayerActivityScope: (PlayerActivityNotificationScope)((saved.Value.Scope & 7) | (saved.Value.OfficialFleet ? 2 : 0)),
             NotifyPlayerOnline: saved.Value.Online, NotifyPlayerOffline: saved.Value.Offline,
-            NotifyPlayerStartedGame: saved.Value.StartedGame, NotifyPlayerStoppedGame: saved.Value.StoppedGame,
+            // Observe both directions so a disabled direction still cancels its reverse.
+            NotifyPlayerStartedGame: true, NotifyPlayerStoppedGame: true,
             PlayerActivityBackgroundOnly: saved.Value.BackgroundOnly,
             ReducePlayerActivityNotificationsInGame: saved.Value.ReduceInGame,
             // State edges are already deduplicated. A shared message-cue cooldown
@@ -139,7 +194,7 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
             Stopwatch.GetElapsedTime(started, _timestamp()) > UnknownEnvironmentGrace;
         _unknownEnvironmentAt = null;
         var returns = new List<(PlayerActivityMemberState Before, PlayerActivityMemberState After)>();
-        ReconcileOfflineLocked(saved.Value.Scope);
+        ReconcileOfflineLocked(Effective(saved.Value));
         foreach (var (key, pending) in _returning)
         {
             var member = members.FirstOrDefault(m => m.Key == key);
@@ -147,59 +202,134 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
                 returns.Add((pending.Before!, member));
         }
         _returning.Clear();
-        var events = _tracker.Evaluate(members, settings,
-            new(env.AppBackground, env.GameRunning, env.OverlayRunning), DateTimeOffset.UtcNow,
-            establishBaselineOnly: staleUnknown).ToList();
+        // Game transitions still settle when the environment suppresses cards.
+        // Use the same tracker for both, then apply the environment to delivery.
+        var context = new PlayerActivityNotificationContext(true, false, false);
+        var environmentAllows = EnvironmentAllows(saved.Value, env);
+        var staleFleet = StaleFleetBaselineLocked(members, Effective(saved.Value));
+        var events = _tracker.Evaluate(staleFleet.Length == 0 ? members : [.. members, .. staleFleet], settings, context,
+            DateTimeOffset.UtcNow, establishBaselineOnly: staleUnknown).ToList();
+        // A held baseline never speaks: only current sources produce cards. A member whose last state
+        // came only from the main fleet (current or held), and whom only another source lists now, is a
+        // first sighting for that source: its edge against the main fleet state is dropped (R2 P1-2).
+        // R3 P0-1: the main fleet shows private members as offline, so "still on the main fleet" means
+        // a live (not offline) main fleet row; other sources count only with the filters Members() uses.
+        var held = staleFleet.Select(member => member.Key).ToHashSet(StringComparer.Ordinal);
+        var fleetNow = CurrentFleetKeysLocked(Effective(saved.Value));
+        var fleetLiveNow = CurrentFleetKeysLocked(Effective(saved.Value), liveOnly: true);
+        var otherNow = OtherSourceKeysLocked(Effective(saved.Value));
+        var connectedOffline = new HashSet<string>(StringComparer.Ordinal);
+        if ((Effective(saved.Value) & OfficialFleetScope) != 0)
+        {
+            var policies = Policies();
+            foreach (var source in _sources.Values.Where(o => o.ConnectedFleet && o.IsCurrent()))
+                foreach (var member in source.Members.Where(m => m.Presence == "offline" &&
+                    !m.IsSelf && m.AllowsPresenceEvents && MemberAllowed(source, m, policies)))
+                    connectedOffline.Add(member.MemberKey);
+        }
+        events.RemoveAll(activity => held.Contains(activity.MemberKey) || _fleetRebaseline.Contains(activity.MemberKey) ||
+            _fleetOnlyLast.Contains(activity.MemberKey) && !fleetLiveNow.Contains(activity.MemberKey) &&
+                !(activity.Kind == PlayerActivityNotificationKind.Offline && connectedOffline.Contains(activity.MemberKey)));
+        var connectedBaseline = observation.EstablishFleetBaseline ? observation.Members.Select(m => m.MemberKey).ToHashSet() : null;
+        _fleetRebaseline.Clear();
+        _fleetOnlyLast.Clear();
+        _fleetOnlyLast.UnionWith(fleetNow.Concat(held).Where(key => !otherNow.Contains(key)));
         // Treat a brief disconnection as continuous presence. Reuse the policy
         // for genuine game changes (including its silent Away transitions).
         foreach (var (before, after) in returns)
         {
             events.RemoveAll(activity => activity.MemberKey == after.Key);
+            if (connectedBaseline?.Contains(after.Key) == true) continue;
             var continuity = new PlayerActivityNotificationTracker();
-            var context = new PlayerActivityNotificationContext(env.AppBackground, env.GameRunning, env.OverlayRunning);
+            _lastMembers[after.Key] = before;
             continuity.Evaluate([before], settings, context, DateTimeOffset.UtcNow, establishBaselineOnly: true);
             events.AddRange(continuity.Evaluate([after], settings, context, DateTimeOffset.UtcNow, establishBaselineOnly: staleUnknown));
         }
-        if (events.Count == 0 && sourceChanged)
+        if (!environmentAllows)
+            events.RemoveAll(activity => !PlayerActivityNotificationTracker.IsGameTransition(activity.Kind));
+        if ((events.Count == 0 || !environmentAllows) && sourceChanged)
             stage = firstSource || staleUnknown
                 ? NotificationDeliveryStage.BaselineEstablished : NotificationDeliveryStage.NoFreshEvent;
+        ReconcileGameLocked(members, Effective(saved.Value));
+        events.RemoveAll(activity => PlayerActivityNotificationTracker.IsGameTransition(activity.Kind) &&
+            _cancelledGame.ContainsKey(activity.MemberKey));
+        _cancelledGame.Clear();
         var offlineSince = _timestamp();
         foreach (var activity in events)
         {
+            if (_quiet?.Admit(QuietKind.CardPresence) is QuietAdmission.Hold or QuietAdmission.Drop) continue;
             var epoch = _epoch;
             var revision = saved.Revision;
             var expected = members.Single(m => m.Key == activity.MemberKey).Presence;
-            var sources = SourceLabels(activity.MemberKey, saved.Value.Scope);
-            var organizationLease = OrganizationLease(activity.MemberKey, saved.Value.Scope);
+            var game = PlayerActivityNotificationTracker.IsGameTransition(activity.Kind);
+            var enabled = environmentAllows && (activity.Kind switch {
+                PlayerActivityNotificationKind.StartedGame => saved.Value.StartedGame,
+                PlayerActivityNotificationKind.StoppedGame => saved.Value.StoppedGame,
+                _ => true
+            });
+            var connectedOfflineEdge = activity.Kind == PlayerActivityNotificationKind.Offline && connectedOffline.Contains(activity.MemberKey);
+            // R1 P1-1/P2-1 (scheduler 11-24): an offline card that a friend, organization or room source
+            // speaks for keeps exactly that card: no main fleet label, so the label set cannot change when
+            // r54 drops the member inside the settle window, and the card stays in its own lane.
+            string[] Labels()
+            {
+                var labels = SourceLabels(activity.MemberKey, Effective(saved.Value), connectedOfflineEdge);
+                return activity.Kind == PlayerActivityNotificationKind.Offline && labels.Any(label => label != "officialFleet")
+                    ? labels.Where(label => label != "officialFleet").ToArray() : labels;
+            }
+            var sources = Labels();
+            // TODO 75 R1 P2-1: the relay shows private or unavailable main fleet members as offline,
+            // so a main-fleet-only offline edge is a baseline, never a card.
+            if (activity.Kind == PlayerActivityNotificationKind.Offline && !connectedOfflineEdge && sources.All(label => label == "officialFleet") &&
+                (sources.Length != 0 || !otherNow.Contains(activity.MemberKey))) continue;
+            var organizationLease = game ? null : OrganizationLease(activity.MemberKey, Effective(saved.Value));
             var policyRevision = _policyRevision;
             var owner = _policyOwner?.Invoke();
             bool Valid() => !_disposed && !_accountRetired && epoch == _epoch && observation.Generation == _generation() &&
-                Equals(_policyOwner?.Invoke(), owner) && organizationLease() && (Policies()?.Revision ?? -1) == policyRevision &&
-                _store.Read().Revision == revision && ShouldObserve() &&
-                SourceLabels(activity.MemberKey, saved.Value.Scope).SequenceEqual(sources);
-            bool Current()
+                Equals(_policyOwner?.Invoke(), owner) && (organizationLease?.Invoke() ?? true) && (Policies()?.Revision ?? -1) == policyRevision &&
+                _store.Read().Revision == revision && QuietAllowsPresence() && ShouldObserve() &&
+                // A settling game edge may briefly have no current source while one is being
+                // replaced (#67 R3); eligibility is required again when the card is delivered.
+                (game || Labels().SequenceEqual(sources));
+            DesktopNotification MakeNotice(string[] labels, PlayerActivityMemberState? shown = null)
             {
-                lock (_gate)
+                // Once the game edge settles, capture the policy window for the
+                // sources still eligible to deliver this card.
+                var deliveryLease = game ? OrganizationLease(activity.MemberKey, Effective(saved.Value)) : null;
+                bool Current()
                 {
-                    if (_disposed || epoch != _epoch || observation.Generation != _generation()) return false;
-                    try { return Valid() && EnvironmentAllows(saved.Value) &&
-                        Members(saved.Value.Scope).Any(m => m.Key == activity.MemberKey && m.Presence == expected) &&
-                        SourceLabels(activity.MemberKey, saved.Value.Scope).SequenceEqual(sources); }
-                    catch { return false; }
+                    lock (_gate)
+                    {
+                        if (_disposed || epoch != _epoch || observation.Generation != _generation()) return false;
+                        try { return Valid() && (deliveryLease?.Invoke() ?? true) && EnvironmentAllows(saved.Value) &&
+                            Members(Effective(saved.Value)).Any(m => m.Key == activity.MemberKey && m.Presence == expected); }
+                        catch { return false; }
+                    }
                 }
+                // A settled game card shows the member as the still-eligible sources
+                // present them now, never fields only a since-revoked source carried (#67 R2).
+                var shownActivity = shown is null ? activity : activity with {
+                    GameId = shown.GameId, Callsign = shown.Callsign, DisplayName = shown.DisplayName,
+                    AvatarSource = shown.AvatarSource };
+                return Create(shownActivity, saved.Value, false, Current, labels);
             }
-            var notice = Create(activity, saved.Value, false, Current, sources);
             if (activity.Kind == PlayerActivityNotificationKind.Offline)
             {
                 // Without a prior state the card is still held and delivered; it only skips return pairing.
-                _offline[activity.MemberKey] = new(notice,
+                _offline[activity.MemberKey] = new(MakeNotice(sources, null),
                     _lastMembers.TryGetValue(activity.MemberKey, out var before) ? before : null, offlineSince, OfflineSettle, Valid);
             }
-            else output.Add(notice);
+            else if (game && GameSettle > TimeSpan.Zero)
+                _game[activity.MemberKey] = new(enabled ? MakeNotice : null, expected, offlineSince, Valid);
+            else if (enabled) output.Add(MakeNotice(sources, null));
         }
-        _lastMembers.Clear();
-        foreach (var member in members) _lastMembers[member.Key] = member;
-        EnsureOfflineRetryLocked(saved.Value.Scope);
+        // Keep the previous stable state while a game edge is still settling.
+        var activeKeys = members.Select(member => member.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in _lastMembers.Keys.Where(key => !activeKeys.Contains(key)).ToArray())
+            _lastMembers.Remove(key);
+        foreach (var member in members)
+            if (!_game.ContainsKey(member.Key)) _lastMembers[member.Key] = member;
+        EnsureOfflineRetryLocked(Effective(saved.Value));
         foreach (var (key, pending) in _deferred.ToArray())
         {
             if (Stopwatch.GetElapsedTime(pending.Since, _timestamp()) > UnknownEnvironmentGrace ||
@@ -224,13 +354,23 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
                 current = pending.Notice.IsCurrent();
             }
             _deferred.Remove(key);
-            if (current) output.Add(pending.Notice);
+            if (pending.Rebuild is { } rebuild)
+            {
+                if (rebuild() is { } rebuilt && rebuilt.IsCurrent())
+                {
+                    // A rebuilt card that is parked again keeps rebuilding at its next delivery.
+                    _rebuilders[rebuilt.Id] = rebuild;
+                    output.Add(rebuilt);
+                }
+            }
+            else if (current) output.Add(pending.Notice);
         }
-        return (GroupLocked(output, saved.Value.Scope), stage);
+        return (GroupLocked(output, Effective(saved.Value)), stage);
     }
     private void ClearOfflineLocked()
     {
         _offlineRetry?.Cancel(); _offlineRetry = null; _offline.Clear(); _returning.Clear(); _lastMembers.Clear();
+        _game.Clear(); _cancelledGame.Clear(); _rebuilders.Clear();
     }
     private void ReconcileOfflineLocked(int scope)
     {
@@ -249,9 +389,39 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
             if (pending.Before is not null && Stopwatch.GetElapsedTime(pending.Since, _timestamp()) < pending.Settle) _returning[key] = pending;
         }
     }
+    private HashSet<string> ReplacingMembersLocked(int scope)
+    {
+        var generation = _generation();
+        return _sources.Values.Where(o => !o.IsCurrent() && o.Generation == generation &&
+                (scope & (o.Source == "friends" ? 4 : o.Source == "organization" ? 2 : o.Source == "officialFleet" ? OfficialFleetScope : 1)) != 0)
+            .SelectMany(o => o.Members.Select(m => m.MemberKey)).ToHashSet(StringComparer.Ordinal);
+    }
+    private bool AwaitingReplacementLocked(string key, PendingGame pending, HashSet<string> replacing, long? now = null) =>
+        replacing.Contains(key) && pending.Valid() &&
+        Stopwatch.GetElapsedTime(pending.Since, now ?? _timestamp()) < GameSettle + GameReplacementGrace;
+    private void ReconcileGameLocked(PlayerActivityMemberState[] members, int scope)
+    {
+        if (_game.Count == 0 && _cancelledGame.Count == 0) return;
+        var replacing = _game.Count > 0 ? ReplacingMembersLocked(scope) : [];
+        var current = members.ToDictionary(member => member.Key, member => member.Presence);
+        foreach (var (key, reverted) in _cancelledGame.ToArray())
+            if (!current.TryGetValue(key, out var presence) || presence != reverted)
+                _cancelledGame.Remove(key);
+        foreach (var (key, pending) in _game.ToArray())
+        {
+            var present = current.TryGetValue(key, out var presence);
+            if (present && presence == pending.Target && pending.Valid()) continue;
+            if (AwaitingReplacementLocked(key, pending, replacing)) continue;
+            _game.Remove(key);
+            if (present && presence is (PlayerPresenceKind.AppOnline or PlayerPresenceKind.InGame) &&
+                presence != pending.Target && Stopwatch.GetElapsedTime(pending.Since, _timestamp()) < GameSettle)
+                _cancelledGame[key] = presence;
+        }
+    }
+
     private void EnsureOfflineRetryLocked(int scope)
     {
-        if (_offline.Count == 0 || _offlineRetry is not null || _disposed || _accountRetired) return;
+        if (_offline.Count == 0 && _game.Count == 0 || _offlineRetry is not null || _disposed || _accountRetired) return;
         var work = _accountRetirement.Enter(default);
         if (work is null) return;
         var retry = CancellationTokenSource.CreateLinkedTokenSource(work.Token);
@@ -269,31 +439,73 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
                 TimeSpan remaining;
                 lock (_gate)
                 {
-                    if (_disposed || _accountRetired || epoch != _epoch || _offlineRetry != retry || _offline.Count == 0) return;
-                    remaining = _offline.Values.Min(p => p.Settle - Stopwatch.GetElapsedTime(p.Since, _timestamp()));
+                    if (_disposed || _accountRetired || epoch != _epoch || _offlineRetry != retry || _offline.Count == 0 && _game.Count == 0) return;
+                    var planned = _timestamp();
+                    remaining = _offline.Values.Select(p => p.Settle - Stopwatch.GetElapsedTime(p.Since, planned))
+                        .Concat(_game.Values.Select(p => GameSettle - Stopwatch.GetElapsedTime(p.Since, planned) is var left &&
+                            left > TimeSpan.Zero ? left : GameReplacementPoll)).Min();
                 }
+                // Timers truncate to whole milliseconds and may wake a fraction early; round up so
+                // a round never wakes before the earliest hold, then judge it against one instant (#78).
+                var wait = remaining > TimeSpan.Zero
+                    ? TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds)) : TimeSpan.FromMilliseconds(1);
                 // Always yield, including a shortened zero-duration test hold.
-                await Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(1), _time, retry.Token).ConfigureAwait(false);
+                await Task.Delay(wait, _time, retry.Token).ConfigureAwait(false);
                 List<DesktopNotification> output = [];
                 lock (_gate)
                 {
                     if (_disposed || _accountRetired || epoch != _epoch || _offlineRetry != retry) return;
+                    // One instant per round: members who went offline together are taken together
+                    // or wait together, never split by re-reading the clock per member (#78).
+                    var now = _timestamp();
                     foreach (var (key, pending) in _offline.ToArray())
                     {
                         if (!pending.Valid()) { _offline.Remove(key); continue; }
-                        if (Stopwatch.GetElapsedTime(pending.Since, _timestamp()) < pending.Settle) continue;
+                        if (Stopwatch.GetElapsedTime(pending.Since, now) < pending.Settle) continue;
                         _offline.Remove(key);
                         // DeliverAsync re-checks IsCurrent and parks a card whose native environment is
                         // momentarily unknown, so an expired hold is never silently lost here.
                         output.Add(pending.Notice);
                     }
+                    var members = _game.Count > 0 ? Members(scope) : [];
+                    if (_game.Count > 0) ReconcileGameLocked(members, scope);
+                    var replacing = _game.Count > 0 ? ReplacingMembersLocked(scope) : [];
+                    foreach (var member in members)
+                    {
+                        var key = member.Key;
+                        if (!_game.TryGetValue(key, out var pending)) continue;
+                        if (Stopwatch.GetElapsedTime(pending.Since, now) < GameSettle) continue;
+                        // Wait for a source that is being replaced instead of settling on a partial view.
+                        if (AwaitingReplacementLocked(key, pending, replacing, now)) continue;
+                        _game.Remove(key);
+                        _lastMembers[key] = member;
+                        var labels = SourceLabels(key, scope);
+                        if (pending.Create is { } create && labels.Length > 0 && pending.Valid())
+                        {
+                            var card = create(labels, member);
+                            var target = pending.Target;
+                            _rebuilders[card.Id] = () =>
+                            {
+                                var shownNow = Members(scope).FirstOrDefault(m => m.Key == key);
+                                var nowLabels = SourceLabels(key, scope);
+                                return shownNow is null || shownNow.Presence != target || nowLabels.Length == 0 || !pending.Valid()
+                                    ? null : create(nowLabels, shownNow);
+                            };
+                            output.Add(card);
+                        }
+                    }
+                    // A pending edge whose member is in no current source settles only after
+                    // the replacement grace; Reconcile has already cancelled contradicted ones.
+                    foreach (var (key, pending) in _game.ToArray())
+                        if (!members.Any(m => m.Key == key) && !AwaitingReplacementLocked(key, pending, replacing, now))
+                            _game.Remove(key);
                     output = GroupLocked(output, scope);
                 }
                 await DeliverAsync(output, null, retry.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { }
-        catch { lock (_gate) { if (_offlineRetry == retry) _offline.Clear(); } }
+        catch { lock (_gate) { if (_offlineRetry == retry) { _offline.Clear(); _game.Clear(); _cancelledGame.Clear(); } } }
         finally
         {
             lock (_gate) {
@@ -308,6 +520,14 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
     internal static TimeSpan GroupHold { get; set; } = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GroupWindow = TimeSpan.FromSeconds(60);
     private const int GroupFrom = 3;
+    // 0.7.4 TODO 75 (user 11-22): cards whose leading source is the main fleet group from 2 people in
+    // 60 s, for every kind; a grouped main fleet card of one kind shows at most once per 5 minutes and
+    // later arrivals wait and join it. No per-member limit; friends, room and organization unchanged.
+    private const int FleetGroupFrom = 2;
+    internal static TimeSpan FleetGroupGap { get; set; } = TimeSpan.FromMinutes(5);
+    private readonly Dictionary<string, long> _lastFleetGroup = new(StringComparer.Ordinal);
+    private static bool FleetLane(DesktopNotification notice) =>
+        notice.Activity?.Sources is { } sources && !sources.Contains("friends") && sources.Contains("officialFleet");
     // Who got a card of each kind in the last minute; one member counts once however often they flap.
     private readonly Dictionary<string, List<(long At, string Member)>> _recentCards = new(StringComparer.Ordinal);
     private static string MemberOf(DesktopNotification notice) => notice.Activity?.MemberKey ?? notice.Id.ToString("N");
@@ -316,17 +536,20 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
     {
         var now = _timestamp();
         var held = new HashSet<DesktopNotification>(ReferenceEqualityComparer.Instance);
-        foreach (var kind in new[] { "Online", "Offline" })
+        foreach (var (kind, fleet) in new[] { ("Online", false), ("Offline", false),
+            ("Online", true), ("Offline", true), ("StartedGame", true), ("StoppedGame", true) })
         {
-            var fresh = output.Where(notice => !notice.Test && notice.Activity?.Kind == kind).ToList();
+            var fresh = output.Where(notice => !notice.Test && notice.Activity?.Kind == kind && FleetLane(notice) == fleet).ToList();
             if (fresh.Count == 0) continue;
-            if (!_recentCards.TryGetValue(kind, out var recent)) _recentCards[kind] = recent = [];
+            var key = fleet ? "fleet:" + kind : kind;
+            if (!_recentCards.TryGetValue(key, out var recent)) _recentCards[key] = recent = [];
             recent.RemoveAll(card => Stopwatch.GetElapsedTime(card.At, now) > GroupWindow);
-            if (_held.TryGetValue(kind, out var waiting)) waiting.AddRange(fresh);
-            else if (recent.Select(card => card.Member).Concat(fresh.Select(MemberOf)).Distinct(StringComparer.Ordinal).Count() >= GroupFrom)
+            if (_held.TryGetValue(key, out var waiting)) waiting.AddRange(fresh);
+            else if (recent.Select(card => card.Member).Concat(fresh.Select(MemberOf)).Distinct(StringComparer.Ordinal).Count() >=
+                (fleet ? FleetGroupFrom : GroupFrom))
             {
-                if (!ScheduleGroupLocked(kind, scope)) continue;
-                _held[kind] = fresh;
+                if (!ScheduleGroupLocked(key, scope)) continue;
+                _held[key] = fresh;
             }
             else { recent.AddRange(fresh.Select(notice => (now, MemberOf(notice)))); continue; }
             held.UnionWith(fresh);
@@ -338,15 +561,21 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
         if (_disposed || _accountRetired) return false;
         var work = _accountRetirement.Enter(default);
         if (work is null) return false;
-        _ = FlushGroupAsync(kind, scope, _epoch, work);
+        var hold = GroupHold;
+        if (kind.StartsWith("fleet:", StringComparison.Ordinal) && _lastFleetGroup.TryGetValue(kind, out var last))
+        {
+            var wait = FleetGroupGap - Stopwatch.GetElapsedTime(last, _timestamp());
+            if (wait > hold) hold = wait;
+        }
+        _ = FlushGroupAsync(kind, scope, _epoch, work, hold);
         return true;
     }
-    private async Task FlushGroupAsync(string kind, int scope, long epoch, Lifecycle.AsyncWorkRetirement.Lease work)
+    private async Task FlushGroupAsync(string kind, int scope, long epoch, Lifecycle.AsyncWorkRetirement.Lease work, TimeSpan hold)
     {
         using var admission = work;
         try
         {
-            await Task.Delay(GroupHold, work.Token).ConfigureAwait(false);
+            await Task.Delay(hold, work.Token).ConfigureAwait(false);
             List<DesktopNotification> output = [];
             lock (_gate)
             {
@@ -358,6 +587,7 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
                 var now = _timestamp();
                 if (!_recentCards.TryGetValue(kind, out var recent)) _recentCards[kind] = recent = [];
                 recent.AddRange(live.Select(notice => (now, MemberOf(notice))));
+                if (live.Count > 1 && kind.StartsWith("fleet:", StringComparison.Ordinal)) _lastFleetGroup[kind] = now;
                 output.Add(live.Count == 1 ? live[0] : Grouped(live, Members(scope)));
             }
             await DeliverAsync(output, null, work.Token).ConfigureAwait(false);
@@ -445,8 +675,11 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
         {
             if (_accountRetired || token.IsCancellationRequested) return;
             var trace = notice.Id.ToString("N");
+            Func<DesktopNotification?>? rebuild;
+            lock (_gate) _rebuilders.Remove(notice.Id, out rebuild);
             _delivery.Record(NotificationDeliveryChannel.Activity, NotificationDeliveryStage.FreshEvent, trace,
                 result: notice.Activity?.Kind);
+            if (!QuietAllowsPresence()) continue;
             var sink = _sink;
             var canSubmit = sink is not null && notice.IsCurrent();
             if (!canSubmit) {
@@ -455,7 +688,7 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
                 if (sink is not null && environmentUnknown && notice.Activity?.MemberKey is { } key)
                 {
                     lock (_gate) {
-                        _deferred[key] = new(notice, _timestamp());
+                        _deferred[key] = new(notice, _timestamp(), rebuild);
                         _unknownEnvironmentAt ??= _timestamp();
                         EnsureUnknownRetryLocked();
                     }
@@ -490,36 +723,91 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
                 pair.First.Presence == pair.Second.Presence &&
                 pair.First.AllowsPresenceEvents == pair.Second.AllowsPresenceEvents);
     }
+    // TODO 75 R1 P2-2: a main fleet read is refreshed only when something changes, so its observation
+    // can age past 45 s between reads. Keep those members' last state as a tracker baseline while no
+    // current source lists them; otherwise any other source's evaluation in the gap would drop them and
+    // the next read would only re-baseline, losing the very change that triggered it.
+    // Held at most this long after the main fleet observation arrived (R2 P1-2): long enough to span a
+    // change-driven re-read while the page or overlay is open, never hours after it closed.
+    internal static TimeSpan FleetBaselineHold { get; set; } = TimeSpan.FromMinutes(3);
+    private readonly Dictionary<string, long> _fleetSeenAt = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _fleetOnlyLast = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _fleetRebaseline = new(StringComparer.Ordinal);
+    private HashSet<string> CurrentFleetKeysLocked(int scope, bool liveOnly = false)
+    {
+        if ((scope & OfficialFleetScope) == 0) return [];
+        var policies = Policies();
+        return _sources.Values.Where(o => o.Source == "officialFleet" && o.IsCurrent())
+            .SelectMany(o => o.Members.Where(m => MemberAllowed(o, m, policies) && !m.IsSelf && m.AllowsPresenceEvents &&
+                (m.Presence is "online" or "inGame" or "away" || !liveOnly && m.Presence == "offline"))
+                .Select(m => m.MemberKey))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+    // Members listed by a current non-fleet source, filtered exactly like Members().
+    private HashSet<string> OtherSourceKeysLocked(int scope)
+    {
+        var policies = Policies();
+        return _sources.Values.Where(o => o.Source != "officialFleet" && o.IsCurrent() &&
+                (scope & (o.Source == "friends" ? 4 : o.Source == "organization" ? 2 : 1)) != 0)
+            .SelectMany(o => o.Members.Where(m => MemberAllowed(o, m, policies) && !m.IsSelf && m.AllowsPresenceEvents &&
+                m.Presence is "online" or "inGame" or "away" or "offline").Select(m => m.MemberKey))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+    private bool MemberAllowed(PlayerActivityObservation observation, PlayerActivityObservedMember member, NotificationPolicySnapshot? policies) =>
+        _policyOwner == null || policies != null &&
+            (observation.Source == "organization" ? member.PolicySources?.Any(key => OrganizationAllows(policies, key)) == true :
+                observation.Source == "officialFleet"
+                    ? member.PolicySources?.Any(key => policies.For(key) == NotificationSourceMode.Normal) == true
+                    : policies.For(observation.Source) == NotificationSourceMode.Normal);
+    private PlayerActivityMemberState[] StaleFleetBaselineLocked(PlayerActivityMemberState[] current, int scope)
+    {
+        if ((scope & OfficialFleetScope) == 0) return [];
+        var generation = _generation();
+        var now = _timestamp();
+        var policies = Policies();
+        bool Allowed(PlayerActivityObservedMember member) => _policyOwner == null || policies != null &&
+            member.PolicySources?.Any(key => policies.For(key) == NotificationSourceMode.Normal) == true;
+        var present = current.Select(member => member.Key).ToHashSet(StringComparer.Ordinal);
+        return _sources.Values.Where(o => o.Source == "officialFleet" && !o.ConnectedFleet && o.Generation == generation && !o.IsCurrent() &&
+                _fleetSeenAt.TryGetValue(o.SourceKey, out var seen) && Stopwatch.GetElapsedTime(seen, now) <= FleetBaselineHold)
+            .SelectMany(o => o.Members)
+            .Where(m => !m.IsSelf && m.AllowsPresenceEvents && Allowed(m) &&
+                m.Presence is "online" or "inGame" or "away" or "offline" && present.Add(m.MemberKey))
+            .Select(m => new PlayerActivityMemberState(m.MemberKey, m.GameId, m.Callsign,
+                string.IsNullOrWhiteSpace(m.Callsign) ? m.GameId : m.Callsign, "", m.AvatarImageData, null,
+                m.Presence switch { "online" => PlayerPresenceKind.AppOnline, "inGame" => PlayerPresenceKind.InGame,
+                    "away" => PlayerPresenceKind.Away, _ => PlayerPresenceKind.Offline }, false, true, true, false, false))
+            .ToArray();
+    }
     private PlayerActivityMemberState[] Members(int scope)
     {
         var policies = Policies();
-        bool Allowed(PlayerActivityObservation observation, PlayerActivityObservedMember member) => _policyOwner == null || policies != null &&
-            (observation.Source == "organization" ? member.PolicySources?.Any(key => OrganizationAllows(policies, key)) == true :
-                policies.For(observation.Source == "friends" ? "friends" : "room") == NotificationSourceMode.Normal);
+        bool Allowed(PlayerActivityObservation observation, PlayerActivityObservedMember member) => MemberAllowed(observation, member, policies);
         var valid = _sources.Values.Where(o => o.IsCurrent() &&
-            (scope & (o.Source == "friends" ? 4 : o.Source == "organization" ? 2 : 1)) != 0);
+            (scope & (o.Source == "friends" ? 4 : o.Source == "organization" ? 2 : o.Source == "officialFleet" ? OfficialFleetScope : 1)) != 0);
         return valid.SelectMany(o => o.Members.Where(m => Allowed(o, m) && !m.IsSelf && m.AllowsPresenceEvents &&
                 m.Presence is "online" or "inGame" or "away" or "offline")
             .Select(m => (Member: m, Observation: o)))
             .GroupBy(row => row.Member.MemberKey, StringComparer.Ordinal).Select(group =>
             {
                 // Sequence orders reads within a source, not the freshness of
-                // different sources. A later legacy organization/room read can
-                // still describe an older state than the explicit friend-live
-                // projection. Keep the most authoritative visible source for
-                // state while retaining all authorized audience labels below.
+                // different sources. Prefer the explicit friend-live projection,
+                // then the official realtime page, then room and organization.
+                // Retain the authorized audience labels for this same account.
+                // An offline main fleet row may be only private or unavailable to the main fleet:
+                // it never outranks a room or organization row that sees the member (R2 P1-1).
                 var selected = group.OrderByDescending(row => row.Observation.Source switch {
-                        "friends" => 3, "room" => 2, _ => 1
+                        "friends" => 4, "officialFleet" => row.Member.Presence == "offline" ? 0 : 3, "room" => 2, _ => 1
                     }).ThenByDescending(row => row.Observation.Sequence).First().Member;
                 return new PlayerActivityMemberState(selected.MemberKey, selected.GameId, selected.Callsign,
                     string.IsNullOrWhiteSpace(selected.Callsign) ? selected.GameId : selected.Callsign, "", selected.AvatarImageData,
                     null, selected.Presence switch { "online" => PlayerPresenceKind.AppOnline, "inGame" => PlayerPresenceKind.InGame,
                         "away" => PlayerPresenceKind.Away, _ => PlayerPresenceKind.Offline }, false, true,
-                    group.Any(r => r.Observation.Source == "organization"), group.Any(r => r.Observation.Source == "friends"),
+                    group.Any(r => r.Observation.Source is "organization" or "officialFleet"), group.Any(r => r.Observation.Source == "friends"),
                     group.Any(r => r.Observation.Source == "room"));
             }).ToArray();
     }
-    private string[] SourceLabels(string memberKey, int scope)
+    private string[] SourceLabels(string memberKey, int scope, bool includeConnectedOffline = false)
     {
         var labels = new List<string>();
         var policies = Policies();
@@ -530,6 +818,11 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
             m.Presence is "online" or "inGame" or "away" or "offline")) {
             if (source.Source == "friends" && (scope & 4) != 0 && Allowed("friends")) labels.Add("friends");
             if (source.Source == "room" && (scope & 1) != 0 && Allowed("room")) labels.Add("room");
+            // Only r54 disappearance can label an offline card. Legacy offline rows are baseline-only.
+            if (source.Source == "officialFleet" && (scope & OfficialFleetScope) != 0 &&
+                (member.Presence != "offline" || includeConnectedOffline && source.ConnectedFleet) &&
+                member.PolicySources?.Any(Allowed) == true)
+                labels.Add("officialFleet");
             if (source.Source == "organization" && (scope & 2) != 0)
                 foreach (var organization in member.Organizations ?? [])
                     if (Allowed(organization.PolicySource)) labels.Add("organization:" + organization.Name);
@@ -554,7 +847,12 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
     }
     public async ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token = default)
     {
-        if (request.Name != "playerActivity.test") return await _preferences.DispatchAsync(request, token);
+        if (request.Name != "playerActivity.test")
+        {
+            var result = await _preferences.DispatchAsync(request, token);
+            if (request.Name == "playerActivity.save") ObservationPreferencesChanged?.Invoke();
+            return result;
+        }
         try
         {
             BridgeEnvelopeValidator.ValidateWireShape(request); BridgeEnvelopeValidator.RequireCurrentVersion(request);
@@ -581,12 +879,11 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
         catch { return new(BridgeEnvelope.ErrorResponse(request, new("playerActivity.test_unavailable", "Test reminder unavailable.")), []); }
     }
-    private bool EnvironmentAllows(PlayerActivityPreferences settings, bool test = false)
-    {
-        var env = _environment();
-        return env.Known && (test || !settings.BackgroundOnly || env.AppBackground) &&
-            !(settings.ReduceInGame && env.GameRunning && env.OverlayRunning);
-    }
+    private bool EnvironmentAllows(PlayerActivityPreferences settings, bool test = false) =>
+        EnvironmentAllows(settings, _environment(), test);
+    private static bool EnvironmentAllows(PlayerActivityPreferences settings, PlayerActivityEnvironment env, bool test = false) =>
+        env.Known && (test || !settings.BackgroundOnly || env.AppBackground) &&
+        !(settings.ReduceInGame && env.GameRunning && env.OverlayRunning);
     private bool TestCurrent(long generation, long started, string revision, PlayerActivityPreferences settings)
     {
         try { var saved = _store.Read(); return !_disposed && generation == _generation() &&
@@ -609,7 +906,7 @@ public sealed class PlayerActivityRuntime : IBridgeRequestDispatcher
         return () => keys.All(key => NotificationOrganizationPolicy.Current(_policies, owner, key, NotificationEventKind.PlayerOnline,
             saved.SuppressionRevision(key), at, zone, _time));
     }
-    private void ResetLocked() { _epoch++; ClearOfflineLocked(); _observedGeneration = null; _unknownRetry?.Cancel(); _unknownRetry = null; _sources.Clear(); _deferred.Clear(); _held.Clear(); _recentCards.Clear(); _tracker = new(); _scope = null; _revision = null; _policyRevision = -1; _unknownEnvironmentAt = null; }
+    private void ResetLocked() { _epoch++; ClearOfflineLocked(); _observedGeneration = null; _unknownRetry?.Cancel(); _unknownRetry = null; _sources.Clear(); _deferred.Clear(); _held.Clear(); _recentCards.Clear(); _lastFleetGroup.Clear(); _fleetSeenAt.Clear(); _fleetOnlyLast.Clear(); _fleetRebaseline.Clear(); _tracker = new(); _scope = null; _revision = null; _policyRevision = -1; _unknownEnvironmentAt = null; }
     // Retire account observations and their native submissions, not the device
     // settings/test module: those local controls remain usable without a login.
     internal Task RetireAccountActivityAsync()

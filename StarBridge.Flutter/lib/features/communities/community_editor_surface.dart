@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
+
 /// The same editor can live in the settings workspace or in a standalone dialog.
 /// Embedded editors must delegate leaving to the workspace's draft guard.
 class CommunityEditorSurface extends StatelessWidget {
@@ -25,29 +27,58 @@ class CommunityEditorAlertSurface extends StatelessWidget {
     required this.title,
     required this.content,
     required this.actions,
+    this.edgeScroll = false,
     super.key,
   });
   final bool embedded;
   final Widget title, content;
   final List<Widget> actions;
 
+  /// The content takes over the end padding (see [StarBridgeEdgeScroll]) so
+  /// its scroll views put their scrollbars on the surface edge.
+  final bool edgeScroll;
+
   @override
   Widget build(BuildContext context) => embedded
       ? Padding(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsetsDirectional.fromSTEB(
+            20,
+            20,
+            edgeScroll ? 0 : 20,
+            20,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              DefaultTextStyle.merge(
-                style: Theme.of(context).textTheme.titleLarge,
-                child: title,
+              _inset(
+                DefaultTextStyle.merge(
+                  style: Theme.of(context).textTheme.titleLarge,
+                  child: title,
+                ),
               ),
               const SizedBox(height: 16),
-              Expanded(child: content),
-              const Divider(height: 24),
-              Wrap(spacing: 8, runSpacing: 8, children: actions),
+              Expanded(child: _scope(20, content)),
+              _inset(const Divider(height: 24)),
+              _inset(Wrap(spacing: 8, runSpacing: 8, children: actions)),
             ],
           ),
         )
-      : AlertDialog(title: title, content: content, actions: actions);
+      : AlertDialog(
+          title: title,
+          contentPadding: edgeScroll
+              ? StarBridgeEdgeScroll.dialogContentPadding
+              : null,
+          content: _scope(StarBridgeEdgeScroll.dialogEnd, content),
+          actions: actions,
+        );
+
+  Widget _inset(Widget child) => edgeScroll
+      ? Padding(
+          padding: const EdgeInsetsDirectional.only(end: 20),
+          child: child,
+        )
+      : child;
+
+  Widget _scope(double end, Widget child) =>
+      edgeScroll ? StarBridgeEdgeScroll(end: end, child: child) : child;
 }

@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_panel_specs.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_loading.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_marketplace_page.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_overlay_theme.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_page_relay.dart';
@@ -39,22 +40,36 @@ Widget _app(MenuMarketplaceOwner owner, {Size size = const Size(1180, 760)}) =>
     );
 
 void main() {
-  final messenger = TestWidgetsFlutterBinding.ensureInitialized()
-      .defaultBinaryMessenger;
+  final messenger =
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   final requests = <String>[];
   Completer<void>? holdHello;
+  var helloCalls = 0, closedHellos = 0;
+  var missingRelay = false, garbledHello = false;
   var capabilities = ['marketplace.read', 'marketplace.preferences'];
   var relayId = 1;
 
   setUp(() {
     requests.clear();
     holdHello = null;
+    helloCalls = closedHellos = 0;
+    missingRelay = garbledHello = false;
     relayId = 1;
     capabilities = ['marketplace.read', 'marketplace.preferences'];
     messenger.setMockMethodCallHandler(_channel, (call) async {
-      expect(call.method, 'bridgeRelay');
+      // no expect() here: the handler can run inside tester.pump (a retry timer), where expect() is a guarded-call conflict
+      if (call.method != 'bridgeRelay') {
+        throw StateError('unexpected ${call.method}');
+      }
       final args = call.arguments as Map;
       if (args['action'] == 'hello') {
+        helloCalls++;
+        if (missingRelay) throw MissingPluginException();
+        if (garbledHello) return 'not json';
+        if (closedHellos > 0) {
+          closedHellos--;
+          throw PlatformException(code: 'menu.closed');
+        }
         await holdHello?.future;
         return jsonEncode({
           'kind': 'state',
@@ -91,12 +106,16 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 
   Future<void> pumpFor(WidgetTester tester, Duration total) async {
-    for (var left = total; left > Duration.zero; left -= const Duration(milliseconds: 100)) {
+    for (
+      var left = total;
+      left > Duration.zero;
+      left -= const Duration(milliseconds: 100)
+    ) {
       await tester.pump(const Duration(milliseconds: 100));
     }
   }
 
-  testWidgets('the real hall page mounts and reads through the relay', (
+  testWidgets('the real hall waits for a temporary hello failure and loads', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1920, 1080);
@@ -105,8 +124,19 @@ void main() {
     final relay = MenuPageRelay(_channel)
       ..update(opening: 4, wanted: true, enabled: true);
     final owner = MenuMarketplaceOwner(relay);
+    closedHellos = 1;
     await tester.pumpWidget(_app(owner));
+    final waiting = relay.connect();
+    await tester.pump(const Duration(milliseconds: 999));
+    expect(helloCalls, 1);
+    expect(identical(relay.connect(), waiting), isTrue);
+    expect(find.byType(MenuLoading), findsOneWidget);
+    expect(find.byType(MarketplacePage), findsNothing);
+    expect(requests, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(await waiting, isNotNull);
     await pumpFor(tester, const Duration(seconds: 1));
+    expect(helloCalls, 2);
     expect(find.byType(MarketplacePage), findsOneWidget);
     expect(requests, contains('marketplace.read'));
     expect(
@@ -118,6 +148,63 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 1));
     owner.dispose();
     await pumpFor(tester, const Duration(seconds: 1));
+  });
+
+  testWidgets('an unreadable hello reply fails instead of loading forever', (
+    tester,
+  ) async {
+    // 12-03 feedback 15: the decode error used to escape _start.
+    garbledHello = true;
+    final relay = MenuPageRelay(_channel)
+      ..update(opening: 4, wanted: true, enabled: true);
+    final owner = MenuMarketplaceOwner(relay);
+    await tester.pumpWidget(_app(owner));
+    await tester.pump();
+    await tester.pump();
+    final strings = AppStrings.of(
+      tester.element(find.byType(MenuMarketplacePage)),
+    );
+    expect(find.text(strings.text('menu.overlay.relay.invalid')), findsOneWidget);
+    expect(find.byType(MenuLoading), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    owner.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('a missing relay says the client is starting and retries', (
+    tester,
+  ) async {
+    missingRelay = true;
+    final relay = MenuPageRelay(_channel)
+      ..update(opening: 4, wanted: true, enabled: true);
+    final owner = MenuMarketplaceOwner(relay);
+    await tester.pumpWidget(_app(owner));
+    await tester.pump();
+    // the shared greeting settles through its completer: the hint comes one frame later than the old direct reply
+    await tester.pump();
+
+    final strings = AppStrings.of(
+      tester.element(find.byType(MenuMarketplacePage)),
+    );
+    // 12-03 feedback 15: no longer a dead end; it says why and keeps trying.
+    expect(
+      find.text(strings.text('menu.overlay.relay.clientStarting')),
+      findsOneWidget,
+    );
+    expect(find.byType(MenuLoading), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(helloCalls, greaterThan(1));
+    missingRelay = false;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(
+      find.text(strings.text('menu.overlay.relay.clientStarting')),
+      findsNothing,
+    );
+
+    await tester.pumpWidget(const SizedBox());
+    owner.dispose();
+    await tester.pump();
   });
 
   testWidgets('a hall hidden long enough lets go, and comes back on return', (
@@ -147,61 +234,62 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 1));
   });
 
-  testWidgets('the hall outlives a panel rebuild, and an account change clears its dialogs', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final relay = MenuPageRelay(_channel)
-      ..update(opening: 4, wanted: true, enabled: true);
-    final owner = MenuMarketplaceOwner(relay);
-    await tester.pumpWidget(_app(owner));
-    await pumpFor(tester, const Duration(seconds: 1));
-    final first = tester.widget<MarketplacePage>(find.byType(MarketplacePage));
-    // The workspace builds new panels every opening.
-    relay.update(opening: 4, wanted: false, enabled: true);
-    await tester.pumpWidget(const SizedBox());
-    relay.update(opening: 5, wanted: true, enabled: true);
-    await tester.pumpWidget(_app(owner));
-    await pumpFor(tester, const Duration(seconds: 1));
-    final second = tester.widget<MarketplacePage>(find.byType(MarketplacePage));
-    expect(identical(first.controller, second.controller), isTrue);
+  testWidgets(
+    'the hall outlives a panel rebuild, and an account change clears its dialogs',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final relay = MenuPageRelay(_channel)
+        ..update(opening: 4, wanted: true, enabled: true);
+      final owner = MenuMarketplaceOwner(relay);
+      await tester.pumpWidget(_app(owner));
+      await pumpFor(tester, const Duration(seconds: 1));
+      final first = tester.widget<MarketplacePage>(
+        find.byType(MarketplacePage),
+      );
+      // The workspace builds new panels every opening.
+      relay.update(opening: 4, wanted: false, enabled: true);
+      await tester.pumpWidget(const SizedBox());
+      relay.update(opening: 5, wanted: true, enabled: true);
+      await tester.pumpWidget(_app(owner));
+      await pumpFor(tester, const Duration(seconds: 1));
+      final second = tester.widget<MarketplacePage>(
+        find.byType(MarketplacePage),
+      );
+      expect(identical(first.controller, second.controller), isTrue);
 
-    final page = tester.element(find.byType(MarketplacePage));
-    unawaited(
-      tradeMotionDialog<void>(page, (_) => const Text('panel-dialog')),
-    );
-    await pumpFor(tester, const Duration(seconds: 1));
-    final dialog = find.text('panel-dialog');
-    expect(dialog, findsOneWidget);
-    // Inside the panel's navigator, not the app's.
-    expect(
-      Navigator.of(tester.element(dialog)),
-      isNot(
-        same(
-          Navigator.of(tester.element(dialog), rootNavigator: true),
-        ),
-      ),
-    );
+      final page = tester.element(find.byType(MarketplacePage));
+      unawaited(
+        tradeMotionDialog<void>(page, (_) => const Text('panel-dialog')),
+      );
+      await pumpFor(tester, const Duration(seconds: 1));
+      final dialog = find.text('panel-dialog');
+      expect(dialog, findsOneWidget);
+      // Inside the panel's navigator, not the app's.
+      expect(
+        Navigator.of(tester.element(dialog)),
+        isNot(same(Navigator.of(tester.element(dialog), rootNavigator: true))),
+      );
 
-    relay.accept({
-      'opening': 5,
-      'payload': jsonEncode({
-        'kind': 'state',
-        'generation': 2,
-        'capabilities': ['marketplace.read', 'marketplace.preferences'],
-        'online': true,
-      }),
-    });
-    await pumpFor(tester, const Duration(seconds: 1));
-    expect(find.text('panel-dialog'), findsNothing);
-    expect(find.byType(MarketplacePage), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-    owner.dispose();
-    await pumpFor(tester, const Duration(seconds: 1));
-  });
+      relay.accept({
+        'opening': 5,
+        'payload': jsonEncode({
+          'kind': 'state',
+          'generation': 2,
+          'capabilities': ['marketplace.read', 'marketplace.preferences'],
+          'online': true,
+        }),
+      });
+      await pumpFor(tester, const Duration(seconds: 1));
+      expect(find.text('panel-dialog'), findsNothing);
+      expect(find.byType(MarketplacePage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      owner.dispose();
+      await pumpFor(tester, const Duration(seconds: 1));
+    },
+  );
 
   testWidgets('trade chat opens inside the panel and catches up on reopening', (
     tester,
@@ -292,13 +380,19 @@ void main() {
       hasHangar: false,
       hasLocalTools: false,
       profileIds: const [],
-      hasMarketplace: true,
+      relayPages: const {'marketplace'},
     ).singleWhere((panel) => panel.id == 'marketplace');
     expect(spec.minimumSize, const Size(900, 600));
-    expect(spec.viewportBounds!(const Size(1920, 1080)).size, const Size(1180, 760));
+    expect(
+      spec.viewportBounds!(const Size(1920, 1080)).size,
+      const Size(1180, 760),
+    );
     final small = spec.viewportBounds!(const Size(1280, 720));
     expect(small.size, const Size(1180, 600));
-    expect((const Offset(0, 0) & const Size(1280, 720)).contains(small.center), isTrue);
+    expect(
+      (const Offset(0, 0) & const Size(1280, 720)).contains(small.center),
+      isTrue,
+    );
     expect(
       menuBridgePanelSpecs(
         hasHangar: false,

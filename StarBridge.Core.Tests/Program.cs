@@ -7,6 +7,16 @@ using StarBridge.Core.Parsing;
 using StarBridge.Core.Presence;
 using StarBridge.Core.State;
 args = args.Where(a => a is not ("-nodeReuse:false" or "-p:UseSharedCompilation=false" or "--")).ToArray();
+if (args.Contains("--activities-only", StringComparer.Ordinal))
+{
+    if (args is not ["--activities-only"]) throw new ArgumentException("Unexpected argument with --activities-only.");
+    StarBridge.Core.Tests.OrganizationActivitiesTests.RunAll();
+    Console.WriteLine("SUMMARY Core activities groups: passed=1, failed=0, total=1");
+    return;
+}
+if (args is ["--nightfall-settings-only"]) { StarBridge.Core.Tests.NightfallOptionsTests.Run(); return; }
+if (args.Length == 0) StarBridge.Core.Tests.NightfallOptionsTests.Run();
+if (args is ["--contract-collaboration-only"]) { StarBridge.Core.Tests.ContractCollaborationTests.Run(); return; }
 if (args is ["--cx-polish-ships-only"]) { StarBridge.Core.Tests.PolishShipAliasTests.RunAll(); return; }
 if (args is ["--contract-host-only"]) {
     try { StarBridge.Core.Tests.ContractLogParserTests.RunAll(); }
@@ -14,6 +24,7 @@ if (args is ["--contract-host-only"]) {
     return;
 }
 if (args.Length == 0) StarBridge.Core.Tests.ContractLogParserTests.RunAll();
+if (args.Length == 0) StarBridge.Core.Tests.ContractCollaborationTests.Run();
 if (args is ["--overlay-fleet-only"])
 {
     StarBridge.Core.Tests.OverlayFleetSourceTests.RunAll();
@@ -23,8 +34,16 @@ if (args is ["--overlay-fleet-only"])
     return;
 }
 if (args is ["--visor-placement-only"]) { StarBridge.Core.Tests.OverlayVisorPlacementTests.RunAll(); StarBridge.Core.Tests.OverlayMemberChangeFloodTests.RunAll(); Console.WriteLine("PASS visor placement and flood control"); return; }
+if (args is ["--overlay-layout-geometry-only"]) { StarBridge.Core.Tests.InformationOverlayLayoutGeometryTests.RunAll(); Console.WriteLine("PASS overlay layout geometry"); return; }
 if (args is ["--cityhost-only"]) { StarBridge.Core.Tests.JourneyAchievementPolicyTests.RunAll(); return; }
 if (args.Length == 0) StarBridge.Core.Tests.JourneyAchievementPolicyTests.RunAll();
+if (args is ["--achievement-quality-only"]) { StarBridge.Core.Tests.AchievementQualityPolicyTests.RunAll(); return; }
+if (args is ["--scm-achievement-names-only"]) { StarBridge.Core.Tests.ScmAchievementNamesTests.RunAll(); return; }
+if (args.Length == 0)
+{
+    StarBridge.Core.Tests.AchievementQualityPolicyTests.RunAll();
+    StarBridge.Core.Tests.ScmAchievementNamesTests.RunAll();
+}
 if (args is ["--affiliation-logo-only"]) { StarBridge.Core.Tests.PersonalProfileAffiliationContractTests.RunAll(); return; }
 if (args.Length == 0) StarBridge.Core.Tests.PersonalProfileAffiliationContractTests.RunAll();
 
@@ -85,8 +104,18 @@ if (args is ["--official-fleet-runtime-scope-only"])
     return;
 }
 
+if (args is ["--location-alias-supplement-only"])
+{
+    LocationAliasSupplementTests.Run();
+    Console.WriteLine("PASS location alias supplement");
+    return;
+}
+
 var tests = new (string Name, Action Test)[]
 {
+    ("CONSENT-STATE #26 event basis effective-scope comparison", StarBridge.Core.Tests.SharedEventBasisTests.RunAll),
+    ("Location alias supplement validation and catalog guards", LocationAliasSupplementTests.Run),
+    ("Activities capability inheritance, explicit ceilings and leader opt-out", StarBridge.Core.Tests.OrganizationActivitiesTests.RunAll),
     ("Community background selection shares banner authority without selecting other fields", CommunityBackgroundPolicyTests.Run),
     ("Community image headers enforce formats, CRC, dimensions and bounded JPEG scanning", CommunityImageHeaderTests.Run),
     ("Organization authorization binds current membership, root proof, delegation and policy mutation provenance", StarBridge.Core.Tests.OrganizationAuthorizationTests.RunAll),
@@ -186,8 +215,10 @@ var tests = new (string Name, Action Test)[]
     ("Quantum context follows local player identity change", QuantumContextFollowsLocalPlayerIdentityChange),
     ("Quantum arrival parser retains ship identity", QuantumArrivalParserRetainsShipIdentity),
     ("Quantum arrival and confirmed location preserve current ship", QuantumArrivalAndConfirmedLocationPreserveCurrentShip),
-    ("Location inventory outside quantum arrival clears current ship", LocationInventoryOutsideQuantumArrivalClearsCurrentShip),
-    ("Quantum arrival ship retention expires before later location inventory", QuantumArrivalShipRetentionExpiresBeforeLaterLocationInventory),
+    ("Location inventory outside quantum arrival keeps current ship", LocationInventoryOutsideQuantumArrivalKeepsCurrentShip),
+    ("Location inventory 89 s after quantum arrival keeps current ship", LocationInventoryLongAfterQuantumArrivalKeepsCurrentShip),
+    ("Leaving the ship channel after a location confirmation clears the ship", ShipChannelLeftClearsShipAfterLocationConfirmation),
+    ("Leaving a multi-seat control seat keeps the ship while the channel is open", MultiSeatControlReleaseKeepsShip),
     ("Navigation target never establishes current location", NavigationTargetNeverEstablishesCurrentLocation),
     ("Recent confirmed region wins over quantum arrival", RecentConfirmedRegionWinsOverQuantumArrival),
     ("Recent journey origin yields to beacon arrival", RecentJourneyOriginYieldsToBeaconArrival),
@@ -382,7 +413,7 @@ static void QuantumArrivalAndConfirmedLocationPreserveCurrentShip()
     AssertEqual("High", player.ShipConfidence, "ship confidence survives location arrival");
 }
 
-static void LocationInventoryOutsideQuantumArrivalClearsCurrentShip()
+static void LocationInventoryOutsideQuantumArrivalKeepsCurrentShip()
 {
     var parser = new RegexLogEventParser();
     var state = new FleetState();
@@ -404,11 +435,11 @@ static void LocationInventoryOutsideQuantumArrivalClearsCurrentShip()
 
     var player = SinglePlayer(state);
     AssertEqual("Stanton4_NewBabbage", player.Location, "location inventory updates location");
-    AssertEqual("Unknown", player.Ship, "location inventory clears current ship");
-    AssertEqual("None", player.ShipConfidence, "location inventory clears ship confidence");
+    // User 11-27: a confirmed location is not evidence of leaving the ship.
+    AssertEqual("ANVL_Arrow", player.Ship, "location inventory keeps current ship");
 }
 
-static void QuantumArrivalShipRetentionExpiresBeforeLaterLocationInventory()
+static void LocationInventoryLongAfterQuantumArrivalKeepsCurrentShip()
 {
     var state = new FleetState();
     var enteredAt = DateTimeOffset.Parse("2026-07-24T01:00:00Z");
@@ -428,13 +459,49 @@ static void QuantumArrivalShipRetentionExpiresBeforeLaterLocationInventory()
         FleetEventType.PlayerLocationChanged,
         "Pilot",
         Location: "Stanton4_NewBabbage",
-        Timestamp: enteredAt.AddSeconds(21),
+        // The 11-27 report: arrival 02:50:13, the station's inventory request on
+        // landing 89 s later, the pilot still seated until 02:52:39.
+        Timestamp: enteredAt.AddSeconds(5 + 89),
         LocationEvidenceScore: 95,
         LocationEvidence: "Location inventory context"));
 
     var player = SinglePlayer(state);
-    AssertEqual("Unknown", player.Ship, "later location inventory clears ship after quantum grace period");
+    AssertEqual("ANVL_Arrow", player.Ship, "location inventory 89 s after arrival keeps the ship");
     AssertEqual("Stanton4_NewBabbage", player.Location, "later location inventory still updates location");
+}
+
+static void ShipChannelLeftClearsShipAfterLocationConfirmation()
+{
+    var state = new FleetState();
+    var at = DateTimeOffset.Parse("2026-07-24T02:00:00Z");
+    state.Apply(new FleetEvent(FleetEventType.PlayerEnteredShip, "Pilot", Ship: "ANVL_Arrow", Timestamp: at));
+    state.Apply(new FleetEvent(
+        FleetEventType.PlayerLocationChanged,
+        "Pilot",
+        Location: "Stanton4_NewBabbage",
+        Timestamp: at.AddSeconds(30),
+        LocationEvidenceScore: 95,
+        LocationEvidence: "Location inventory context"));
+    AssertEqual("ANVL_Arrow", SinglePlayer(state).Ship, "confirmation alone keeps the ship");
+    state.Apply(new FleetEvent(FleetEventType.PlayerExitedShip, "Pilot", Ship: "ANVL_Arrow", Timestamp: at.AddSeconds(60)));
+    AssertEqual("Unknown", SinglePlayer(state).Ship, "leaving the ship channel clears the ship");
+}
+
+static void MultiSeatControlReleaseKeepsShip()
+{
+    var state = new FleetState();
+    var at = DateTimeOffset.Parse("2026-07-24T03:00:00Z");
+    state.Apply(new FleetEvent(FleetEventType.PlayerEnteredShip, "Pilot", Ship: "RSI_Perseus", Timestamp: at));
+    state.Apply(new FleetEvent(FleetEventType.PlayerControllingShip, "Pilot", Ship: "RSI_Perseus", ShipInstanceId: "950291584216", Timestamp: at.AddSeconds(5)));
+    state.Apply(new FleetEvent(FleetEventType.PlayerStoppedDrivingShip, "Pilot", Ship: "RSI_Perseus", ShipInstanceId: "950291584216", Timestamp: at.AddSeconds(60)));
+    state.Apply(new FleetEvent(
+        FleetEventType.PlayerLocationChanged,
+        "Pilot",
+        Location: "Stanton4_NewBabbage",
+        Timestamp: at.AddSeconds(70),
+        LocationEvidenceScore: 95,
+        LocationEvidence: "Location inventory context"));
+    AssertEqual("RSI_Perseus", SinglePlayer(state).Ship, "walking in a multi-seat ship with the channel open keeps it");
 }
 
 static void NavigationTargetNeverEstablishesCurrentLocation()

@@ -1,8 +1,10 @@
+import '../routing/chat_window_entry.dart';
+
 import 'dart:async';
 
-import '../../platform/window/method_channel_menu_preview_window.dart';
+import 'application_draft_exit.dart';
 
-import '../../features/settings/notification_editor_frame.dart';
+import '../../platform/window/method_channel_menu_preview_window.dart';
 
 import '../routing/exit_application_intent.dart';
 
@@ -11,7 +13,6 @@ import 'package:flutter/material.dart';
 
 import '../../features/account/account_module.dart';
 import '../../features/communities/community_hangar_sharing_port.dart';
-import '../../features/overlay_settings/overlay_settings_feature.dart';
 import '../../platform/host/native_host_connector.dart';
 import '../../platform/host/native_host_session_connector.dart';
 import '../../platform/host/windows_native_host_platform.dart';
@@ -21,15 +22,17 @@ import '../../platform/window/method_channel_window_chrome.dart';
 import '../../platform/window/window_chrome_port.dart';
 import '../bootstrap/starbridge_app.dart';
 import '../composition/app_composition.dart';
-import '../localization/app_strings.dart';
 import '../preferences/app_preferences.dart';
 import '../preferences/app_preferences_module.dart';
 import '../preferences/app_preferences_projection.dart';
 import '../preferences/bridge_app_preferences.dart';
 import '../startup/startup_session.dart';
+import '../startup/startup_native_window_binding.dart' show startupLanguage;
+import '../startup/startup_native_window_coordinator.dart';
 import '../startup/startup_first_content.dart';
 import '../startup/startup_readiness_binding.dart';
 import 'application_behavior_prompt.dart';
+import 'application_close_request.dart';
 import 'application_lifecycle_prompts.dart';
 import 'example_scene_control.dart';
 import 'runtime_example_composition.dart';
@@ -43,12 +46,10 @@ import 'update_startup_receipt.dart';
 import 'application_update_flow.dart';
 import 'menu_tool_page_navigation.dart';
 import '../routing/open_destination_intent.dart';
-import '../../features/settings/local_privacy_page.dart';
 import 'storage_result_flow.dart';
 import '../diagnostics/frame_pace_recorder.dart';
 import 'storage_result_retry.dart';
 import '../../platform/bridge/bridge_client_session.dart';
-import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 class StarBridgeRuntimeHost extends StatefulWidget {
   const StarBridgeRuntimeHost({
@@ -56,6 +57,8 @@ class StarBridgeRuntimeHost extends StatefulWidget {
     this.windowChrome,
     this.nativeHostConnector,
     this.applicationLifecycle,
+    this.initialNativeLoading = false,
+    this.nativeLoadingAvailable = false,
     this.reconnectDelay = const Duration(seconds: 2),
     super.key,
   });
@@ -64,6 +67,11 @@ class StarBridgeRuntimeHost extends StatefulWidget {
   final WindowChromePort? windowChrome;
   final NativeHostConnector? nativeHostConnector;
   final ApplicationLifecyclePort? applicationLifecycle;
+  final bool initialNativeLoading;
+
+  /// The runner has a native loading window side to answer the channel.
+  /// Without it (tests, older runners) startup never waits on that channel.
+  final bool nativeLoadingAvailable;
   final Duration reconnectDelay;
 
   @override
@@ -74,6 +82,8 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
   final MenuWindowLifetime _menuLifetime = MenuWindowLifetime();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final StartupSession _startup = StartupSession();
+  Future<void>? _waitingForStartupQuiet;
+  StartupNativeWindowCoordinator? _nativeStartup;
   // One recorder for the client's life, across host reconnects.
   late final _framePace = FramePaceRecorder.fromEnvironment(widget.environment);
   late final WindowChromePort _windowChrome;
@@ -145,6 +155,8 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
             onAdjust: () => _navigationRequests.value = OpenDestinationIntent(
               '/settings/privacy',
             ),
+            onLocalRecordsAdjust: () => _navigationRequests.value =
+                const OpenDestinationIntent('/settings'),
           );
     _privacyFlow?.wake();
     _migrationFlow?.dispose();
@@ -179,18 +191,39 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     _ownsApplicationLifecycle = widget.applicationLifecycle == null;
     _applicationLifecycle =
         widget.applicationLifecycle ?? MethodChannelApplicationLifecycle();
+    if (_applicationLifecycle
+        case final MethodChannelApplicationLifecycle native) {
+      native.confirmFullExit = () =>
+          confirmApplicationDraftExit(native, _navigatorKey.currentContext);
+    }
+    _startup.nativeWindowActive = widget.initialNativeLoading;
     _preferences = AppPreferencesModule(
       systemLocales: WidgetsBinding.instance.platformDispatcher.locales,
     );
     _composition = _createProductComposition();
+    _prompts.quiet = _composition.globalQuiet;
     _menuLifetime.execHangarRequests.addListener(_openMenuExecHangar);
-    _unbindToolPages = bindMenuToolPages(_menuLifetime, _navigationRequests);
+    _unbindToolPages = bindMenuToolPages(
+      _menuLifetime,
+      _navigationRequests,
+      openChatWindow: () async {
+        await _composition.openChatWindow?.call(const OpenChatWindowIntent());
+      },
+    );
     _preferences.projection.addListener(_handlePreferencesChanged);
     _startup.addListener(_handleStartupChanged);
     _closeRequestSubscription = _applicationLifecycle.closeRequests.listen(
       (_) => unawaited(_handleCloseRequest()),
     );
-    _requestHostConnection();
+    _nativeStartup = StartupNativeWindowCoordinator.start(
+      lifecycle: _applicationLifecycle,
+      available: widget.nativeLoadingAvailable || widget.initialNativeLoading,
+      session: _startup,
+      onRetry: _retryStartup,
+      onWindowChanged: () => mounted && !_disposed ? setState(() {}) : null,
+      retryDelay: widget.reconnectDelay,
+      connect: _requestHostConnection,
+    );
   }
 
   void _openMenuExecHangar() {
@@ -235,14 +268,23 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
       return;
     }
     final behavior = confirmed.applicationBehavior.normalize();
-    unawaited(
-      _applicationLifecycle.configure(
-        ApplicationWindowBehavior(
-          keepRunningInBackground: behavior.keepRunningInBackground,
-          startMinimized: behavior.startMinimized,
-        ),
+    final language = startupLanguage(
+      _preferences.projection.value.effective.locale,
+    );
+    final configure = _applicationLifecycle.configure(
+      ApplicationWindowBehavior(
+        keepRunningInBackground: behavior.keepRunningInBackground,
+        startMinimized: behavior.startMinimized,
       ),
     );
+    final native = _nativeStartup;
+    native == null
+        ? unawaited(configure)
+        : native.preferencesConfirmed(
+            configure,
+            language,
+            startMinimized: behavior.startMinimized,
+          );
   }
 
   late final _firstUseHold = FirstUseChoiceHold(_scheduleStartupChoice);
@@ -327,122 +369,31 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     bool completelyExit = false,
     bool decliningTerms = false,
     Future<bool> Function()? beforeExit,
-  }) async {
-    if (_handlingCloseRequest || !mounted) {
-      return;
-    }
-    _handlingCloseRequest = true;
-    try {
-      if (_prompts.hasBlockingRoute &&
-          !(decliningTerms &&
-              completelyExit &&
-              _noticeFlow?.ownsCurrentRoute == true)) {
-        await _applicationLifecycle.cancelCloseRequest();
-        return;
-      }
-      final privacy = _composition.localPrivacy;
-      if (!await confirmNotificationLeave(_composition.notificationSettings)) {
-        await _applicationLifecycle.cancelCloseRequest();
-        return;
-      }
-      if (privacy != null &&
-          (privacy.dirty ||
-              privacy.saving ||
-              privacyPageLeaveGuards[privacy] != null)) {
-        final context = _navigatorKey.currentContext;
-        if (context == null ||
-            !context.mounted ||
-            !await confirmLocalPrivacyLeave(context, privacy)) {
-          await _applicationLifecycle.cancelCloseRequest();
-          return;
-        }
-      }
-      if (completelyExit) {
-        final context = _navigatorKey.currentContext;
-        if (context == null ||
-            !context.mounted ||
-            !await confirmOverlayWorkspaceLeave(
-              context,
-              _composition.overlaySettings,
-            )) {
-          await _applicationLifecycle.cancelCloseRequest();
-          return;
-        }
-        if (beforeExit != null) {
-          var prepared = false;
-          try {
-            prepared = await beforeExit();
-          } on Object {
-            prepared = false;
-          }
-          if (!prepared || !mounted || _disposed) {
-            await _applicationLifecycle.cancelCloseRequest();
-            return;
-          }
-        }
-        await _menuLifetime.completeExit();
-        await _applicationLifecycle.exitApplication();
-        return;
-      }
-      final projection = _preferences.projection.value;
-      final confirmed = projection.confirmed;
-      if (confirmed == null) {
-        await _menuLifetime.completeExit();
-        await _applicationLifecycle.exitApplication();
-        return;
-      }
-
-      var behavior = confirmed.applicationBehavior.normalize();
-      if (behavior.shouldPromptForCloseBehavior) {
-        final navigatorContext = _navigatorKey.currentContext;
-        if (navigatorContext == null || !navigatorContext.mounted) {
-          await _applicationLifecycle.cancelCloseRequest();
-          return;
-        }
-        final keepRunning = await showFirstCloseBehaviorPrompt(
-          navigatorContext,
-        );
-        if (keepRunning == null) {
-          await _applicationLifecycle.cancelCloseRequest();
-          return;
-        }
-        behavior = behavior.copyWith(
-          keepRunningInBackground: keepRunning,
-          closeBehaviorChoiceMade: true,
-        );
-        if (!await _preferences.setApplicationBehavior(behavior)) {
-          await _applicationLifecycle.cancelCloseRequest();
-          if (mounted && navigatorContext.mounted) {
-            ScaffoldMessenger.of(navigatorContext).showSnackBar(
-              starBridgeTimedSnackBar(
-                content: Text(
-                  AppStrings.of(navigatorContext)
-                      .text('settings.lifecycle.close.saveFailed'),
-                ),
-              ),
-            );
-          }
-          return;
-        }
-      }
-
-      if (behavior.keepRunningInBackground) {
-        final showHint = !behavior.backgroundHintShown;
-        await _applicationLifecycle.hideToTray(showHint: showHint);
-        if (showHint) {
-          await _preferences.setApplicationBehavior(
-            behavior.copyWith(backgroundHintShown: true),
-          );
-        }
-      } else {
-        await _menuLifetime.completeExit();
-        await _applicationLifecycle.exitApplication();
-      }
-    } finally {
+  }) => handleApplicationCloseRequest(
+    tryStart: () {
+      if (_handlingCloseRequest || !mounted) return false;
+      _handlingCloseRequest = true;
+      return true;
+    },
+    isRouteBlocked: () =>
+        _prompts.hasBlockingRoute &&
+        !(decliningTerms &&
+            completelyExit &&
+            _noticeFlow?.ownsCurrentRoute == true),
+    readComposition: () => _composition,
+    navigatorContext: () => _navigatorKey.currentContext,
+    preferences: _preferences,
+    lifecycle: _applicationLifecycle,
+    menuLifetime: _menuLifetime,
+    isMounted: () => mounted,
+    canExit: () => mounted && !_disposed,
+    completelyExit: completelyExit,
+    beforeExit: beforeExit,
+    onFinished: () {
       _handlingCloseRequest = false;
       _scheduleStartupChoice();
-    }
-  }
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -515,6 +466,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     setState(() {
       _exampleScene = nextIsExample;
       _composition = nextComposition;
+      _prompts.quiet = nextComposition.globalQuiet;
     });
     if (!nextIsExample) {
       _requestHostConnection();
@@ -559,6 +511,13 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
 
   Future<void> _retryStartup() async {
     if (_disposed || _exampleScene || _startup.complete) return;
+    final native = _nativeStartup;
+    await (native == null
+        ? _retryStartupPreparation()
+        : native.manualRetry(_retryStartupPreparation));
+  }
+
+  Future<void> _retryStartupPreparation() async {
     if (!_hasConnectedHost) {
       _startup.connecting(manual: true);
       await _retryHostConnection();
@@ -568,6 +527,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     if (_preferences.projection.value.phase != AppPreferencesPhase.ready) {
       _startup.readingPreferences();
       await _preferences.retry();
+      await _nativeStartup?.configured;
     } else {
       _startup.readingAccount();
       await _startupReads?.retry();
@@ -580,13 +540,46 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     }
   }
 
-  void _finishStartupPreparation() => _startup.resolvePreparation(
-    preferencesConfirmed:
-        _preferences.projection.value.phase == AppPreferencesPhase.ready,
-    account: _composition.account.projection.value,
-    connectionMode: _composition.manualPresence?.connectionMode,
-    firstContentSettled: _startupReads?.firstContentSettled ?? true,
-  );
+  void _finishStartupPreparation() {
+    if (_startup.complete) return;
+    final source = _composition.globalQuiet;
+    final quiet = source.pendingInitialEvaluation;
+    if (_startup.nativeWindowActive && quiet != null) {
+      // The legacy runner decides whether to flash at native handoff. Keep the
+      // handoff behind the same bounded first evaluation as the Flutter UI.
+      if (!identical(_waitingForStartupQuiet, quiet)) {
+        _waitingForStartupQuiet = quiet;
+        unawaited(
+          quiet.then((_) {
+            if (!identical(_waitingForStartupQuiet, quiet)) return;
+            _waitingForStartupQuiet = null;
+            if (mounted &&
+                !_disposed &&
+                _hasConnectedHost &&
+                !_exampleScene &&
+                identical(_composition.globalQuiet, source)) {
+              _finishStartupPreparation();
+            }
+          }),
+        );
+      }
+      return;
+    }
+    final preferences = _preferences.projection.value;
+    final ready = preferences.phase == AppPreferencesPhase.ready;
+    if (!ready) {
+      _nativeStartup?.settingsFailure(
+        _preferences.lastReadError,
+        'preferences.${preferences.failure?.name ?? 'readFailed'}',
+      );
+    }
+    _startup.resolvePreparation(
+      preferencesConfirmed: ready,
+      account: _composition.account.projection.value,
+      connectionMode: _composition.manualPresence?.connectionMode,
+      firstContentSettled: _startupReads?.firstContentSettled ?? true,
+    );
+  }
 
   Future<void> _connectHost(int revision) async {
     try {
@@ -599,6 +592,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
       _startup.readingPreferences();
       await _menuLifetime.prepareStartup(lease.session);
       await _preferences.attachStore(BridgeAppPreferencesStore(lease.session));
+      await _nativeStartup?.configured;
       if (_disposed || _exampleScene || revision != _hostRevision) {
         _preferences.detachStore();
         await lease.close();
@@ -617,6 +611,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
       }
       setState(() {
         _composition = nextComposition;
+        _prompts.quiet = nextComposition.globalQuiet;
       });
       _bindPrivacyFlow(session: lease.session);
       _noticeFlow?.dispose();
@@ -685,6 +680,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
         debugPrintStack(stackTrace: stackTrace);
       }
       if (!_disposed && !_exampleScene && revision == _hostRevision) {
+        _nativeStartup?.hostFailure(error);
         _startup.hostUnavailable();
         _preferences.detachStore();
         _scheduleReconnect();
@@ -714,6 +710,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     _migrationFlow?.dispose();
     _migrationFlow = null;
     _observeStartupAccount(null);
+    _nativeStartup?.hostTerminated(termination.code, termination.exitCode);
     _startup.hostUnavailable();
     _noticeFlow?.dispose();
     _noticeFlow = null;
@@ -722,6 +719,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     if (mounted) {
       setState(() {
         _composition = nextComposition;
+        _prompts.quiet = nextComposition.globalQuiet;
       });
     } else {
       nextComposition.dispose();
@@ -735,6 +733,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     }
     _reconnectTimer = Timer(widget.reconnectDelay, () {
       _reconnectTimer = null;
+      _nativeStartup?.automaticRetry();
       _requestHostConnection();
     });
   }
@@ -773,6 +772,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     _preferences.projection.removeListener(_handlePreferencesChanged);
     _observeStartupAccount(null);
     _startup.removeListener(_handleStartupChanged);
+    _nativeStartup?.dispose();
     _startup.dispose();
     unawaited(_closeRequestSubscription?.cancel());
     if (_ownsApplicationLifecycle) {

@@ -9,16 +9,19 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_art.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_catalog.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
-import 'package:starbridge_flutter/features/achievements/achievement_collection_view.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_hall_view.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_detail.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_entry.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_extras.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_presentation.dart';
 import 'package:starbridge_flutter/features/achievements/bridge_achievement_collection.dart';
 
+import 'achievement_hall_test_helpers.dart';
+
 final _contracts = achievementCatalog
     .where((d) => d.groupId == 'contract')
     .toList();
+const _veterans = {'contract-tsg-veteran', 'contract-hyperion-veteran'};
 final _at = DateTime.utc(2026, 11, 3);
 
 AchievementCollection _collection(bool earned) => AchievementCollection(
@@ -72,10 +75,11 @@ void _fullText(WidgetTester tester, String value) {
 }
 
 void main() {
-  test('five one-time contract awards follow Journey in their exact order', () {
+  test('contract awards follow Journey in their exact order', () {
     expect(achievementCatalog.map((d) => d.groupId).toSet().toList(), [
       'journey',
       'contract',
+      'flight-school',
       'hangar',
     ]);
     expect(_contracts.map((d) => d.id), [
@@ -84,6 +88,12 @@ void main() {
       'contract-tsg-complete',
       'contract-tsg-swift',
       'contract-tsg-deathless',
+      'contract-tsg-veteran',
+      'contract-hyperion-open',
+      'contract-hyperion-lead',
+      'contract-hyperion-deathless',
+      'contract-hyperion-swift',
+      'contract-hyperion-veteran',
     ]);
     final strings = AppStrings.resolve(const Locale('zh', 'CN'));
     expect(_contracts.map((d) => strings.text(d.nameKey)), [
@@ -92,12 +102,18 @@ void main() {
       '打击群·凯旋',
       '打击群·闪击',
       '打击群·不灭',
+      '打击群·老兵',
+      '海伯利安·启封',
+      '海伯利安·主事',
+      '海伯利安·无损',
+      '海伯利安·疾行',
+      '海伯利安·老手',
     ]);
     for (final d in _contracts) {
       expect(d.groupNameKey, 'achievements.group.contract');
       expect(d.source, AchievementSource.bridge);
-      expect(d.isSeries, isFalse);
-      expect(d.target, isNull);
+      expect(d.seriesId, isNull);
+      expect(d.target, _veterans.contains(d.id) ? 5 : null);
       expect(d.metricKey, isNull);
       expect(d.unitKey, isNull);
       // 11-05: TSG four have their own art pair; 11-07: contract-first too.
@@ -109,14 +125,14 @@ void main() {
   test('awards need confirmed receipts and never use contract progress', () {
     final strings = AppStrings.resolve(const Locale('zh', 'CN'));
     for (final d in _contracts) {
+      if (_veterans.contains(d.id)) continue;
       for (final earned in [false, true]) {
         final p = AchievementPresentation(d, _collection(earned), strings);
         expect(p.earned, earned);
-        expect(p.complete, earned);
         expect(p.name, strings.text(d.nameKey));
         expect(p.progressText, isNull);
         expect(p.fraction, isNull);
-        expect(p.nextTarget, isNull);
+        expect(p.definition.target, isNull);
       }
       final unknown = AchievementPresentation(
         d,
@@ -133,36 +149,47 @@ void main() {
     }
   });
 
-  test(
-    'bridge reads contract earnedAt with only the four existing progress keys',
-    () {
-      final payload = <String, Object?>{
-        'earnedAt': {for (final d in _contracts) d.id: _at.toIso8601String()},
-        'progress': {
-          'hangar-home': 1,
-          'hangar-collection': 3,
-          'hangar-paths': 2,
-          'journey-stanton': 2,
-        },
-      };
-      final collection = BridgeAchievementCollection.parseCollection(
-        payload,
-        1,
-      );
-      expect(collection.status, AchievementCollectionStatus.ready);
-      expect(collection.earnedAt.keys, _contracts.map((d) => d.id));
-      for (final d in _contracts) {
-        expect(collection.isEarned(d.id), isTrue);
-        expect(
-          BridgeAchievementCollection.parseCollection({
-            ...payload,
-            'progress': {d.id: 1},
-          }, 1).status,
-          AchievementCollectionStatus.unavailable,
+  test('bridge reads contract awards and both veteran counts with existing progress', () {
+    final payload = <String, Object?>{
+      'earnedAt': {for (final d in _contracts) d.id: _at.toIso8601String()},
+      'progress': {
+        'hangar-home': 1,
+        'hangar-collection': 3,
+        'hangar-paths': 2,
+        'journey-stanton': 2,
+        for (final id in _veterans) id: 3,
+      },
+    };
+    final collection = BridgeAchievementCollection.parseCollection(payload, 1);
+    expect(collection.status, AchievementCollectionStatus.ready);
+    expect(collection.earnedAt.keys, _contracts.map((d) => d.id));
+    for (final d in _contracts) {
+      expect(collection.isEarned(d.id), isTrue);
+      if (_veterans.contains(d.id)) {
+        final locked = BridgeAchievementCollection.parseCollection({
+          'earnedAt': <String, String>{},
+          'progress': {d.id: 3},
+        }, 1);
+        final p = AchievementPresentation(
+          d,
+          locked,
+          AppStrings.resolve(const Locale('zh', 'CN')),
         );
+        expect(p.earned, isFalse);
+        expect(p.progressText, '3 / 5');
+        expect(p.fraction, 0.6);
+        expect(collection.progressFor(d.id), 3);
+        continue;
       }
-    },
-  );
+      expect(
+        BridgeAchievementCollection.parseCollection({
+          ...payload,
+          'progress': {d.id: 1},
+        }, 1).status,
+        AchievementCollectionStatus.unavailable,
+      );
+    }
+  });
 
   for (final locale in AppStrings.supportedLocales) {
     final strings = AppStrings.resolve(locale);
@@ -188,7 +215,10 @@ void main() {
           }
           final p = AchievementPresentation(d, _collection(false), strings);
           expect(p.condition, isNot(contains('{')));
-          if (d.id != 'contract-first') {
+          if (d.id != 'contract-first' &&
+              (!_veterans.contains(d.id) &&
+                      !d.id.startsWith('contract-hyperion-') ||
+                  locale.languageCode != 'en')) {
             expect(p.name, contains('\u00B7'));
           }
         }
@@ -218,25 +248,25 @@ void main() {
         await tester.pumpWidget(
           _app(
             locale,
-            AchievementCollectionView(
+            AchievementHallView(
               catalog: achievementCatalog,
               collection: _collection(false),
-              header: const SizedBox.shrink(),
               scrollController: scroll,
               focusNodes: focus,
               onInspect: (_, _) {},
-              scope: 1,
             ),
           ),
         );
         await tester.pumpAndSettle();
         final journey = find.byKey(
-          const Key('achievement-group-bridge:journey'),
+          const Key('achievement-hall-group-bridge:journey'),
         );
         final contract = find.byKey(
-          const Key('achievement-group-bridge:contract'),
+          const Key('achievement-hall-group-bridge:contract'),
         );
-        final hangar = find.byKey(const Key('achievement-group-bridge:hangar'));
+        final hangar = find.byKey(
+          const Key('achievement-hall-group-bridge:hangar'),
+        );
         expect(journey, findsOneWidget);
         expect(contract, findsOneWidget);
         expect(hangar, findsOneWidget);
@@ -250,17 +280,14 @@ void main() {
         );
         await tester.tap(contract);
         await tester.pumpAndSettle();
-        final rows = tester.widgetList<AchievementEntry>(
-          find.byType(AchievementEntry),
+        await chooseHallOption(
+          tester,
+          'achievement-hall-sort',
+          strings.text('achievements.catalogOrder'),
         );
-        expect(
-          rows.map((row) => row.definition.id),
-          _contracts.map((d) => d.id),
-        );
-        expect(
-          find.text(strings.text('achievements.contractTsgSwift.note')),
-          findsOneWidget,
-        );
+        expect(await allHallCardIds(tester), _contracts.map((d) => d.id));
+        // The hall keeps card copy compact; the detail-fit tests below
+        // verify the full contract note and requirements.
         expect(tester.takeException(), isNull);
       },
     );

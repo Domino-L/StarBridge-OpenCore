@@ -1,3 +1,4 @@
+using StarBridge.HostRuntime.Records;
 using System.Text.RegularExpressions;
 using StarBridge.Core.Events;
 using StarBridge.Core.Parsing;
@@ -71,6 +72,22 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
     private static readonly Lazy<GameLogLocationNameIndex> LocationNames = new(GameLogLocationNameIndex.Load);
 
     private RegexLogEventParser _parser = new();
+    internal GameplayLogObservation? DetailedRecords { get; set; }
+
+    internal void DetailedSourceLine(ReadOnlySpan<byte> line)
+    {
+        try { DetailedRecords?.SourceLine(line); }
+        catch (Exception) { }
+    }
+
+    private void RecordDetails(string line, long offset, DateTimeOffset? stamp, bool capture,
+        FleetEvent? e = null, string? region = null, bool disconnected = false)
+    {
+        if (DetailedRecords is null || stamp is not { } at) return;
+        try { DetailedRecords.Observe(line, offset, at, capture, _localHandle, e, region, disconnected); }
+        catch (Exception) { DetailedRecords.Reset(); }
+    }
+
     internal Func<string, FleetEvent?>? EventParser { get; set; }
     private FleetState _fleet = new();
     private readonly QuantumTravelContextTracker _quantumTravelContext = new();
@@ -96,11 +113,14 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
         // MissionShared). Other HUD notifications, such as joining or leaving a ship
         // channel, still drive the current ship and must keep being parsed.
         if (ContractReadingBlocked?.Invoke() != true ||
-            !line.Contains("missionId", StringComparison.OrdinalIgnoreCase)) return false;
+            (!line.Contains("missionId", StringComparison.OrdinalIgnoreCase) &&
+             !line.Contains("mission_id", StringComparison.OrdinalIgnoreCase))) return false;
         ContractLineSkipped?.Invoke(line);
         return true;
     }
     internal void ReportContractFault(Exception error, string line) => ContractFault?.Invoke(error, line);
+    internal ContractJoinNotifier? ContractCollaboration { get; set; }
+    private string? _collaborationSelf;
     internal bool TracksContracts => ContractEvidence is not null;
 
     private void EmitContractEvidence(FleetEvent e, bool live)
@@ -129,9 +149,15 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
         line.Contains("ClearDriver:", StringComparison.OrdinalIgnoreCase) ||
         line.Contains("control token", StringComparison.OrdinalIgnoreCase);
 
-    internal void Reset()
+    // A game quit inside one physical file keeps that file's fingerprint, as the
+    // archive scanner does; only a new source clears it.
+    internal void Reset(bool keepDetailedSource = false)
     {
+        if (keepDetailedSource) DetailedRecords?.DropOccupancy();
+        else DetailedRecords?.Reset();
         _parser = new();
+        ContractCollaboration?.Reset();
+        _collaborationSelf = null;
         _fleet = new();
         ResetQuantumEvidence();
         _localHandle = null;
@@ -143,12 +169,17 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
 
     internal event Action<string, string, string>? CityArrived;
 
-    internal void Observe(string line, bool live = false)
+    internal void Observe(string line, bool live = false, long offset = -1, DateTimeOffset? stamp = null, bool record = false)
     {
+        if (line.Contains("<SystemQuit>", StringComparison.OrdinalIgnoreCase) &&
+            line.Contains("CSystem::Quit", StringComparison.OrdinalIgnoreCase))
+            RecordDetails(line, offset, stamp, record, disconnected: true);
         if (Disconnect.IsMatch(line) ||
             (_serverState == "connected" && ReturnedToFrontend.IsMatch(line)))
         {
+            RecordDetails(line, offset, stamp, record, disconnected: true);
             var wasConnected = _serverState == "connected";
+            ContractCollaboration?.InvalidateTiming();
             _serverShard = null;
             _serverState = "notConnected";
             _serverRegion = null;
@@ -160,6 +191,7 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
             return;
         }
 
+        string? detailedRegion = null;
         var shard = ExtractShard(line);
         if (shard is not null)
         {
@@ -167,12 +199,16 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
             if (_serverShard is not null &&
                 !_serverShard.Equals(shard, StringComparison.OrdinalIgnoreCase))
             {
+                RecordDetails(line, offset, stamp, record, disconnected: true);
                 _fleet.Clear();
                 ResetQuantumEvidence();
             }
+            if (changed || line.Contains("<Join PU>", StringComparison.OrdinalIgnoreCase))
+                ContractCollaboration?.EnterFromLog(line);
             _serverShard = shard;
             _serverState = "connected";
             _serverRegion = ResolveRegion(shard);
+            if (changed) detailedRegion = _serverRegion;
             _publishedServerShard = ResolvePublishedShard(shard);
             if (changed) journal?.Add(new(Support.LocalGameEventCategories.Server,
                 "ServerJoined", "已连接游戏服务器",
@@ -191,6 +227,7 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
         }
         if (gameEvent is null)
         {
+            RecordDetails(line, offset, stamp, record, region: detailedRegion);
             return;
         }
 
@@ -202,10 +239,24 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
                 _fleet.Clear();
                 ResetQuantumEvidence();
             }
+            if (_collaborationSelf is not null && _collaborationSelf != gameEvent.PlayerId)
+                ContractCollaboration?.ResetAccount();
+            _collaborationSelf = gameEvent.PlayerId;
             _localHandle = gameEvent.Player;
+            RecordDetails(line, offset, stamp, record);
             Record(gameEvent);
             return;
         }
+
+        if ((gameEvent.Contract is not null || gameEvent.Type == FleetEventType.ContractLimitReached) &&
+            (_serverState == "connected" || gameEvent.Type is FleetEventType.ContractAccepted or FleetEventType.ContractShared
+                or FleetEventType.ContractEnded or FleetEventType.ContractLimitReached) &&
+            (gameEvent.Player == "LocalPlayer" ||
+             gameEvent.Player.Equals(_localHandle, StringComparison.OrdinalIgnoreCase)))
+            ContractCollaboration?.Observe(gameEvent, live, _collaborationSelf, _serverState == "connected");
+
+        // Local notification evidence stops before fleet state, journals and other consumers.
+        if (gameEvent.Type is FleetEventType.ContractPlayerLeft or FleetEventType.ContractLimitReached) return;
 
         // Arrival rows have no player identity: the parser's LocalPlayer alias
         // alone proves nothing. AUTH/NOT AUTH is not an ownership discriminator.
@@ -247,6 +298,8 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
             gameEvent = _quantumTravelContext.Resolve(gameEvent with
                 { Ship = name?.RuntimeId ?? name?.EnglishName ?? gameEvent.Ship });
         }
+
+        if (isLocalActor) RecordDetails(line, offset, stamp, record, gameEvent);
 
         // Local history uses the same parsed event, including one-shot life evidence.
         // It does not widen the existing public snapshot/ship-owner policy.
@@ -343,20 +396,22 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
     private bool ExitRevokesCurrentShip(string? exitedShip)
     {
         var occupant = _fleet.Players.FirstOrDefault(p => p.Name == "LocalPlayer");
-        var exited = GameShipNames.FindRuntimeIdentity(exitedShip);
-        var current = GameShipNames.FindRuntimeIdentity(occupant?.Ship);
-        // Unknown models remain conservative. A known different channel cannot
-        // revoke the current ship or erase its pending navigation journey.
-        if (exited is null || current is null ||
-            string.Equals(exited.RuntimeId ?? exited.EnglishName, current.RuntimeId ?? current.EnglishName,
-                StringComparison.OrdinalIgnoreCase)) return true;
+        if (!IsDifferentShipChannel(exitedShip, occupant?.Ship)) return true;
 
-        var lastKnown = GameShipNames.FindRuntimeIdentity(occupant?.LastKnownShip);
-        if (lastKnown is not null &&
-            string.Equals(exited.RuntimeId ?? exited.EnglishName, lastKnown.RuntimeId ?? lastKnown.EnglishName,
-                StringComparison.OrdinalIgnoreCase))
+        if (GameShipNames.FindRuntimeIdentity(occupant?.LastKnownShip) is not null &&
+            !IsDifferentShipChannel(exitedShip, occupant?.LastKnownShip))
             RememberRevokedInstance(occupant?.LastKnownShipInstanceId);
         return false;
+    }
+
+    internal static bool IsDifferentShipChannel(string? exitedShip, string? currentShip)
+    {
+        var exited = GameShipNames.FindRuntimeIdentity(exitedShip);
+        var current = GameShipNames.FindRuntimeIdentity(currentShip);
+        // Unknown models remain conservative.
+        return exited is not null && current is not null &&
+            !string.Equals(exited.RuntimeId ?? exited.EnglishName, current.RuntimeId ?? current.EnglishName,
+                StringComparison.OrdinalIgnoreCase);
     }
 
     private void RememberRevokedInstance(string? shipId)

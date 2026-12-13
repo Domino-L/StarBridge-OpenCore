@@ -39,22 +39,55 @@ Future<void> captureSharing(
 }
 
 void main() {
-  for (final code in ['privacy_local.owner_unavailable', 'privacy_local.read_unavailable']) {
-    testWidgets('temporary local policy recovers without save $code', (tester) async {
-      final port = NoticePrivacy()..state = 'failed'..errorCode = code;
+  test('owner unavailable maps failed and reconnecting receipts to recovery', () {
+    for (final state in ['failed', 'reconnecting']) {
+      final issue = sharingStatusIssue(
+        PrivacyPublicationView(state, errorCode: 'privacy_local.owner_unavailable'),
+        1,
+      );
+      expect(issue, 'localRecovering');
+      expect(recoveringSharingIssues, contains(issue));
+    }
+    expect(
+      sharingStatusIssue(
+        const PrivacyPublicationView('failed', errorCode: 'privacy_local.read_failed'),
+        1,
+      ),
+      'local',
+    );
+  });
+
+  for (final code in [
+    'privacy_local.owner_unavailable',
+    'privacy_local.read_unavailable',
+  ]) {
+    testWidgets('temporary local policy recovers without save $code', (
+      tester,
+    ) async {
+      final port = NoticePrivacy()
+        ..state = 'failed'
+        ..errorCode = code;
       final controller = LocalPrivacyController(port);
       final monitor = SharingStatusMonitor(controller: controller);
-      await tester.pumpWidget(app(SharingStatusNotice(status: monitor, onOpenSettings: () {})));
+      await tester.pumpWidget(
+        app(SharingStatusNotice(status: monitor, onOpenSettings: () {})),
+      );
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 31)); await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
       expect(monitor.value, 'localRecovering');
       expect(find.text('正在重新读取共享设置'), findsOneWidget);
-      port.state = 'applied'; port.errorCode = null;
-      await tester.pump(const Duration(seconds: 61)); await tester.pumpAndSettle();
+      port.state = 'applied';
+      port.errorCode = null;
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pumpAndSettle();
       expect(monitor.value, isNull);
       expect(find.text('正在重新读取共享设置'), findsNothing);
-      expect(port.writes, 0); expect(port.actions.where((a) => a == 'apply'), isEmpty);
-      await tester.pumpWidget(const SizedBox.shrink()); monitor.dispose(); controller.dispose();
+      expect(port.writes, 0);
+      expect(port.actions.where((a) => a == 'apply'), isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      monitor.dispose();
+      controller.dispose();
     });
   }
   for (final observation in ['null', '0']) {
@@ -144,39 +177,40 @@ void main() {
     monitor.dispose();
     controller.dispose();
   });
-  testWidgets('switching between issues with different delays restarts the grace', (
-    tester,
-  ) async {
-    final port = NoticePrivacy()..state = 'publishing';
-    final controller = LocalPrivacyController(port);
-    final monitor = SharingStatusMonitor(controller: controller);
-    await tester.pumpWidget(
-      app(SharingStatusNotice(status: monitor, onOpenSettings: () {})),
-    );
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 16));
-    expect(monitor.value, 'waiting');
-    // An expired 15 s "waiting" grace must not let 'service' show at once.
-    port.state = 'reconnecting';
-    await controller.refreshPublication();
-    await tester.pump(const Duration(seconds: 31));
-    expect(monitor.value, isNull);
-    // A running 5 min 'service' grace must not delay a 30 s network issue.
-    port.errorCode = 'privacy_publication.server_error';
-    await controller.refreshPublication();
-    await tester.pump(const Duration(seconds: 31));
-    expect(monitor.value, 'network');
-    // Back to 'service': the expired 30 s grace is not reused.
-    port.errorCode = null;
-    await controller.refreshPublication();
-    await tester.pump(const Duration(seconds: 31));
-    expect(monitor.value, isNull);
-    await tester.pump(const Duration(minutes: 5));
-    expect(monitor.value, 'service');
-    await tester.pumpWidget(const SizedBox.shrink());
-    monitor.dispose();
-    controller.dispose();
-  });
+  testWidgets(
+    'switching between issues with different delays restarts the grace',
+    (tester) async {
+      final port = NoticePrivacy()..state = 'publishing';
+      final controller = LocalPrivacyController(port);
+      final monitor = SharingStatusMonitor(controller: controller);
+      await tester.pumpWidget(
+        app(SharingStatusNotice(status: monitor, onOpenSettings: () {})),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 16));
+      expect(monitor.value, 'waiting');
+      // An expired 15 s "waiting" grace must not let 'service' show at once.
+      port.state = 'reconnecting';
+      await controller.refreshPublication();
+      await tester.pump(const Duration(seconds: 31));
+      expect(monitor.value, isNull);
+      // A running 5 min 'service' grace must not delay a 30 s network issue.
+      port.errorCode = 'privacy_publication.server_error';
+      await controller.refreshPublication();
+      await tester.pump(const Duration(seconds: 31));
+      expect(monitor.value, 'network');
+      // Back to 'service': the expired 30 s grace is not reused.
+      port.errorCode = null;
+      await controller.refreshPublication();
+      await tester.pump(const Duration(seconds: 31));
+      expect(monitor.value, isNull);
+      await tester.pump(const Duration(minutes: 5));
+      expect(monitor.value, 'service');
+      await tester.pumpWidget(const SizedBox.shrink());
+      monitor.dispose();
+      controller.dispose();
+    },
+  );
   testWidgets('a first publish still waits out its grace without a notice', (
     tester,
   ) async {
@@ -528,9 +562,15 @@ void main() {
     await c.refreshPublication();
     await c.refreshPublication();
     expect(monitor.value, 'statusRead');
+    expect(monitor.canRetry, isTrue);
     final prior = port.actions.length;
     await monitor.retry();
     expect(port.actions.skip(prior), ['status']);
+    port.failStatus = false;
+    await monitor.retry();
+    expect(port.actions.skip(prior), ['status', 'status']);
+    expect(monitor.value, 'withdrawal');
+    expect(monitor.canRetry, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     monitor.dispose();
     c.dispose();
@@ -566,4 +606,3 @@ void main() {
     },
   );
 }
-

@@ -97,16 +97,36 @@ void main() {
     expect(menuOverlayEn.keys.toSet(), menuOverlayZhCn.keys.toSet());
     expect(menuOverlayEn.keys.toSet(), menuOverlayZhTw.keys.toSet());
     expect(menuOverlayEn.values.where(cjk.hasMatch), isEmpty);
-    expect(menuOverlayEn.length, 335);
+    // 0.7.4 TODO 29 step 2a: +6 restricted-reason keys; +1 "open the main
+    // window" button. Partner chat package C2/C3: +4 (order not visible,
+    // rooms moved to the main window, temporary and trade conversation tags).
+    // +20 default-browser small window (D346 option A). batch125 total: 344 + 4 + 20.
+    // C7: + comms tabDirect / tabGroups. With the browser-A wiring (+4): 368 + 4 + 2.
+    // +1 "not in the menu preview" reason for the window choice (11-29).
+    // D536 -1 resumeOnline; BUILD128 adds the friends retry and identity-unavailable messages;
+    // D565 +1 window.openProfileHint (avatars) and +1 friends.openProfile (a non-friend's name).
+    // D573 +1 friends.addInMain for the compact friends window.
+    // 12-05: +4 reasons the window choice could not be read (relay off, timeout, refused, wrong form).
+    // CX-FNUX-ROWF: the friend's named more-actions trigger.
+    expect(menuOverlayEn.length, 384);
     // Every phrase exists in all three languages; none falls back to its key.
     for (final table in [menuOverlayZhCn, menuOverlayZhTw, menuOverlayEn]) {
       for (final entry in table.entries) {
         expect(entry.value.trim(), isNotEmpty, reason: entry.key);
-        expect(entry.value, isNot(contains('menu.overlay.')), reason: entry.key);
+        expect(
+          entry.value,
+          isNot(contains('menu.overlay.')),
+          reason: entry.key,
+        );
       }
     }
     for (final (key, zhCn, zhTw, en) in const [
-      ('menu.overlay.window.recover', '移回当前屏幕', '移回目前螢幕', 'Move to this screen'),
+      (
+        'menu.overlay.window.recover',
+        '移回当前屏幕',
+        '移回目前螢幕',
+        'Move to this screen',
+      ),
       ('menu.overlay.rooms.leave', '退出房间', '離開房間', 'Leave room'),
     ]) {
       expect(
@@ -202,7 +222,6 @@ void main() {
                 view: const MenuFriendsView(
                   'ready',
                   interactive: true,
-                  confirmation: (token: 'confirm1', name: 'Pilot', action: 'remove'),
                   rows: [
                     (
                       name: 'Pilot',

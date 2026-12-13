@@ -24,6 +24,40 @@ String chatText(
 }
 
 const chatCopy = <String, List<String>>{
+  '待确认消息读取失败 ·': [
+    '待确认消息读取失败 ·',
+    '待確認訊息讀取失敗 ·',
+    'Could not load pending messages ·',
+  ],
+  '重试': ['重试', '重試', 'Retry'],
+  'olderLoading': ['正在加载消息', '正在載入訊息', 'Loading messages'],
+  '还没有读到历史消息。': [
+    '还没有读到历史消息。',
+    '還沒有讀到歷史訊息。',
+    'No message history has been read yet.',
+  ],
+  '重新读取': ['重新读取', '重新讀取', 'Read again'],
+  '这里还有消息尚未同步。': [
+    '这里还有消息尚未同步。',
+    '這裡還有訊息尚未同步。',
+    'Some messages here have not synced yet.',
+  ],
+  'attachmentInvalidOrder': [
+    '订单号无效，无法打开详情。',
+    '訂單編號無效，無法開啟詳情。',
+    'Invalid order number. Order details cannot be opened.',
+  ],
+  'attachmentOrderUnavailable': [
+    '订单详情入口不可用。',
+    '訂單詳情入口無法使用。',
+    'Order details are unavailable here.',
+  ],
+  'retryConversations': ['重试会话列表', '重試對話列表', 'Retry conversation list'],
+  'retryConversationHistory': [
+    '重试此会话历史消息',
+    '重試此對話的歷史訊息',
+    'Retry message history for this conversation',
+  ],
   '更早的消息尚未同步，请向上滚动加载。': [
     '更早的消息尚未同步，请向上滚动加载。',
     '更早的訊息尚未同步，請向上捲動載入。',
@@ -130,7 +164,8 @@ const chatCopy = <String, List<String>>{
   '[订单] {name}': ['[订单] {name}', '[訂單] {name}', '[Order] {name}'],
   '最近打开的订单': ['最近打开的订单', '最近開啟的訂單', 'Recently opened orders'],
   '暂时读不到订单，请稍后再试。': [
-    '暂时读不到订单，请稍后再试。', '暫時讀不到訂單，請稍後再試。',
+    '暂时读不到订单，请稍后再试。',
+    '暫時讀不到訂單，請稍後再試。',
     'Could not load the order. Try again shortly.',
   ],
   '订单没有附上': ['订单没有附上', '訂單沒有附上', 'The order was not attached'],

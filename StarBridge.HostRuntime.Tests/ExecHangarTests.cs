@@ -7,7 +7,7 @@ using StarBridge.HostRuntime.Tools;
 using StarBridge.HostRuntime.Notifications;
 using StarBridge.NativeBridge;
 
-internal static class ExecHangarTests
+internal static partial class ExecHangarTests
 {
     private static readonly DateTimeOffset Origin = new(2026, 10, 9, 0, 0, 0, TimeSpan.Zero);
     internal static async Task Run()
@@ -22,6 +22,14 @@ internal static class ExecHangarTests
         await AutomaticGameMonitoring();
         await ContinuousMonitoring();
         await ContinuousSettingsChanges();
+        await SaveCommitFeedback();
+        await MonitorCommitFeedback();
+        await PipeReadbackOrdering();
+        await GenerationChangeWhileWaitingForRuntime();
+        await GenerationChangeAfterCommit();
+        await BridgeCancellationAtCommit(beforeCommit: true);
+        await BridgeCancellationAtCommit(beforeCommit: false);
+        await CancellationAfterCommit();
         using var f = new Fixture();
         var initial = await f.Runtime.ReadAsync();
         Check(initial.Reliable && !initial.Reminders.Enabled && initial.Windows.Count == 6, "fresh anonymous calibration, opt-in default");
@@ -71,6 +79,58 @@ internal static class ExecHangarTests
         await ChannelPolicy();
         await TestSuppressionFeedback();
         Console.WriteLine("PASS executive hangar: public config, persistence, clock/sleep, dedupe, stale cache, bridge and notification policies");
+    }
+    private static async Task SaveCommitFeedback()
+    {
+        using var f = new Fixture();
+        using var bridge = new ExecHangarBridgeDispatcher(f.Runtime, () => 3);
+        var initial = await f.Runtime.ReadAsync();
+        BridgeEnvelope Save(int expectedRevision, int beforeOpenMinutes) =>
+            BridgeEnvelope.Request("execHangar.save", "save-feedback", 3, new {
+                schemaVersion = 1, expectedRevision, enabled = true, onOpen = true,
+                beforeOpen = true, beforeOpenMinutes, beforeChange = true, beforeChangeMinutes = 5,
+                beforeClose = true, beforeCloseMinutes = 5, onClose = false
+            });
+
+        var rejected = (await bridge.DispatchAsync(Save(initial.Revision, 121))).Response;
+        Check(rejected.Error?.Code == "execHangar.invalid_request" &&
+            (await f.Runtime.ReadAsync()).Revision == initial.Revision,
+            "invalid reminder minutes are rejected before changing the revision");
+
+        // Save and ObserveGame each read the clock before Snapshot reads it.
+        f.Time.UtcReadsUntilFailure = 3;
+        var committed = (await bridge.DispatchAsync(Save(initial.Revision, 7))).Response;
+        Check(committed.Error?.Code == "execHangar.committed_unconfirmed",
+            "snapshot failure after saving is reported as committed");
+        var current = await f.Runtime.ReadAsync();
+        Check(current.Revision == initial.Revision + 1 && current.Reminders.Enabled && current.Reminders.BeforeOpenMinutes == 7,
+            "readback after the failed save response shows the new settings and revision");
+        using var restarted = new ExecHangarRuntime(f.Root, f.Client, f.Deliver, f.Time);
+        var persisted = await restarted.ReadAsync();
+        Check(persisted.Revision == current.Revision && persisted.Reminders == current.Reminders,
+            "settings and revision from the unconfirmed save were written to disk");
+
+        var conflict = (await bridge.DispatchAsync(Save(initial.Revision, 8))).Response;
+        current = await f.Runtime.ReadAsync();
+        Check(conflict.Error?.Code == "execHangar.conflict" &&
+            current.Revision == persisted.Revision && current.Reminders == persisted.Reminders,
+            "a stale revision still returns conflict and preserves the saved settings");
+    }
+    private static async Task MonitorCommitFeedback()
+    {
+        using var f = new Fixture();
+        using var bridge = new ExecHangarBridgeDispatcher(f.Runtime, () => 3);
+        var initial = await f.Runtime.ReadAsync();
+
+        // The command and both calls to ObserveGame read the clock before Snapshot.
+        f.Time.UtcReadsUntilFailure = 4;
+        var committed = (await bridge.DispatchAsync(BridgeEnvelope.Request("execHangar.continuous", "monitor-feedback", 3,
+            new { schemaVersion = 1, expectedRevision = initial.Revision }))).Response;
+        Check(committed.Error?.Code == "execHangar.committed_unconfirmed",
+            "snapshot failure after a monitoring command is reported as committed");
+        var current = await f.Runtime.ReadAsync();
+        Check(current.Revision == initial.Revision + 1 && current.Reminders.Enabled && current.MonitoringSource == "manual",
+            "readback after the failed monitoring response shows the active manual watch and new revision");
     }
     private static async Task ContinuousMonitoring()
     {
@@ -600,7 +660,13 @@ internal static class ExecHangarTests
     }
     private sealed class Clock : TimeProvider {
         private DateTimeOffset _now = Origin; private long _stamp;
-        public override DateTimeOffset GetUtcNow() => _now;
+        internal int UtcReadsUntilFailure;
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (UtcReadsUntilFailure > 0 && --UtcReadsUntilFailure == 0)
+                throw new InvalidOperationException("Injected clock failure.");
+            return _now;
+        }
         public override long GetTimestamp() => _stamp;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public void AdvanceTo(DateTimeOffset now) { _stamp += (now - _now).Ticks; _now = now; }

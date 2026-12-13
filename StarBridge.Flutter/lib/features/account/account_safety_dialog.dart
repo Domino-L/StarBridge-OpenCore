@@ -88,10 +88,16 @@ class AccountSafetyDialog extends StatelessWidget {
                       ],
                     ),
                     SizedBox(height: tokens.space.sm),
-                    SelectableText(record.text),
+                    SelectableText(
+                      record.text,
+                      contextMenuBuilder: starBridgeTextContextMenu,
+                    ),
                     if (record.outcome case final outcome?) ...[
                       SizedBox(height: tokens.space.sm),
-                      SelectableText(outcome),
+                      SelectableText(
+                        outcome,
+                        contextMenuBuilder: starBridgeTextContextMenu,
+                      ),
                     ],
                     if (record.expiresAt case final until?)
                       Text('${t('until')} ${date(until)}'),
@@ -379,6 +385,7 @@ class _AppealEditorState extends State<_AppealEditor> {
             enabled: !controller.submitting,
             decoration: InputDecoration(labelText: t('reason')),
             onChanged: (_) => setState(() {}),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
         if (outcome == AccountAppealOutcome.rejected) Text(t('appealRejected')),

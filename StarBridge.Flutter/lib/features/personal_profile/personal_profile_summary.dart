@@ -51,9 +51,12 @@ class PersonalProfileSectionHeading extends StatelessWidget {
       return title;
     }
     final actions = Wrap(
+      alignment: showTitle ? WrapAlignment.start : WrapAlignment.end,
       spacing: tokens.space.sm,
       runSpacing: tokens.space.sm,
-      crossAxisAlignment: WrapCrossAlignment.center,
+      crossAxisAlignment: showTitle
+          ? WrapCrossAlignment.center
+          : WrapCrossAlignment.start,
       children: [
         DecoratedBox(
           decoration: BoxDecoration(
@@ -71,25 +74,6 @@ class PersonalProfileSectionHeading extends StatelessWidget {
                 fill: false,
               ),
             ),
-          ),
-        ),
-        StarBridgeTooltip(
-          message: strings.text('profile.refresh'),
-          excludeFromSemantics: true,
-          child: StarBridgeActionButton(
-            controlKey: const Key('profile-refresh'),
-            semanticLabel: strings.text('profile.refresh'),
-            minHeight: tokens.density.controlHeight,
-            padding: const EdgeInsets.all(8),
-            nativeStyle:
-                (IconButtonTheme.of(context).style ?? const ButtonStyle())
-                    .copyWith(
-                      padding: const WidgetStatePropertyAll(EdgeInsets.all(8)),
-                    ),
-            onActivate: projection.operation == PersonalProfileOperation.none
-                ? (_) => onRefresh()
-                : null,
-            child: const StarBridgeIcon(StarBridgeIconSemantic.refresh),
           ),
         ),
         if (projection.local == null)
@@ -111,6 +95,25 @@ class PersonalProfileSectionHeading extends StatelessWidget {
                   ? 'profile.local.create'
                   : 'profile.edit.action',
             ),
+          ),
+        ),
+        StarBridgeTooltip(
+          message: strings.text('profile.refresh'),
+          excludeFromSemantics: true,
+          child: StarBridgeActionButton(
+            controlKey: const Key('profile-refresh'),
+            semanticLabel: strings.text('profile.refresh'),
+            minHeight: tokens.density.controlHeight,
+            padding: const EdgeInsets.all(8),
+            nativeStyle:
+                (IconButtonTheme.of(context).style ?? const ButtonStyle())
+                    .copyWith(
+                      padding: const WidgetStatePropertyAll(EdgeInsets.all(8)),
+                    ),
+            onActivate: projection.operation == PersonalProfileOperation.none
+                ? (_) => onRefresh()
+                : null,
+            child: const StarBridgeIcon(StarBridgeIconSemantic.refresh),
           ),
         ),
       ],

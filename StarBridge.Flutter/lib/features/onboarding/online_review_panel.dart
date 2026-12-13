@@ -11,8 +11,10 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../account/game_identity_verification.dart';
 import '../account/game_identity_verification_dialog.dart';
 import 'onboarding_copy.dart';
+import 'onboarding_copy_recovery.dart';
 import 'online_review_controller.dart';
 import 'online_review_port.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class OnlineReviewPanel extends StatefulWidget {
   const OnlineReviewPanel({
@@ -22,6 +24,7 @@ class OnlineReviewPanel extends StatefulWidget {
     this.onChanged,
     this.accountCard = false,
     this.autoReview = false,
+    this.realignOnError = false,
     this.onContinue,
     this.retainedAccountCard = false,
     super.key,
@@ -31,6 +34,7 @@ class OnlineReviewPanel extends StatefulWidget {
   final bool enabled;
   final Future<void> Function()? onChanged;
   final bool accountCard, autoReview;
+  final bool realignOnError;
   final bool retainedAccountCard;
   final Future<void> Function()? onContinue;
   @override
@@ -280,20 +284,38 @@ class _OnlineReviewPanelState extends State<OnlineReviewPanel> {
           ),
           SizedBox(height: t.space.sm),
         ],
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            copy.text(
-              snapshot.canConfirm &&
-                      snapshot.localHandle != null &&
-                      snapshot.localHandle!.toLowerCase() ==
-                          snapshot.authoritativeHandle?.toLowerCase()
-                  ? 'onlineReview.namesMatch'
-                  : 'onlineReview.$status',
+        if (card == null ||
+            snapshot.accountGameIdentityVerified ||
+            status != 'verificationRequired')
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              copy.text(
+                snapshot.canConfirm &&
+                        snapshot.localHandle != null &&
+                        snapshot.localHandle!.toLowerCase() ==
+                            snapshot.authoritativeHandle?.toLowerCase()
+                    ? 'onlineReview.namesMatch'
+                    : status == 'verificationRequired'
+                    ? 'accountCard.unverified'
+                    : status == 'recoveryRequired'
+                    ? 'onlineReview.unavailable'
+                    : 'onlineReview.$status',
+              ),
+              style: TextStyle(color: t.colors.textSecondary),
             ),
-            style: TextStyle(color: t.colors.textSecondary),
           ),
-        ),
+        if (view.errorCode case final code?) ...[
+          Text(onlineReviewFailureText(copy, code)),
+          SelectableText(
+            '${copy.text('onlineReview.errorCode')} $code',
+            contextMenuBuilder: starBridgeTextContextMenu,
+            style: TextStyle(
+              color: t.colors.textSecondary,
+              fontSize: t.typography.bodySmall,
+            ),
+          ),
+        ],
         if (!view.busy &&
             !view.error &&
             (!widget.autoReview || mismatch) &&
@@ -303,7 +325,10 @@ class _OnlineReviewPanelState extends State<OnlineReviewPanel> {
             copy.text('onlineReview.localHandle'),
             style: Theme.of(context).textTheme.labelLarge,
           ),
-          SelectableText(snapshot.localHandle!),
+          SelectableText(
+            snapshot.localHandle!,
+            contextMenuBuilder: starBridgeTextContextMenu,
+          ),
         ],
         if (!view.busy &&
             !view.error &&
@@ -314,7 +339,10 @@ class _OnlineReviewPanelState extends State<OnlineReviewPanel> {
             copy.text('onlineReview.scmHandle'),
             style: Theme.of(context).textTheme.labelLarge,
           ),
-          SelectableText(snapshot.authoritativeHandle!),
+          SelectableText(
+            snapshot.authoritativeHandle!,
+            contextMenuBuilder: starBridgeTextContextMenu,
+          ),
         ],
         SizedBox(height: t.space.md),
         Wrap(
@@ -417,7 +445,7 @@ class _OnlineReviewPanelState extends State<OnlineReviewPanel> {
                   copy.text(
                     snapshot.retainsSession
                         ? 'onlineReview.cancelResume'
-                        : 'onlineReview.cancel',
+                        : 'cancelLogin',
                   ),
                 ),
               ),
@@ -427,7 +455,9 @@ class _OnlineReviewPanelState extends State<OnlineReviewPanel> {
               onActivate: _tap(
                 widget.enabled && !view.busy
                     ? () => _run(() async {
-                        await widget.controller.refresh();
+                        await widget.controller.refresh(
+                          realign: widget.realignOnError,
+                        );
                         if (widget.autoReview &&
                             widget.controller.value.snapshot.canReview) {
                           await widget.controller.execute(

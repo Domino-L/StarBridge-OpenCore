@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_browser_citizen.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_browser_state.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_browser_tool.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_workspace_controller.dart';
@@ -34,7 +35,7 @@ Map<String, Object?> page(
   'failed': failed,
 };
 
-final class BrowserFake {
+class BrowserFake {
   final calls = <(String, Map<String, Object?>)>[];
   final tabs = <Map<String, Object?>>[page('t1'), page('t2')];
   String active = 't1';
@@ -134,6 +135,7 @@ Future<void> mount(
   GlobalKey? boundary,
   MenuBrowserPreferences preferences = const MenuBrowserPreferences(),
   MenuBrowserResumeController? resume,
+  MenuBrowserCitizenPages? citizenPages,
 }) async {
   size(tester, Size(width, height));
   await tester.pumpWidget(
@@ -155,6 +157,7 @@ Future<void> mount(
               workspace: work,
               preferences: preferences,
               resume: resume,
+              citizenPages: citizenPages,
             ),
           ),
         ),

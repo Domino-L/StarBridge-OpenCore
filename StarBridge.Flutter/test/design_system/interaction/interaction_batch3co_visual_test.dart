@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -11,7 +10,8 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_caption_
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/friends_window/friends_window_app_test.dart' show snapshot;
-import '../../features/friends/social_layout_test.dart' show loadFonts;
+import '../../features/friends/social_layout_test.dart'
+    show chatVisualFile, loadFonts;
 import 'interaction_batch3co_test.dart'
     show Chrome, caption, activate, Harness, HarnessState;
 import 'interaction_batch3cn_visual_test.dart' show pixels;
@@ -167,15 +167,31 @@ void main() {
           );
           await t.pumpAndSettle();
           final captions = find.byType(StarBridgeCaptionAction);
-          expect(captions, findsNWidgets(3));
-          for (var i = 0; i < 3; i++) {
+          // Friends are managed in their own window; only minimize and close
+          // remain in its caption. Main/social windows also retain maximize.
+          final captionCount = surface == 'friends' ? 2 : 3;
+          expect(captions, findsNWidgets(captionCount));
+          expect(caption('最小化'), findsOneWidget);
+          expect(
+            caption('最大化'),
+            surface == 'friends' ? findsNothing : findsOneWidget,
+          );
+          expect(
+            caption(switch (surface) {
+              'friends' => '关闭好友窗口',
+              'social' => '关闭聊天窗口',
+              _ => '关闭',
+            }),
+            findsOneWidget,
+          );
+          for (var i = 0; i < captionCount; i++) {
             final rect = t.getRect(captions.at(i));
             expect(rect.right, lessThanOrEqualTo(config.$1));
             if (surface != 'main') expect(rect.size, const Size(44, 34));
           }
           Future<void> shot(String state) async {
             final bytes = await pixels(t, find.byKey(frame));
-            final file = File(
+            final file = chatVisualFile(
               'build/reviews/interaction-batch3co/'
               '${suite.name}-$surface-${config.$1.toInt()}-${config.$2}-$state.png',
             );

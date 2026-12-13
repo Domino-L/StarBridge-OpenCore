@@ -5,7 +5,7 @@ namespace StarBridge.Desktop;
 public sealed partial class NativeInformationOverlayRuntime : IInformationOverlayRuntimeStateSource
 {
     private InformationOverlayRuntimeSnapshot? _publishedState;
-    private string? _publishedRegistrationFailures;
+    private long _appearanceRevision;
 
     public event Action<InformationOverlayRuntimeSnapshot>? StateChanged;
 
@@ -15,10 +15,8 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
     private void PublishStateIfChanged()
     {
         if (_disposed) return;
-        var current = Volatile.Read(ref _snapshot);
-        var failures = HotkeyRegistrationFailures;
-        if (current == _publishedState && failures == _publishedRegistrationFailures) return;
-        _publishedRegistrationFailures = failures;
+        var current = Volatile.Read(ref _snapshot) with { AppearanceRevision = _appearanceRevision };
+        if (current == _publishedState) return;
         _publishedState = current;
         if (StateChanged is not { } handlers) return;
         foreach (Action<InformationOverlayRuntimeSnapshot> handler in handlers.GetInvocationList())

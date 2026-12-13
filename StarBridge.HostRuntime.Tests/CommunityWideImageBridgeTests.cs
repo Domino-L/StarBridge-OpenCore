@@ -38,9 +38,16 @@ internal static class CommunityWideImageBridgeTests
         Check((await bridge.DispatchAsync(Crop())).Response.Status == "ok", "2 MiB accepted");
         picker.Image = "data:image/jpeg;base64," + Convert.ToBase64String(new byte[2 * 1024 * 1024 + 1]);
         Check((await bridge.DispatchAsync(Crop())).Response.Error?.Code == "communities.invalidImage", "2 MiB plus one rejected");
-        picker.Preview = new string('x', 700001);
-        Check((await bridge.DispatchAsync(Pick())).Response.Error?.Code == "communities.invalidImage", "preview bound");
-        picker.Preview = "data:image/png;base64,AQ==";
+        picker.Preview = "data:image/jpeg;base64," + Convert.ToBase64String(new byte[2 * 1024 * 1024 - 2]);
+        Check(picker.Preview.Length <= CommunityLogoBridge.WidePreviewLength &&
+            (await bridge.DispatchAsync(Pick())).Response.Status == "ok", "2048 px JPEG preview budget accepted");
+        foreach (var preview in new[] { "data:image/jpeg;base64," + new string('A', CommunityLogoBridge.WidePreviewLength - 22),
+            "data:image/png;base64,AQ==" })
+        {
+            picker.Preview = preview;
+            Check((await bridge.DispatchAsync(Pick())).Response.Error?.Code == "communities.invalidImage", "wide preview bound and JPEG only");
+        }
+        picker.Preview = "data:image/jpeg;base64,AQ==";
         picker.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var pending = bridge.DispatchAsync(Pick()).AsTask();
         Check((await bridge.DispatchAsync(Pick())).Response.Error?.Code == "communities.busy", "wide busy");
@@ -64,7 +71,7 @@ internal static class CommunityWideImageBridgeTests
     private sealed class Picker : ICommunityLogoPicker
     {
         public bool SupportsWideImage { get; set; } = true;
-        internal string Preview = "data:image/png;base64,AQ==";
+        internal string Preview = "data:image/jpeg;base64,AQ==";
         internal string Image = "data:image/jpeg;base64,AQ==";
         internal int Clears;
         internal bool Cancel, Disposed;

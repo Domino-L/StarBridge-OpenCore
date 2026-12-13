@@ -34,6 +34,8 @@ import 'package:starbridge_flutter/features/overlay_settings/overlay_settings_fe
 import 'package:starbridge_flutter/features/overlay_settings/overlay_settings_page.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_preview_identity.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_models.dart';
+import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_module_style_controls.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_slider.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_visor_layout.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_rules.dart';
 import 'package:starbridge_flutter/app/composition/account_shell_chrome.dart';
@@ -47,7 +49,6 @@ import '../onboarding/connection_mode_test.dart' show ModePort, modeFact;
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_controls.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_shortcut_summary.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_preset_bar.dart';
-import 'package:starbridge_flutter/design_system/components/coming_soon.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_layout_geometry.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_runtime_projection.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_schema.dart';
@@ -57,7 +58,6 @@ import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_e
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_editor_tools.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_fixed_previews.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_preview_content.dart';
-import 'package:starbridge_flutter/design_system/styles/overlay_appearance_preview.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_layout_editor.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_port.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_preset_import_preview.dart';
@@ -77,9 +77,104 @@ class _MenuReadLease implements MenuFriendsReadLease {
 // 0.7.3 overlay v2 (user, 11-07: "藏，等之后做v2"): the other appearances are put
 // away and only the visor is offered, so these appearance-choice tests wait for
 // v2. Turn this off when an appearance comes back.
-const _hiddenUntilV2 = true;
 
 void main() {
+  testWidgets(
+    'fleet overview opacity controls grey out in the visor with a reason',
+    (tester) async {
+      final layout = _workspaceLayout()
+          .map(OverlayWorkspaceLayoutItem.fromMap)
+          .toList();
+      // the classic overlay (Default) is hidden until v2 and shows as the
+      // visor, so in 0.7.4 every saved skin greys these out
+      for (final (skin, requested) in [
+        ('Default', 'Default'),
+        ('Visor', 'Visor'),
+        ('Visor', 'NightShadow'),
+      ]) {
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: OverlayWorkspaceModuleStyleControls(
+                group: 'fleetOverview',
+                layout: layout,
+                settings: OverlayWorkspaceSettings.fromMap({
+                  ..._completeWorkspaceSettings(),
+                  'skin': skin,
+                  'requestedSkin': requested,
+                }),
+                onLayoutChanged: (_, _) {},
+                onSettingChanged: (_, _) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (final channel in ['text', 'background', 'decoration']) {
+          final control = find.byKey(
+            Key('overlay-module-$channel-opacity-Squads'),
+          );
+          expect(control, findsOneWidget);
+          expect(
+            tester
+                .widget<StarBridgeSlider>(
+                  find.descendant(
+                    of: control,
+                    matching: find.byType(StarBridgeSlider),
+                  ),
+                )
+                .onChanged,
+            isNull,
+          );
+        }
+        expect(
+          find.byKey(const Key('overlay-module-opacity-reason-Squads')),
+          findsOneWidget,
+        );
+      }
+      // the other modules stay adjustable in the visor, with no reason line
+      await tester.pumpWidget(
+        _app(
+          SingleChildScrollView(
+            child: OverlayWorkspaceModuleStyleControls(
+              group: 'members',
+              layout: layout,
+              settings: OverlayWorkspaceSettings.fromMap({
+                ..._completeWorkspaceSettings(),
+                'skin': 'Visor',
+                'requestedSkin': 'Visor',
+              }),
+              onLayoutChanged: (_, _) {},
+              onSettingChanged: (_, _) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final channel in ['text', 'background', 'decoration']) {
+        final control = find.byKey(
+          Key('overlay-module-$channel-opacity-Members'),
+        );
+        expect(control, findsOneWidget);
+        expect(
+          tester
+              .widget<StarBridgeSlider>(
+                find.descendant(
+                  of: control,
+                  matching: find.byType(StarBridgeSlider),
+                ),
+              )
+              .onChanged,
+          isNotNull,
+        );
+      }
+      expect(
+        find.byKey(const Key('overlay-module-opacity-reason-Members')),
+        findsNothing,
+      );
+    },
+  );
+
   test('an archived transition or theme alone keeps a valid appearance', () {
     final nightShadow = _completeWorkspaceSettings()
       ..['skin'] = 'NightShadow'
@@ -1809,8 +1904,9 @@ void main() {
   test(
     'workspace adapter preserves the complete WPF settings contract',
     () async {
-      // 95 since the 11-12 events place across (94 with the viewing distance)
-      expect(OverlayWorkspaceSettings.requiredFields, hasLength(95));
+      // 95 since the 11-12 events place across (94 with the viewing distance);
+      // 97 with 夜影's module atmosphere switch (0.7.4 P1b)
+      expect(OverlayWorkspaceSettings.requiredFields, hasLength(97));
       final pair = InMemoryBridgeConnection.createPair();
       final session = BridgeClientSession(
         connection: pair.client,
@@ -1884,7 +1980,8 @@ void main() {
         isFalse,
       );
       // The fixture Host predates calm display; its six fields get defaults.
-      expect(result.settings?.values, hasLength(95));
+      // (97 with 夜影's module atmosphere switch, 0.7.4 P1b.)
+      expect(result.settings?.values, hasLength(97));
       expect(result.settings?['calmDisplay'], 'Unset');
       expect(result.settings?['crosshairMode'], 'Cross');
       expect(result.layout, hasLength(4));
@@ -2855,183 +2952,6 @@ void editorRegressionTests() {
     },
   );
 
-  test('fixed appearances enforce the WPF palette contract', () async {
-    final module = OverlaySettingsModule(
-      InMemoryOverlaySettingsAdapter(),
-      workspacePort: _MemoryWorkspacePort(_workspaceSnapshot()),
-      editorWindow: _MemoryEditorWindow(),
-    );
-    addTearDown(module.dispose);
-    await module.initialize();
-    final workspace = module.workspace!;
-    const locked = <String, (String, String)>{
-      'NightShadow': ('NightShadow', 'NightShadowFlowField'),
-    };
-
-    for (final entry in locked.entries) {
-      workspace.updateSetting('autoThemeByShip', true);
-      workspace.updateSetting('theme', 'Default');
-      workspace.updateSetting('skin', entry.key);
-      var settings = workspace.projection.value.settings!;
-      expect(settings['theme'], entry.value.$1, reason: entry.key);
-      expect(settings['autoThemeByShip'], isFalse, reason: entry.key);
-      expect(settings['startupTransitionFollowOverlayTheme'], isTrue);
-      expect(settings['startupTransitionStyle'], entry.value.$2);
-
-      workspace.updateSetting('theme', 'Drake');
-      workspace.updateSetting('autoThemeByShip', true);
-      settings = workspace.projection.value.settings!;
-      expect(settings['theme'], entry.value.$1, reason: entry.key);
-      expect(settings['autoThemeByShip'], isFalse, reason: entry.key);
-    }
-  }, skip: _hiddenUntilV2);
-
-  testWidgets('fixed appearance keeps palette fields visible and read-only', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final module = OverlaySettingsModule(
-      InMemoryOverlaySettingsAdapter(),
-      workspacePort: _MemoryWorkspacePort(_workspaceSnapshot()),
-      editorWindow: _MemoryEditorWindow(),
-    );
-    addTearDown(module.dispose);
-    await module.initialize();
-    module.workspace!.updateSetting('skin', 'NightShadow');
-
-    await tester.pumpWidget(
-      _app(
-        Scaffold(
-          body: OverlayWorkspaceSettingsGroup(
-            group: 'appearance',
-            fields: overlayWorkspaceFieldSpecs
-                .where(
-                  (field) =>
-                      field.group == 'appearance' && field.field != 'skin',
-                )
-                .toList(),
-            settings: module.workspace!.projection.value.settings!,
-            onChanged: module.workspace!.updateSetting,
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Settings are never hidden: the palette fields stay, dimmed with reason.
-    expect(find.byKey(const Key('overlay-field-theme')), findsOneWidget);
-    expect(
-      find.byKey(const Key('overlay-appearance-fixed-palette')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('overlay-field-autoThemeByShip')),
-      findsOneWidget,
-    );
-    expect(find.text('当前外观使用固定配色'), findsNWidgets(2));
-    expect(
-      find.byKey(const Key('overlay-field-nightShadowBloom')),
-      findsOneWidget,
-    );
-  }, skip: _hiddenUntilV2);
-
-  testWidgets(
-    'without entitlement facts an appearance reads as unavailable offline, not locked',
-    (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final appearances = _workspaceAppearances()
-          .map(
-            (appearance) => appearance.id == 'NightShadow'
-                ? appearance.copyWith(isAvailable: false)
-                : appearance,
-          )
-          .toList(growable: false);
-      final module = OverlaySettingsModule(
-        InMemoryOverlaySettingsAdapter(),
-        workspacePort: _MemoryWorkspacePort(
-          _workspaceSnapshot(appearancesOverride: appearances),
-        ),
-        editorWindow: _MemoryEditorWindow(),
-      );
-      addTearDown(module.dispose);
-      await module.initialize();
-      module.workspace!.setAppearanceQualificationUnknown(true);
-
-      await tester.pumpWidget(_app(OverlaySettingsPage(module: module)));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-center-entry')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('overlay-appearance-specimen-NightShadow')),
-        findsOneWidget,
-        reason: 'the appearance stays listed',
-      );
-      expect(find.text('离线时暂不可切换'), findsOneWidget);
-      expect(find.text('需要资格'), findsNothing);
-
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-card-NightShadow')),
-      );
-      await tester.pumpAndSettle();
-      final button = find.byKey(
-        const Key('overlay-appearance-apply-NightShadow'),
-      );
-      expect(tester.widget<StarBridgeActionButton>(button).onActivate, isNull);
-      expect(
-        find.descendant(of: button, matching: find.text('离线时暂不可切换')),
-        findsOneWidget,
-      );
-      expect(find.text('当前账号暂不可用'), findsNothing);
-
-      module.workspace!.setAppearanceQualificationUnknown(false);
-      await tester.pumpAndSettle();
-      expect(find.text('离线时暂不可切换'), findsNothing);
-      expect(find.text('需要资格'), findsOneWidget);
-      expect(
-        find.descendant(of: button, matching: find.text('当前账号暂不可用')),
-        findsOneWidget,
-      );
-    },
-    skip: _hiddenUntilV2,
-  );
-
-  test(
-    'a locked appearance returns on its own once entitlements come back',
-    () {
-      final all = _workspaceAppearances();
-      final locked = all
-          .map(
-            (appearance) => appearance.id == 'NightShadow'
-                ? appearance.copyWith(isAvailable: false)
-                : appearance,
-          )
-          .toList(growable: false);
-      final chosen = applyOverlayWorkspaceSettingChange(
-        _workspaceSnapshot().settings!,
-        'skin',
-        'NightShadow',
-      );
-      final offline = applyOverlayWorkspaceAppearanceAvailability(
-        chosen,
-        locked,
-      );
-      expect(offline['skin'], 'Default');
-      expect(offline['requestedSkin'], 'NightShadow');
-      final online = applyOverlayWorkspaceAppearanceAvailability(offline, all);
-      expect(online['skin'], 'NightShadow');
-      expect(online['requestedSkin'], 'NightShadow');
-    },
-    skip: _hiddenUntilV2,
-  );
-
   test(
     'the shell chrome tells the workspace when entitlement facts are gone',
     () async {
@@ -3061,9 +2981,11 @@ void editorRegressionTests() {
       final unknown = module.workspace!.appearanceQualificationUnknown;
       await mode.refresh();
       expect(unknown.value, false);
-      port.current = modeFact('offline');
-      await mode.refresh();
-      expect(unknown.value, true);
+      for (final state in ['offline', 'signInRequired', 'recoveryRequired']) {
+        port.current = modeFact(state);
+        await mode.refresh();
+        expect(unknown.value, true, reason: state);
+      }
       port.current = modeFact('online');
       await mode.refresh();
       expect(unknown.value, false);
@@ -3071,80 +2993,8 @@ void editorRegressionTests() {
   );
 
   testWidgets(
-    'appearance selector follows the runtime catalog and preserves the server lock',
-    (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final appearances = _workspaceAppearances()
-          .map(
-            (appearance) => appearance.id == 'NightShadow'
-                ? appearance.copyWith(isAvailable: false)
-                : appearance,
-          )
-          .toList(growable: false);
-      final module = OverlaySettingsModule(
-        InMemoryOverlaySettingsAdapter(),
-        workspacePort: _MemoryWorkspacePort(
-          _workspaceSnapshot(appearancesOverride: appearances),
-        ),
-        editorWindow: _MemoryEditorWindow(),
-      );
-      addTearDown(module.dispose);
-      await module.initialize();
-
-      await tester.pumpWidget(_app(OverlaySettingsPage(module: module)));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-center-entry')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(
-        find.byKey(const Key('overlay-appearance-specimen-Default')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const Key('overlay-appearance-specimen-NightShadow')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const Key('overlay-appearance-specimen-Verdict')),
-        findsNothing,
-      );
-
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-card-NightShadow')),
-      );
-      await tester.pumpAndSettle();
-      final locked = tester.widget<StarBridgeActionButton>(
-        find.byKey(const Key('overlay-appearance-apply-NightShadow')),
-      );
-      expect(locked.onActivate, isNull);
-
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-card-Verdict')),
-      );
-      await tester.pumpAndSettle();
-      final unfinished = tester.widget<StarBridgeActionButton>(
-        find.byKey(const Key('overlay-appearance-apply-Verdict')),
-      );
-      expect(unfinished.onActivate, isNull);
-      expect(
-        find.byKey(const Key('overlay-appearance-preview-unavailable-Verdict')),
-        findsOneWidget,
-      );
-
-      module.workspace!.updateSetting('skin', 'NightShadow');
-      expect(module.workspace!.projection.value.settings!['skin'], 'Default');
-      module.workspace!.updateSetting('skin', 'Verdict');
-      expect(module.workspace!.projection.value.settings!['skin'], 'Default');
-    },
-    skip: _hiddenUntilV2,
-  );
-
-  testWidgets(
+    // 0.7.4 W5: 夜影 is offered again (overlay_visor_appearance_entry_test.dart);
+    // 裁决 is still put away, so it stands for a hidden appearance here.
     '0.7.3 overlay v2: a saved hidden appearance shows as the visor and is kept on save',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
@@ -3154,12 +3004,12 @@ void editorRegressionTests() {
       for (final available in [true, false]) {
         final saved =
             OverlayWorkspaceSettings.fromMap(_completeWorkspaceSettings())
-                .withValue('skin', 'NightShadow')
-                .withValue('requestedSkin', 'NightShadow')
-                .withValue('theme', 'NightShadow');
+                .withValue('skin', 'Verdict')
+                .withValue('requestedSkin', 'Verdict')
+                .withValue('theme', 'Verdict');
         final appearances = _workspaceAppearances()
             .map(
-              (appearance) => appearance.id == 'NightShadow'
+              (appearance) => appearance.id == 'Verdict'
                   ? appearance.copyWith(isAvailable: available)
                   : appearance,
             )
@@ -3181,8 +3031,8 @@ void editorRegressionTests() {
         final settings = workspace.projection.value.settings!;
         final tag = available ? 'qualified' : 'not qualified';
         // the saved choice is read as it is, and shown as the visor
-        expect(settings['skin'], 'NightShadow', reason: tag);
-        expect(settings['requestedSkin'], 'NightShadow', reason: tag);
+        expect(settings['skin'], 'Verdict', reason: tag);
+        expect(settings['requestedSkin'], 'Verdict', reason: tag);
         expect(overlayWorkspaceShownSkin(settings), 'Visor', reason: tag);
         expect(OverlayVisorLayout.active(settings), isTrue, reason: tag);
         // the visor's own settings apply; the palette is not locked
@@ -3218,8 +3068,8 @@ void editorRegressionTests() {
         await workspace.save();
         final written = port.lastMutation!.settings!;
         expect(written['opacity'], 0.8, reason: tag);
-        expect(written['skin'], 'NightShadow', reason: tag);
-        expect(written['requestedSkin'], 'NightShadow', reason: tag);
+        expect(written['skin'], 'Verdict', reason: tag);
+        expect(written['requestedSkin'], 'Verdict', reason: tag);
       }
     },
   );
@@ -3332,122 +3182,6 @@ void editorRegressionTests() {
     expect(module.workspace!.projection.value.settings!['skin'], 'Default');
   }, skip: !const bool.fromEnvironment('STARBRIDGE_TEST_PRIVATE_APPEARANCE'));
 
-  testWidgets('unfinished Verdict stays locked and does not expose a preview', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final appearances = _workspaceAppearances()
-        .map(
-          (appearance) => appearance.id == 'Verdict'
-              ? appearance.copyWith(isAvailable: false)
-              : appearance,
-        )
-        .toList(growable: false);
-    final module = OverlaySettingsModule(
-      InMemoryOverlaySettingsAdapter(),
-      workspacePort: _MemoryWorkspacePort(
-        _workspaceSnapshot(appearancesOverride: appearances),
-      ),
-      editorWindow: _MemoryEditorWindow(),
-    );
-    addTearDown(module.dispose);
-    await module.initialize();
-
-    await tester.pumpWidget(_app(OverlaySettingsPage(module: module)));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('overlay-appearance-center-entry')));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.byKey(const Key('overlay-appearance-card-LagrangeWeave')),
-      findsNothing,
-    );
-    await tester.tap(find.byKey(const Key('overlay-appearance-card-Verdict')));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.byKey(const Key('overlay-appearance-preview-unavailable-Verdict')),
-      findsOneWidget,
-    );
-    expect(find.byType(ComingSoonBadge), findsWidgets);
-    expect(find.text('此外观即将推出'), findsOneWidget);
-    expect(find.text('制作中'), findsNothing);
-    expect(
-      tester
-          .widget<StarBridgeActionButton>(
-            find.byKey(const Key('overlay-appearance-apply-Verdict')),
-          )
-          .onActivate,
-      isNull,
-    );
-    module.workspace!.updateSetting('skin', 'Verdict');
-    expect(module.workspace!.projection.value.settings!['skin'], 'Default');
-  }, skip: _hiddenUntilV2);
-
-  testWidgets(
-    'released appearances use data-free overlay structure and apply their locked identity',
-    (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final port = _MemoryWorkspacePort(_workspaceSnapshot());
-      final module = OverlaySettingsModule(
-        InMemoryOverlaySettingsAdapter(),
-        workspacePort: port,
-        editorWindow: _MemoryEditorWindow(),
-      );
-      addTearDown(module.dispose);
-      await module.initialize();
-
-      await tester.pumpWidget(_app(OverlaySettingsPage(module: module)));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-center-entry')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byType(OverlayAppearancePreview), findsNWidgets(2));
-      for (final id in const ['Default', 'NightShadow']) {
-        final specimen = find.byKey(Key('overlay-appearance-specimen-$id'));
-        expect(specimen, findsOneWidget);
-        expect(
-          tester
-              .widgetList<Text>(
-                find.descendant(of: specimen, matching: find.byType(Text)),
-              )
-              .map((text) => text.data),
-          ['动画预览'], // Playback control only; no fabricated module content.
-        );
-      }
-      expect(
-        find.byKey(const Key('overlay-appearance-preview-unavailable-Verdict')),
-        findsOneWidget,
-      );
-
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-card-NightShadow')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('overlay-appearance-apply-NightShadow')),
-      );
-      await tester.pumpAndSettle();
-
-      final settings = module.workspace!.projection.value.settings!;
-      expect(settings['skin'], 'NightShadow');
-      expect(settings['theme'], 'NightShadow');
-      expect(settings['autoThemeByShip'], isFalse);
-      expect(settings['startupTransitionStyle'], 'NightShadowFlowField');
-      expect(module.workspace!.projection.value.dirty, isFalse);
-      expect(port.lastMutation?.settings?['skin'], 'NightShadow');
-    },
-    skip: _hiddenUntilV2,
-  );
-
   test('Flutter workspace covers every persisted WPF display setting', () {
     final source = File(
       '../StarBridge.Core/Overlay/InformationOverlaySettings.cs',
@@ -3497,7 +3231,18 @@ void editorRegressionTests() {
       OverlayWorkspaceFieldKind.readOnlyChoice,
     );
     // 0.7.3 overlay v2: only the visor is offered for now.
-    expect(field('skin').selectableOptions, const ['Visor']);
+    // 0.7.4 W5: 夜影 joins the visor (saved as Visor + NightShadow).
+    // 0.7.4 D441: 夜幕之声 joins as the fourth visor appearance.
+    expect(field('skin').selectableOptions, const [
+      'Visor',
+      'NightShadow',
+      'Verdict',
+      'NightfallSignal',
+    ]);
+    expect(field('startupTransitionStyle').selectableOptions, const [
+      'BridgeTerminal',
+    ]);
+    expect(field('nightShadowBloom').userVisible, isFalse);
     expect(field('theme').selectableOptions, const [
       'Default',
       'Anvil',
@@ -3524,25 +3269,6 @@ void editorRegressionTests() {
     // Retired event-box option; its stored bit remains in the wire model.
     expect(overlayEventTypes.map((entry) => entry.$1), isNot(contains(1024)));
   });
-
-  test('appearance-bound transition cannot be changed independently', () async {
-    final module = OverlaySettingsModule(
-      InMemoryOverlaySettingsAdapter(),
-      workspacePort: _MemoryWorkspacePort(_workspaceSnapshot()),
-      editorWindow: _MemoryEditorWindow(),
-    );
-    addTearDown(module.dispose);
-    await module.initialize();
-    final workspace = module.workspace!;
-
-    workspace.updateSetting('skin', 'NightShadow');
-    workspace.updateSetting('startupTransitionStyle', 'VerdictProtocol');
-    workspace.updateSetting('startupTransitionFollowOverlayTheme', false);
-
-    final settings = workspace.projection.value.settings!;
-    expect(settings['startupTransitionStyle'], 'NightShadowFlowField');
-    expect(settings['startupTransitionFollowOverlayTheme'], isTrue);
-  }, skip: _hiddenUntilV2);
 
   test('experience presets apply the exact WPF motion values', () async {
     final module = OverlaySettingsModule(

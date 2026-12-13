@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
-enum PersonalProfileWallpaperAttribution { none, cigFankit }
+/// Names match the manifest's `attribution` values (D58: `cigOfficialMedia`
+/// for the 182 newer pack pictures, which all use W numbers).
+enum PersonalProfileWallpaperAttribution { none, cigFankit, cigOfficialMedia }
 
 @immutable
 final class PersonalProfileWallpaperPreset {
@@ -37,9 +39,17 @@ abstract final class PersonalProfileWallpaperCatalog {
   static const noneId = 'none';
   static const defaultId = noneId;
 
-  /// Shown behind a page whose owner chose no wallpaper (user, 2026-11-02:
-  /// the Steam-style page always has a full-page picture).
+  /// Built-in full-size Fan Kit image for the default and unavailable packs.
+  /// D60 (user 11-23): the native 4K sc-4k-exterior-3, one of the old 43, so
+  /// it carries the Fan Kit notice; w54 is an ordinary newer pack picture.
   static const pageDefaultId = 'sc-4k-exterior-3';
+
+  /// Compact profile headers always have a picture, including unset IDs.
+  static String cardWallpaperId(String? id) =>
+      id != null && id != noneId && contains(id) ? id : pageDefaultId;
+  static final _packId = RegExp(r'^w[0-9]+$');
+
+  static bool isPackWallpaper(String id) => _packId.hasMatch(id);
 
   static const presets = <PersonalProfileWallpaperPreset>[
     PersonalProfileWallpaperPreset(
@@ -318,4 +328,20 @@ abstract final class PersonalProfileWallpaperCatalog {
   }
 
   static bool contains(String id) => presets.any((preset) => preset.id == id);
+
+  /// The notice for the picture actually drawn: an old Fan Kit preset (the
+  /// page default and stand-in among them, D60) keeps the Fan Kit notice;
+  /// every W-numbered pack picture is an official CIG release (D58).
+  static PersonalProfileWallpaperAttribution noticeFor(
+    String shownId, {
+    bool fallbackDrawn = false,
+  }) {
+    final drawn = fallbackDrawn ? pageDefaultId : shownId;
+    if (resolve(drawn).requiresCigFankitNotice) {
+      return PersonalProfileWallpaperAttribution.cigFankit;
+    }
+    return isPackWallpaper(drawn)
+        ? PersonalProfileWallpaperAttribution.cigOfficialMedia
+        : PersonalProfileWallpaperAttribution.none;
+  }
 }

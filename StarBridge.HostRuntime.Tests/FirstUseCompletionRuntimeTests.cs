@@ -4,6 +4,8 @@ using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.Onboarding;
 using StarBridge.HostRuntime.Presence;
 using StarBridge.HostRuntime.Settings;
+using StarBridge.HostRuntime.Records;
+using StarBridge.NativeBridge;
 
 internal static class FirstUseCompletionRuntimeTests
 {
@@ -12,10 +14,33 @@ internal static class FirstUseCompletionRuntimeTests
         await BootstrapAtLog();
         await LocalFinish();
         await NoLogFinish();
+        await FinishWithSetupDefaults();
         await ChangedSettingsAndIdentity();
         await CloseDuringActualRead();
         await ProductProtocol();
         Console.WriteLine("PASS completion owner: actual local installation, device review, explicit statistics choice, changed identity/settings and physical close");
+    }
+
+    private static async Task FinishWithSetupDefaults()
+    {
+        foreach (var selected in new[] { false, true })
+        {
+            await using var f = await Fixture.Create();
+            var mode = f.Runtime.FirstUseMode!;
+            var snapshot = f.Data.Store.Read();
+            if (!selected)
+            {
+                f.Data.Store.DeferLog(snapshot.Revision, Op(), () => true);
+                snapshot = f.Data.Store.Read();
+            }
+            await f.Completion.FinishSetupAsync(mode.ControlGeneration, mode.Current, snapshot, default);
+            var receipt = new FirstUseCompletionStore(f.Data.Device).Read();
+            Check(receipt is { SetupOnly: true, ProfileId: null, Mode: "local" } &&
+                receipt.LogDeferred == !selected && receipt.SourceKey == snapshot.SelectedSourceKey,
+                "Both setup choices persist without an identity or device review");
+            Check((await f.Completion.ReadAsync()).State == "completed" && f.Network.Calls == 0,
+                "Setup-only completion closes setup with no account calls");
+        }
     }
 
     private static async Task BootstrapAtLog()
@@ -63,6 +88,88 @@ internal static class FirstUseCompletionRuntimeTests
             "Finishing local setup contacts no account, registers no startup, invokes no native command and sends no notice");
         Check(new FirstUseCompletionStore(f.Data.Device).Read()?.Mode == "local", "Completion survives actual store reopen");
         await Expect(() => f.Completion.FinishAsync(ready.CompletionKey!));
+    }
+
+    internal static async Task LocalRecordsDeviceOutcome(FirstUseBusinessOwnerTests.RecordsOutcome outcome)
+    {
+        await using var f = await Fixture.Create();
+        var root = f.Data.Device;
+        var receipt = new FirstUseCompletionStore(root);
+        var devicePath = Path.Combine(root, FirstUseLocalRecordsChoiceStore.FileName);
+        var receiptLock = Path.Combine(root, "first-use-completion-v1", "state.bin.lock");
+        var snapshot = f.Data.Store.Read();
+        f.Data.Store.DeferLog(snapshot.Revision, Op(), () => true);
+        await f.Review();
+        var choice = f.Runtime.FirstUseStatistics!.ReadConsent(() => true);
+        f.Runtime.FirstUseStatistics.ConfirmConsent(choice.ChoiceKey!, false, () => true);
+
+        await using var native = new NativeAccountRuntimeBinding(f.Runtime);
+        using var guide = new FirstUseBridgeDispatcher(root, f.Runtime, native,
+            new FirstUseStartupReader(root, () => new("fresh", "0.7.3")), new NoPicker(),
+            _ => throw new InvalidOperationException("Local completion cannot install an online account"), () => "en");
+        var mode = f.Runtime.FirstUseMode!;
+        async Task Finish(bool enabled, string? error = null)
+        {
+            var read = (await guide.DispatchAsync(BridgeEnvelope.Request("onboarding.read", Op(),
+                mode.ControlGeneration, new { schemaVersion = 1 }))).Response;
+            var facts = read.Payload.GetProperty("facts");
+            // Local mode has no evidence key: keep the explicit null, the checkpoint requires all four fields.
+            var body = System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+            {
+                ["schemaVersion"] = 1,
+                ["expectedStateKey"] = read.Payload.GetProperty("stateKey").GetString(),
+                ["checkpoint"] = new Dictionary<string, object?>
+                {
+                    ["step"] = "summary", ["mode"] = "local",
+                    ["sourceKey"] = facts.GetProperty("sourceKey").GetString(),
+                    ["evidenceKey"] = facts.GetProperty("evidenceKey").GetString()
+                },
+                ["localRecordsEnabled"] = enabled
+            });
+            var finished = (await guide.DispatchAsync(BridgeEnvelope.Request("onboarding.finish", Op(), mode.ControlGeneration,
+                body))).Response;
+            Check(error is null ? finished.Status == "ok" : finished.Error?.Code == error,
+                "Local bridge finish result: " + finished.Error?.Code);
+        }
+        FileStream Hold(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+
+        void CheckReopened(bool completed)
+        {
+            var device = new FirstUseLocalRecordsChoiceStore(root);
+            Check(device.Read() == (completed ? FirstUseLocalRecordsChoice.Off : FirstUseLocalRecordsChoice.Missing),
+                "Only a receipt-bound device choice can be inherited");
+            var startup = new FirstUseStartupReader(root, () => new("fresh", "0.7.3")).Read();
+            Check(startup.Reason == (completed ? "completedSetup" : "resume"), "Cold startup matches the completion result");
+            using var records = new LocalRecordsRuntime(root, TimeProvider.System, upgrade: true);
+            var owner = new BridgeAccountContext("synthetic", "synthetic-scm", Op());
+            var view = System.Text.Json.JsonSerializer.SerializeToElement(records.Settings(owner, false));
+            Check(view.GetProperty("choice").GetString() == (completed ? "off" : "defaultOn") &&
+                view.GetProperty("enabled").GetBoolean() != completed &&
+                view.GetProperty("noticePending").GetBoolean() != completed, "A new account sees the device choice or the ordinary upgrade default");
+        }
+
+        if (outcome == FirstUseBusinessOwnerTests.RecordsOutcome.ChoiceLocked)
+        {
+            using (Hold(devicePath + ".lock")) await Finish(false, "firstUse.storage_unavailable");
+            Check(!File.Exists(devicePath) && receipt.Read() is null, "A failed device write leaves no choice or receipt");
+            CheckReopened(false);
+        }
+        if (outcome is FirstUseBusinessOwnerTests.RecordsOutcome.ReceiptLocked or FirstUseBusinessOwnerTests.RecordsOutcome.Retry)
+        {
+            using (Hold(receiptLock)) await Finish(true, "firstUse.completion_write_failed");
+            Check(File.Exists(devicePath) && receipt.Read() is null, "The receipt write failed after the device choice");
+            CheckReopened(false);
+        }
+        if (outcome is FirstUseBusinessOwnerTests.RecordsOutcome.Success or FirstUseBusinessOwnerTests.RecordsOutcome.Retry)
+        {
+            await Finish(false);
+            Check(receipt.Read() is { Mode: "local", Unconfirmed: false }, "A successful finish has a local receipt");
+            CheckReopened(true);
+        }
     }
 
     private static async Task NoLogFinish()

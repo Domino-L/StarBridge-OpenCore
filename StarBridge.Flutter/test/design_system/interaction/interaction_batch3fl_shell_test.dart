@@ -90,17 +90,20 @@ Future<void> frames(WidgetTester t, [int count = 8]) async {
   }
 }
 
-Finder navTarget(String target) => target == 'home'
-    ? find.descendant(
-        of: find.byType(BrandHomeButton),
-        matching: find.byType(SuitePressable),
-      )
-    : find.descendant(
-        of: find.byWidgetPredicate(
-          (w) => w is ShellNavigationItem && w.descriptor.route == '/tools',
-        ),
-        matching: find.byType(SuitePressable),
-      );
+Future<Finder> navTarget(WidgetTester t, String target, String source) async {
+  if (target == 'home') {
+    return find.descendant(
+      of: find.byType(BrandHomeButton),
+      matching: find.byType(SuitePressable),
+    );
+  }
+  return find.descendant(
+    of: find.byWidgetPredicate(
+      (w) => w is ShellNavigationItem && w.descriptor.route == '/tools',
+    ),
+    matching: find.byType(SuitePressable),
+  );
+}
 
 Future<void> input(WidgetTester t, Finder target, String source) async {
   expect(target, findsOneWidget);
@@ -153,6 +156,18 @@ Future<void> input(WidgetTester t, Finder target, String source) async {
 
 ShellTopBar header(WidgetTester t) =>
     t.widget<ShellTopBar>(find.byType(ShellTopBar));
+
+void expectVisitor(WidgetTester t, ShellProbe p) {
+  // Visitor pages are nested above the workspace; they change its title,
+  // without selecting the account's own profile destination.
+  expect(header(t).selected, same(p.composition.features.home));
+  expect(header(t).titleKey, 'navigation.profile');
+  final editor = find.byKey(const Key('3fl-visitor-draft'));
+  expect(editor, findsOneWidget);
+  expect(ModalRoute.of(t.element(editor))!.settings.name, '/profile/visitor');
+  expect(backTarget(t), findsOneWidget);
+}
+
 double titleProgress(WidgetTester t) => t
     .widget<StarBridgePageTransition>(
       find.descendant(
@@ -209,12 +224,12 @@ void main() {
         final p = ShellProbe(suite);
         try {
           await mount(t, p);
-          await input(t, navTarget('tools'), source);
+          await input(t, await navTarget(t, 'tools', source), source);
           expect(header(t).selected.route, '/tools');
           assertSource(t, source);
           await frames(t);
           expect(titleProgress(t), 1);
-          await input(t, navTarget('home'), source);
+          await input(t, await navTarget(t, 'home', source), source);
           expect(header(t).selected, same(p.composition.features.home));
           assertSource(t, source);
           await close(t, p);
@@ -231,7 +246,7 @@ void main() {
           try {
             await mount(t, p);
             await openVisitor(t, p, source);
-            expect(header(t).selected.route, '/profile');
+            expectVisitor(t, p);
             assertSource(t, source);
             await frames(t);
             await t.enterText(
@@ -242,12 +257,12 @@ void main() {
             p.pendingLeave = Completer<bool>();
             await input(t, backTarget(t), source);
             expect(p.leaveCalls, 1);
-            expect(header(t).selected.route, '/profile');
+            expectVisitor(t, p);
             expect(titleProgress(t), 1);
             p.pendingLeave!.complete(false);
             await frames(t);
             expect(p.draft.text, 'keep this unsaved draft');
-            expect(header(t).selected.route, '/profile');
+            expectVisitor(t, p);
             p.pendingLeave = Completer<bool>();
             await input(t, backTarget(t), source);
             expect(p.leaveCalls, 2);
@@ -274,14 +289,14 @@ void main() {
               await openVisitor(t, p, 'pointer');
               await frames(t);
               p.pendingLeave = Completer<bool>();
-              await input(t, navTarget(target), source);
+              await input(t, await navTarget(t, target, source), source);
               expect(p.leaveCalls, 1);
-              expect(header(t).selected.route, '/profile');
+              expectVisitor(t, p);
               p.pendingLeave!.complete(false);
               await frames(t);
-              expect(header(t).selected.route, '/profile');
+              expectVisitor(t, p);
               p.pendingLeave = Completer<bool>();
-              await input(t, navTarget(target), source);
+              await input(t, await navTarget(t, target, source), source);
               expect(p.leaveCalls, 2);
               p.pendingLeave!.complete(true);
               await t.pump();
@@ -317,7 +332,7 @@ void main() {
         await openVisitor(t, p, 'pointer');
         await frames(t);
         p.pendingLeave = Completer<bool>();
-        await input(t, navTarget('tools'), 'pointer');
+        await input(t, await navTarget(t, 'tools', 'pointer'), 'pointer');
         expect(p.leaveCalls, 1);
         await t.pumpWidget(const SizedBox());
         p.pendingLeave!.complete(true);

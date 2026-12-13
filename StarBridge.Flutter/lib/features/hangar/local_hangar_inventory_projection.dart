@@ -7,7 +7,7 @@ import 'local_hangar_presentation.dart';
 /// instances, persistence or account ownership; filters only choose visible rows.
 class LocalHangarInventoryProjection {
   LocalHangarInventoryProjection({
-    required this.source,
+    required List<LocalHangarShip> source,
     required LocalHangarCopy copy,
     required String query,
     required bool favoritesOnly,
@@ -15,8 +15,8 @@ class LocalHangarInventoryProjection {
     required String? size,
     required String? status,
     required String sort,
-  }) {
-    ships = source
+  }) : source = source.where((ship) => !ship.fromLog).toList() {
+    ships = this.source
         .where(
           (ship) =>
               LocalHangarNames.matches(ship, query) &&
@@ -38,7 +38,7 @@ class LocalHangarInventoryProjection {
             copy.locale,
             a,
           ).compareTo(LocalHangarNames.primary(copy.locale, b)),
-          // Official pledge date, newest first; unknown dates go last.
+          // Date of this model, newest first; unknown dates go last.
           'added' => switch ((a.acquiredOn, b.acquiredOn)) {
             (final x?, final y?) => y.compareTo(x),
             (null, null) => 0,
@@ -54,10 +54,10 @@ class LocalHangarInventoryProjection {
         return comparison != 0 ? comparison : a.id.compareTo(b.id);
       });
     }
-    roles = source
+    roles = this.source
         .map((s) => LocalHangarPresentation.fromSaved(s).role)
         .toSet();
-    sizes = source
+    sizes = this.source
         .map((s) => LocalHangarPresentation.fromSaved(s).sizeClass ?? s.size)
         .whereType<String>()
         .where((size) => copy.combatSize(size) != null)

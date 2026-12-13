@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_public_header.dart';
 
@@ -24,6 +27,9 @@ abstract final class PersonalProfileShowcaseIds {
   static const visibleByDefault = {tradeCard};
 
   static bool isShowcaseOnly(String id) => all.contains(id);
+
+  static bool belongsInSideRail(String id) =>
+      id == tradeCard || id == PersonalProfileModuleIds.skilledRoles;
 }
 
 /// One entry of the stored `showcases` list: order and the on/off switch.
@@ -110,6 +116,216 @@ abstract final class PersonalProfileShowcases {
               )
             : item.copyWith(position: -1),
     ];
+  }
+
+  /// Retains the stored side-rail entry when the layout editor writes its
+  /// list. The grid may normalize positions for display, including hidden
+  /// positions, but those positions still belong to older clients.
+  static List<Map<String, Object?>> preserveSideRailEntry(
+    List<Map<String, Object?>> edited,
+    Object? stored, {
+    required bool modules,
+  }) {
+    if (stored is! List) return edited;
+    final id = modules
+        ? PersonalProfileModuleIds.skilledRoles
+        : PersonalProfileShowcaseIds.tradeCard;
+    final index = stored.indexWhere((item) => item is Map && item['id'] == id);
+    if (index < 0) return edited;
+    final original = Map<String, Object?>.from(stored[index] as Map);
+    final replacement = edited.where((item) => item['id'] == id).firstOrNull;
+    if (modules &&
+        replacement != null &&
+        replacement['isVisible'] != original['isVisible']) {
+      original['isVisible'] = replacement['isVisible'];
+      if (original['isVisible'] == true &&
+          (original['position'] is! int || (original['position'] as int) < 0)) {
+        original['position'] = replacement['position'];
+      }
+    }
+    final result = edited.where((item) => item['id'] != id).toList();
+    if (modules && original['isVisible'] == true) {
+      // R1 P1-1: the kept entry must not share cells with another visible
+      // module, or released clients reflow the page on read.
+      final position = _freePosition(
+        result,
+        original,
+        fallback: replacement?['position'],
+      );
+      // R2 P1-1: no legal free place left (a full page): keep it hidden
+      // rather than write a position the Host rejects.
+      original['position'] = position;
+      if (position < 0) original['isVisible'] = false;
+    }
+    result.insert(index.clamp(0, result.length), original);
+    return result;
+  }
+
+  /// The editor's "show on profile" switch alone: the new skilled-roles
+  /// visibility when [after] differs from [before] only there, else null
+  /// (R1 P1-2). Such an edit must not rewrite the rest of the stored layout.
+  static bool? skilledRolesToggle(
+    Iterable<PersonalProfileModuleLayoutItem> before,
+    Iterable<PersonalProfileModuleLayoutItem> after,
+  ) {
+    const id = PersonalProfileModuleIds.skilledRoles;
+    String key(PersonalProfileModuleLayoutItem item) => jsonEncode([
+      item.size.span,
+      item.isVisible,
+      item.position,
+      item.favoriteShipIds,
+      item.showcaseExtra,
+    ]);
+    Map<String, String> others(Iterable<PersonalProfileModuleLayoutItem> v) => {
+      for (final item in v)
+        if (item.moduleId != id) item.moduleId: key(item),
+    };
+    bool visible(Iterable<PersonalProfileModuleLayoutItem> v) =>
+        v.any((item) => item.moduleId == id && item.isVisible);
+    final a = others(before), b = others(after);
+    if (a.length != b.length || a.entries.any((e) => b[e.key] != e.value)) {
+      return null;
+    }
+    final next = visible(after);
+    return next == visible(before) ? null : next;
+  }
+
+  /// The stored lists after [skilledRolesToggle]: `modules` changes only the
+  /// skilled-roles visibility (and, when it turns on, a free position);
+  /// `showcases` is null unless it holds a skilled-roles entry, whose switch
+  /// is then synced in place.
+  ///
+  /// Null when the stored modules are not a valid layout already (overlaps,
+  /// positions or spans outside the grid, R2 P1-1): the caller then takes
+  /// the ordinary save path, which lays the page out again.
+  static ({
+    List<Map<String, Object?>> modules,
+    List<Map<String, Object?>>? showcases,
+  })?
+  toggleSkilledRoles(
+    Object? storedModules,
+    Object? storedShowcases, {
+    required bool visible,
+    int? fallbackPosition,
+  }) {
+    const id = PersonalProfileModuleIds.skilledRoles;
+    if (storedModules is! List || storedModules.any((item) => item is! Map)) {
+      return null;
+    }
+    final modules = [
+      for (final item in storedModules) Map<String, Object?>.from(item as Map),
+    ];
+    if (!_validLayout(modules.where((item) => item['id'] != id))) return null;
+    var index = modules.indexWhere((item) => item['id'] == id);
+    if (index < 0) {
+      modules.add({
+        'id': id,
+        'span': PersonalProfileModuleSize.two.span,
+        'isVisible': false,
+        'position': -1,
+      });
+      index = modules.length - 1;
+    }
+    final entry = modules[index];
+    final span = entry['span'];
+    if (span is! int || span < 1 || span > PersonalProfileLayout.columnCount) {
+      return null;
+    }
+    entry['isVisible'] = visible;
+    if (visible) {
+      final position = _freePosition(
+        [
+          for (var i = 0; i < modules.length; i++)
+            if (i != index) modules[i],
+        ],
+        entry,
+        fallback: fallbackPosition,
+      );
+      if (position < 0) return null;
+      entry['position'] = position;
+    }
+    List<Map<String, Object?>>? showcases;
+    if (storedShowcases is List &&
+        storedShowcases.any((item) => item is Map && item['id'] == id)) {
+      showcases = [
+        for (final item in storedShowcases)
+          if (item is Map)
+            item['id'] == id
+                ? {...item.cast<String, Object?>(), 'isVisible': visible}
+                : Map<String, Object?>.from(item),
+      ];
+    }
+    return (modules: modules, showcases: showcases);
+  }
+
+  /// A position for [entry] that overlaps no visible entry of [others]: its
+  /// own when still free, then [fallback], then the first free place after
+  /// everything else, then any earlier free place. Only positions the Host
+  /// accepts (0..191, inside one row); -1 when there is none or the entry's
+  /// span cannot fit a row (R2 P1-1).
+  static int _freePosition(
+    List<Map<String, Object?>> others,
+    Map<String, Object?> entry, {
+    Object? fallback,
+  }) {
+    const columns = PersonalProfileLayout.columnCount;
+    const cells = PersonalProfileLayout.maximumCells;
+    final rawSpan = entry['span'];
+    final span = rawSpan is int ? rawSpan : PersonalProfileModuleSize.two.span;
+    if (span < 1 || span > columns) return -1;
+    final taken = <int>{};
+    var end = 0;
+    for (final item in others) {
+      final position = item['position'], width = item['span'];
+      if (item['isVisible'] != true || position is! int || position < 0) {
+        continue;
+      }
+      final used = width is int && width > 0 ? width : 1;
+      for (var cell = 0; cell < used; cell++) {
+        taken.add(position + cell);
+      }
+      final rowEnd = (position ~/ columns + 1) * columns;
+      if (rowEnd > end) end = rowEnd;
+    }
+    bool fits(Object? position) =>
+        position is int &&
+        position >= 0 &&
+        position + span <= cells &&
+        position % columns + span <= columns &&
+        !Iterable.generate(span, (cell) => position + cell).any(taken.contains);
+    final own = entry['position'];
+    if (fits(own)) return own as int;
+    if (fits(fallback)) return fallback as int;
+    for (var position = end; position < cells; position++) {
+      if (fits(position)) return position;
+    }
+    for (var position = 0; position < end && position < cells; position++) {
+      if (fits(position)) return position;
+    }
+    return -1;
+  }
+
+  /// Visible entries all sit inside the grid without sharing a cell.
+  static bool _validLayout(Iterable<Map<String, Object?>> modules) {
+    const columns = PersonalProfileLayout.columnCount;
+    final taken = <int>{};
+    for (final item in modules) {
+      if (item['isVisible'] != true) continue;
+      final position = item['position'], span = item['span'];
+      if (position is! int ||
+          span is! int ||
+          span < 1 ||
+          span > columns ||
+          position < 0 ||
+          position + span > PersonalProfileLayout.maximumCells ||
+          position % columns + span > columns) {
+        return false;
+      }
+      for (var cell = 0; cell < span; cell++) {
+        if (!taken.add(position + cell)) return false;
+      }
+    }
+    return true;
   }
 
   /// Only the layout items `modules` may carry.

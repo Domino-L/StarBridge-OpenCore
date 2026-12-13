@@ -8,6 +8,7 @@ namespace StarBridge.HostRuntime.Achievements;
 /// <summary>Private pending evidence only. Cloud acknowledgement owns the earned collection.</summary>
 internal sealed class HangarAchievementOutbox(string root)
 {
+    private readonly Support.UnchangedFileCache<HangarAchievementObservation?> _cache = new();
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "achievements-hangar-pending-v1");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { PropertyNameCaseInsensitive = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 8 };
@@ -20,14 +21,18 @@ internal sealed class HangarAchievementOutbox(string root)
         Check(_directory, true); Directory.CreateDirectory(_directory);
         var path = Path.Combine(_directory, hash + ".json");
         Check(path + ".lock", false);
-        return new(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        return new(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), _cache);
     }
-    internal sealed class Lease(string path, string hash, FileStream fileLock) : IDisposable
+    internal sealed class Lease(string path, string hash, FileStream fileLock, Support.UnchangedFileCache<HangarAchievementObservation?> cache) : IDisposable
     {
         internal HangarAchievementObservation? Read()
         {
             Check(Path.GetDirectoryName(path)!, true);
             if (!Check(path, false)) return null;
+            return cache.Read(path, ReadContent, value => value);
+        }
+        private HangarAchievementObservation? ReadContent()
+        {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length is <= 0 or > 4096) throw new InvalidDataException();
             var bytes = new byte[(int)stream.Length]; stream.ReadExactly(bytes);

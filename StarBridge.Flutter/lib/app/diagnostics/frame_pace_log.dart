@@ -2,22 +2,37 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../platform/storage/starbridge_data_root.dart';
+
 /// Appends JSON lines with a hard size bound: the current file plus one older
 /// file, each at most [maxBytes]. Writes are queued so lines never interleave.
 final class FramePaceLog {
-  FramePaceLog(this.directory, {this.maxBytes = 1024 * 1024});
+  FramePaceLog(
+    Directory directory, {
+    StarBridgeDataRoot? dataRoot,
+    this.maxBytes = 1024 * 1024,
+    this.name = fileName,
+    this.olderName = olderFileName,
+  }) : _source = directory,
+       _dataRoot = dataRoot ?? StarBridgeDataRoot.device;
 
   static const fileName = 'frame-pace.jsonl';
   static const olderFileName = 'frame-pace.1.jsonl';
 
-  final Directory directory;
+  final Directory _source;
+  final StarBridgeDataRoot _dataRoot;
+  Directory get directory => _dataRoot.resolveDirectory(_source);
   final int maxBytes;
+  final String name;
+  final String olderName;
   Future<void> _queue = Future.value();
 
-  File get current =>
-      File('${directory.path}${Platform.pathSeparator}$fileName');
-  File get older =>
-      File('${directory.path}${Platform.pathSeparator}$olderFileName');
+  File get current => _dataRoot.resolveFile(
+    File('${_source.path}${Platform.pathSeparator}$name'),
+  );
+  File get older => _dataRoot.resolveFile(
+    File('${_source.path}${Platform.pathSeparator}$olderName'),
+  );
 
   /// Never throws: a diagnostic line that cannot be written is dropped. Each
   /// line is bounded and rotated on its own, so one oversized line never takes
@@ -43,11 +58,11 @@ final class FramePaceLog {
 
   Future<void> _write(List<int> bytes) async {
     if (bytes.length > maxBytes) return;
-    await directory.create(recursive: true);
     final file = current;
+    final previous = older;
+    await file.parent.create(recursive: true);
     final size = await file.exists() ? await file.length() : 0;
     if (size + bytes.length > maxBytes) {
-      final previous = older;
       if (await previous.exists()) await previous.delete();
       if (await file.exists()) await file.rename(previous.path);
     }

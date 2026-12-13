@@ -300,4 +300,93 @@ void main() {
     expect(writes, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('save errors sit by the buttons on a short window', (
+    tester,
+  ) async {
+    // The form scrolls on a short window; the error must not land at the end
+    // of the scrolled fields, out of view.
+    tester.view.physicalSize = const Size(900, 460);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      preview(
+        TradeProfileForm(
+          read: () async => {
+            ...fixtureProfile(),
+            'tradeStartTime': '10:00',
+            'tradeEndTime': '10:30',
+          },
+          zones: () async => [
+            {'id': 1, 'label': 'UTC', 'offsetMinutes': 0},
+          ],
+          current: () => true,
+          write: (changes) async => throw StateError('must not write'),
+        ),
+        AppearanceMode.dark,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scroll.first).position;
+    expect(position.maxScrollExtent, greaterThan(0), reason: 'form scrolls');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(position.pixels, 0);
+    final error = find.text('请选择开始和结束时间，交易时段至少 1 小时');
+    expect(error.hitTestable(), findsOneWidget);
+    final errorBox = tester.getRect(error);
+    final save = tester.getRect(find.widgetWithText(FilledButton, '保存'));
+    expect(errorBox.bottom, lessThanOrEqualTo(save.top));
+    expect(errorBox.bottom, lessThanOrEqualTo(460));
+    expect(save.top - errorBox.bottom, lessThan(80));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('long save rejection leaves the short profile form usable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final code = 'synthetic rejection ' * 80;
+    await tester.pumpWidget(
+      preview(
+        TradeProfileForm(
+          read: () async => fixtureProfile(),
+          zones: () async => [
+            {'id': 1, 'label': 'UTC', 'offsetMinutes': 0},
+          ],
+          current: () => true,
+          write: (_) async => throw MarketplaceTradeError(code),
+        ),
+        AppearanceMode.dark,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final save = find.byKey(const Key('market-trade-profile-save'));
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final error = find.textContaining(code);
+    expect(error, findsOneWidget);
+    expect(save.hitTestable(), findsOneWidget);
+    final form = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(tester.getSize(form).height, greaterThan(0));
+    expect(
+      Scrollable.of(tester.element(error)).position.maxScrollExtent,
+      greaterThan(0),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

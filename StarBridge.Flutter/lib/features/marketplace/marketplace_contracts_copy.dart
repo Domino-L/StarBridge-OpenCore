@@ -24,6 +24,10 @@ String contractText(
 }
 
 const contractCopy = <String, List<String>>{
+  'requiredField': ['请填写{field}', '請填寫{field}', 'Enter {field}'],
+  'lastPage': ['已到末页', '已到末頁', 'Last page reached'],
+  'processing': ['处理中…', '處理中…', 'Processing…'],
+  'publishing': ['发布中…', '發佈中…', 'Publishing…'],
   '状态未知': ['状态未知', '狀態未知', 'Unknown status'],
   '移出参与者': ['移出参与者', '移出參與者', 'Remove participant'],
   '移出 {name}': ['移出 {name}', '移出 {name}', 'Remove {name}'],

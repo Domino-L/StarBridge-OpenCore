@@ -1,27 +1,36 @@
-import 'package:flutter/material.dart';
-
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/interaction/starbridge_switch.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_activation_origin.dart';
-import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../overlay_settings/overlay_workspace_hotkey_card.dart';
+import '../tools/key_bindings_index.dart';
+import '../tools/key_bindings_labels.dart';
+import '../tools/key_bindings_names.dart';
+import '../tools/key_bindings_port.dart';
+import 'notification_settings_models.dart';
 
 class NotificationSettingsPanel extends StatelessWidget {
   const NotificationSettingsPanel({
     required this.icon,
-    required this.titleKey,
-    required this.descriptionKey,
     required this.child,
+    this.titleKey = '',
+    this.descriptionKey = '',
+    this.title,
+    this.description,
     this.accentColor,
     this.trailing,
     this.role = SurfaceRole.panel,
@@ -31,6 +40,9 @@ class NotificationSettingsPanel extends StatelessWidget {
   final StarBridgeIconSemantic icon;
   final String titleKey;
   final String descriptionKey;
+
+  /// Copy that lives outside AppStrings (do not disturb has its own table).
+  final String? title, description;
   final Widget child;
   final Color? accentColor;
   final Widget? trailing;
@@ -69,12 +81,12 @@ class NotificationSettingsPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      strings.text(titleKey),
+                      title ?? strings.text(titleKey),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     SizedBox(height: tokens.space.xxs),
                     Text(
-                      strings.text(descriptionKey),
+                      description ?? strings.text(descriptionKey),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -97,11 +109,13 @@ class NotificationSettingsPanel extends StatelessWidget {
 class NotificationToggleRow extends StatelessWidget {
   const NotificationToggleRow({
     required this.settingKey,
-    required this.titleKey,
-    required this.descriptionKey,
     required this.value,
     required this.enabled,
     required this.onChanged,
+    this.titleKey = '',
+    this.descriptionKey = '',
+    this.title,
+    this.description,
     this.leading,
     this.showDivider = true,
     this.badgeKey,
@@ -112,6 +126,9 @@ class NotificationToggleRow extends StatelessWidget {
   final Key settingKey;
   final String titleKey;
   final String descriptionKey;
+
+  /// Copy that lives outside AppStrings (do not disturb has its own table).
+  final String? title, description;
   final bool value;
   final bool enabled;
   final Future<bool> Function(bool value) onChanged;
@@ -126,8 +143,8 @@ class NotificationToggleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
-    final title = strings.text(titleKey);
-    final description = strings.text(descriptionKey);
+    final title = this.title ?? strings.text(titleKey);
+    final description = this.description ?? strings.text(descriptionKey);
     return StarBridgeSwitch.tile(
       value: value,
       label: title,
@@ -506,6 +523,223 @@ class _InlineBadge extends StatelessWidget {
         label,
         style: Theme.of(context).textTheme.labelSmall
             ?.copyWith(color: resolved),
+      ),
+    );
+  }
+}
+
+class RallyHotkeyScope
+    extends InheritedNotifier<ValueListenable<NotificationSettingsProjection>> {
+  const RallyHotkeyScope({
+    super.key,
+    required super.notifier,
+    required super.child,
+  });
+
+  static RallyHotkeys of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<RallyHotkeyScope>()
+          ?.notifier
+          ?.value
+          .settings
+          ?.rallyHotkeys ??
+      defaultRallyHotkeys;
+
+  /// What a rally uses now, when the Host reports it.
+  static RallyHotkeysInUse? inUse(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<RallyHotkeyScope>()
+      ?.notifier
+      ?.value
+      .settings
+      ?.rallyHotkeysInUse;
+}
+
+String formatRallyHotkeys(String template, RallyHotkeys keys) => template
+    .replaceAll('{accept}', keys.accept)
+    .replaceAll('{decline}', keys.decline);
+
+class RallyHotkeySettingsCard extends StatefulWidget {
+  const RallyHotkeySettingsCard({
+    required this.bindings,
+    required this.enabled,
+    required this.onChanged,
+    this.keyBindings,
+    this.inUse,
+    super.key,
+  });
+
+  final RallyHotkeys bindings;
+
+  /// What a rally uses now; the card says so when it is not the saved pair.
+  final RallyHotkeysInUse? inUse;
+  final bool enabled;
+  final Future<bool> Function(RallyHotkeys) onChanged;
+  final KeyBindingsPort? keyBindings;
+
+  @override
+  State<RallyHotkeySettingsCard> createState() =>
+      _RallyHotkeySettingsCardState();
+}
+
+class _RallyHotkeySettingsCardState extends State<RallyHotkeySettingsCard> {
+  final _focus = FocusNode(debugLabel: 'rally-hotkey');
+  bool? _accepting;
+  String? _error;
+  Future<KeyBindingsSnapshot>? _gameBindings;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _start(bool accept, String language) {
+    setState(() {
+      _accepting = accept;
+      _error = null;
+      // read again on every recording: the player may have changed keys in game meanwhile
+      _gameBindings = widget.keyBindings?.read('LIVE', language);
+    });
+    _focus.requestFocus();
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    final accept = _accepting;
+    if (!widget.enabled || accept == null || event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      setState(() {
+        _accepting = null;
+        _error = null;
+      });
+      return KeyEventResult.handled;
+    }
+    if (isOverlayHotkeyModifier(event.logicalKey)) {
+      return KeyEventResult.handled;
+    }
+    final binding = captureOverlayHotkey(event);
+    final other = accept ? widget.bindings.decline : widget.bindings.accept;
+    final error = switch (binding) {
+      null => 'overlay.workspace.hotkeyCaptureInvalid',
+      final String chord
+          when chord.endsWith('+F4') && chord.split('+').contains('Alt') =>
+        'settings.notification.rallyHotkey.reserved',
+      'Alt+M' => 'settings.notification.rallyHotkey.menu',
+      final String chord when shortcutChord(chord) == shortcutChord(other) =>
+        'settings.notification.rallyHotkey.duplicate',
+      _ => null,
+    };
+    setState(() {
+      _error = error;
+      if (error == null) _accepting = null;
+    });
+    if (error == null && binding != null) {
+      unawaited(
+        widget.onChanged((
+          accept: accept ? binding : widget.bindings.accept,
+          decline: accept ? widget.bindings.decline : binding,
+        )),
+      );
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final tokens = context.tokens;
+    const prefix = 'settings.notification.rallyHotkey';
+    return Focus(
+      focusNode: _focus,
+      onKeyEvent: _handleKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: tokens.space.sm,
+            runSpacing: tokens.space.xs,
+            children: [
+              for (final (accept, label, binding) in [
+                (true, 'accept', widget.bindings.accept),
+                (false, 'decline', widget.bindings.decline),
+              ])
+                StarBridgeActionButton(
+                  controlKey: Key('rally-hotkey-$label'),
+                  semanticLabel: strings.text('$prefix.$label'),
+                  onActivate: widget.enabled
+                      ? (_) => _start(accept, keyBindingLanguage(strings))
+                      : null,
+                  child: Text(
+                    "${strings.text('$prefix.$label')} · ${_accepting == accept ? strings.text('$prefix.capture') : binding}",
+                  ),
+                ),
+              StarBridgeActionButton(
+                controlKey: const Key('rally-hotkey-defaults'),
+                semanticLabel: strings.text('$prefix.defaults'),
+                onActivate: widget.enabled
+                    ? (_) {
+                        setState(() {
+                          _accepting = null;
+                          _error = null;
+                        });
+                        unawaited(widget.onChanged(defaultRallyHotkeys));
+                      }
+                    : null,
+                child: Text(strings.text('$prefix.defaults')),
+              ),
+            ],
+          ),
+          if (_error case final error?)
+            Text(
+              strings.text(error),
+              style: TextStyle(color: tokens.colors.warning),
+            ),
+          // never switch keys silently: say when the backup pair stands in, or when no pair can be used
+          if (widget.inUse case final inUse? when inUse.state != 'saved')
+            Text(
+              strings
+                  .text('$prefix.inUse.${inUse.state}')
+                  .replaceAll(
+                    '{conflict}',
+                    strings.text(
+                      '$prefix.inUse.${inUse.conflict == 'menu' ? 'menu' : 'information'}',
+                    ),
+                  )
+                  .replaceAll('{accept}', inUse.accept)
+                  .replaceAll('{decline}', inUse.decline),
+              key: const Key('rally-hotkey-in-use'),
+              style: TextStyle(color: tokens.colors.warning),
+            ),
+          if (_gameBindings case final gameBindings?)
+            FutureBuilder<KeyBindingsSnapshot>(
+              future: gameBindings,
+              builder: (context, snapshot) {
+                final game = snapshot.data;
+                if (game == null) return const SizedBox.shrink();
+                final index = KeyBindingsIndex(strings, game);
+                final candidates = {
+                  for (final chord in [
+                    widget.bindings.accept,
+                    widget.bindings.decline,
+                  ]) ...{chord, ...chord.split('+')},
+                };
+                final names = {
+                  for (final ref in index.keyboard)
+                    if (matchingShortcut(ref.entry, candidates) != null)
+                      ref.name ?? ref.action.name,
+                };
+                return names.isEmpty
+                    ? const SizedBox.shrink()
+                    : Text(
+                        strings
+                            .text('$prefix.game')
+                            .replaceAll('{actions}', names.join(' / ')),
+                        style: TextStyle(color: tokens.colors.warning),
+                      );
+              },
+            ),
+        ],
       ),
     );
   }

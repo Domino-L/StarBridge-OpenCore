@@ -103,7 +103,8 @@ internal static class ScmSpecSection9Tests
             Http = new Handler(self);
             Client = Create(Http);
             Session = new("fixture", "synthetic-owner-" + self, "Fixture", TokenMarker,
-                DateTimeOffset.UtcNow.AddHours(1), ["profile.read", "trade.read", "trade.write"]);
+                // Package B chat grants keep this fixture exercising its original behavior.
+                DateTimeOffset.UtcNow.AddHours(1), ["profile.read", "trade.read", "trade.write", "social.chat.read", "social.chat.write"]);
             Client.ChatTransport = () => { var socket = new Socket(); Sockets.Enqueue(socket); return socket; };
             Connection = Client.StartChat(OAuthPkceClient.ChatOwner(Session),
                 async t => (await Client.IssueChatTicketAsync(Session, t)).Ticket,
@@ -189,11 +190,16 @@ internal static class ScmSpecSection9Tests
         Reply(a.Live, IdMarker);
         Check((await retryCompleted.WaitAsync(TimeSpan.FromSeconds(10))).GetProperty("status").GetString() == "sent", "retry receipt");
     }
-    private static async Task Reconnect()
+    private static async Task FocusAndReconnectSubscribeWithoutAutoRead()
     {
         await using var peer = new Peer(4242);
         await peer.Ready();
         await peer.Connection.FocusAsync(909, default);
+        Check(peer.Live.Sent.Count(f => Type(f) == "chat-subscribe") == 2,
+            "initial and explicit focus subscribe frames");
+        Check(peer.Live.Sent.Where(f => Type(f) == "chat-subscribe").All(f =>
+            Body(f).GetProperty("otherUserId").ValueKind == JsonValueKind.Null),
+            "focus must not enable automatic read");
         for (var i = 1; i <= 2; i++)
         {
             peer.Live.Close();
@@ -201,8 +207,8 @@ internal static class ScmSpecSection9Tests
             await Until(() => peer.Count("resync") == expected);
             Check(peer.Http.Tickets == expected && peer.Sockets.Count == expected, "reconnect did not fetch new ticket");
             var subscribe = peer.Live.Sent.First();
-            Check(Type(subscribe) == "chat-subscribe" && Body(subscribe).GetProperty("otherUserId").GetInt64() == 909,
-                "reconnect lost subscription/focus");
+            Check(Type(subscribe) == "chat-subscribe" && Body(subscribe).GetProperty("otherUserId").ValueKind == JsonValueKind.Null,
+                "reconnect must retain push without automatic read");
         }
         var queries = peer.Sockets.Select(s => s.Connected!.Query).ToArray();
         Check(queries.Distinct().Count() == 3 && queries.SequenceEqual(new[] {
@@ -234,7 +240,7 @@ internal static class ScmSpecSection9Tests
             var method = typeof(OAuthPkceClient).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic)!;
             object?[] args = methodName == "ExchangeCodeAsync"
                 ? ["fixture", TokenMarker, Endpoint, TokenMarker, CancellationToken.None, true]
-                : ["fixture", TokenMarker, CancellationToken.None];
+                : ["fixture", TokenMarker, CancellationToken.None, null];
             Exception? error = null;
             try { await (Task)method.Invoke(client, args)!; }
             catch (InvalidOperationException ex) { error = ex; }
@@ -258,7 +264,7 @@ internal static class ScmSpecSection9Tests
         try
         {
             await MultiEndAndDuplicates(); Console.WriteLine("PASS SPEC9 multi-end receipts, failures, duplicates and stable retries");
-            await Reconnect(); Console.WriteLine("PASS SPEC9 fresh tickets, focus subscription and resync");
+            await FocusAndReconnectSubscribeWithoutAutoRead(); Console.WriteLine("PASS SPEC9 fresh tickets, push-only focus/reconnect subscription and resync");
             await BusinessCodes(); Console.WriteLine("PASS SPEC9 HTTP 200 business codes: 3 passed");
             await Diagnostics(); Console.WriteLine("PASS SPEC9 diagnostic marker exclusion");
             Console.WriteLine("PASS SPEC9 4 groups, 0 failures (offline Host contracts only)");

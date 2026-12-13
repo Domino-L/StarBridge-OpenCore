@@ -510,15 +510,16 @@ void main() {
     testWidgets('$suite notification category uses original local filter', (
       t,
     ) async {
-      size(t, const Size(1200, 850));
+      // The window owns one select for views and categories.
+      size(t, const Size(800, 850));
       final inbox = Inbox();
       addTearDown(inbox.dispose);
       await t.pumpWidget(
         scopedApp(NotificationInboxPage(controller: inbox), suite),
       );
       await t.pumpAndSettle();
-      await open(t, const Key('notification-category'), 'keyboard');
-      await select(t, 'notification-category', 'system', 'keyboard');
+      await open(t, const Key('notification-popup-filter'), 'keyboard');
+      await select(t, 'notification-popup-filter', 'cat:system', 'keyboard');
       await t.pumpAndSettle();
       expect(find.text('普通通知'), findsOneWidget);
       expect(find.text('待处理通知'), findsNothing);

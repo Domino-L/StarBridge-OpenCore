@@ -3,7 +3,11 @@ import '../../shared/ships/ship_reviewed_display.dart';
 
 /// Read-only S2 display projection. These IDs are not confirmed local inventory
 /// identities and are never submitted as an RSI scan or inventory save.
-LocalHangarShip profileHangarShip(Map value, String id) {
+LocalHangarShip profileHangarShip(
+  Map value,
+  String id, {
+  bool includeManufacturer = false,
+}) {
   final p = value['presentation'] as Map? ?? const {};
   final title = (p['title'] ?? value['displayName'] ?? value['code']) as String;
   if (title.isEmpty) throw const LocalHangarFailure('hangar.invalid_inventory');
@@ -11,6 +15,7 @@ LocalHangarShip profileHangarShip(Map value, String id) {
     id: id,
     title: title,
     catalogId: p['catalogId'] as String?,
+    manufacturer: includeManufacturer ? p['manufacturer'] as String? : null,
     cn: p['cn'] as String?,
     tw: p['tw'] as String?,
     category: p['category'] as String? ?? value['roleCategory'] as String?,
@@ -47,7 +52,8 @@ LocalHangarSnapshot? legacyProfileHangar(Map<String, Object?> payload) {
     fromLegacyProfile: true,
     ships: List.unmodifiable([
       for (var i = 0; i < rows.length; i++)
-        if ((rows[i] as Map)['isInventoryEntry'] != false)
+        if ((rows[i] as Map)['isInventoryEntry'] != false &&
+            (rows[i] as Map)['fromLog'] != true)
           profileHangarShip(rows[i] as Map, 'legacy-display-$i'),
     ]),
   );

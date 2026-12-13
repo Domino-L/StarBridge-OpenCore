@@ -17,7 +17,8 @@ class GuideSettingsSection extends StatefulWidget {
 }
 
 class _GuideSettingsSectionState extends State<GuideSettingsSection> {
-  String? _done;
+  bool? _saved;
+  bool _saving = false;
 
   @override
   Widget build(BuildContext context) {
@@ -30,14 +31,26 @@ class _GuideSettingsSectionState extends State<GuideSettingsSection> {
       valueListenable: hub.controller,
       builder: (context, state, _) {
         if (!state.available) return const SizedBox.shrink();
-        Widget action(String key, VoidCallback run) => StarBridgeActionButton(
-          controlKey: Key('guide-settings-$key'),
-          onActivate: (_) {
-            run();
-            setState(() => _done = key);
-          },
-          child: Text(copy.text('settings.$key')),
-        );
+        Widget action(String key, Future<bool> Function() run) =>
+            StarBridgeActionButton(
+              controlKey: Key('guide-settings-$key'),
+              onActivate: _saving
+                  ? null
+                  : (_) async {
+                      final epoch = hub.controller.epoch;
+                      setState(() {
+                        _saving = true;
+                        _saved = null;
+                      });
+                      final saved = await run();
+                      if (!mounted) return;
+                      setState(() {
+                        _saving = false;
+                        _saved = epoch == hub.controller.epoch ? saved : null;
+                      });
+                    },
+              child: Text(copy.text('settings.$key')),
+            );
         return KeyedSubtree(
           key: const Key('guide-settings'),
           child: widget.panel(
@@ -51,10 +64,14 @@ class _GuideSettingsSectionState extends State<GuideSettingsSection> {
                 if (state.eligible)
                   action('resetChecklist', hub.controller.resetChecklist),
                 action('resetTips', hub.controller.resetSeen),
-                if (_done != null)
+                if (_saved != null)
                   Text(
-                    copy.text('settings.done'),
-                    style: text.bodySmall?.copyWith(color: t.colors.success),
+                    copy.text(
+                      _saved! ? 'settings.done' : 'settings.saveFailed',
+                    ),
+                    style: text.bodySmall?.copyWith(
+                      color: _saved! ? t.colors.success : t.colors.danger,
+                    ),
                   ),
               ],
             ),

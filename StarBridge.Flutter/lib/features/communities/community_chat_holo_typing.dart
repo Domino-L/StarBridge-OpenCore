@@ -1,8 +1,7 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import 'community_chat_holo_effects.dart';
 
 /// The holo send button "charges" from left to right once there is something
@@ -60,122 +59,61 @@ class _Charge extends CustomClipper<Rect> {
   bool shouldReclip(_Charge old) => old.value != value;
 }
 
-/// While typing only: a faint light runs along the bottom edge of the
-/// field, and stops 0.6 s after the last key.
-class CommunityChatTypingFlow extends StatefulWidget {
-  const CommunityChatTypingFlow({
-    required this.controller,
+/// D543 (方向 A 清晰回执): on focus an accent underline grows from the
+/// centre of the field (180 ms) and shrinks back on blur. Nothing runs
+/// while typing. Reduced motion shows the line at once.
+class CommunityChatFocusLine extends StatelessWidget {
+  const CommunityChatFocusLine({
+    required this.focus,
     required this.child,
     super.key,
   });
 
-  final TextEditingController controller;
+  final FocusNode focus;
   final Widget child;
 
   @override
-  State<CommunityChatTypingFlow> createState() => _TypingFlowState();
-}
-
-class _TypingFlowState extends State<CommunityChatTypingFlow>
-    with SingleTickerProviderStateMixin {
-  late final _flow = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1800),
-  );
-  Timer? _quiet;
-  String _text = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _text = widget.controller.text;
-    widget.controller.addListener(_changed);
-  }
-
-  @override
-  void didUpdateWidget(covariant CommunityChatTypingFlow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_changed);
-      widget.controller.addListener(_changed);
-      _text = widget.controller.text;
-    }
-  }
-
-  void _changed() {
-    final text = widget.controller.text;
-    if (text == _text) return;
-    _text = text;
-    if (text.isEmpty || resolveStarBridgeInteraction(context).reduceMotion) {
-      _stop();
-      return;
-    }
-    if (!_flow.isAnimating) _flow.repeat();
-    _quiet?.cancel();
-    _quiet = Timer(const Duration(milliseconds: 600), _stop);
-  }
-
-  void _stop() {
-    _quiet?.cancel();
-    if (!mounted) return;
-    _flow
-      ..stop()
-      ..value = 0;
-  }
-
-  @override
-  void dispose() {
-    _quiet?.cancel();
-    widget.controller.removeListener(_changed);
-    _flow.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final light = communityChatHoloLight(context);
-    return Stack(
-      children: [
-        widget.child,
-        Positioned(
-          left: 10,
-          right: 10,
-          bottom: 0,
-          height: 1,
-          child: IgnorePointer(
-            child: AnimatedBuilder(
-              animation: _flow,
-              builder: (context, _) => _flow.isAnimating
-                  ? CustomPaint(painter: _FlowPainter(_flow.value, light))
-                  : const SizedBox.shrink(),
-            ),
-          ),
+    final reduce = resolveStarBridgeInteraction(context).reduceMotion;
+    final accent = context.tokens.colors.accent;
+    return ListenableBuilder(
+      listenable: focus,
+      child: child,
+      builder: (context, child) => TweenAnimationBuilder<double>(
+        tween: Tween(end: focus.hasFocus ? 1 : 0),
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        child: child,
+        builder: (context, value, child) => CustomPaint(
+          foregroundPainter: _FocusLinePainter(value, accent),
+          child: child,
         ),
-      ],
+      ),
     );
   }
 }
 
-class _FlowPainter extends CustomPainter {
-  const _FlowPainter(this.progress, this.color);
-  final double progress;
+class _FocusLinePainter extends CustomPainter {
+  const _FocusLinePainter(this.value, this.color);
+  final double value;
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final width = size.width * .22;
-    final left = progress * (size.width + width) - width;
-    final rect = Rect.fromLTWH(left, 0, width, size.height);
-    final soft = color.withValues(alpha: .6);
+    if (value <= 0) return;
+    final half = size.width / 2 * value;
     canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = LinearGradient(
-          colors: [soft.withValues(alpha: 0), soft, soft.withValues(alpha: 0)],
-        ).createShader(rect),
+      Rect.fromLTRB(
+        size.width / 2 - half,
+        size.height - 2,
+        size.width / 2 + half,
+        size.height,
+      ),
+      Paint()..color = color,
     );
   }
 
   @override
-  bool shouldRepaint(_FlowPainter old) => old.progress != progress;
+  bool shouldRepaint(_FocusLinePainter old) =>
+      old.value != value || old.color != color;
 }

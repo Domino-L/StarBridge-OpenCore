@@ -89,39 +89,46 @@ class _ApplicationUpdatePosterState extends State<ApplicationUpdatePoster> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Flexible(
-              child: Scrollbar(
-                controller: _scroll,
-                child: SingleChildScrollView(
+              // The hero image runs edge to edge, so this view keeps no
+              // scrollbar lane: the hover-only thumb sits in the 24 px end
+              // gutter and over the image, never over text (D319/D339).
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context)
+                    .copyWith(scrollbars: false),
+                child: Scrollbar(
                   controller: _scroll,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _PosterHero(
-                        announcement: widget.announcement,
-                        version: widget.version,
-                        testVersionLabel: widget.testVersionLabel,
-                        hero: widget.hero,
-                        // 窗口矮时先压图，文字和按钮不动；展开长文时只留一条。
-                        height: widget.showFullNotes
-                            ? 112
-                            : (screen.height - 372).clamp(150.0, 340.0),
-                      ),
-                      if (widget.showFullNotes && notes != null)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            _gutter,
-                            0,
-                            _gutter,
-                            _gutter,
-                          ),
-                          child: UpdateReleaseNotes(notes),
-                        )
-                      else
-                        _HighlightCards(
-                          highlights: widget.announcement.highlights,
-                          artHeight: screen.height < 700 ? 62 : 92,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _PosterHero(
+                          announcement: widget.announcement,
+                          version: widget.version,
+                          testVersionLabel: widget.testVersionLabel,
+                          hero: widget.hero,
+                          // 窗口矮时先压图，文字和按钮不动；展开长文时只留一条。
+                          height: widget.showFullNotes
+                              ? 112
+                              : (screen.height - 372).clamp(150.0, 340.0),
                         ),
-                    ],
+                        if (widget.showFullNotes && notes != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              _gutter,
+                              0,
+                              _gutter,
+                              _gutter,
+                            ),
+                            child: UpdateReleaseNotes(notes),
+                          )
+                        else
+                          _HighlightCards(
+                            highlights: widget.announcement.highlights,
+                            artHeight: screen.height < 700 ? 62 : 92,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -267,10 +274,10 @@ class _PosterHero extends StatelessWidget {
                             ),
                             if (subline.isNotEmpty && !compact) ...[
                               const SizedBox(height: 6),
+                              // Whole: the poster grows with it (its height
+                              // is a minimum, IntrinsicHeight sizes it).
                               Text(
                                 subline,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodyLarge?.copyWith(
                                   color: UpdatePosterPalette.subline,
                                 ),

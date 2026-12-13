@@ -37,8 +37,10 @@ public static class OrganizationAuthorizationPolicy
         if (context.Root.RankValue == 1)
         {
             var activation = EvaluateRootControl(context, OrganizationRootControl.Delegate);
-            return activation.Outcome == OrganizationAuthorizationOutcome.Allowed
-                ? new(OrganizationAuthorizationOutcome.Allowed, "activatedLeader") : activation;
+            if (activation.Outcome != OrganizationAuthorizationOutcome.Allowed) return activation;
+            return OrganizationRankPermissions.AllowsActivatedLeader(context.Policy, capability)
+                ? new(OrganizationAuthorizationOutcome.Allowed, "activatedLeader")
+                : new(OrganizationAuthorizationOutcome.Denied, "leaderActivityDisabled");
         }
         if (OrganizationRankAuthority.Current(context.Root, context.Actor, context))
         {
@@ -49,7 +51,7 @@ public static class OrganizationAuthorizationPolicy
             ? new OrganizationAuthorizationDecision(OrganizationAuthorizationOutcome.Unavailable, OrganizationRankAuthority.StaleReason)
             : new OrganizationAuthorizationDecision(OrganizationAuthorizationOutcome.Denied, "notGranted");
         foreach (var grant in (context.Policy.Grants ?? []).Where(g => g.Subject == context.Actor.Subject &&
-            g.Ceiling.Any(p => p.Capability == capability && p.CanUse)))
+            OrganizationActivityPermissions.FindCeiling(g, capability)?.CanUse == true))
         {
             var candidate = EvaluateGrant(context, grant, capability, false);
             if (candidate.Outcome is OrganizationAuthorizationOutcome.Allowed or OrganizationAuthorizationOutcome.Invalid) return candidate;
@@ -109,8 +111,8 @@ public static class OrganizationAuthorizationPolicy
             var role = (context.Policy.Roles ?? []).Single(r => r.Key == current.RoleKey);
             if (!role.Enabled || role.PermissionVersion != current.RolePermissionVersion)
                 return new(OrganizationAuthorizationOutcome.Denied, "roleDisabledOrBindingStale");
-            var ceiling = current.Ceiling.SingleOrDefault(p => p.Capability == capability);
-            var template = role.Permissions.SingleOrDefault(p => p.Capability == capability);
+            var ceiling = OrganizationActivityPermissions.FindCeiling(current, capability);
+            var template = OrganizationActivityPermissions.Find(role.Permissions, capability);
             var needsDelegate = requireDelegation || current.Id != leaf.Id;
             if (ceiling is null || template is null || !ceiling.CanUse || !template.CanUse ||
                 needsDelegate && (!ceiling.CanDelegate || !template.CanDelegate))

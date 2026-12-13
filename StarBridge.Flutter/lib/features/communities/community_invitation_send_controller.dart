@@ -101,6 +101,7 @@ final class CommunityInvitationSendController extends ChangeNotifier {
         destinationRef: destinationRef,
         maxUses: maxUses,
       ),
+      starting: true,
     );
   }
 
@@ -139,8 +140,9 @@ final class CommunityInvitationSendController extends ChangeNotifier {
 
   Future<void> _run(
     String id,
-    Future<CommunityInvitationProgress> Function() operation,
-  ) async {
+    Future<CommunityInvitationProgress> Function() operation, {
+    bool starting = false,
+  }) async {
     final epoch = ++_epoch;
     busy = true;
     error = null;
@@ -155,6 +157,7 @@ final class CommunityInvitationSendController extends ChangeNotifier {
         throw const FormatException();
       }
       progress = result;
+      if (starting && result.beforeDispatch) activeOperationId = null;
     } catch (failure) {
       if (!_current(epoch)) return;
       progress = CommunityInvitationProgress(
@@ -167,12 +170,14 @@ final class CommunityInvitationSendController extends ChangeNotifier {
       );
     } finally {
       if (_current(epoch)) {
-        // A failed list refresh must not erase the confirmed send outcome.
-        try {
-          final value = await port.readInvitationOutbox();
-          if (_current(epoch)) _items = List.unmodifiable(value);
-        } catch (failure) {
-          if (_current(epoch)) error = _readError(failure);
+        if (activeOperationId != null) {
+          // A failed list refresh must not erase the send outcome.
+          try {
+            final value = await port.readInvitationOutbox();
+            if (_current(epoch)) _items = List.unmodifiable(value);
+          } catch (failure) {
+            if (_current(epoch)) error = _readError(failure);
+          }
         }
         _finish(epoch);
       }

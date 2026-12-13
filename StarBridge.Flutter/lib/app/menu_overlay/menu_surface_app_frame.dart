@@ -59,7 +59,7 @@ class MenuSurfaceAppFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     navigatorObservers: [observer],
-    scrollBehavior: const StarBridgeScrollBehavior(),
+    scrollBehavior: const StarBridgeOverlayScrollBehavior(),
     debugShowCheckedModeBanner: false,
     locale: menuOverlayLocale(interaction.language),
     supportedLocales: AppStrings.supportedLocales,

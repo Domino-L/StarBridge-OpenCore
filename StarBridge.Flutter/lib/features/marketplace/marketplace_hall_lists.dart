@@ -9,6 +9,7 @@ Future<bool> loadHallPage(
   bool more = false,
   required bool Function() live,
   required void Function() notify,
+  (List<MarketRow>, int) Function(List<MarketRow>, int)? merge,
 }) async {
   if (list.loading || more && !list.more) return false;
   list
@@ -21,9 +22,12 @@ Future<bool> loadHallPage(
     final data = await read(page);
     if (!live()) return false;
     final rows = hallRows(data);
+    final combined = more ? [...list.rows, ...rows] : rows;
+    final total = marketNumber(data['total'])?.toInt() ?? rows.length;
+    final (merged, count) = merge?.call(combined, total) ?? (combined, total);
     list
-      ..rows = more ? [...list.rows, ...rows] : rows
-      ..total = (data['total'] as num?)?.toInt() ?? rows.length
+      ..rows = merged
+      ..total = count
       ..page = page;
   } on MarketplaceTradeError catch (error) {
     if (!live()) return false;

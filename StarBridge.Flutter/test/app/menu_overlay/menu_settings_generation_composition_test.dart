@@ -46,6 +46,7 @@ void main() {
                     'revision': 0,
                     'enabled': false,
                     'url': null,
+                    'scope': 'abc123',
                   }
                 : const {
                     'schemaVersion': 1,
@@ -77,6 +78,9 @@ void main() {
         session.advanceGeneration(
           1,
         ); // The existing startup/account restore boundary.
+        // The browser resume port is also scoped to the account session state
+        // (local mode vs account file); let the restore projection settle.
+        await pumpEventQueue();
         final resume = preview.browserResume!;
         final directory = preview.screenshotDirectory!;
         expect(

@@ -51,7 +51,10 @@ void main() {
       expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).theme!.brightness, Brightness.light);
       expect(InteractionScope.of(tester.element(find.byType(Scaffold))).suite, InteractionSuite.rail);
       if (kind == 'friends') {
-        final search = tester.widget<TextField>(find.byKey(const ValueKey('friends-account-search')));
+        // D573: the local filter inherits the current window appearance.
+        await tester.tap(find.byKey(const ValueKey('friends-filter-toggle')));
+        await tester.pumpAndSettle();
+        final search = tester.widget<TextField>(find.byKey(const ValueKey('friends-filter')));
         final light = FutureRestraintStyle.resolve(AppearanceMode.light);
         expect(search.decoration!.fillColor, light.surfaces.ground.fill);
         expect(search.style!.color, light.colors.textPrimary);
@@ -66,6 +69,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).theme!.brightness, Brightness.dark);
       expect(InteractionScope.of(tester.element(find.byType(Scaffold))).suite, InteractionSuite.glow);
+      if (kind == 'friends') {
+        final filter = tester.widget<TextField>(find.byKey(const ValueKey('friends-filter')));
+        final dark = FutureRestraintStyle.resolve(AppearanceMode.dark);
+        expect(filter.decoration!.fillColor, dark.surfaces.ground.fill);
+        expect(filter.style!.color, dark.colors.textPrimary);
+      }
       // A delayed earlier snapshot must not roll back the latest theme.
       await native(channel.name, 'snapshot', snapshot('light', 1));
       await tester.pumpAndSettle();

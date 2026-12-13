@@ -1,70 +1,103 @@
+import '../../support/fixed_offset_date_time.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 
-// 圣诞按本地日期 12-18 到 01-02 生效，两端都算；跨年。
+// An instant plus an injected zone becomes local civil fields. Calendar APIs
+// accept these fields, never a UTC instant disguised as a local date.
+DateTime localWallTime(DateTime instant, Duration offset) {
+  final w = instant.toUtc().add(offset);
+  return DateTime(w.year, w.month, w.day, w.hour, w.minute, w.second);
+}
+
 void main() {
   final calendar = BuiltInHolidayCalendar();
+  for (final hours in [8, -6, -10, 14]) {
+    final offset = Duration(hours: hours);
+    DateTime local(DateTime wall) {
+      final instant = DateTime.utc(
+        wall.year,
+        wall.month,
+        wall.day,
+        wall.hour,
+        wall.minute,
+        wall.second,
+      ).subtract(offset);
+      return localWallTime(instant, offset);
+    }
 
-  test('12-17 还不是圣诞，12-18 零点开始，01-02 整天都算', () {
-    expect(calendar.activeOn(DateTime(2026, 12, 17, 23, 59)), isNull);
-    expect(calendar.activeOn(DateTime(2026, 12, 18)), xmasHolidayTheme);
-    expect(calendar.activeOn(DateTime(2026, 12, 25, 12)), xmasHolidayTheme);
-    expect(calendar.activeOn(DateTime(2026, 12, 31, 23, 59)), xmasHolidayTheme);
-    expect(calendar.activeOn(DateTime(2027, 1, 1)), xmasHolidayTheme);
-    expect(calendar.activeOn(DateTime(2027, 1, 2, 23, 59)), xmasHolidayTheme);
-    expect(calendar.activeOn(DateTime(2027, 1, 3)), isNull);
-    expect(calendar.activeOn(DateTime(2027, 7, 1)), isNull);
-  });
-
-  test('下一次变化：节前指向开始日零点，节中指向结束日次日零点', () {
-    expect(
-      calendar.nextChangeAfter(DateTime(2026, 11, 3, 10)),
-      DateTime(2026, 12, 18),
-    );
-    expect(
-      calendar.nextChangeAfter(DateTime(2026, 12, 18, 0, 0, 1)),
-      DateTime(2027, 1, 3),
-    );
-    expect(
-      calendar.nextChangeAfter(DateTime(2027, 1, 2, 22)),
-      DateTime(2027, 1, 3),
-    );
-    // 刚过完节，下一次变化是今年的万圣节（10-24）。
-    expect(
-      calendar.nextChangeAfter(DateTime(2027, 1, 3, 0, 0, 1)),
-      DateTime(2027, 10, 24),
-    );
-  });
-
-  test('没有任何节日时，一天看一次', () {
-    final empty = BuiltInHolidayCalendar(const []);
-    expect(empty.activeOn(DateTime(2026, 12, 25)), isNull);
-    expect(
-      empty.nextChangeAfter(DateTime(2026, 12, 25, 8)),
-      DateTime(2026, 12, 26),
-    );
-  });
-
-  test('不跨年的节日照常判断', () {
-    const spring = HolidayDate(2, 10);
+    for (final theme in calendar.themes) {
+      test('${theme.id} four inclusive boundaries at UTC$hours', () {
+        final start = theme.start.at(2027);
+        final end = DateTime(2027, theme.end.month, theme.end.day + 1);
+        final isolated = BuiltInHolidayCalendar([theme]);
+        DateTime zoned(DateTime wall) => FixedOffsetDateTime.fromInstant(
+          DateTime.utc(
+            wall.year,
+            wall.month,
+            wall.day,
+            wall.hour,
+            wall.minute,
+            wall.second,
+          ).subtract(offset),
+          offset,
+        );
+        for (final (wall, expected) in [
+          (start.subtract(const Duration(seconds: 1)), false),
+          (start, true),
+          (end.subtract(const Duration(seconds: 1)), true),
+          (end, false),
+        ]) {
+          expect(
+            isolated.activeOn(zoned(wall)) == theme,
+            expected,
+            reason: '${theme.id} $wall UTC$hours',
+          );
+        }
+        expect(isolated.nextChangeAfter(local(start)), end);
+        expect(
+          isolated.nextChangeAfter(
+            local(start.subtract(const Duration(seconds: 1))),
+          ),
+          start,
+        );
+      });
+    }
+    test('Christmas/New Year handover and nearest alarm at UTC$hours', () {
+      for (final (wall, id, next) in [
+        (DateTime(2026, 12, 10, 23, 59, 59), null, DateTime(2026, 12, 11)),
+        (DateTime(2026, 12, 31, 23, 59, 59), 'xmas', DateTime(2027, 1, 1)),
+        (DateTime(2027, 1, 1), 'newyear', DateTime(2027, 1, 4)),
+        (DateTime(2027, 1, 3, 23, 59, 59), 'newyear', DateTime(2027, 1, 4)),
+        (DateTime(2027, 1, 4), null, DateTime(2027, 10, 24)),
+      ]) {
+        expect(calendar.activeOn(local(wall))?.id, id);
+        expect(calendar.nextChangeAfter(local(wall)), next);
+      }
+    });
+  }
+  test('future cross-year themes use the same inclusive local dates', () {
     final theme = HolidayTheme(
-      id: 'test',
-      start: spring,
-      end: const HolidayDate(2, 20),
-      iconVariant: 'test',
-      blessingKey: 'home.holiday.xmas',
+      id: 'winter',
+      start: const HolidayDate(12, 30),
+      end: const HolidayDate(1, 5),
+      iconVariant: 'default',
+      blessingKey: 'winter',
       mark: xmasHolidayTheme.mark,
       dark: xmasHolidayTheme.dark,
       light: xmasHolidayTheme.light,
       printDark: xmasHolidayTheme.printDark,
       printLight: xmasHolidayTheme.printLight,
     );
-    expect(theme.crossesYearEnd, isFalse);
-    expect(theme.containsDate(DateTime(2027, 2, 9)), isFalse);
-    expect(theme.containsDate(DateTime(2027, 2, 10)), isTrue);
-    expect(theme.containsDate(DateTime(2027, 2, 20)), isTrue);
-    expect(theme.containsDate(DateTime(2027, 2, 21)), isFalse);
-    expect(theme.containsDate(DateTime(2027, 12, 25)), isFalse);
+    final winter = BuiltInHolidayCalendar([theme]);
+    expect(winter.activeOn(DateTime(2026, 12, 29)), isNull);
+    expect(winter.activeOn(DateTime(2026, 12, 30)), theme);
+    expect(
+      winter.nextChangeAfter(DateTime(2026, 12, 31)),
+      DateTime(2027, 1, 6),
+    );
+    expect(winter.activeOn(DateTime(2027, 1, 5, 23, 59, 59)), theme);
+    expect(winter.activeOn(DateTime(2027, 1, 6)), isNull);
   });
 }

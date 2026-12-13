@@ -13,7 +13,8 @@ internal static partial class MarketplaceWriteTests
                 new StarBridge.HostRuntime.Auth.ScmHttpClient(handler), new Vault(),
                 new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
             var session = new StarBridge.HostRuntime.Auth.ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic",
-                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write"]);
+                // Package B chat grants keep this fixture exercising its original behavior.
+                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write", "social.chat.read", "social.chat.write"]);
             await using var connection = new StarBridge.HostRuntime.Auth.ScmChatConnection(
                 new("wss://fixture.invalid/infra/ws/chat"),
                 async token => (await client.IssueChatTicketAsync(session, token)).Ticket,
@@ -42,7 +43,8 @@ internal static partial class MarketplaceWriteTests
                 new StarBridge.HostRuntime.Auth.ScmHttpClient(handler), new Vault(),
                 new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
             var session = new StarBridge.HostRuntime.Auth.ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic",
-                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write"]);
+                // Package B chat grants keep this fixture exercising its original behavior.
+                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write", "social.chat.read", "social.chat.write"]);
             if (mode.StartsWith("html", StringComparison.Ordinal))
             {
                 string? code = null;

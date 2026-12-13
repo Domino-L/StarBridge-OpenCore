@@ -35,52 +35,70 @@ internal static class PlayerActivityGroupTests
                     online.Contains(name) ? "online" : "offline", false, true)).ToArray(), () => true));
             int Count() { lock (sink.Seen) return sink.Seen.Count; }
             DesktopNotification Last() { lock (sink.Seen) return sink.Seen[^1]; }
+            string Describe()
+            {
+                lock (sink.Seen) return string.Join(" | ", sink.Seen.Select(notice => notice.Activity is { } a
+                    ? $"{a.Kind}:{(a.GroupNames is { } g ? "[" + string.Join(",", g) + "]" : a.Callsign)}:online={a.OnlineNow}/{a.Tracked}"
+                    : "test"));
+            }
+            void See(bool value, string message) => Check(value, message + "; seen: " + Describe());
+            bool AnyCard(Func<PlayerActivityNotificationContent, bool> match)
+            {
+                lock (sink.Seen) return sink.Seen.Any(notice => notice.Activity is { } a && match(a));
+            }
+            // #78: wait for the expected card itself, then a quiet period long enough for any
+            // extra (split) card to surface, instead of racing fixed 150/50 ms holds.
+            async Task Arrive(Func<bool> expected)
+            {
+                await WaitFor(expected);
+                await Task.Delay(PlayerActivityRuntime.GroupHold + PlayerActivityRuntime.OfflineSettle + TimeSpan.FromMilliseconds(100));
+            }
 
             await Observe();
             await Observe("Alpha", "Bravo", "Charlie");
-            Check(Count() == 0, "three members coming online together are held for one card");
-            await WaitFor(() => Count() >= 1);
-            Check(Count() == 1, "the held members arrive as one card");
+            See(Count() == 0, "three members coming online together are held for one card");
+            await Arrive(() => AnyCard(a => a.Kind == "Online" && a.GroupNames?.Length == 3));
+            See(Count() == 1, "the held members arrive as one card");
             var group = Last().Activity!;
-            Check(group.Kind == "Online" && group.GroupNames!.SequenceEqual(new[] { "Alpha", "Bravo", "Charlie" }),
+            See(group.Kind == "Online" && group.GroupNames!.SequenceEqual(new[] { "Alpha", "Bravo", "Charlie" }),
                 "the grouped card names each member once");
-            Check(group.OnlineNow == 3 && group.Tracked == 5, "the grouped card counts online members: 3/5");
-            Check(group.MemberKey is null && group.AvatarImageData is null, "a grouped card carries no single member identity");
-            Check(Last().IsCurrent(), "a grouped card stays current while its members stay online");
+            See(group.OnlineNow == 3 && group.Tracked == 5, "the grouped card counts online members: 3/5");
+            See(group.MemberKey is null && group.AvatarImageData is null, "a grouped card carries no single member identity");
+            See(Last().IsCurrent(), "a grouped card stays current while its members stay online");
             var grouped = Last();
             await Observe("Alpha", "Bravo");
-            Check(!grouped.IsCurrent(), "a grouped card naming someone who left again is no longer current");
+            See(!grouped.IsCurrent(), "a grouped card naming someone who left again is no longer current");
 
             lock (sink.Seen) sink.Seen.Clear(); runtime.Reset();
             await Observe();
             await Observe("Alpha");
             await Observe("Alpha", "Bravo");
-            Check(Count() == 2 && sink.Seen.All(notice => notice.Activity!.GroupNames is null),
+            See(Count() == 2 && sink.Seen.All(notice => notice.Activity!.GroupNames is null),
                 "the first two members within a minute keep their own cards");
             await Observe("Alpha", "Bravo", "Charlie");
             await Observe("Alpha", "Bravo", "Charlie", "Delta");
-            Check(Count() == 2, "from the third member on, arrivals are held");
-            await WaitFor(() => Count() >= 3);
-            Check(Count() == 3 && Last().Activity!.GroupNames!.SequenceEqual(new[] { "Charlie", "Delta" }),
+            See(Count() == 2, "from the third member on, arrivals are held");
+            await Arrive(() => AnyCard(a => a.GroupNames?.SequenceEqual(new[] { "Charlie", "Delta" }) == true));
+            See(Count() == 3 && Last().Activity!.GroupNames!.SequenceEqual(new[] { "Charlie", "Delta" }),
                 "later arrivals join one card; cards already shown are not repeated");
             await Observe("Alpha", "Bravo", "Charlie", "Delta", "Echo");
-            await WaitFor(() => Count() >= 4);
-            Check(Count() == 4 && Last().Activity!.GroupNames is null && Last().Activity!.Callsign == "Echo",
+            await Arrive(() => AnyCard(a => a.GroupNames is null && a.Callsign == "Echo"));
+            See(Count() == 4 && Last().Activity!.GroupNames is null && Last().Activity!.Callsign == "Echo",
                 "a single held member still gets an ordinary card");
 
             lock (sink.Seen) sink.Seen.Clear();
             await Observe("Delta", "Echo");
-            Check(Count() == 0, "three members going offline together are held too");
-            await WaitFor(() => Count() >= 1);
-            Check(Count() == 1 && Last().Activity!.Kind == "Offline" && Last().Activity!.GroupNames!.Length == 3 &&
+            See(Count() == 0, "three members going offline together are held too");
+            await Arrive(() => AnyCard(a => a.Kind == "Offline"));
+            See(Count() == 1 && Last().Activity!.Kind == "Offline" && Last().Activity!.GroupNames?.Length == 3 &&
                 Last().Activity!.OnlineNow == 2, "going offline follows the same rule");
 
             lock (sink.Seen) sink.Seen.Clear(); runtime.Reset();
             await Observe();
             await Observe("Alpha", "Bravo", "Charlie");
             await Observe();
-            await WaitFor(() => Count() >= 1);
-            Check(Count() == 1 && Last().Activity!.Kind == "Offline",
+            await Arrive(() => AnyCard(a => a.Kind == "Offline"));
+            See(Count() == 1 && Last().Activity!.Kind == "Offline",
                 "members who left again before the card was shown get only the offline card");
 
             lock (sink.Seen) sink.Seen.Clear(); runtime.Reset();
@@ -91,15 +109,15 @@ internal static class PlayerActivityGroupTests
             var quiet = Stopwatch.StartNew();
             do
             {
-                Check(Count() == 0, "a reset (account or settings change) discards the held card");
+                See(Count() == 0, "a reset (account or settings change) discards the held card");
                 await Task.Delay(10);
             } while (quiet.Elapsed < TimeSpan.FromMilliseconds(500));
-            Check(Count() == 0, "a reset (account or settings change) discards the held card");
+            See(Count() == 0, "a reset (account or settings change) discards the held card");
 
             lock (sink.Seen) sink.Seen.Clear(); runtime.Reset();
             await Observe();
             await Observe("Alpha", "Bravo");
-            Check(Count() == 2, "two members together keep two cards");
+            See(Count() == 2, "two members together keep two cards");
             await PolicyChangeDuringHold();
             Console.WriteLine("PASS 0.7.3 activity cards: the third member onward within a minute shares one card");
         } finally {

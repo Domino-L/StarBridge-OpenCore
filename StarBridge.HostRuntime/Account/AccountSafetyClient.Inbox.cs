@@ -23,7 +23,7 @@ internal sealed partial class AccountSafetyClient
         return inbox;
     }
 
-    internal async Task MarkInboxReadAsync(string bearer, string[] ids, Action current, CancellationToken token)
+    internal async Task<int> MarkInboxReadAsync(string bearer, string[] ids, Action current, CancellationToken token)
     {
         current();
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_origin, "/api/notifications/read"));
@@ -38,5 +38,6 @@ internal sealed partial class AccountSafetyClient
         current();
         if (receipt is null || receipt.UpdatedCount < 0 || receipt.UpdatedCount > ids.Length || receipt.ReadAt == default)
             throw new AccountBridgeHostException("notificationInbox.write_unavailable");
+        return receipt.UpdatedCount;
     }
 }

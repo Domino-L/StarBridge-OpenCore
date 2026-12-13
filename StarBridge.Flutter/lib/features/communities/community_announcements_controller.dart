@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'communities_module.dart';
+import 'community_announcement_page_validator.dart';
 import 'community_announcements_port.dart';
 import 'community_announcement_author_surface.dart';
 import 'community_author_projection_port.dart';
@@ -271,7 +272,7 @@ final class CommunityAnnouncementsController extends ChangeNotifier {
         age < const Duration(seconds: 10)) {
       return;
     }
-    await refresh(background: page != null);
+    await refresh(background: page != null || error != null);
   }
 
   late final StreamSubscription<void> _subscription;
@@ -335,13 +336,14 @@ final class CommunityAnnouncementsController extends ChangeNotifier {
   Future<void> _load(bool more, {bool background = false}) async {
     if (!active || loading || saving || more && page?.next == null) return;
     final epoch = _epoch;
+    var version = _readVersion;
     final previous = page;
     final authorSurface = _authorSurface;
     _authorSurfaceReadPending = false;
     _lastSuccessfulRead = null;
-    _backgroundRead = background && previous != null;
+    _backgroundRead = background;
     loading = true;
-    error = null;
+    if (!background) error = null;
     if (!background) notifyListeners();
     try {
       if (!port.announcementsAvailable) {
@@ -364,18 +366,14 @@ final class CommunityAnnouncementsController extends ChangeNotifier {
                   ? const []
                   : [authorSurface.reference],
             );
-      if (!active || epoch != _epoch) return;
-      if (next.targetRef != targetRef ||
-          next.offset != (more ? previous!.next! : 0) ||
-          next.revision < _minimumRevision ||
-          previous != null && next.revision < previous.revision ||
-          more &&
-              (next.revision != previous!.revision ||
-                  next.current?.announcementRef !=
-                      previous.current?.announcementRef ||
-                  next.totalHistoryCount != previous.totalHistoryCount)) {
-        throw const FormatException();
-      }
+      if (!active || epoch != _epoch || version != _readVersion) return;
+      CommunityAnnouncementPageValidator.validate(
+        next,
+        targetRef: targetRef,
+        previous: previous,
+        more: more,
+        minimumRevision: _minimumRevision,
+      );
       final unchanged =
           background &&
           previous != null &&
@@ -397,15 +395,16 @@ final class CommunityAnnouncementsController extends ChangeNotifier {
           : next;
       _history = history;
       if (!unchanged || canManage != next.canManage) {
-        _readVersion++;
+        version = ++_readVersion;
         _details.clear();
       }
+      error = null;
       _acceptAuthorRead(authorSurface, next);
       canManage = next.canManage;
       _reads++;
       _lastSuccessfulRead = _now();
     } catch (e) {
-      if (!active || epoch != _epoch) return;
+      if (!active || epoch != _epoch || version != _readVersion) return;
       if (usesOfficialAuthorProjection) {
         _authorProjection.retire();
       }

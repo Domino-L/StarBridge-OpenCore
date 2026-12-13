@@ -54,6 +54,18 @@ void main() {
       expect(strings.text('missing.test.key'), 'missing.test.key');
     });
   }
+  // 12-05：繁体漏了 D623 的两个新键，界面直接显示键名。三种语言的键必须一致。
+  test('every catalog has the same keys', () {
+    final cn = simplifiedAppStrings.keys.toSet();
+    final tw = traditionalAppStrings.keys.toSet();
+    // 只有英文需要的语法形式（"X and one other"），代码只在英文下读取。
+    const englishOnly = {'contractCollaboration.namedPair'};
+    final en = englishAppStrings.keys.toSet().difference(englishOnly);
+    expect(cn.difference(tw), isEmpty, reason: '简体有、繁体没有');
+    expect(tw.difference(cn), isEmpty, reason: '繁体有、简体没有');
+    expect(cn.difference(en), isEmpty, reason: '简体有、英文没有');
+    expect(en.difference(cn), isEmpty, reason: '英文有、简体没有');
+  });
   for (final locale in AppStrings.probeLocales) {
     test('pseudo locale $locale transforms every English entry', () {
       final strings = AppStrings.resolve(locale);

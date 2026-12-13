@@ -469,16 +469,11 @@ void main() {
               phases.add(
                 _bounds(
                   t,
-                  [
-                    'local-hangar-save-panel',
-                    'local-hangar-confirm',
-                    'local-hangar-save',
-                  ],
+                  ['local-hangar-save-panel', 'local-hangar-save'],
                   viewport,
                   'save-ready',
                 ),
               );
-              await _check(t, 'local-hangar-confirm');
               await _activate(t, _key('local-hangar-save'));
               expect(save.writes, 1);
               expect(saved, 0);
@@ -626,7 +621,6 @@ void main() {
             ),
           );
           await _frames(t);
-          await _check(t, 'local-hangar-confirm');
           if (!keyboard) {
             checks.add(
               await _touch(t, frame, 'local-hangar-save', () {

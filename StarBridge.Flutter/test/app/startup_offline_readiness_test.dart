@@ -20,6 +20,51 @@ final pausedAccount = const AccountProjection.loading().copyWith(
 );
 
 void main() {
+  // Upgrade from 0.7.3.x: only a device stuck in an unfinished online handoff
+  // starts signed out; a normally signed-in online account stays signed in.
+  test('upgrade keeps a normal online account signed in', () async {
+    final port = ModePort()..current = modeFact('online');
+    final mode = ConnectionModeController(port);
+    final startup = StartupSession()..markPresented();
+    addTearDown(() async {
+      startup.dispose();
+      mode.dispose();
+      await port.events.close();
+    });
+    await mode.refresh();
+    final signedIn = const AccountProjection.loading().copyWith(
+      operation: AccountOperation.none,
+      sessionState: AccountSessionState.signedIn,
+    );
+    startup.resolveAccount(signedIn, connectionMode: mode);
+    expect(mode.allowsOnlineTraffic, true);
+    expect(startup.value, StartupPhase.ready);
+    expect(startup.accountStatus, StartupAccountStatus.signedIn);
+    expect(port.writes, isEmpty, reason: 'upgrade never rewrites the mode');
+  });
+  for (final stuck in ['signInRequired', 'recoveryRequired']) {
+    test('upgrade stuck in handoff ($stuck) starts signed out', () async {
+      final port = ModePort()..current = modeFact(stuck);
+      final mode = ConnectionModeController(port);
+      final startup = StartupSession()..markPresented();
+      addTearDown(() async {
+        startup.dispose();
+        mode.dispose();
+        await port.events.close();
+      });
+      await mode.refresh();
+      startup.resolveAccount(
+        pausedAccount.copyWith(sessionState: AccountSessionState.signedOut),
+        connectionMode: mode,
+      );
+      // Enters the app as "not signed in"; the account area offers sign-in
+      // (covered by 'signed-out account route starts the real login intent').
+      expect(startup.value, StartupPhase.ready);
+      expect(startup.accountStatus, StartupAccountStatus.local);
+      expect(port.writes, isEmpty);
+    });
+  }
+
   for (final state in [
     'offline',
     'local',
@@ -41,16 +86,18 @@ void main() {
         await mode.refresh();
         startup.resolveAccount(pausedAccount, connectionMode: mode);
         expect(startup.value, switch (state) {
-          'offline' || 'local' => StartupPhase.ready,
+          'offline' ||
+          'local' ||
           'recoveryRequired' ||
-          'signInRequired' => StartupPhase.accountUnavailable,
+          'signInRequired' => StartupPhase.ready,
           _ => StartupPhase.account,
         });
+        // An unfinished old online handoff starts as "not signed in".
         expect(startup.accountStatus, switch (state) {
           'offline' => StartupAccountStatus.offline,
-          'local' => StartupAccountStatus.local,
+          'local' ||
           'recoveryRequired' ||
-          'signInRequired' => StartupAccountStatus.onlineRecoveryRequired,
+          'signInRequired' => StartupAccountStatus.local,
           _ => StartupAccountStatus.loading,
         });
         expect(pausedAccount.isSignedIn, false);

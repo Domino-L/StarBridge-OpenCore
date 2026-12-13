@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../app/routing/open_destination_intent.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import 'tools_style.dart';
 import 'catalog_controller.dart';
 import 'catalog_search.dart';
@@ -151,9 +152,10 @@ class _CatalogPageState extends State<CatalogPage> {
                       spacing: 14,
                       runSpacing: 4,
                       children: [
-                        TextButton(
-                          key: const Key('catalog-back'),
-                          onPressed: _back,
+                        StarBridgeActionButton(
+                          kind: StarBridgeActionKind.quiet,
+                          controlKey: const Key('catalog-back'),
+                          onActivate: (_) => _back(),
                           child: Text('‹ ${t('back')}'),
                         ),
                         ToolsAction(
@@ -183,12 +185,17 @@ class _CatalogPageState extends State<CatalogPage> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        TextButton(
-                          key: const Key('catalog-back'),
-                          onPressed: _back,
-                          style: TextButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                            foregroundColor: p.colors.accent,
+                        StarBridgeActionButton(
+                          kind: StarBridgeActionKind.quiet,
+                          controlKey: const Key('catalog-back'),
+                          onActivate: (_) => _back(),
+                          nativeStyle: ButtonStyle(
+                            padding: const WidgetStatePropertyAll(
+                              EdgeInsets.zero,
+                            ),
+                            foregroundColor: WidgetStatePropertyAll(
+                              p.colors.accent,
+                            ),
                           ),
                           child: Text(
                             '${strings.text('navigation.tools')} / ${t(widget.kind.name)}',
@@ -263,7 +270,11 @@ class _CatalogPageState extends State<CatalogPage> {
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      t(c.error!.limited ? 'limited' : 'error'),
+                      t(switch (c.error!) {
+                        final failure when failure.limited => 'limited',
+                        final failure when failure.offline => 'offline',
+                        _ => 'error',
+                      }),
                       key: const Key('catalog-error'),
                       style: TextStyle(color: p.colors.textSecondary),
                     ),
@@ -497,10 +508,11 @@ class _CatalogPageState extends State<CatalogPage> {
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        TextButton(
-          key: const Key('catalog-previous'),
-          style: organizationHoloButton(context),
-          onPressed: c.page <= 1 || c.loading ? null : () => c.go(c.page - 1),
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.quiet,
+          controlKey: const Key('catalog-previous'),
+          nativeStyle: organizationHoloButton(context),
+          onActivate: c.page <= 1 || c.loading ? null : (_) => c.go(c.page - 1),
           child: Text(t('previous')),
         ),
         Text(
@@ -508,12 +520,13 @@ class _CatalogPageState extends State<CatalogPage> {
           key: const Key('catalog-page-number'),
           style: toolNumber(context, size: 17),
         ),
-        TextButton(
-          key: const Key('catalog-next'),
-          style: organizationHoloButton(context),
-          onPressed: c.page >= c.pages || c.loading
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.quiet,
+          controlKey: const Key('catalog-next'),
+          nativeStyle: organizationHoloButton(context),
+          onActivate: c.page >= c.pages || c.loading
               ? null
-              : () => c.go(c.page + 1),
+              : (_) => c.go(c.page + 1),
           child: Text(t('next')),
         ),
       ],

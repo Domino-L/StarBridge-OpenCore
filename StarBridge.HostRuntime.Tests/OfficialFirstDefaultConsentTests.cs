@@ -7,16 +7,24 @@ internal static class OfficialFirstDefaultConsentTests
 {
     internal static async Task Run()
     {
-        foreach (var scenario in new[] { "unasked", "revoked", "paused", "invisible", "disabled" })
+        foreach (var scenario in new[] { "unasked", "unasked-room-draft", "revoked", "paused", "invisible", "disabled" })
         {
             var root = Path.Combine(Path.GetTempPath(), "consent-b-" + Guid.NewGuid().ToString("N"));
             var store = new LocalPrivacyStore(root);
             var owner = new BridgeAccountContext("test", "https://privacy.invalid", "consent-b-synthetic");
             var target = new OfficialFleetRealtimeTarget("synthetic", 7, "TEST", "scm-observed-membership-row-v1:1");
+            if (scenario == "unasked")
+            {
+                Directory.CreateDirectory(root);
+                File.WriteAllText(Path.Combine(root, "onboarding.complete"), "");
+                Check(!store.NeedsFirstChoice(owner) && store.Read(owner).Settings is null,
+                    "returning account has no privacy file and no global consent");
+            }
             if (scenario != "unasked")
             {
                 store.Save(owner, 0, Guid.NewGuid().ToString("N"), new(scenario != "disabled",
-                    new(PlayerSharedStateFields.None, false, false, []), new(PlayerSharedStateFields.None, false), []), () => true);
+                    new(PlayerSharedStateFields.None, false, false, []), scenario == "unasked-room-draft"
+                        ? RoomPrivacySettings.FirstUseDefaults : new(PlayerSharedStateFields.None, false), []), () => true);
                 if (scenario == "revoked") store.SetPublicationConsent(owner, 1, false, () => true);
                 if (scenario == "paused") store.SetPublicationPaused(owner, 1, true, () => true);
             }
@@ -41,16 +49,17 @@ internal static class OfficialFirstDefaultConsentTests
             if (store.Read(owner).Settings!.PublicationEnabled)
                 await publisher.ApplyAsync(owner, 1, store.Read(owner).Revision, default, preservePause: true, firstOfficialDefault: true);
             var after = store.ReadPublicationMetadata(owner);
-            Check(sends == (scenario == "unasked" ? 1 : 0), scenario + " send count");
-            Check(after.ConsentVersion == (scenario == "unasked" ? 1 : before.ConsentVersion) &&
+            Check(sends == 0, scenario + " send count");
+            Check(after.ConsentVersion == before.ConsentVersion &&
                 after.PublicationPaused == before.PublicationPaused, scenario + " consent and pause");
             Check((int)store.Read(owner).Settings!.OfficialFleet!.Fields == 15, "all four retained");
-            if (scenario == "unasked" && Environment.GetEnvironmentVariable("STARBRIDGE_CONSENT_B_FIXTURE_ROOT") is { Length: > 0 } export)
+            if (scenario == "unasked")
             {
-                Directory.CreateDirectory(Path.Combine(export, "privacy-local-v1"));
-                var file = Directory.GetFiles(Path.Combine(root, "privacy-local-v1"), "*.json").Single();
-                File.Copy(file, Path.Combine(export, "privacy-local-v1", Path.GetFileName(file)), true);
-                File.WriteAllText(Path.Combine(export, "expected-settings.json"), JsonSerializer.Serialize(store.Read(owner).Settings, LocalPrivacyStore.Json));
+                var settings = store.Read(owner).Settings!;
+                Check(settings.Room == new RoomPrivacySettings(0, false), "unasked room stays off");
+                var payload = PrivacyPublicationPayload.Build(input, settings, false);
+                Check(payload.GetProperty("roomSharedStateFields").GetInt32() == 0 &&
+                    !payload.GetProperty("roomMembersCanView").GetBoolean(), "no room publication fields or audience");
             }
         }
     }

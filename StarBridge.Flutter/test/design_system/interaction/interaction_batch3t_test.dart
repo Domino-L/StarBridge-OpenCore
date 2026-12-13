@@ -12,7 +12,6 @@ import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_a
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_module.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_configuration.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_configuration_panel.dart';
-import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_collection_panel.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_options.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_live_session.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_preview_page.dart';
@@ -28,8 +27,6 @@ import '../../features/overlay_settings/overlay_appearance_live_session_test.dar
     show settings;
 import '../../features/overlay_settings/overlay_appearance_configuration_test.dart'
     as config;
-import '../../features/overlay_settings/overlay_appearance_progress_test.dart'
-    as progress;
 import 'interaction_batch3i_test.dart' show scopedApp;
 import 'interaction_batch3m_test.dart' show activate;
 import 'interaction_batch3b_test.dart' show semanticTap;
@@ -270,116 +267,74 @@ void main() {
         },
       );
 
-      testWidgets(
-        '$suite $source clear preserves other profiles; refresh failed pending late owner',
-        (t) async {
-          size(t, const Size(1100, 900));
-          final handle = t.ensureSemantics();
-          final descriptor = OverlayAppearanceConfiguration.fromMap(
-            config.withGlobalField(),
-          );
-          var options = descriptor.changeField(
-            const OverlayAppearanceOptions.empty(),
-            'backdrop',
-            true,
-          );
-          options = descriptor.select(options, 'slot0', 1);
-          options = options.withProfile('other', {
-            'version': 1,
-            'values': {'keep': true},
-          });
-          final port = progress.Port();
-          var changes = 0;
-          late StateSetter update;
-          try {
-            await t.pumpWidget(
-              scopedApp(
-                SingleChildScrollView(
-                  child: StatefulBuilder(
-                    builder: (_, setState) {
-                      update = setState;
-                      return Column(
-                        children: [
-                          OverlayAppearanceConfigurationPanel(
-                            configuration: descriptor,
-                            options: options,
-                            onChanged: (value) => update(() {
-                              options = value;
-                              changes++;
-                            }),
-                          ),
-                          OverlayAppearanceCollectionPanel(
-                            appearanceId: 'Fixture',
-                            port: port,
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+      testWidgets('$suite $source clear preserves other profiles', (t) async {
+        size(t, const Size(1100, 900));
+        final handle = t.ensureSemantics();
+        final descriptor = OverlayAppearanceConfiguration.fromMap(
+          config.withGlobalField(),
+        );
+        var options = descriptor.changeField(
+          const OverlayAppearanceOptions.empty(),
+          'backdrop',
+          true,
+        );
+        options = descriptor.select(options, 'slot0', 1);
+        options = options.withProfile('other', {
+          'version': 1,
+          'values': {'keep': true},
+        });
+        var changes = 0;
+        late StateSetter update;
+        try {
+          await t.pumpWidget(
+            scopedApp(
+              SingleChildScrollView(
+                child: StatefulBuilder(
+                  builder: (_, setState) {
+                    update = setState;
+                    return Column(
+                      children: [
+                        OverlayAppearanceConfigurationPanel(
+                          configuration: descriptor,
+                          options: options,
+                          onChanged: (value) => update(() {
+                            options = value;
+                            changes++;
+                          }),
+                        ),
+                      ],
+                    );
+                  },
                 ),
-                suite,
               ),
-            );
-            await t.pumpAndSettle();
-            await activate(
-              t,
-              find.byKey(const Key('appearance-config-clear-fixture')),
-              source,
-            );
-            await t.pumpAndSettle();
-            expect(changes, 1);
-            expect(
-              descriptor.read(options)!.values.every((r) => r == null),
-              isTrue,
-            );
-            expect(descriptor.readFields(options), {'backdrop': true});
-            expect(options.profile('other')!['values'], {'keep': true});
-            expect(
-              button(t, 'appearance-config-clear-fixture').onActivate,
-              isNull,
-            );
-            port.fail = true;
-            await activate(
-              t,
-              find.byKey(const Key('appearance-collection-refresh')),
-              source,
-            );
-            await t.pumpAndSettle();
-            expect(find.text('未能读取收藏，请刷新重试。'), findsOneWidget);
-            port.fail = false;
-            port.hold = true;
-            await activate(
-              t,
-              find.byKey(const Key('appearance-collection-refresh')),
-              source,
-            );
-            expect(
-              button(t, 'appearance-collection-refresh').onActivate,
-              isNull,
-            );
-            expect(port.pending, hasLength(1));
-            final stale = port.pending.single;
-            port.owner.add(null);
-            await t.pump();
-            await t.pump();
-            expect(port.pending, hasLength(2));
-            port.pending.last.complete(
-              progress.parse(progress.receipt(state: 'authenticationRequired')),
-            );
-            await t.pumpAndSettle();
-            stale.complete(progress.parse(progress.receipt(total: 60000)));
-            await t.pumpAndSettle();
-            expect(find.text('登录已失效，请重新登录'), findsOneWidget);
-            expect(find.text('已同步'), findsNothing);
-            expect(t.takeException(), isNull);
-          } finally {
-            await t.pumpWidget(const SizedBox());
-            await t.pumpAndSettle();
-            await port.owner.close();
-            handle.dispose();
-          }
-        },
-      );
+              suite,
+            ),
+          );
+          await t.pumpAndSettle();
+          await activate(
+            t,
+            find.byKey(const Key('appearance-config-clear-fixture')),
+            source,
+          );
+          await t.pumpAndSettle();
+          expect(changes, 1);
+          expect(
+            descriptor.read(options)!.values.every((r) => r == null),
+            isTrue,
+          );
+          expect(descriptor.readFields(options), {'backdrop': true});
+          expect(options.profile('other')!['values'], {'keep': true});
+          expect(
+            button(t, 'appearance-config-clear-fixture').onActivate,
+            isNull,
+          );
+          expect(t.takeException(), isNull);
+        } finally {
+          await t.pumpWidget(const SizedBox());
+          await t.pumpAndSettle();
+          handle.dispose();
+        }
+      });
     }
 
     testWidgets(

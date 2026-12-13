@@ -1,12 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_configuration.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_appearance_center.dart';
 import 'package:starbridge_flutter/features/overlay_settings/bridge_overlay_workspace_adapter.dart';
@@ -20,8 +15,7 @@ import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.d
 
 import 'overlay_settings_ux_a_test.dart' show settings;
 import 'overlay_appearance_configuration_test.dart' show fixture;
-import 'overlay_appearance_bitmap_test.dart' show tinyPng;
-import '../friends/social_layout_test.dart' show app, size, loadFonts;
+import '../friends/social_layout_test.dart' show app, size;
 
 final _choice = _options(1);
 OverlayAppearanceOptions _options(int value) =>
@@ -35,11 +29,6 @@ OverlayAppearanceOptions _options(int value) =>
     });
 
 void main() {
-  setUpAll(() async {
-    if (Platform.environment['STARBRIDGE_APPEARANCE_CENTER_CAPTURE'] != null) {
-      await loadFonts();
-    }
-  });
   test(
     'immutable detached values, canonical equality and profile isolation',
     () {
@@ -522,6 +511,141 @@ void main() {
     }
   });
 
+  for (final (skin, requested, theme, transition) in const [
+    ('NightShadow', 'NightShadow', 'NightShadow', 'NightShadowFlowField'),
+    ('Verdict', 'Verdict', 'Verdict', 'VerdictProtocol'),
+    ('HajiCitizen', 'HajiCitizen', 'Default', 'BridgeTerminal'),
+    ('Visor', 'NightShadow', 'NightShadow', 'NightShadowCrimsonFold'),
+  ]) {
+    testWidgets('saved $skin / $requested shows the visor and round-trips', (
+      tester,
+    ) async {
+      size(tester, const Size(1280, 900));
+      final legacy = {
+        'skin': skin,
+        'requestedSkin': requested,
+        'theme': theme,
+        'startupTransitionStyle': transition,
+      };
+      var body = _body();
+      final visor = {
+        ...Map<String, Object?>.from(
+          (body['appearances'] as List).first as Map,
+        ),
+        'id': 'Visor',
+        'startupTransition': 'BridgeTerminal',
+      };
+      final readSettings = {
+        ...Map<String, Object?>.from(body['settings'] as Map),
+        ...legacy,
+      };
+      final preset = Map<String, Object?>.from(
+        (body['presets'] as List).single as Map,
+      );
+      body = {
+        ...body,
+        // The host always lists the standard appearance; the visor comes beside it.
+        'appearances': [(body['appearances'] as List).first, visor],
+        'settings': readSettings,
+        'presets': [
+          {...preset, 'settings': readSettings},
+        ],
+      }..remove('appearanceProgressIds');
+
+      // The bridge pair and the host's replies live in the real zone (runAsync); made
+      // in the widget test's fake zone, the replies never arrive and reads time out.
+      late final InMemoryBridgePair pair;
+      late final BridgeClientSession session;
+      late final StreamSubscription<BridgeEnvelope> sub;
+      final writes = <Map<String, Object?>>[];
+      await tester.runAsync(() async {
+        pair = InMemoryBridgeConnection.createPair();
+        session = BridgeClientSession(
+          connection: pair.client,
+          sessionGeneration: 1,
+        )..acceptHostCapabilities(['overlay.workspace']);
+        sub = pair.host.incoming.listen((request) {
+          if (request.name == 'overlay.updateWorkspace') {
+            final saved = Map<String, Object?>.from(
+              request.payload['settings'] as Map,
+            );
+            writes.add(saved);
+            body = {
+              ...body,
+              'revision': 2,
+              'settings': saved,
+              'presets': [
+                {...preset, 'settings': saved},
+              ],
+            };
+          }
+          unawaited(
+            pair.host.send(
+              BridgeEnvelope(
+                protocolVersion: 1,
+                messageType: 'response',
+                name: request.name,
+                correlationId: request.correlationId,
+                sessionGeneration: 1,
+                status: 'ok',
+                payload: body,
+              ),
+            ),
+          );
+        });
+      });
+      final module = OverlayWorkspaceModule(
+        BridgeOverlayWorkspaceAdapter(session),
+      );
+      try {
+        await tester.runAsync(module.initialize);
+        final projection = module.projection.value;
+        expect(projection.snapshot!.appearanceProgressIds, isEmpty);
+        for (final entry in legacy.entries) {
+          expect(projection.settings![entry.key], entry.value);
+        }
+        await tester.pumpWidget(
+          app(
+            Scaffold(
+              body: OverlayWorkspaceAppearanceCenter(
+                projection: projection,
+                module: module,
+                onBack: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('overlay-appearance-card-Visor')),
+          findsOne,
+        );
+        expect(tester.takeException(), isNull);
+
+        module.updateSetting(
+          'showNotice',
+          projection.settings!['showNotice'] != true,
+          coalesce: true,
+        );
+        await tester.runAsync(() async {
+          expect(await module.save(), isTrue);
+        });
+        for (final entry in legacy.entries) {
+          expect(writes.single[entry.key], entry.value);
+          expect(module.projection.value.settings![entry.key], entry.value);
+        }
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        module.dispose();
+        await tester.runAsync(() async {
+          await sub.cancel();
+          await session.close();
+          await pair.host.close();
+        });
+      }
+    });
+  }
+
   test('real Bridge requests carry draft and saved options without account context', () async {
     final pair = InMemoryBridgeConnection.createPair();
     final session = BridgeClientSession(
@@ -617,201 +741,28 @@ void main() {
       );
     },
   );
-  testWidgets(
-    'appearance-center controls use existing draft undo and save owner',
-    (tester) async {
-      size(tester, const Size(1280, 900));
-      final configuration = OverlayAppearanceConfiguration.fromMap(fixture());
-      final port = _Port()
-        ..snapshot = _snapshot(configurations: [configuration]);
-      final module = OverlayWorkspaceModule(port);
-      addTearDown(module.dispose);
-      await module.initialize();
-      await tester.pumpWidget(
-        app(
-          ValueListenableBuilder<OverlayWorkspaceProjection>(
-            valueListenable: module.projection,
-            builder: (context, value, child) =>
-                OverlayWorkspaceAppearanceCenter(
-                  projection: value,
-                  module: module,
-                  onBack: () {},
-                ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final control = find.byKey(const Key('appearance-config-slot-slot0'));
-      await tester.ensureVisible(control);
-      await tester.tap(control);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Variant 0').last);
-      await tester.pumpAndSettle();
-      expect(module.projection.value.dirty, isFalse, reason: 'saved already');
-      expect(port.writes, hasLength(1));
-      expect(
-        configuration.read(
-          module.projection.value.appearanceOptions,
-        )!['slot0']!['kind'],
-        0,
-      );
-      module.undo();
-      await tester.pumpAndSettle();
-      expect(module.projection.value.appearanceOptions, _choice);
-      module.redo();
-      await tester.pumpAndSettle();
-      final edited = module.projection.value.appearanceOptions;
-      expect(
-        edited.profile('fixture-profile'),
-        _choice.profile('fixture-profile'),
-      );
-      expect(port.writes.last.appearanceOptions, edited);
-      expect(module.projection.value.dirty, isFalse);
-      expect(tester.takeException(), isNull);
-    },
-    // 0.7.3 overlay v2: the Haji Citizen card is put away until v2 (only the visor is offered).
-    skip: true,
-  );
-  testWidgets(
-    'installed described candidate can be configured but never applied',
-    (tester) async {
-      size(tester, const Size(1280, 900));
-      final installed =
-          Platform.environment['STARBRIDGE_APPEARANCE_CONFIGURATION_FIXTURE'];
-      final generated = (await tester.runAsync(tinyPng))!;
-      final source = installed == null
-          ? (fixture()
-              ..['appearanceId'] = 'HajiCitizen'
-              ..['preview'] = {
-                'format': 'png',
-                'width': 2,
-                'height': 2,
-                'data': base64Encode(generated),
-              })
-          : (jsonDecode(File(installed).readAsStringSync()) as Map)
-                .cast<String, Object?>();
-      final configuration = OverlayAppearanceConfiguration.fromMap(source);
-      final poster = configuration.preview!.bytes;
-      final port = _Port()
-        ..snapshot = _snapshot(
-          configurations: [configuration],
-          livePreviewIds: const {'HajiCitizen'},
-          extraAppearances: [
-            _appearance('HajiCitizen', released: false, name: '哈基公民'),
-          ],
-        );
-      final module = OverlayWorkspaceModule(port);
-      addTearDown(module.dispose);
-      await module.initialize();
-      final captureKey = GlobalKey();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: captureKey,
-          child: app(
-            ValueListenableBuilder<OverlayWorkspaceProjection>(
-              valueListenable: module.projection,
-              builder: (context, value, child) =>
-                  OverlayWorkspaceAppearanceCenter(
-                    projection: value,
-                    module: module,
-                    onBack: () {},
-                  ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final card = find.byKey(const Key('overlay-appearance-card-HajiCitizen'));
-      expect(card, findsOneWidget);
-      await tester.runAsync(() async {
-        await precacheImage(MemoryImage(poster), captureKey.currentContext!);
-      });
-      await tester.pumpAndSettle();
-      final thumbnail = tester.widget<Image>(
-        find.byKey(const Key('overlay-native-preview-HajiCitizen')),
-      );
-      expect((thumbnail.image as MemoryImage).bytes, poster);
-      expect(thumbnail.filterQuality, FilterQuality.none);
-      expect(
-        find.byKey(const Key('overlay-preview-browse-HajiCitizen')),
-        findsNothing,
-      );
-      await tester.ensureVisible(card);
-      final capture =
-          Platform.environment['STARBRIDGE_APPEARANCE_CENTER_CAPTURE'];
-      if (capture != null) {
-        await tester.pumpAndSettle();
-        await tester.runAsync(() async {
-          final image =
-              await (captureKey.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary)
-                  .toImage();
-          final data = await image.toByteData(format: ui.ImageByteFormat.png);
-          await File(capture).writeAsBytes(data!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
-      await tester.tap(card);
-      await tester.pumpAndSettle();
-      final apply = find.byKey(
-        const Key('overlay-appearance-apply-HajiCitizen'),
-      );
-      await tester.ensureVisible(apply);
-      expect(tester.widget<StarBridgeActionButton>(apply).onActivate, isNull);
-      final live = find.byKey(
-        const Key('overlay-appearance-live-preview-HajiCitizen'),
-      );
-      // This fixture implements only the retired carrier port. The common
-      // live-preview entry is covered with its actual port in the entry tests.
-      expect(live, findsNothing);
-      expect(port.previewOptions, isNull);
-      expect(port.closedPreviewIds, isEmpty);
-      final control = find.byKey(
-        Key('appearance-config-slot-${configuration.slots.first.id}'),
-      );
-      await tester.ensureVisible(control);
-      await tester.tap(control);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.text(configuration.slots.first.choices.first.label.zhCN).last,
-      );
-      await tester.pumpAndSettle();
-      expect(port.writes.single.settings!['skin'], 'Default');
-      expect(module.projection.value.settings!['skin'], 'Default');
-      module.updateSetting('skin', 'HajiCitizen');
-      await tester.pumpAndSettle();
-      expect(module.projection.value.settings!['skin'], 'Default');
-      expect(port.writes, hasLength(1), reason: 'never applied or saved');
-      expect(tester.takeException(), isNull);
-    },
-    // 0.7.3 overlay v2: the Haji Citizen card is put away until v2 (only the visor is offered).
-    skip: true,
-  );
 }
 
-OverlayWorkspaceAppearance _appearance(
-  String id, {
-  bool released = true,
-  String? name,
-}) => OverlayWorkspaceAppearance(
-  id: id,
-  displayNameZh: name ?? id,
-  displayNameEn: id,
-  summaryZh: '',
-  summaryEn: '',
-  traitsZh: const ['Fixture'],
-  traitsEn: const ['Fixture'],
-  previewSurface: '#081722',
-  previewPrimary: '#29AFFF',
-  previewSecondary: '#69CCFF',
-  locksTheme: false,
-  supportsBloom: false,
-  startupTransition: 'BridgeTerminal',
-  requiresEntitlement: false,
-  isReleased: released,
-  isAvailable: released,
-  isPreviewAvailable: true,
-);
+OverlayWorkspaceAppearance _appearance(String id, {bool released = true}) =>
+    OverlayWorkspaceAppearance(
+      id: id,
+      displayNameZh: id,
+      displayNameEn: id,
+      summaryZh: '',
+      summaryEn: '',
+      traitsZh: const ['Fixture'],
+      traitsEn: const ['Fixture'],
+      previewSurface: '#081722',
+      previewPrimary: '#29AFFF',
+      previewSecondary: '#69CCFF',
+      locksTheme: false,
+      supportsBloom: false,
+      startupTransition: 'BridgeTerminal',
+      requiresEntitlement: false,
+      isReleased: released,
+      isAvailable: released,
+      isPreviewAvailable: true,
+    );
 
 const _hotkey = OverlayWorkspaceHotkey(
   binding: 'Alt+O',
@@ -825,8 +776,6 @@ OverlayWorkspaceSnapshot _snapshot({
   String? presetStorage,
   OverlayAppearanceOptions? options,
   List<OverlayAppearanceConfiguration> configurations = const [],
-  List<OverlayWorkspaceAppearance> extraAppearances = const [],
-  Set<String> livePreviewIds = const {},
 }) {
   final value = options ?? _choice;
   return OverlayWorkspaceSnapshot.available(
@@ -840,12 +789,10 @@ OverlayWorkspaceSnapshot _snapshot({
     appearances: [
       _appearance('Default'),
       _appearance('Unreleased', released: false),
-      ...extraAppearances,
     ],
     appearanceOptionsEnabled: enabled,
     appearanceOptions: value,
     appearanceConfigurations: configurations,
-    livePreviewAppearanceIds: livePreviewIds,
     presets: [
       OverlayWorkspacePreset(
         id: 'p',

@@ -28,6 +28,7 @@ final class CommunityChatReadSchedule {
     this.renewalPace = renewalInterval,
     bool Function()? catchUpDue,
     DateTime Function()? now,
+    this._paused = false,
   }) : _catchUpDue = catchUpDue ?? _never,
        _now = now ?? _elapsed {
     _lastContent = _lastRenewal = _now();
@@ -60,6 +61,7 @@ final class CommunityChatReadSchedule {
 
   Timer? _timer;
   bool _closed = false, _running = false;
+  bool _paused, _resumeRead = false;
   int _contentFailures = 0, _renewalFailures = 0;
   late DateTime _lastContent, _lastRenewal;
 
@@ -80,7 +82,20 @@ final class CommunityChatReadSchedule {
 
   /// Input came back or the context changed: reconsider right away.
   void poke() {
-    if (!_closed && !_running) _arm(Duration.zero);
+    if (!_closed && !_paused && !_running) _arm(Duration.zero);
+  }
+
+  void pause() {
+    _paused = true;
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void resume({bool catchUp = true}) {
+    if (_closed || !_paused) return;
+    _paused = false;
+    _resumeRead = catchUp;
+    if (!_running) _arm(catchUp ? Duration.zero : _nextDelay());
   }
 
   Duration _paced(Duration base, int failures) {
@@ -125,20 +140,21 @@ final class CommunityChatReadSchedule {
 
   void _arm(Duration delay) {
     _timer?.cancel();
-    if (_closed) return;
+    if (_closed || _paused) return;
     _timer = Timer(delay, _tick);
   }
 
   Future<void> _tick() async {
-    if (_closed || _running) return;
+    if (_closed || _paused || _running) return;
     final now = _now();
     final content = _nextContent(), renewal = _nextRenewal();
-    final full = content != null && !content.isAfter(now);
+    final full = _resumeRead || content != null && !content.isAfter(now);
     final names = !full && renewal != null && !renewal.isAfter(now);
     if (!full && !names) return _arm(_nextDelay());
     // Hidden or behind another window: look again without counting an attempt,
     // so coming back reads as soon as a read is due.
     if (!canRead()) return _arm(fallbackInterval);
+    _resumeRead = false;
     _running = true;
     ChatReadResult? result;
     try {
@@ -147,7 +163,9 @@ final class CommunityChatReadSchedule {
       _running = false;
     }
     if (_closed) return;
-    if (result == null) return _arm(fallbackInterval);
+    if (result == null) {
+      return _arm(_resumeRead ? Duration.zero : fallbackInterval);
+    }
     if (!result.renewal) {
       _contentFailures = result.ok ? 0 : _contentFailures + 1;
       _contentDone();
@@ -158,7 +176,7 @@ final class CommunityChatReadSchedule {
       _renewalFailures = result.ok ? 0 : _renewalFailures + 1;
       _lastRenewal = _now();
     }
-    _arm(_nextDelay());
+    _arm(_resumeRead ? Duration.zero : _nextDelay());
   }
 
   void dispose() {
@@ -175,25 +193,20 @@ final class CommunityChatReadDriver {
     required CommunityChatController Function() model,
     required bool Function() canRead,
     required void Function() onInputChanged,
-  }) {
+  }) : _model = model,
+       _canRead = canRead {
     if (port() is! CommunityChatAuthorRenewalPort) {
-      _poll = Timer.periodic(const Duration(seconds: 3), (_) {
-        final current = model();
-        if (canRead() &&
-            !current.invalidated &&
-            current.error != 'refreshRequired') {
-          unawaited(current.refresh(silent: true));
-        }
-      });
       return;
     }
     _idle = UserInputIdleWatcher(
+      paused: true,
       onChanged: () {
         onInputChanged();
         _schedule?.poke();
       },
     );
     _schedule = CommunityChatReadSchedule(
+      paused: true,
       canRead: canRead,
       pushHealthy: () {
         final source = port();
@@ -220,9 +233,50 @@ final class CommunityChatReadDriver {
   }
 
   Timer? _poll;
+  final CommunityChatController Function() _model;
+  final bool Function() _canRead;
+  bool _visible = false, _visibilityKnown = false, _closed = false;
+  int _visibilityEpoch = 0;
   UserInputIdleWatcher? _idle;
   CommunityChatReadSchedule? _schedule;
   bool get userActive => _idle?.active ?? true;
+
+  void setVisible(bool visible) {
+    if (_closed || _visibilityKnown && _visible == visible) return;
+    final catchUp = _visibilityKnown;
+    _visibilityKnown = true;
+    _visible = visible;
+    final epoch = ++_visibilityEpoch;
+    _poll?.cancel();
+    _poll = null;
+    if (!visible) {
+      _schedule?.pause();
+      _idle?.pause();
+      return;
+    }
+    _idle?.resume();
+    final schedule = _schedule;
+    if (schedule != null) {
+      schedule.resume(catchUp: catchUp);
+    } else {
+      if (catchUp) {
+        scheduleMicrotask(() {
+          if (!_closed && _visible && epoch == _visibilityEpoch) _read();
+        });
+      }
+      _poll = Timer.periodic(const Duration(seconds: 3), (_) => _read());
+    }
+  }
+
+  void _read() {
+    final current = _model();
+    if (_visible &&
+        _canRead() &&
+        !current.invalidated &&
+        current.error != 'refreshRequired') {
+      unawaited(current.refresh(silent: true));
+    }
+  }
 
   /// The window is in front. Being idle is a separate question: a pushed
   /// message still arrives while nobody touches the client.
@@ -247,6 +301,7 @@ final class CommunityChatReadDriver {
   }
 
   void dispose() {
+    _closed = true;
     _poll?.cancel();
     _idle?.dispose();
     _schedule?.dispose();

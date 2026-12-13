@@ -42,5 +42,33 @@ import '../settings/notification_settings_models.dart';
       .replaceAll('{invitations}', '${event.invitations}')
       .replaceAll('{applications}', '${event.applications}')
       .replaceAll('{message}', event.messagePreview ?? '');
+  // D389: a reminder with only SCM Core group invitations reads as one.
+  if (event.kind == 'room' &&
+      event.groupInvitations > 0 &&
+      event.invitations + event.applications == 0 &&
+      !hidden) {
+    return (
+      title: strings.text('settings.notification.local.groupTitle'),
+      message: strings
+          .text(
+            full
+                ? 'settings.notification.local.groupFullBody'
+                : 'settings.notification.local.groupBody',
+          )
+          .replaceAll('{groups}', '${event.groupInvitations}'),
+    );
+  }
+  // A mixed reminder keeps the room wording and adds the group count.
+  if (event.kind == 'room' && event.groupInvitations > 0 && !hidden) {
+    return (
+      title: title,
+      message: full
+          ? message +
+                strings
+                    .text('settings.notification.local.groupSuffix')
+                    .replaceAll('{groups}', '${event.groupInvitations}')
+          : strings.text('settings.notification.local.roomOrGroupBody'),
+    );
+  }
   return (title: title, message: message);
 }

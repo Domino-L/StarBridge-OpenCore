@@ -230,6 +230,7 @@ class _AchievementIdeaFormState extends State<AchievementIdeaForm> {
                     validator: (value) => value == null || value.trim().isEmpty
                         ? t('nameRequired')
                         : null,
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -252,6 +253,7 @@ class _AchievementIdeaFormState extends State<AchievementIdeaForm> {
                     validator: (value) => value == null || value.trim().isEmpty
                         ? t('conditionRequired')
                         : null,
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 ),
                 const SizedBox(height: 12),

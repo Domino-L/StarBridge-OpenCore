@@ -156,16 +156,18 @@ internal static class ShipSpecificationTests
     {
         var host = new Host();
         var transport = new Handler();
-        using var runtime = new AccountBridgeRuntime(host, shipSpecifications:
-            new ScmShipSpecificationReader(new("https://catalog.invalid/"), transport));
-        using var composed = new CompositeBridgeDispatcher(new RejectDispatcher(), runtime, new RejectDispatcher());
+        using var runtime = new AccountBridgeRuntime(host);
+        var network = new StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission(() => true);
+        using var composed = new CompositeBridgeDispatcher(new RejectDispatcher(), runtime, new RejectDispatcher(),
+            shipSpecifications: new ShipSpecificationsBridgeDispatcher(new("https://catalog.invalid/"),
+                network, () => host.Generation, transport));
         BridgeEnvelope Request(object body, long generation = 7) => BridgeEnvelope.Request(
-            "ships.specifications", Guid.NewGuid().ToString("N"), generation, body, host.CurrentContext);
+            "ships.specifications", Guid.NewGuid().ToString("N"), generation, body);
         var result = await composed.DispatchAsync(Request(new { schemaVersion = 1, model = "Carrack" }));
         Check(result.Response.Status == BridgeResponseStatuses.Ok && result.Response.Payload.GetProperty("specifications").GetProperty("state").GetString() == "ready", "real runtime route projected");
         var before = transport.Requests;
         Check((await composed.DispatchAsync(Request(new { schemaVersion = 1, model = "Carrack", url = "https://untrusted.invalid" }))).Response.Error?.Code == "ships.invalid_request", "no caller URLs");
-        Check((await composed.DispatchAsync(Request(new { schemaVersion = 1, model = "Carrack" }, 6))).Response.Error?.Code == "hangar.account_changed", "generation bound");
+        Check((await composed.DispatchAsync(Request(new { schemaVersion = 1, model = "Carrack" }, 6))).Response.Error?.Code == "ships.context_changed", "generation bound");
         Check(before == transport.Requests, "invalid requests do no IO");
         var unrelated = await composed.DispatchAsync(BridgeEnvelope.Request("ships.update", Guid.NewGuid().ToString("N"), 7,
             new { schemaVersion = 1 }, host.CurrentContext));
@@ -173,7 +175,7 @@ internal static class ShipSpecificationTests
             "specification route does not enable neighboring ship writes");
         transport.BeforeReply = host.Switch;
         var changed = await composed.DispatchAsync(Request(new { schemaVersion = 1, model = "Carrack", refresh = true }));
-        Check(changed.Response.Error?.Code == "hangar.account_changed", "late response cannot cross account transition");
+        Check(changed.Response.Error?.Code == "ships.context_changed", "late response cannot cross account transition");
     }
 
     private sealed class RejectDispatcher : IBridgeRequestDispatcher

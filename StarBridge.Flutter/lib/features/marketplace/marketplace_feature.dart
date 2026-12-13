@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import 'marketplace_trade_chat_copy.dart';
 
@@ -12,6 +14,7 @@ import '../onboarding/connection_mode_port.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import 'marketplace_attention.dart';
 import 'marketplace_chat_controller.dart';
+import 'marketplace_chat_read_state.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_page.dart';
 import 'marketplace_order_sheet.dart';
@@ -42,12 +45,17 @@ void bindTradeChat(
   controller.tradeChat = chat;
   chat?.openOrderDetail = (context, number) async {
     final row = await controller.fullOrders.fullOrder({
-      'orderNumber': number, 'chatSnapshot': true,
+      'orderNumber': number,
+      'chatSnapshot': true,
     });
     if (!context.mounted) return;
     if (row == null) {
-      ScaffoldMessenger.maybeOf(context)?.showOnly(starBridgeTimedSnackBar(
-        content: Text(chatText(context, '暂时读不到订单，请稍后再试。'))));
+      ScaffoldMessenger.maybeOf(context)?.showOnly(
+        starBridgeTimedSnackBar(
+          tone: ActionTone.danger,
+          content: Text(chatText(context, '暂时读不到订单，请稍后再试。')),
+        ),
+      );
       return;
     }
     await showMarketOrder(context, controller, row);
@@ -97,6 +105,13 @@ FeatureDescriptor createMarketplaceFeature(
   var state = account.projection.value.sessionState;
   var online = mode?.allowsOnlineTraffic;
   void follow() => attention.follow(
+    owner: account.projection.value.generation,
+    phase:
+        mode?.allowsOnlineTraffic == false &&
+            tradeChatAccountPhase(account.projection.value.sessionState) !=
+                TradeChatAccountPhase.recovering
+        ? TradeChatAccountPhase.unavailable
+        : tradeChatAccountPhase(account.projection.value.sessionState),
     signedIn:
         account.projection.value.isSignedIn &&
         mode?.allowsOnlineTraffic != false,

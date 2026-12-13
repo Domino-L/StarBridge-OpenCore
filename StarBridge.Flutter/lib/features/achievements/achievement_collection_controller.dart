@@ -17,6 +17,7 @@ final class AchievementCollectionController
     this.permanentMilestones = true,
     DateTime Function()? clock,
     this.freshFor = const Duration(minutes: 5),
+    this.handoffTimeout = const Duration(seconds: 20),
   }) : _clock = clock ?? DateTime.now,
        super(
          AchievementCollection(
@@ -40,6 +41,14 @@ final class AchievementCollectionController
   final ConnectionModeControl? mode;
   final bool lazy, permanentMilestones;
   final Duration freshFor;
+
+  /// 12-03: how long cached awards may say "syncing" while the account is
+  /// still restoring. After it the page says why and offers a retry.
+  final Duration handoffTimeout;
+  Timer? _handoffWait;
+  AccountDisplayHandoff? _handoffWaitProof;
+  bool _handoffTimedOut = false;
+  bool get handoffTimedOut => _handoffTimedOut;
   final DateTime Function() _clock;
   StreamSubscription<void>? _invalidations, _changes;
   Object? _scope, _dataScope, _pendingScope, _baseScope;
@@ -121,12 +130,28 @@ final class AchievementCollectionController
       _dataScope = next;
       _stale = true;
       _refreshQueued = false;
-      value = _retain(
-        value,
-        generation: account.value.generation,
-        refreshing: true,
-      );
-      if (canRefresh && (!lazy || hasListeners)) unawaited(refresh());
+      if (canRefresh && (!lazy || hasListeners)) {
+        unawaited(refresh());
+        return;
+      }
+      // The same proof can span both account generations and a mode recheck.
+      final proof = account.value.displayHandoff!;
+      final waitingFor = _handoffWaitProof;
+      if (waitingFor != null &&
+          (waitingFor.sourceGeneration != proof.sourceGeneration ||
+              waitingFor.displayKey != proof.displayKey ||
+              !waitingFor.matchesRoute(proof.route))) {
+        _stopHandoffWait();
+      }
+      final generation = account.value.generation;
+      if (_handoffTimedOut) {
+        if (value.generation != generation) {
+          value = _retain(value, generation: generation, failed: true);
+        }
+        return;
+      }
+      _waitForHandoff();
+      value = _retain(value, generation: generation, refreshing: true);
       return;
     }
     _invalidate();
@@ -193,6 +218,9 @@ final class AchievementCollectionController
     generation: account.value.generation,
     status: canRefresh
         ? AchievementCollectionStatus.loading
+        // Not signed in: syncing needs an account, so ask to sign in (12-02 wording).
+        : mode?.snapshot.state == ConnectionModeState.local
+        ? AchievementCollectionStatus.signedOut
         : mode != null && !mode!.allowsOnlineTraffic
         ? AchievementCollectionStatus.unavailable
         : switch (account.value.sessionState) {
@@ -214,6 +242,7 @@ final class AchievementCollectionController
     _readAt = null;
     _stale = true;
     _refreshQueued = false;
+    _stopHandoffWait();
     value = _empty();
     if (!lazy || hasListeners) unawaited(refresh());
   }
@@ -228,13 +257,40 @@ final class AchievementCollectionController
     }
   }
 
-  Future<void> refresh() {
+  /// Starts the capped wait once. Background refreshes during the same wait
+  /// keep its deadline; only an explicit retry ([refresh] with `user`) or a
+  /// new handoff starts a fresh one.
+  void _waitForHandoff({bool restart = false}) {
+    if (!restart && (_handoffWait?.isActive ?? false)) return;
+    _handoffWait?.cancel();
+    _handoffWaitProof = account.value.displayHandoff;
+    _handoffTimedOut = false;
+    _handoffWait = Timer(handoffTimeout, () {
+      if (_disposed || canRefresh) return;
+      if (!value.isReady || !value.isRefreshing) return;
+      _handoffTimedOut = true;
+      value = _retain(value, failed: true);
+    });
+  }
+
+  void _stopHandoffWait() {
+    _handoffWait?.cancel();
+    _handoffWait = null;
+    _handoffWaitProof = null;
+    _handoffTimedOut = false;
+  }
+
+  /// [user]: the person asked (refresh or retry); background refreshes leave
+  /// a timed-out handoff wait as it is.
+  Future<void> refresh({bool user = false}) {
     if (_disposed) return Future.value();
     final scope = achievementReadScope(account.value, mode);
     if (_pendingRead != null && _pendingScope == scope) return _pendingRead!;
     final epoch = ++_readEpoch;
     if (!canRefresh) {
       if (_canHandoff) {
+        if (_handoffTimedOut && !user) return Future.value();
+        _waitForHandoff(restart: user);
         value = _retain(
           value,
           generation: account.value.generation,
@@ -242,18 +298,24 @@ final class AchievementCollectionController
         );
         return Future.value();
       }
+      _stopHandoffWait();
       _dataScope = null;
       _readAt = null;
       value = _empty();
       return Future.value();
     }
+    _stopHandoffWait();
     final previous = value.isReady && _dataScope == scope ? value : null;
     value = previous == null
         ? AchievementCollection(
             generation: account.value.generation,
             status: AchievementCollectionStatus.loading,
           )
-        : _retain(previous, refreshing: true);
+        : _retain(
+            previous,
+            generation: account.value.generation,
+            refreshing: true,
+          );
     final task = _read(scope, epoch, account.value.generation, previous);
     _pendingScope = scope;
     _pendingRead = task;
@@ -319,6 +381,7 @@ final class AchievementCollectionController
         earnedAt: permanentMilestones
             ? {...result.earnedAt, ...?previous?.earnedAt}
             : result.earnedAt,
+        rarityState: result.rarityState,
         percentages: result.percentages,
         tiers: result.tiers,
         contractRecords: result.contractRecords,
@@ -337,7 +400,7 @@ final class AchievementCollectionController
         previous != null &&
         (permanentMilestones || result.transientFailure)) {
       _stale = true;
-      value = _retain(previous, failed: true);
+      value = _retain(previous, generation: generation, failed: true);
     } else {
       _retainedDisplay = null;
       _dataScope = null;
@@ -377,6 +440,7 @@ final class AchievementCollectionController
     ownedIds: previous.ownedIds,
     unknownIds: previous.unknownIds,
     progress: previous.progress,
+    rarityState: previous.rarityState,
     percentages: previous.percentages,
     tiers: previous.tiers,
     contractRecords: previous.contractRecords,
@@ -390,6 +454,7 @@ final class AchievementCollectionController
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _handoffWait?.cancel();
     ++_readEpoch;
     account.removeListener(_onScopeChanged);
     mode?.removeListener(_onScopeChanged);

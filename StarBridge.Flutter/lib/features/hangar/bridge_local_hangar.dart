@@ -4,7 +4,9 @@ import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import '../../platform/bridge/bridge_account_access.dart';
 import 'local_hangar_cloud.dart';
+import 'local_hangar_image_scope_port.dart' show localHangarCatalogImageScope;
 import 'local_hangar_port.dart';
+import 'local_hangar_log_data.dart' show LocalHangarLogFacts;
 import 'local_hangar_reconciliation.dart';
 import 'ship_specifications_port.dart';
 import 'local_hangar_images.dart';
@@ -88,31 +90,28 @@ final class BridgeLocalHangar
   BridgeAccountContext? _account;
   int? _generation;
   bool _legacy = false;
+  bool _imageScopeSupported = false;
   @override
   bool get specificationsAvailable =>
-      !_readOnly && _session.hostCapabilities.contains('ships.specifications');
+      _session.hostCapabilities.contains('ships.specifications');
 
   @override
   Future<ShipSpecifications> specificationsFor(
     LocalHangarShip ship, {
     bool refresh = false,
   }) async {
-    if (!specificationsAvailable ||
-        _account == null ||
-        _generation != _session.activeGeneration) {
+    if (!specificationsAvailable || _session.connectionModeChanging) {
       throw const LocalHangarFailure('ships.unavailable');
     }
-    final account = _account, generation = _generation;
+    final generation = _session.activeGeneration;
     final response = await _session.request(
       'ships.specifications',
-      accountContext: account,
       payload: {'schemaVersion': 1, 'model': ship.title, 'refresh': refresh},
       timeout: const Duration(seconds: 25),
     );
-    if (_generation != generation ||
-        generation != _session.activeGeneration ||
+    if (generation != _session.activeGeneration ||
         response.sessionGeneration != generation ||
-        !_sameAccount(response.accountContext, account)) {
+        _session.connectionModeChanging) {
       throw const LocalHangarFailure('hangar.account_changed');
     }
     if (response.payload['schemaVersion'] != 1 ||
@@ -189,6 +188,7 @@ final class BridgeLocalHangar
           _generation!,
           shipId,
           revision,
+          imageScopeSupported: _imageScopeSupported,
         )
       : null;
   static bool _sameAccount(BridgeAccountContext? a, BridgeAccountContext? b) =>
@@ -336,6 +336,7 @@ final class BridgeLocalHangar
       HangarReadStage.inventoryProjection,
       () => _collect(first),
     );
+    _imageScopeSupported = first['imageScopeSupported'] == true;
     if (!_legacy || saved.revision > 0) return saved;
     // Only an absent new inventory may display the authenticated old profile.
     // A saved empty inventory and SCM-owned reads never take this route.
@@ -403,7 +404,7 @@ final class BridgeLocalHangar
       _session.hostCapabilities.contains('hangar.localReconciliation');
 
   @override
-  Future<List<LocalHangarRemovalGroup>> previewRemovals(
+  Future<LocalHangarRemovalPreview> previewRemovals(
     String operationId,
     int expectedRevision,
   ) async {
@@ -412,6 +413,7 @@ final class BridgeLocalHangar
     }
     final rows = <Map>[];
     int? total;
+    bool? movesToFormer;
     while (true) {
       final page = await _request('removals', {
         'operationId': operationId,
@@ -419,16 +421,20 @@ final class BridgeLocalHangar
         'offset': rows.length,
       });
       final pageTotal = page['total'];
+      final pageMovesToFormer = page['movesToFormer'];
       if (page['revision'] != expectedRevision ||
           page['operationId'] != operationId ||
           pageTotal is! int ||
           pageTotal < 0 ||
           pageTotal > 20000 ||
           (total != null && total != pageTotal) ||
+          (pageMovesToFormer != null && pageMovesToFormer is! bool) ||
+          (total != null && movesToFormer != pageMovesToFormer) ||
           page['rows'] is! List) {
         throw const LocalHangarFailure('hangar.invalid_inventory');
       }
       total = pageTotal;
+      movesToFormer = pageMovesToFormer as bool?;
       final batch = (page['rows'] as List).cast<Map>();
       if (batch.length > 200 || rows.length + batch.length > total) {
         throw const LocalHangarFailure('hangar.invalid_inventory');
@@ -471,7 +477,7 @@ final class BridgeLocalHangar
       sizes[group] = size;
       (groups[group] ??= []).add(id);
     }
-    return groups.entries
+    final removalGroups = groups.entries
         .map((g) {
           if (g.value.length != sizes[g.key] || !g.value.contains(g.key)) {
             throw const LocalHangarFailure('hangar.invalid_inventory');
@@ -483,6 +489,7 @@ final class BridgeLocalHangar
           );
         })
         .toList(growable: false);
+    return (groups: removalGroups, movesToFormer: movesToFormer);
   }
 
   @override
@@ -555,6 +562,10 @@ final class BridgeLocalHangar
             title: title,
             isFavorite: row['isFavorite'] == true,
             nickname: row['nickname'] as String?,
+            officialName: row['officialName'] as String?,
+            imageScope: row['imageScope'] == localHangarCatalogImageScope
+                ? localHangarCatalogImageScope
+                : null,
             notes: row['notes'] as String?,
             liner: row['liner'] as String?,
             manufacturer: row['manufacturer'] as String?,
@@ -563,6 +574,8 @@ final class BridgeLocalHangar
             size: row['combatSize'] as String?,
             addedAt: DateTime.tryParse(row['addedAt'] as String? ?? ''),
             acquiredOn: parseAcquiredOn(row['acquiredOn']),
+            logFacts: LocalHangarLogFacts.parse(row['logFacts']),
+            fromLog: former && row['fromLog'] == true,
             removedAt: DateTime.tryParse(row['removedAt'] as String? ?? ''),
             catalogId: row['catalogId'] as String?,
             display: ShipReviewedDisplay.parse(row['display']),

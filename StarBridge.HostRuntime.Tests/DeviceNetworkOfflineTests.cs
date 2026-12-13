@@ -24,7 +24,7 @@ internal static class DeviceNetworkOfflineTests
         using var f = new FirstUseOnlineReturnTests.Fixture();
         await f.PrepareOrdinary();
         await using var native = new NativeAccountRuntimeBinding(f.Local.Runtime);
-        var offline = await f.Mode.ApplyManualOfflineAsync(0, Guid.NewGuid().ToString("N"), native, default).WaitAsync(TimeSpan.FromSeconds(5));
+        var offline = await f.Mode.RetainSessionForLocalSetupAsync(0, Guid.NewGuid().ToString("N"), native, default).WaitAsync(TimeSpan.FromSeconds(5));
         Check(offline.State == "offline", "Original signed-in root must actually retain login and enter offline");
         using var transport = new Transport();
         var opened = 0;
@@ -77,7 +77,7 @@ internal static class DeviceNetworkOfflineTests
         var release = isHttp ? transport.Release : kind == "update" ? source.Release : config.Release;
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
         var vault = File.ReadAllBytes(f.VaultPath);
-        var offline = close ? null : f.Mode.ApplyManualOfflineAsync(0, Guid.NewGuid().ToString("N"), native, default);
+        var offline = close ? null : f.Mode.RetainSessionForLocalSetupAsync(0, Guid.NewGuid().ToString("N"), native, default);
         var exit = close ? native.DisposeAsync().AsTask() : offline!;
         try
         {
@@ -104,7 +104,7 @@ internal static class DeviceNetworkOfflineTests
         using var tool = new ExecHangarRuntime(f.Local.Root, config, (_, _) => ValueTask.FromResult("submitted"), network: f.Local.Runtime.DeviceNetwork);
         var saved = await tool.ReadAsync(true);
         var path = Path.Combine(f.Local.Root, "exec-hangar.v1.json"); var bytes = File.ReadAllBytes(path);
-        await f.Mode.ApplyManualOfflineAsync(0, Guid.NewGuid().ToString("N"), native, default);
+        await f.Mode.RetainSessionForLocalSetupAsync(0, Guid.NewGuid().ToString("N"), native, default);
         var local = await tool.ReadAsync(true);
         Check(config.Calls == 1 && local.Config == saved.Config && bytes.SequenceEqual(File.ReadAllBytes(path)),
             "Offline keeps saved calibration without revalidation, cache replacement or a fake fetch timestamp");
@@ -121,7 +121,7 @@ internal static class DeviceNetworkOfflineTests
         }, time, network: f.Local.Runtime.DeviceNetwork);
         var before = await tool.ReadAsync(true);
         await tool.SaveAsync(new(true), before.Revision, () => true);
-        await f.Mode.ApplyManualOfflineAsync(0, Guid.NewGuid().ToString("N"), native, default);
+        await f.Mode.RetainSessionForLocalSetupAsync(0, Guid.NewGuid().ToString("N"), native, default);
         time.Advance(TimeSpan.FromMinutes(180).Add(TimeSpan.FromSeconds(-1))); await tool.TickAsync();
         time.Advance(TimeSpan.FromSeconds(1)); await tool.TickAsync();
         Check(delivered == 1 && config.Calls == 1 && (await tool.ReadAsync()).Reminders.Enabled,

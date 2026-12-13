@@ -37,7 +37,7 @@ internal static partial class AccountSessionRestoreTests
 
     private static async Task FreshResourceRejection()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         var key = options.AuthorityId + ":subject-1";
         vault.SaveRefreshToken(key, "synthetic-original");
@@ -68,7 +68,7 @@ internal static partial class AccountSessionRestoreTests
 
     private static async Task IndependentRestoreCancellation(bool cancelAll, bool afterCommit)
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         var key = options.AuthorityId + ":subject-1";
         vault.SaveRefreshToken(key, "synthetic-original");
@@ -114,7 +114,7 @@ internal static partial class AccountSessionRestoreTests
         var root = Path.Combine(HostDataRoot.CurrentRoot, "l07b-missing-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var path = Path.Combine(root, "vault.json");
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var key = options.AuthorityId + ":subject-1";
         var vault = new WindowsTokenVault(path);
         vault.SaveRefreshToken(key, "synthetic-old");
@@ -134,7 +134,7 @@ internal static partial class AccountSessionRestoreTests
 
     private static async Task CancelledFlightFailureCanRetry()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         vault.SaveRefreshToken(options.AuthorityId + ":subject-1", "synthetic-original");
         var entered = Signal(); var release = Signal(); var refreshes = 0;
@@ -167,7 +167,7 @@ internal static partial class AccountSessionRestoreTests
 
     private static async Task ExplicitLoginReplacesRetained(string subject)
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         vault.SaveRefreshToken(options.AuthorityId + ":subject-1", "synthetic-original");
         var available = false;
@@ -206,7 +206,7 @@ internal static partial class AccountSessionRestoreTests
     private static async Task ResumeClearCannotReadmit()
     {
         var root = Path.Combine(HostDataRoot.CurrentRoot, "l07b-resume-" + Guid.NewGuid().ToString("N"));
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new WindowsTokenVault(Path.Combine(root, "vault.json"));
         vault.SaveRefreshToken(options.AuthorityId + ":subject-1", "synthetic-original");
         var refreshes = 0;
@@ -227,7 +227,7 @@ internal static partial class AccountSessionRestoreTests
     private static async Task WriterConflictRetainsCache()
     {
         var root = Path.Combine(HostDataRoot.CurrentRoot, "l07b-writer-" + Guid.NewGuid().ToString("N"));
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new WindowsTokenVault(Path.Combine(root, "vault.json"));
         var writer = new WindowsTokenVault(Path.Combine(root, "vault.json"));
         var key = options.AuthorityId + ":subject-1";

@@ -1,14 +1,17 @@
+import 'menu_window_preference_writes.dart';
+
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
 import '../../shared/diagnostics/menu_open_trace.dart';
 import 'menu_preview_window_port.dart';
+import 'menu_preview_window_feature_events.dart';
+import 'menu_profile_navigation.dart' show MenuProfilesReadLease;
 import 'menu_action_validation.dart';
 import 'menu_window_transport.dart';
 import 'menu_interaction_presentation.dart';
-import 'menu_profile_navigation.dart';
+import 'method_channel_menu_profile_chat.dart';
 import 'menu_feature_lease.dart';
 import 'menu_feature_sessions.dart';
 import '../../shared/downloadable_image_cache.dart';
@@ -16,9 +19,11 @@ import 'menu_window_preferences.dart';
 import 'menu_screenshot_directory.dart';
 import 'menu_screenshot_directory_request.dart';
 import 'menu_hotkey_port.dart';
+import 'menu_window_reports.dart';
 import 'menu_shortcut_settings.dart';
 import 'menu_shortcut_request.dart';
 import 'menu_browser_resume.dart';
+import 'menu_external_browser_preferences.dart';
 import 'menu_bridge_relay.dart';
 import 'menu_window_requests.dart';
 import 'menu_attention.dart';
@@ -31,6 +36,7 @@ import 'menu_exec_hangar_summary.dart';
 import 'menu_engine_prewarm.dart';
 
 import 'method_channel_menu_window_lifetime.dart';
+
 export 'method_channel_menu_window_lifetime.dart' show MenuWindowLifetime;
 
 /// Uses the application's existing native menu window, not a second process.
@@ -42,6 +48,7 @@ final class MethodChannelMenuPreviewWindow
         MenuWindowStartupPort,
         MenuShortcutSettingsProvider,
         MenuBrowserResumeProvider,
+        MenuExternalBrowserProvider,
         MenuWindowPreferencesProvider,
         MenuScreenshotDirectoryProvider {
   MethodChannelMenuPreviewWindow({
@@ -78,6 +85,12 @@ final class MethodChannelMenuPreviewWindow
   MenuScreenshotDirectoryPort? get screenshotDirectory =>
       screenshotDirectoryProvider?.call() ?? _screenshotDirectory;
   final MenuBrowserResumePort? _browserResume;
+
+  /// Always present: without a session the settings row greys out with a
+  /// reason instead of disappearing.
+  @override
+  late final MenuExternalBrowserPreferencesPort externalBrowser =
+      SessionMenuExternalBrowserPreferences(() => pageRelay?.session);
   final MenuScreenshotDirectoryPort? _screenshotDirectory;
   final MenuBrowserResumePort? Function()? browserResumeProvider;
   final MenuScreenshotDirectoryPort? Function()? screenshotDirectoryProvider;
@@ -103,7 +116,7 @@ final class MethodChannelMenuPreviewWindow
   @override
   bool get menuNoticeDeliveryActive =>
       _ownsChannel && _live && _generation != null && _feeds.hasNotices;
-  Future<void> _windowStateWork = Future.value();
+  late final _windowReports = MenuWindowReports(hotkeys, () => _disposed);
   @override
   void initialize() {
     hotkeys?.initialize(lifetime.nextRequest, _hotkey, _revokeHotkeySession);
@@ -145,14 +158,6 @@ final class MethodChannelMenuPreviewWindow
     }
   }
 
-  Future<void> _reportWindow(int request, String phase, [int handle = 0]) {
-    return _windowStateWork = _windowStateWork
-        .then((_) async {
-          if (!_disposed) await hotkeys?.window(request, phase, handle);
-        })
-        .catchError((Object _) {});
-  }
-
   final Map<String, MenuFeatureFactory> features;
   final MenuWindowPreferencesPort? preferences;
   final MenuInteractionFeed? interaction;
@@ -161,11 +166,23 @@ final class MethodChannelMenuPreviewWindow
   MenuWindowPreferencesPort? get menuPreferences => preferences;
   final List<String> Function()? contextValues;
   Timer? _contextTimer;
-  MenuWindowPreferences? _preferences;
-  Map<String, Object?>? _pendingPreferences;
-  bool _savingPreferences = false;
-  Timer? _preferencesTimer;
-  Future<void>? _preferencesWork;
+  late final _preferenceWrites = MenuWindowPreferenceWrites(
+    port: preferences,
+    disposed: () => _disposed,
+    changes: lifetime.startup.changes,
+    updateSettings: _feeds.updateSettings,
+    onSaveFailed: () {
+      if (_generation != null) {
+        unawaited(
+          _send({
+            'opening': _generation,
+            'revision': ++_revision,
+            'payload': '{"failed":true}',
+          }, 'preferencesState'),
+        );
+      }
+    },
+  );
   late final _features = MenuFeatureSessions(
     features,
     (view) => _publish(view, method: 'featureView'),
@@ -181,6 +198,7 @@ final class MethodChannelMenuPreviewWindow
   MenuProfilesReadLease? _profiles;
   MenuFriendsReadLease? _social;
   MenuCommsReadLease? _communications;
+  final _profileChat = MenuProfileChatOpening();
   int? _generation;
   int _revision = 0;
   bool _live = false, _disposed = false;
@@ -217,6 +235,18 @@ final class MethodChannelMenuPreviewWindow
       relay: _recoveryPending ? null : pageRelay,
     );
     if (routed != null) return routed;
+    if (call.method == 'noticeHold') {
+      final args = call.arguments;
+      if (current() &&
+          args is Map &&
+          args.length == 2 &&
+          args['opening'] == generation &&
+          args['sequence'] is int &&
+          (args['sequence'] as int) > 0) {
+        _feeds.holdNotice(args['sequence'] as int);
+      }
+      return null;
+    }
     if (call.method == 'screenshotDirectory' ||
         call.method == 'screenshotDestination') {
       return _screenshotRequests.dispatch(
@@ -230,11 +260,11 @@ final class MethodChannelMenuPreviewWindow
       final value = await _recoveryDecision.choose(
         arguments: call.arguments,
         opening: generation,
-        current: _preferences,
+        current: _preferenceWrites.current,
         preferences: preferences,
         isCurrent: current,
       );
-      _preferences = value;
+      _preferenceWrites.current = value;
       lifetime.recovery.resolved();
       return value.encode();
     }
@@ -248,9 +278,21 @@ final class MethodChannelMenuPreviewWindow
           // Shortcut and geometry share one persisted CAS revision.
           if (preferences != null && current()) {
             final refreshed = await preferences!.read();
-            if (current()) _preferences = refreshed;
+            if (current()) _preferenceWrites.current = refreshed;
           }
         },
+      );
+    }
+    if (call.method == 'commsAction') {
+      return _profileChat.dispatch(
+        call.arguments,
+        opening: current() && !_recoveryPending ? generation : null,
+        profiles: _profiles,
+        friends: _social,
+        comms: _communications,
+        obtainComms: comms == null ? null : _obtainCommunications,
+        bindAvatars: (lease) =>
+            _feeds.bindAvatars(lease, _preferenceWrites.current?.settings),
       );
     }
     await _event(call);
@@ -269,15 +311,18 @@ final class MethodChannelMenuPreviewWindow
       if (state == 'visible') {
         _interactionVisible = true;
         unawaited(
-          _reportWindow(
+          _windowReports.report(
             _request!,
             'visible',
             args['window'] is int ? args['window'] as int : 0,
           ),
         );
+        if (args['companion'] case final int handle) {
+          unawaited(_windowReports.companion(_request!, handle));
+        }
       }
       if (state == 'hidden' || state == 'unavailable') {
-        unawaited(_reportWindow(_request!, 'closed'));
+        unawaited(_windowReports.report(_request!, 'closed'));
       }
       final shown = _shown;
       if (state == 'visible' && shown != null && !shown.isCompleted) {
@@ -291,47 +336,28 @@ final class MethodChannelMenuPreviewWindow
         _publishContext();
       }
       if (state == 'hidden' || state == 'unavailable') {
-        _preferencesTimer?.cancel();
-        if (!_savingPreferences) _preferencesWork = _savePreferences();
+        _preferenceWrites.saveOnHide();
         _suspend();
         if (shown != null && !shown.isCompleted) shown.complete(false);
       }
-    } else if (call.method == 'preferencesChanged') {
+    } else if (call.method == 'companion') {
+      // The runner identified (or let go of) the default-browser small window.
       final args = call.arguments;
-      if (_live &&
-          !_recoveryPending &&
-          args is Map &&
-          args['opening'] == _generation &&
-          _generation != null &&
-          args['payload'] is String &&
-          (args['payload'] as String).length <= 32768) {
-        try {
-          final proposed = MenuWindowPreferences.parse(
-            jsonDecode(args['payload'] as String),
-          );
-          if (proposed != null && _preferences != null) {
-            final next = lifetime.startup.changes(_preferences!, proposed);
-            final previous = _pendingPreferences ?? _preferences!.toMap();
-            if (jsonEncode(previous) == jsonEncode(next.toMap())) return;
-            final immediate =
-                jsonEncode(previous['settings']) != jsonEncode(next.settings) ||
-                jsonEncode((previous['layout'] as Map)['open']) !=
-                    jsonEncode(next.layout['open']);
-            _pendingPreferences = next.toMap();
-            _feeds.updateSettings(next.settings);
-            _preferencesTimer?.cancel();
-            if (immediate) {
-              if (!_savingPreferences) _preferencesWork = _savePreferences();
-            } else {
-              _preferencesTimer = Timer(const Duration(milliseconds: 350), () {
-                if (!_savingPreferences) _preferencesWork = _savePreferences();
-              });
-            }
-          }
-        } on Object {
-          /* Invalid UI-only document is ignored. */
-        }
+      final handle = args is Map ? args['companion'] : null;
+      if (args is Map &&
+          handle is int &&
+          _request != null &&
+          args['request'] == _request &&
+          _interactionVisible) {
+        unawaited(_windowReports.companion(_request!, handle));
       }
+    } else if (call.method == 'preferencesChanged') {
+      _preferenceWrites.accept(
+        call.arguments,
+        live: _live,
+        recoveryPending: _recoveryPending,
+        generation: _generation,
+      );
     } else if (_recoveryPending) {
       // No account reads or actions are authorized before recovery consent.
       return;
@@ -339,29 +365,7 @@ final class MethodChannelMenuPreviewWindow
             call.method == 'featureAction') &&
         _live &&
         _generation != null) {
-      final args = call.arguments;
-      if (args is! Map ||
-          args['opening'] != _generation ||
-          args['tool'] is! String ||
-          !features.containsKey(args['tool'])) {
-        return;
-      }
-      final tool = args['tool'] as String;
-      if (call.method == 'featureVisible' && args['visible'] is bool) {
-        if (args['visible'] == true) {
-          _features.obtain(tool);
-        }
-        _features[tool]?.show(args['visible'] as bool);
-      } else if (call.method == 'featureAction' &&
-          args['key'] is String &&
-          (args['key'] as String).length <= 64 &&
-          args['value'] is String &&
-          (args['value'] as String).length <= 2048) {
-        if (tool == 'hud' && args['key'] == 'toggle' && args['value'] == '') {
-          _features.obtain(tool);
-        }
-        _features[tool]?.act(args['key'] as String, args['value'] as String);
-      }
+      dispatchMenuFeatureEvent(call, _generation, features, _features);
     } else if (call.method == 'friendsVisible' &&
         _live &&
         _generation != null) {
@@ -373,7 +377,7 @@ final class MethodChannelMenuPreviewWindow
       }
       if (_social == null && args['visible'] != true) return;
       _social ??= friends!(_publish);
-      _feeds.bindAvatars(_social, _preferences?.settings);
+      _feeds.bindAvatars(_social, _preferenceWrites.current?.settings);
       _social!.show(args['visible'] as bool);
     } else if (call.method == 'commsVisible' &&
         _live &&
@@ -386,9 +390,10 @@ final class MethodChannelMenuPreviewWindow
         return;
       }
       if (_communications == null && args['visible'] != true) return;
-      _communications ??= comms!((view) => _publish(view, method: 'commsView'));
-      _feeds.bindAvatars(_communications, _preferences?.settings);
-      _communications!.show(args['visible'] as bool);
+      final lease = _obtainCommunications();
+      _feeds.bindAvatars(lease, _preferenceWrites.current?.settings);
+      final visible = args['visible'] as bool;
+      _profileChat.updateVisibility(visible, args['profileChatRequest'], lease);
     } else if (call.method == 'friendsAction' && _live && _generation != null) {
       final args = call.arguments, lease = _social;
       if (lease is! MenuFriendsActionLease ||
@@ -402,7 +407,19 @@ final class MethodChannelMenuPreviewWindow
         args['value'] as String,
       );
     } else if (call.method == 'profileAction' && _live && _generation != null) {
-      await _profile(call.arguments);
+      await dispatchMenuProfileEvent(
+        call.arguments,
+        _generation,
+        _social,
+        _communications,
+        _features,
+        profiles,
+        _profiles,
+        () => _profiles ??= profiles!(
+          (view) => _publish(view, method: 'profileView'),
+        ),
+        _publish,
+      );
     } else if (call.method == 'commsCompose' && _live && _generation != null) {
       final args = call.arguments, lease = _communications;
       if (lease is! MenuCommsComposeLease ||
@@ -416,29 +433,14 @@ final class MethodChannelMenuPreviewWindow
         args['text'] as String,
         args['revision'] as int,
       );
-    } else if (call.method == 'commsAction' && _live && _generation != null) {
-      final args = call.arguments;
-      if (args is! Map ||
-          args['opening'] != _generation ||
-          args['action'] is! String ||
-          args['key'] is! String) {
-        return;
-      }
-      if ((args['key'] as String).length > 64) return;
-      if (args['action'] == 'friend') {
-        final source = _social, destination = _communications;
-        if (destination is MenuChatOpener) {
-          (destination as MenuChatOpener).openChat(
-            source is MenuChatTargets
-                ? (source as MenuChatTargets).chatTarget(args['key'] as String)
-                : null,
-          );
-        }
-      } else {
-        _communications?.act(args['action'] as String, args['key'] as String);
-      }
     }
   }
+
+  MenuCommsReadLease _obtainCommunications() =>
+      _communications ??= comms!((view) {
+        _profileChat.commsViewPublished();
+        _publish(view, method: 'commsView');
+      });
 
   void _publishContext() {
     if (!_ownsChannel ||
@@ -465,7 +467,7 @@ final class MethodChannelMenuPreviewWindow
     _feeds.start(
       attention: attention,
       notices: notices,
-      settings: _preferences?.settings,
+      settings: _preferenceWrites.current?.settings,
       visibleConversationKey: () => switch (_communications) {
         MenuConversationVisibility reader => reader.visibleConversationKey,
         _ => null,
@@ -474,71 +476,6 @@ final class MethodChannelMenuPreviewWindow
           !_disposed && _ownsChannel && _live && _generation == generation,
       publish: (value, method) => _publish(value, method: method),
     );
-  }
-
-  Future<void> _savePreferences() async {
-    if (_savingPreferences || preferences == null || _preferences == null) {
-      return;
-    }
-    _savingPreferences = true;
-    try {
-      while (!_disposed && _pendingPreferences != null) {
-        final data = _pendingPreferences!;
-        _pendingPreferences = null;
-        final next = MenuWindowPreferences.parse({
-          ...data,
-          'revision': _preferences!.revision,
-        });
-        if (next == null) continue;
-        _preferences = await preferences!.save(next);
-      }
-    } on Object {
-      _pendingPreferences = null;
-      // Do not overwrite an externally changed document on an automatic retry.
-      _preferences = null;
-      if (_generation != null) {
-        unawaited(
-          _send({
-            'opening': _generation,
-            'revision': ++_revision,
-            'payload': '{"failed":true}',
-          }, 'preferencesState'),
-        );
-      }
-    } finally {
-      _savingPreferences = false;
-    }
-  }
-
-  Future<void> _profile(Object? arguments) async {
-    if (arguments is! Map || !validMenuProfileWindow(arguments, _generation)) {
-      return;
-    }
-    final window = arguments['window'] as String;
-    if (arguments['action'] == 'close') {
-      _profiles?.closeWindow(window);
-      return;
-    }
-    if (arguments['action'] == 'refresh') {
-      _profiles?.refresh(window);
-      return;
-    }
-    if (arguments['action'] != 'open' || arguments['key'] is! String) return;
-    final target = resolveMenuProfileTarget(
-      arguments,
-      _social,
-      _communications,
-      _features.current,
-    );
-    if (target == null || profiles == null) {
-      _publish({
-        'window': window,
-        'state': 'unavailable',
-      }, method: 'profileView');
-      return;
-    }
-    _profiles ??= profiles!((view) => _publish(view, method: 'profileView'));
-    _profiles!.open(window, target);
   }
 
   void _publish(Map<String, Object?> view, {String method = 'friendsView'}) {
@@ -563,6 +500,7 @@ final class MethodChannelMenuPreviewWindow
         interaction?.stop();
         _feeds.stop();
         _social?.show(false);
+        _profileChat.resetVisibility();
         _communications?.show(false);
         _profiles?.hide();
         for (final feature in _features.values) {
@@ -575,6 +513,7 @@ final class MethodChannelMenuPreviewWindow
   // A hidden or failed opening has no authority to keep feature reads alive.
   // Share this cleanup between native hide, failed open and account detach.
   void _suspend() {
+    _profileChat.resetVisibility();
     _interactionVisible = false;
     interaction?.stop();
     _screenshotRequests.retire();
@@ -646,14 +585,14 @@ final class MethodChannelMenuPreviewWindow
       var preferencesFailed = false;
       if (preferences != null && live) {
         try {
-          _preferencesTimer?.cancel();
-          await _preferencesWork;
+          _preferenceWrites.cancelTimer();
+          await _preferenceWrites.work;
           if (_disposed || !_ownsChannel) return false;
-          await _savePreferences();
+          await _preferenceWrites.save();
           if (_disposed || !_ownsChannel) return false;
-          _preferences = await preferences!.read();
+          _preferenceWrites.current = await preferences!.read();
         } on Object {
-          _preferences = null;
+          _preferenceWrites.current = null;
           preferencesFailed = true;
         }
       }
@@ -664,17 +603,17 @@ final class MethodChannelMenuPreviewWindow
       _recoveryPending = false;
       final opening = await lifetime.recovery.prepare(
         live: live && !lifetime.startup.protectsLayout,
-        preferences: live ? _preferences : null,
+        preferences: live ? _preferenceWrites.current : null,
         preferencesPort: preferences,
         recovery: recovery,
         isCurrent: () => !_disposed && _ownsChannel,
       );
       if (_disposed || !_ownsChannel) return false;
-      if (live) _preferences = opening.preferences;
+      if (live) _preferenceWrites.current = opening.preferences;
       _recoveryPending = opening.pending;
       preferencesFailed |= opening.failed;
       MenuOpenTrace.recovery(request);
-      if (live) await boundedHostAck(_reportWindow(request, 'opening'));
+      if (live) await boundedHostAck(_windowReports.report(request, 'opening'));
       if (_disposed || !_ownsChannel) return false;
       MenuOpenTrace.hostReport(request);
       MenuOpenTrace.nativeRequest(request);
@@ -700,7 +639,7 @@ final class MethodChannelMenuPreviewWindow
             if (live) ...?pageRelay?.presentation,
             'preferences': lifetime.startup
                 .presentation(opening.presentation)
-                .encode(),
+                .encodePresentation(),
             'startupMode': lifetime.startup.mode,
             if (interaction != null)
               'interactionPresentation': interaction!.read().encode(),
@@ -753,32 +692,27 @@ final class MethodChannelMenuPreviewWindow
       MenuOpenTrace.settled(request, visible && !_disposed && _ownsChannel);
       if (!visible && !_disposed) {
         _suspend();
-        unawaited(_reportWindow(request, 'closed'));
+        unawaited(_windowReports.report(request, 'closed'));
       }
       _shown = null;
       _opening = false;
     }
   }
 
-  Future<bool> flushPreferencesForExit() async {
-    if (_disposed) return true;
-    _preferencesTimer?.cancel();
-    await _preferencesWork;
-    await _savePreferences();
-    return preferences == null || _preferences != null;
-  }
+  Future<bool> flushPreferencesForExit() => _preferenceWrites.flushForExit();
 
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _profileChat.resetVisibility();
     _prewarm.dispose();
     pageRelay?.dispose();
     interaction?.stop();
     _screenshotRequests.retire();
     _feeds.stop();
     hotkeys?.dispose();
-    _preferencesTimer?.cancel();
+    _preferenceWrites.cancelTimer();
     _contextTimer?.cancel();
     _social?.dispose();
     _communications?.dispose();

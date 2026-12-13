@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using StarBridge.Core.Overlay;
 using StarBridge.Core.Presence;
+using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Overlay;
 using StarBridge.HostRuntime.Presence;
 using WinForms = System.Windows.Forms;
@@ -23,14 +24,15 @@ public sealed partial class NativeInformationOverlayRuntime :
     IInformationOverlayAppearanceConfigurationCatalog,
     IInformationOverlayReminderSink
 {
-    private const int WmHotkey = 0x0312;
     private const int WmGameCompatibleHotkey = 0x8053;
-    private const uint ModNoRepeat = 0x4000;
     private const int ErrorHotkeyAlreadyRegistered = 1409;
     private const int WsPopup = unchecked((int)0x80000000);
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
 
+    private readonly NativeAccountRuntimeBinding? _accountBinding;
+    private SourceFrame? _sourceFrame;
+    private SourceFrame? _presentedSourceFrame;
     private readonly Func<GameLogSessionSnapshot> _sessionProvider;
     private readonly IInformationOverlayLocalSource? _localSource;
     /// <summary>The local player's ship as the game log identifies it (confirmed, likely or possible), or null.</summary>
@@ -40,6 +42,15 @@ public sealed partial class NativeInformationOverlayRuntime :
             : null;
 
     private InformationOverlayLocalSourceFrame? ReadLocalSource()
+    {
+        if (CurrentSourceFrame is { } frame)
+            return frame.IsCurrent ? frame.Local : InformationOverlayLocalSourceFrame.Unavailable;
+        var local = CaptureLocalSource();
+        return local ?? (_accountBinding?.CaptureOverlayScope().AllowsOnline == false
+            ? InformationOverlayLocalSourceFrame.Unavailable : null);
+    }
+
+    private InformationOverlayLocalSourceFrame? CaptureLocalSource()
     {
         try { return _localSource?.Capture(); }
         catch { return InformationOverlayLocalSourceFrame.Unavailable; }
@@ -59,10 +70,12 @@ public sealed partial class NativeInformationOverlayRuntime :
     internal IntPtr TestWindowHandle => _window?.NativeHandle ?? IntPtr.Zero;
     internal bool TestStartupTransitionEnabled => _window?.StartupTransitionEnabled ?? false;
     private readonly Func<string?> _sceneModeProvider;
+    private readonly Func<bool>? _automaticCandidatesPending;
     private readonly Func<string?>? _languageProvider;
     private readonly Func<InformationOverlayRosterPreferences> _rosterPreferences;
     private InformationOverlayRosterPreferences? _lastRosterPreferences;
     private string? _lastRenderedSourceMode;
+    private bool _lastRenderedAutomaticCandidatesPending;
     private InformationOverlayRoomContent? _lastRenderedRoom;
     private InformationOverlayCommunityContent? _lastRenderedCommunity;
     private int _contentRefreshQueued;
@@ -72,6 +85,7 @@ public sealed partial class NativeInformationOverlayRuntime :
     private readonly Thread _thread;
     private readonly object _lifetimeLock = new();
     private Dispatcher? _dispatcher;
+    private readonly PointsOverlayAppearanceOwnershipSource? _pointsAppearanceOwnership;
     private Exception? _startupException;
     private bool _disposed;
     private bool _controlThreadCleanedUp;
@@ -81,8 +95,6 @@ public sealed partial class NativeInformationOverlayRuntime :
     private DispatcherTimer? _appearanceFocusTimer;
     private readonly GameCompatibleHotkeyListener _gameCompatibleHotkey = new();
     private readonly OverlayHotkeyTriggerGate _hotkeyTriggerGate = new(TimeSpan.FromMilliseconds(180));
-    private bool _registeredHotkeyChoice;
-    private long _nextHotkeyRegistrationAttempt;
     private string _hotkeyState = "disabled";
     private OverlayHotkeyBindingPlan? _hotkeyPlan;
     private long _hotkeyConfigurationRevision;
@@ -115,9 +127,14 @@ public sealed partial class NativeInformationOverlayRuntime :
         Func<InformationOverlayRuntimeWorkspace, InformationOverlayModuleReadResult>? moduleProvider = null,
         string? installedAppearanceDataRoot = null,
         IInstalledAppearanceProgress? installedAppearanceProgress = null,
-        IInformationOverlayLocalSource? localSource = null)
+        IInformationOverlayLocalSource? localSource = null,
+        StarBridge.HostRuntime.Notifications.GlobalQuietRuntime? quiet = null,
+        StarBridge.HostRuntime.Account.PointsOwnershipState? pointsOwnership = null,
+        StarBridge.HostRuntime.NativeAccountRuntimeBinding? accountBinding = null)
     {
+        GlobalQuiet = quiet;
         _localSource = localSource;
+        _accountBinding = accountBinding;
         _sessionProvider = sessionProvider ?? (() => GameLogSessionSnapshot.Empty);
         _localPresenceProvider = localPresenceProvider;
         _entitlementProvider = entitlementProvider ?? (() => []);
@@ -126,6 +143,8 @@ public sealed partial class NativeInformationOverlayRuntime :
         _prepareCommunity = prepareCommunity;
         _moduleProvider = moduleProvider;
         _sceneModeProvider = sceneModeProvider ?? (() => null);
+        if (accountBinding is not null)
+            _automaticCandidatesPending = () => accountBinding.Read(owner => owner.AutomaticOverlayCandidatesPending, false);
         _languageProvider = languageProvider;
         _rosterPreferences = rosterPreferences ?? (() => InformationOverlayRosterPreferences.Empty);
         InitializeInstalledAppearanceRuntime(installedAppearanceDataRoot, installedAppearanceProgress);
@@ -146,6 +165,45 @@ public sealed partial class NativeInformationOverlayRuntime :
                 "Information overlay control thread failed to start.",
                 _startupException);
         }
+        if (accountBinding is not null || pointsOwnership is not null)
+        {
+            _pointsAppearanceOwnership = new(accountBinding, pointsOwnership, _dispatcher!, RefreshAppearanceOwnership);
+            OverlayAppearanceOwnership.Source = _pointsAppearanceOwnership;
+            if (accountBinding is not null) accountBinding.OverlaySourceChanged += QueueOverlaySourceRefresh;
+        }
+    }
+
+    private void RefreshAppearanceOwnership()
+    {
+        if (_disposed) return;
+        _appearanceRevision++;
+        try
+        {
+            OverlaySkinResolution? resolution = null;
+            for (var attempt = 0; attempt < 3 && resolution is null; attempt++)
+            {
+                if (_workspace is not { HasInvalidConfiguration: false } workspace) return;
+                resolution = WithSourceFrame(frame =>
+                {
+                    var value = OverlaySkinCatalog.ResolveForDrawing(workspace.Settings, SafeReadEntitlements(), ReadFramePoints);
+                    return RefreshRallyBannerAppearance(workspace, value.Settings, frame) ? value : null;
+                });
+            }
+            if (resolution is null) CloseRallyBanner();
+            RefreshWindow(force: true, allowHidden: true);
+            if (resolution is null) return;
+            _snapshot = _snapshot with
+            {
+                RequestedSkin = resolution.RequestedSkin.ToString(),
+                EffectiveSkin = resolution.EffectiveSkin.ToString(),
+                UsedFallbackSkin = !resolution.IsAvailable,
+            };
+        }
+        catch (Exception error)
+        {
+            DesktopRuntimeDiagnostics.WriteDiagnosticLog($"native-overlay-ownership-refresh-failed | {error.GetType().Name}");
+        }
+        finally { PublishStateIfChanged(); }
     }
 
     public async ValueTask<InformationOverlayRuntimeSnapshot> ExecuteAsync(
@@ -239,6 +297,7 @@ public sealed partial class NativeInformationOverlayRuntime :
 
     private void ApplyWorkspace(InformationOverlayRuntimeWorkspace workspace)
     {
+        if (!workspace.UsesModuleSources || workspace.HasInvalidConfiguration) _chatSourceAssignments.Clear();
         var session = SafeReadSession();
         _workspace = workspace with { Session = session };
         Volatile.Write(ref _moduleDemand, workspace.UsesModuleSources
@@ -252,6 +311,7 @@ public sealed partial class NativeInformationOverlayRuntime :
             TryCloseWindow();
             ConfigureHotkey(workspace.HotkeyBinding, false);
             _snapshot = FailedSnapshot(workspace, "overlay.workspace_invalid_preset", retryable: false);
+            PublishGraphicsUnsupported(); // sticky graphics failure keeps priority (12-05 review P2)
             return;
         }
         ConfigureHotkey(workspace.HotkeyBinding, workspace.HotkeyEnabled);
@@ -293,30 +353,11 @@ public sealed partial class NativeInformationOverlayRuntime :
         return _snapshot;
     }
 
-    private InformationOverlayRuntimeSnapshot OpenCore(bool retry, bool prepared = false)
+    private InformationOverlayRuntimeSnapshot? OpenWithSourceFrame(InformationOverlayRuntimeWorkspace workspace,
+        bool prepared, SourceFrame frame)
     {
-        if (_livePreviewSurface is not null) return SetHealthySnapshot("closed", false);
-        RefreshPresentationLanguage();
-        var workspace = _workspace ?? throw new InvalidOperationException("Overlay workspace is unavailable.");
-        if (workspace.HasInvalidConfiguration)
-        {
-            TryCloseWindow();
-            return _snapshot = FailedSnapshot(workspace, "overlay.workspace_invalid_preset", retryable: false);
-        }
-        if (retry)
-        {
-            TryCloseWindow();
-        }
-        else if (_window is { IsVisible: true })
-        {
-            OverlayVisorRefreshCounts.Forced();
-            RefreshWindow(force: true);
-            return SetHealthySnapshot("open", isVisible: true);
-        }
-
-        if (_openingCancellation is not null) return _snapshot;
         var entitlements = SafeReadEntitlements();
-        var resolution = OverlaySkinCatalog.ResolveForDrawing(workspace.Settings, entitlements);
+        var resolution = OverlaySkinCatalog.ResolveForDrawing(workspace.Settings, entitlements, ReadFramePoints);
         var settings = OverlayStartupTransitionPolicy.ResolveForOpen(
             resolution.Settings,
             StarCitizenProcessProbe.IsForeground());
@@ -329,6 +370,7 @@ public sealed partial class NativeInformationOverlayRuntime :
         if (ReadLocalSource() is null && !workspace.UsesModuleSources && !prepared && _prepareCommunity is not null && community is null &&
             (sourceMode == "community" || preference == OverlayScenePreference.Auto && room is null))
         {
+            if (!frame.IsCurrent) return null;
             var pending = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             _openingCancellation = pending;
             SetHealthySnapshot("opening", isVisible: false);
@@ -348,14 +390,21 @@ public sealed partial class NativeInformationOverlayRuntime :
             ? ReadLocalSource() is { } localFrame ? ProjectLocalOwned(localFrame.Read(), workspace.Language)
                 : ProjectSource(room, community, preference, workspace.Language, sourceMode == "community", localSession, localPresence)
             : (Scene: modules.Members.Scene, Command: modules.Notice.Command, Chat: modules.Chat.Chat.ToArray());
-        _lastRenderedSourceMode = sourceMode;
+        var automaticCandidatesPending = !workspace.UsesModuleSources && room is null && community is null &&
+            sourceMode == "auto" && SafeReadAutomaticCandidatesPending();
+        if (automaticCandidatesPending)
+            content.Scene = content.Scene with { Context = content.Scene.Context with { WaitingForAutomaticCandidate = true } };
         BeforeWindowCreation?.Invoke(content.Scene);
+        var rosterSettings = ReadRosterSettings();
+        if (!frame.IsCurrent) return null;
+        _lastRenderedAutomaticCandidatesPending = automaticCandidatesPending;
+        _lastRenderedSourceMode = sourceMode;
         var overlay = new OverlayCompositionHudWindow(
             new OverlayAuthorizedRoster(content.Scene.Players),
             content.Chat,
             ToDesktopLayout(workspace.Layout),
             settings,
-            ReadRosterSettings(),
+            rosterSettings,
             workspace.Language,
             hasFleet: content.Scene.HasContent,
             content.Command,
@@ -363,8 +412,15 @@ public sealed partial class NativeInformationOverlayRuntime :
             localSession.Server.Shard ?? string.Empty,
             _surfaceBounds,
             OverlayStartupTransitionContext.ForLanguage(workspace.Language),
-            content.Scene.Context, targetDpiScale, modules);
+            content.Scene.Context, targetDpiScale, modules, quiet: GlobalQuiet);
+        if (!frame.IsCurrent)
+        {
+            overlay.Dispose();
+            return null;
+        }
         overlay.Closed += OverlayClosed;
+        // 夜幕之声's music: one source for the runtime, started by the window only while that look is shown
+        overlay.VisorMusicSource = VisorMusicSource;
         // the local player's health, if a reader has reported one (it survives closing and opening the overlay)
         var vitals = Volatile.Read(ref _localVitals);
         overlay.SetLocalVitals(vitals.Vitals, vitals.Health);
@@ -385,7 +441,10 @@ public sealed partial class NativeInformationOverlayRuntime :
             }
             throw failure ?? new InvalidOperationException("Information overlay did not open.");
         }
+        // the overlay is up: a band window still playing its disappear goes at once
+        DropFadingRallyBanner();
 
+        _presentedSourceFrame = frame;
         _lastRenderedSession = localSession;
         _lastRenderedLocalPresence = localPresence;
         _lastRenderedRoom = room;
@@ -463,13 +522,9 @@ public sealed partial class NativeInformationOverlayRuntime :
     {
         _appearanceFocusTimer?.Stop();
         _appearanceFocusTimer = null;
-        // WPF does not reactivate an already foreground game. Different skins
-        // hand off while their shutter/progress cover is closed, not at the end.
         if (StarCitizenProcessProbe.IsForeground()) return;
-        var delay = OverlayStartupFocusPolicy.DelayMs(settings, UiMotion.IsEnabled,
-            overlay.AppearanceStartupFocusRemainingMs);
+        var delay = OverlayStartupFocusPolicy.DelayMs(settings, UiMotion.IsEnabled);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(1, delay)) };
-        var focusAttempts = 0;
         _appearanceFocusTimer = timer;
         timer.Tick += (_, _) =>
         {
@@ -479,14 +534,6 @@ public sealed partial class NativeInformationOverlayRuntime :
                 _workspace?.Settings.AutoFocusGameWindowOnOpen != true)
             { _appearanceFocusTimer = null; return; }
             TryFocusGameWindow();
-            focusAttempts++;
-            if (OverlayStartupFocusPolicy.RetryAtClosedShutter(settings, UiMotion.IsEnabled) &&
-                !StarCitizenProcessProbe.IsForeground() && focusAttempts < 5)
-            {
-                timer.Interval = TimeSpan.FromMilliseconds(20);
-                timer.Start();
-                return;
-            }
             _appearanceFocusTimer = null;
         };
         timer.Start();
@@ -500,27 +547,43 @@ public sealed partial class NativeInformationOverlayRuntime :
             return;
         }
 
+        for (var attempt = 0; attempt < 3; attempt++)
+            if (WithSourceFrame(frame => RefreshWithSourceFrame(window, frame, force))) return;
+
+        window.ClearAuthorizedContent(preserveDeviceLocalEvents: true, preserveAnnouncementReceipt: true);
+        _presentedSourceFrame = null;
+        RequestContentRefresh();
+    }
+
+    private bool RefreshWithSourceFrame(OverlayCompositionHudWindow window, SourceFrame frame, bool force)
+    {
+        if (_workspace is not { HasInvalidConfiguration: false } currentWorkspace) return true;
         var session = SafeReadSession();
         var localPresence = ReadLocalDisplayPresence();
-        _workspace = _workspace with { Session = session };
+        var workspace = currentWorkspace with { Session = session };
         var entitlements = SafeReadEntitlements();
-        var resolution = OverlaySkinCatalog.ResolveForDrawing(_workspace.Settings, entitlements);
+        var resolution = OverlaySkinCatalog.ResolveForDrawing(workspace.Settings, entitlements, ReadFramePoints);
         // a ship change arrives as a new session, which redraws (Equals(_lastRenderedSession, session) below)
         var settings = OverlaySkinCatalog.WithShipTheme(resolution.Settings, CurrentShip(session));
         var bounds = ResolveTargetSurfaceBounds(out var targetDpiScale);
         var rosterPreferences = SafeReadRosterPreferences();
         var rosterSettings = OverlayRosterSelectionSettings.FromHostPreferences(rosterPreferences);
         var rosterChanged = !Equals(_lastRosterPreferences, rosterPreferences);
-        var room = !_workspace.UsesModuleSources ? SafeReadRoom() : null;
+        var room = !workspace.UsesModuleSources ? SafeReadRoom() : null;
         var sourceMode = SafeReadSourceMode();
         var preference = SourcePreference(sourceMode, settings.ScenePreference);
-        var community = !_workspace.UsesModuleSources && (sourceMode == "community" || preference == OverlayScenePreference.Auto && room is null) ? SafeReadCommunity() : null;
-        var modules = ReadModules(_workspace, session, localPresence);
+        var community = !workspace.UsesModuleSources && (sourceMode == "community" || preference == OverlayScenePreference.Auto && room is null) ? SafeReadCommunity() : null;
+        var modules = ReadModules(workspace, session, localPresence);
+        var automaticCandidatesPending = !workspace.UsesModuleSources && room is null && community is null &&
+            sourceMode == "auto" && SafeReadAutomaticCandidatesPending();
+        if (!frame.IsCurrent || !ReferenceEquals(_workspace, currentWorkspace)) return false;
         ScheduleModuleValidation(modules);
         _snapshot = _snapshot with { FailureCode = _moduleFailure, Retryable = ModuleFailureRetryable };
-        if (!force && !rosterChanged && _lastRenderedLocalPresence == localPresence && _lastRenderedDpiScale == targetDpiScale &&
+
+        if (!force && _presentedSourceFrame?.IsCurrent == true && !rosterChanged && _lastRenderedLocalPresence == localPresence && _lastRenderedDpiScale == targetDpiScale &&
             (modules is null ? _lastRenderedModules is null : modules.HasSameContent(_lastRenderedModules)) &&
             _lastRenderedSourceMode == sourceMode &&
+            _lastRenderedAutomaticCandidatesPending == automaticCandidatesPending &&
             ReferenceEquals(_lastRenderedRoom, room) &&
             ReferenceEquals(_lastRenderedCommunity, community) &&
             Equals(_lastRenderedSession, session) &&
@@ -530,32 +593,40 @@ public sealed partial class NativeInformationOverlayRuntime :
                 entitlements,
                 StringComparer.OrdinalIgnoreCase))
         {
-            return;
+            return true;
         }
-        _surfaceBounds = bounds;
+
         var content = modules is null
-            ? ReadLocalSource() is { } localFrame ? ProjectLocalOwned(localFrame.Read(), _workspace.Language)
-                : ProjectSource(room, community, preference, _workspace.Language, sourceMode == "community", session, localPresence)
+            ? ReadLocalSource() is { } localFrame ? ProjectLocalOwned(localFrame.Read(), workspace.Language)
+                : ProjectSource(room, community, preference, workspace.Language, sourceMode == "community", session, localPresence)
             : (Scene: modules.Members.Scene, Command: modules.Notice.Command, Chat: modules.Chat.Chat.ToArray());
-        _lastRenderedSourceMode = sourceMode;
+        if (automaticCandidatesPending)
+            content.Scene = content.Scene with { Context = content.Scene.Context with { WaitingForAutomaticCandidate = true } };
+        if (!frame.IsCurrent || !ReferenceEquals(_workspace, currentWorkspace)) return false;
         var continuity = SourceContinuity(content.Scene.Context.Kind, room, community);
         if (modules is null && (_lastRenderedSourceContinuity != continuity ||
             _lastRenderedSceneKind != content.Scene.Context.Kind))
             window.ClearAuthorizedContent(preserveDeviceLocalEvents: true, preserveAnnouncementReceipt: true);
+        if (!frame.IsCurrent || !ReferenceEquals(_workspace, currentWorkspace)) return false;
+        _workspace = workspace;
+        _surfaceBounds = bounds;
+        _lastRenderedAutomaticCandidatesPending = automaticCandidatesPending;
+        _lastRenderedSourceMode = sourceMode;
         window.RefreshWithDpi(
             new OverlayAuthorizedRoster(content.Scene.Players),
             content.Chat,
             ToDesktopLayout(_workspace.Layout),
             settings,
             rosterSettings,
-            _workspace.Language,
+            workspace.Language,
             hasFleet: content.Scene.HasContent,
             content.Command,
             localPresence ?? PlayerPresenceKind.AppOnline,
             session.Server.Shard ?? string.Empty,
             bounds,
-            OverlayStartupTransitionContext.ForLanguage(_workspace.Language),
+            OverlayStartupTransitionContext.ForLanguage(workspace.Language),
             content.Scene.Context, targetDpiScale, modules);
+        _presentedSourceFrame = frame;
         _lastRenderedSession = session;
         _lastRenderedLocalPresence = localPresence;
         _lastRenderedRoom = room;
@@ -568,6 +639,7 @@ public sealed partial class NativeInformationOverlayRuntime :
         _lastRenderedEntitlements = entitlements;
         _lastRenderedModules = modules;
         if (modules is not null) ModulesPresented?.Invoke(modules, window.ObserveModules());
+        return true;
     }
 
     // fromTimer: called by the game-window timer (diagnostics only: refresh.timer vs refresh.sync)
@@ -582,7 +654,7 @@ public sealed partial class NativeInformationOverlayRuntime :
 
         var settings = _workspace.Settings;
         var running = StarCitizenProcessProbe.IsRunning();
-        var foreground = StarCitizenProcessProbe.IsForeground();
+        var foreground = TestRallyGameForeground ?? StarCitizenProcessProbe.IsForeground();
         ValidateReminder(foreground); SyncRally(foreground); SyncDirectUnread();
         var wasRunning = _previousGameRunning;
         var wasForeground = _previousGameForeground;
@@ -661,14 +733,12 @@ public sealed partial class NativeInformationOverlayRuntime :
         // Workspace/content refresh is not a hotkey configuration change.
         // Preserve the raw-input key-down filter and the duplicate-trigger gate,
         // and avoid stopping its message thread on every source refresh.
-        var useRegistered = _workspace?.UseRegisteredHotkey == true;
-        if (plan == _hotkeyPlan && useRegistered == _registeredHotkeyChoice &&
+        if (plan == _hotkeyPlan &&
             ((plan.InformationHotkey is null && plan.MenuHotkey is null && _hotkeyRoutes.Host.Count == 0 && _temporaryHotkeys.Count == 0) || _gameCompatibleHotkey.IsRunning))
             return;
 
         var previousState = _hotkeyState;
         var previousMenuState = _menuHotkeyState;
-        _registeredHotkeyChoice = useRegistered;
         _hotkeyPlan = plan;
         Interlocked.Increment(ref _hotkeyConfigurationRevision);
         _firstUseAcceptedHotkeyInputs = 0;
@@ -679,10 +749,7 @@ public sealed partial class NativeInformationOverlayRuntime :
             return;
         }
 
-        _nextHotkeyRegistrationAttempt = Environment.TickCount64 + 5000;
         var routes = _hotkeyRoutes.Build(plan.CreateGameCompatibleRoutes(0, MenuHotkeyCommand));
-        SyncRegisteredHotkeys(useRegistered ? routes : []);
-        var informationRegistered = RegisteredHotkeys.Holds(0);
         var gameCompatible = (routes.Length > 0 || _gameCompatibleHotkey.IsRunning) && _gameCompatibleHotkey.Start(
             _messageWindow.Handle, WmGameCompatibleHotkey, routes);
         _menuHotkeyState = plan.MenuState switch
@@ -698,29 +765,9 @@ public sealed partial class NativeInformationOverlayRuntime :
             DesktopRuntimeDiagnostics.WriteDiagnosticLog("native-menu-shortcut | stage=registration state=" + _menuHotkeyState);
         _hotkeyState = plan.InformationState == OverlayHotkeyBindingState.Disabled ? "disabled" :
             plan.InformationState != OverlayHotkeyBindingState.Ready ? "invalid" :
-            InformationHotkeyChannel.State(useRegistered, informationRegistered, gameCompatible, !informationRegistered);
+            gameCompatible ? "registered" : "failed";
         if (_hotkeyState != previousState)
-            DesktopRuntimeDiagnostics.WriteDiagnosticLog($"native-overlay-hotkey-registration | state={_hotkeyState} failed={RegisteredHotkeys.Failed.Count}");
-    }
-
-    private void RetryGlobalHotkeyRegistration()
-    {
-        // Startup overlap or another program can temporarily own the chord.
-        // Retry on the HWND's STA without restarting the working game listener.
-        if (!_registeredHotkeyChoice || _messageWindow is null || RegisteredHotkeys.Failed.Count == 0 ||
-            Environment.TickCount64 < _nextHotkeyRegistrationAttempt)
-            return;
-
-        _nextHotkeyRegistrationAttempt = Environment.TickCount64 + 5000;
-        if (!RegisteredHotkeys.RetryFailed()) return;
-
-        _registrationFailures = RegisteredHotkeys.FailedText;
-        if (_hotkeyState is not ("disabled" or "invalid") && RegisteredHotkeys.Holds(0))
-        {
-            _hotkeyState = _gameCompatibleHotkey.IsRunning ? "registered" : "desktopOnly";
-            _snapshot = _snapshot with { HotkeyState = _hotkeyState };
-        }
-        DesktopRuntimeDiagnostics.WriteDiagnosticLog("native-overlay-hotkey-registration-recovered");
+            DesktopRuntimeDiagnostics.WriteDiagnosticLog($"native-overlay-raw-input | state={_hotkeyState}");
     }
 
     public bool IsVisible => !_disposed && Volatile.Read(ref _snapshot).IsVisible;
@@ -768,12 +815,11 @@ public sealed partial class NativeInformationOverlayRuntime :
         catch (InvalidOperationException) { Interlocked.Exchange(ref _contentRefreshQueued, 0); }
     }
 
-    private void UnregisterHotkey()
+    private void StopHotkeyListener()
     {
         _hotkeyPlan = null;
         _gameCompatibleHotkey.Stop();
         _hotkeyTriggerGate.Reset();
-        SyncRegisteredHotkeys([]);
     }
 
     private IntPtr MessageWindowProc(
@@ -785,12 +831,7 @@ public sealed partial class NativeInformationOverlayRuntime :
     {
         _ = hwnd;
         _ = lParam;
-        if (message == WmHotkey && RegisteredHotkeys.TryResolve(wParam.ToInt32(), out var registeredCommand))
-        {
-            handled = true;
-            DispatchHotkey(registeredCommand);
-        }
-        else if (message == WmGameCompatibleHotkey)
+        if (message == WmGameCompatibleHotkey)
         {
             handled = true;
             DispatchHotkey(wParam.ToInt32());
@@ -800,9 +841,6 @@ public sealed partial class NativeInformationOverlayRuntime :
 
     private void DispatchHotkey(int command)
     {
-        // With the choice on, both channels can see one press; the first one acts.
-        if (_registeredHotkeyChoice &&
-            !RegisteredHotkeys.AcceptPress(command, unchecked((uint)GetMessageTime()))) return;
         if (command == MenuHotkeyCommand)
         {
             try { HandleMenuHotkeyTrigger(); }
@@ -865,7 +903,6 @@ public sealed partial class NativeInformationOverlayRuntime :
                 {
                     try
                     {
-                        RetryGlobalHotkeyRegistration();
                         EvaluateGameWindowRules(fromTimer: true);
                         ObserveInstalledAppearanceRuntime();
                     }
@@ -902,7 +939,7 @@ public sealed partial class NativeInformationOverlayRuntime :
         CloseAppearancePreviewCore(); ClearRallyOnControlThread();
         _gameWindowTimer?.Stop();
         _gameWindowTimer = null;
-        UnregisterHotkey();
+        StopHotkeyListener();
         _gameCompatibleHotkey.Dispose();
         TryCloseWindow();
         DisposeInstalledAppearanceRuntime();
@@ -967,7 +1004,7 @@ public sealed partial class NativeInformationOverlayRuntime :
 
     private InformationOverlayRuntimeSnapshot SetHealthySnapshot(string state, bool isVisible)
     {
-        var workspace = _workspace;
+        if (PublishGraphicsUnsupported()) return _snapshot; var workspace = _workspace;
         var resolution = OverlaySkinCatalog.ResolveForDrawing(
             workspace?.Settings ?? InformationOverlayDefaults.DefaultSettings,
             SafeReadEntitlements());
@@ -1015,6 +1052,7 @@ public sealed partial class NativeInformationOverlayRuntime :
 
     private static string ResolveFailureCode(Exception exception) => exception switch
     {
+        _ when FindGraphicsUnsupported(exception) is not null => "overlay.graphics_unsupported",
         TimeoutException => "overlay.runtime_start_timeout",
         UnauthorizedAccessException => "overlay.runtime_permission_denied",
         _ => "overlay.runtime_open_failed"
@@ -1051,7 +1089,8 @@ public sealed partial class NativeInformationOverlayRuntime :
         if (ReadLocalSource() is { } frame) return frame.Read().Session;
         try
         {
-            return _sessionProvider() ?? GameLogSessionSnapshot.Empty;
+            return ReadFrameAccount(owner => owner.CurrentGameSession, _sessionProvider, GameLogSessionSnapshot.Empty)
+                ?? GameLogSessionSnapshot.Empty;
         }
         catch
         {
@@ -1069,7 +1108,11 @@ public sealed partial class NativeInformationOverlayRuntime :
     private InformationOverlayRosterPreferences SafeReadRosterPreferences()
     {
         if (ReadLocalSource() is not null) return InformationOverlayRosterPreferences.Empty;
-        try { return _rosterPreferences() ?? InformationOverlayRosterPreferences.Empty; }
+        try
+        {
+            return ReadFrameAccount(owner => owner.CurrentOverlayRosterPreferences, _rosterPreferences,
+                InformationOverlayRosterPreferences.Empty) ?? InformationOverlayRosterPreferences.Empty;
+        }
         catch { return InformationOverlayRosterPreferences.Empty; }
     }
 
@@ -1078,7 +1121,7 @@ public sealed partial class NativeInformationOverlayRuntime :
         if (ReadLocalSource() is not null) return [];
         try
         {
-            return (_entitlementProvider() ?? [])
+            return (ReadFrameAccount<IReadOnlyList<string>>(owner => owner.CurrentOverlayEntitlements, _entitlementProvider, []) ?? [])
                 .Select(value => value?.Trim())
                 .Where(value => !string.IsNullOrWhiteSpace(value) && value.Length <= 80)
                 .Select(value => value!)
@@ -1160,6 +1203,7 @@ public sealed partial class NativeInformationOverlayRuntime :
     public void Dispose()
     {
         Dispatcher? dispatcher;
+        IOverlayVisorMusicSource? source;
         lock (_lifetimeLock)
         {
             if (_disposed)
@@ -1168,6 +1212,35 @@ public sealed partial class NativeInformationOverlayRuntime :
             }
             _disposed = true;
             dispatcher = _dispatcher;
+            source = _visorMusicSource;
+        }
+
+        source?.Stop();
+        var musicStop = source is IAsyncDisposable music ? music.DisposeAsync().AsTask() : Task.CompletedTask;
+        var cleanup = Task.Run(async () =>
+        {
+            try { DisposeRuntime(dispatcher); }
+            finally { await musicStop.ConfigureAwait(false); }
+        });
+
+        // A window may have been detached while its dispatcher is still running.
+        // Its dispatcher must stay available for control-thread cleanup.
+        var currentThread = Thread.CurrentThread;
+        bool onControlThread = ReferenceEquals(currentThread, _thread);
+        if (!onControlThread && Dispatcher.FromThread(currentThread) is not null) return;
+
+        // The control dispatcher cannot wait for a cleanup that invokes that same dispatcher.
+        if (!(onControlThread ? musicStop : cleanup).Wait(TimeSpan.FromSeconds(2)))
+            DesktopRuntimeDiagnostics.WriteDiagnosticLog("overlay runtime stop timed out");
+    }
+
+    private void DisposeRuntime(Dispatcher? dispatcher)
+    {
+        if (_accountBinding is not null) _accountBinding.OverlaySourceChanged -= QueueOverlaySourceRefresh;
+        if (_pointsAppearanceOwnership is not null)
+        {
+            _pointsAppearanceOwnership.Dispose();
+            OverlayAppearanceOwnership.ClearSource(_pointsAppearanceOwnership);
         }
 
         if (dispatcher is not null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
@@ -1188,11 +1261,20 @@ public sealed partial class NativeInformationOverlayRuntime :
         _started.Dispose();
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr handle, int id, uint modifiers, uint virtualKey);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnregisterHotKey(IntPtr handle, int id);
+    /// <summary>
+    /// Creates the visor's music source (0.7.4 夜幕之声); set by the Windows runtime factory, null where there is no music
+    /// capture (then the look draws without music).
+    /// </summary>
+    internal Func<IOverlayVisorMusicSource>? VisorMusicSourceFactory { get; init; }
+    private IOverlayVisorMusicSource? _visorMusicSource;
+    private IOverlayVisorMusicSource? VisorMusicSource
+    {
+        get
+        {
+            lock (_lifetimeLock)
+                return _disposed ? null : _visorMusicSource ??= VisorMusicSourceFactory?.Invoke();
+        }
+    }
 
     [DllImport("user32.dll")]
     private static extern int GetMessageTime();

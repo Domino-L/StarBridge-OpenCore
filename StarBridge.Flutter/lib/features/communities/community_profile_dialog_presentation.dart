@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../common/social_read_activity.dart';
@@ -106,21 +107,17 @@ Widget communityProfileConfirmation({
   required String body,
   required String action,
 }) => Builder(
-  builder: (dialogContext) => AlertDialog(
-    title: Text(text(title)),
-    content: Text(text(body)),
+  builder: (dialogContext) => StarBridgeAlertDialog(
+    title: text(title),
+    message: text(body),
     actions: [
-      StarBridgeActionButton(
-        kind: StarBridgeActionKind.quiet,
+      StarBridgeDialogAction.close(
+        label: text('continue'),
         controlKey: const Key('profile-confirm-cancel'),
-        onActivate: (source) => dismissStarBridgeDialog(
-          dialogContext,
-          source: source,
-          result: false,
-        ),
-        child: Text(text('continue')),
+        result: false,
       ),
-      StarBridgeActionButton(
+      StarBridgeDialogAction(
+        label: text(action),
         kind: StarBridgeActionKind.primary,
         controlKey: const Key('profile-confirm-accept'),
         onActivate: (source) => dismissStarBridgeDialog(
@@ -128,7 +125,6 @@ Widget communityProfileConfirmation({
           source: source,
           result: true,
         ),
-        child: Text(text(action)),
       ),
     ],
   ),
@@ -138,34 +134,30 @@ Widget communityProfileLeaveConfirmation({
   required String Function(String) text,
   required CommunityProfileController model,
 }) => Builder(
-  builder: (dialogContext) => AlertDialog(
-    title: Text(text('leaveTitle')),
-    content: Text(
-      text(model.needsRefresh ? model.error ?? 'outcomeUnknown' : 'leaveBody'),
+  builder: (dialogContext) => StarBridgeAlertDialog(
+    title: text('leaveTitle'),
+    message: text(
+      model.needsRefresh ? model.error ?? 'outcomeUnknown' : 'leaveBody',
     ),
     actions: [
-      StarBridgeActionButton(
-        kind: StarBridgeActionKind.quiet,
+      StarBridgeDialogAction.close(
+        label: text('continue'),
         controlKey: const Key('profile-leave-stay'),
-        onActivate: (source) => dismissStarBridgeDialog(
-          dialogContext,
-          source: source,
-          result: 'stay',
-        ),
-        child: Text(text('continue')),
+        result: 'stay',
       ),
-      StarBridgeActionButton(
-        kind: StarBridgeActionKind.quiet,
+      StarBridgeDialogAction(
+        label: text('discard'),
+        kind: StarBridgeActionKind.danger,
         controlKey: const Key('profile-leave-discard'),
         onActivate: (source) => dismissStarBridgeDialog(
           dialogContext,
           source: source,
           result: 'discard',
         ),
-        child: Text(text('discard')),
       ),
       if (!model.needsRefresh)
-        StarBridgeActionButton(
+        StarBridgeDialogAction(
+          label: text('save'),
           kind: StarBridgeActionKind.primary,
           controlKey: const Key('profile-leave-save'),
           onActivate: (source) => dismissStarBridgeDialog(
@@ -173,7 +165,6 @@ Widget communityProfileLeaveConfirmation({
             source: source,
             result: 'save',
           ),
-          child: Text(text('save')),
         ),
     ],
   ),

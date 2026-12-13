@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -14,6 +15,7 @@ import '../../shared/diagnostics/loading_metrics.dart';
 import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'local_privacy_controller.dart';
+import 'local_privacy_scoped_save.dart';
 import 'local_privacy_scope_sections.dart';
 import 'privacy_live_sharing_panel.dart';
 
@@ -144,11 +146,15 @@ class _LocalPrivacyPageState extends State<LocalPrivacyPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    t(
-                      c.status == LocalPrivacyStatus.signedOut
-                          ? (c.accountWaitShown ? 'accountWaiting' : 'accountChanged')
-                          : 'readFailed',
-                    ),
+                    c.errorKey == 'privacy.notice.localRecovering.title'
+                        ? strings.text(c.errorKey!)
+                        : t(
+                            c.status == LocalPrivacyStatus.signedOut
+                                ? (c.accountWaitShown
+                                      ? 'accountWaiting'
+                                      : 'accountChanged')
+                                : 'readFailed',
+                          ),
                   ),
                   const SizedBox(height: 16),
                   HelpSupportAction(
@@ -297,6 +303,13 @@ class _LocalPrivacyPageState extends State<LocalPrivacyPage> {
                               : strings.text('privacy.scope.live.publishing'),
                         ),
                       )
+                    else if (c.errorKey != null)
+                      // Shown by the buttons too: the body copy may be scrolled away.
+                      Text(
+                        strings.text(c.errorKey!),
+                        key: const Key('privacy-save-bar-error'),
+                        style: TextStyle(color: tokens.colors.warning),
+                      )
                     else
                       Text(
                         t(
@@ -341,57 +354,56 @@ Future<bool> confirmLocalPrivacyLeave(
   BuildContext context,
   LocalPrivacyController c, {
   Future<bool> Function()? save,
+  VoidCallback? discard,
+  bool officialOnly = false,
 }) {
-  final guard = privacyPageLeaveGuards[c];
+  final guard = officialOnly ? null : privacyPageLeaveGuards[c];
   if (guard != null) return guard();
   final completeActivation = captureStarBridgeActivationCompletion();
   return runStarBridgeActivation<
     bool
   >(currentStarBridgeActivationSource, () async {
     if (c.saving || c.publicationBusy) return false;
-    if (!c.dirty) return true;
+    if (!(officialOnly ? c.officialDirty : c.dirty)) return true;
     final draft = c.draft;
+    final officialDraft = (c.officialDraftFields, c.officialDraftAudience);
     final saveAction = save ?? privacyPageSaveActions[c];
     final strings = AppStrings.of(context);
     String t(String key) => strings.text('privacy.local.$key');
     final choice = await showStarBridgeDialog<String>(
       context,
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
+      builder: (context) => StarBridgeAlertDialog(
         key: const Key('privacy-leave-dialog'),
-        title: Text(t('leaveTitle')),
-        content: Text(
-          t(c.publicationSupported ? 'leaveLiveBody' : 'leaveBody'),
-        ),
+        title: t('leaveTitle'),
+        message: t(c.publicationSupported ? 'leaveLiveBody' : 'leaveBody'),
         actions: [
-          HelpSupportAction(
+          StarBridgeDialogAction.close(
             controlKey: const Key('privacy-leave-cancel'),
-            onActivate: (source) => dismissStarBridgeDialog<String>(
-              context,
-              source: source,
-              result: 'cancel',
-            ),
-            child: Text(t('stay')),
+            label: t('stay'),
+            result: 'cancel',
           ),
-          HelpSupportAction(
+          StarBridgeDialogAction(
             controlKey: const Key('privacy-leave-discard'),
+            label: t('discard'),
+            kind: StarBridgeActionKind.danger,
             onActivate: (source) => dismissStarBridgeDialog<String>(
               context,
               source: source,
               result: 'discard',
             ),
-            child: Text(t('discard')),
           ),
-          if (c.canSave && saveAction != null)
-            HelpSupportAction(
+          if ((officialOnly ? c.canSaveOrganization(null) : c.canSave) &&
+              saveAction != null)
+            StarBridgeDialogAction(
               controlKey: const Key('privacy-leave-save'),
+              label: t('save'),
               kind: StarBridgeActionKind.primary,
               onActivate: (source) => dismissStarBridgeDialog<String>(
                 context,
                 source: source,
                 result: 'save',
               ),
-              child: Text(t('save')),
             ),
         ],
       ),
@@ -399,12 +411,14 @@ Future<bool> confirmLocalPrivacyLeave(
     completeActivation(currentStarBridgeActivationSource);
     // An old confirmation must never save a newly signed-in account's defaults.
     if (!identical(draft, c.draft) ||
+        officialOnly &&
+            officialDraft != (c.officialDraftFields, c.officialDraftAudience) ||
         save == null && privacyPageSaveActions[c] != saveAction) {
       return false;
     }
     if (choice == 'save' && saveAction != null) return saveAction();
     if (choice == 'discard') {
-      c.discard();
+      (discard ?? c.discard)();
       return true;
     }
     return false;

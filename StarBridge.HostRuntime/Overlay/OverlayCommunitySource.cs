@@ -1,3 +1,4 @@
+using StarBridge.Core.Overlay;
 using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Overlay;
@@ -12,6 +13,7 @@ internal sealed partial class OverlayCommunitySource : IDisposable
     private readonly Func<(BridgeAccountContext? Owner, long Generation)> _owner;
     private readonly IOverlayCommunityReader _reader;
     private readonly Func<DateTimeOffset> _now;
+    private readonly TimeProvider _schedulerClock;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _readGate = new(1, 1);
     private readonly Lifecycle.AsyncWorkRetirement _retirement = new();
@@ -67,12 +69,14 @@ internal sealed partial class OverlayCommunitySource : IDisposable
         Func<TimeSpan, CancellationToken, Task>? waitForWake = null, bool prepareWhenIdle = false,
         Func<(bool Known, string? Room)>? presetRoomTrigger = null,
         Func<InformationOverlayModuleDemand?>? moduleDemand = null,
-        Func<StarBridge.Core.Overlay.OverlaySourceLease?>? moduleRoomLease = null, bool isFleetSession = false)
+        Func<StarBridge.Core.Overlay.OverlaySourceLease?>? moduleRoomLease = null, bool isFleetSession = false,
+        TimeProvider? clock = null)
     {
         _owner = owner;
         _reader = reader;
         _isFleetSession = isFleetSession;
         _now = now ?? (() => DateTimeOffset.UtcNow);
+        _schedulerClock = clock ?? TimeProvider.System;
         _choiceStore = choiceStore;
         _prepareWhenIdle = prepareWhenIdle;
         _room = room ?? (() => null);
@@ -112,6 +116,32 @@ internal sealed partial class OverlayCommunitySource : IDisposable
         lock (_sync)
         {
             CheckScope();
+            if (_disposed) return null;
+            var own = ReadOwn();
+            if (!IsAutomatic) return own;
+            var room = _room();
+            return ResolveAutomatic(room) switch
+            {
+                { Mode: OverlaySourceMode.Fleet } => _fleetSource?.Read(),
+                { Mode: OverlaySourceMode.Community, Id: { } code } =>
+                    ReadAutomaticCommunity(code),
+                _ => null
+            };
+        }
+    }
+
+    private InformationOverlayCommunityContent? ReadAutomaticCommunity(string code)
+    {
+        if (_moduleSessions.TryGetValue(code, out var session)) return session.Source.ReadOwn();
+        if (ReadOwn() is { } content && content.Code == code) return content;
+        return AdoptWorkspace(code) ? ReadOwn() : null;
+    }
+
+    private InformationOverlayCommunityContent? ReadOwn()
+    {
+        lock (_sync)
+        {
+            CheckScope();
             if (WantsFleet) return _disposed ? null : _fleetSource?.Read();
             if (_content is null) AdoptWorkspace();
             if (_content is not null && _now() >= _validUntil)
@@ -125,6 +155,27 @@ internal sealed partial class OverlayCommunitySource : IDisposable
             if (_content is not null) _content = _content.WithoutExpiredChatAuthors(_now());
             return _disposed ? null : _content;
         }
+    }
+
+    private bool IsAutomatic => !_isFleetSession && _choice.Mode == "auto";
+    private static readonly OverlaySourceModule[] AutomaticDisplayModules = [OverlaySourceModule.Members];
+
+    private OverlaySourceResolutionContext? AutomaticContext(InformationOverlayRoomContent? room)
+    {
+        if (!IsAutomatic || _scope.Owner is not { } owner) return null;
+        var lease = room is null ? null : new OverlaySourceLease(OverlaySourceMode.Room,
+            room.RoomId, OverlaySceneChoiceStore.Hash(owner), _scope.Generation, DateTimeOffset.MaxValue);
+        return PeekResolutionContext(owner, _scope.Generation, lease);
+    }
+
+    private OverlayResolvedSource? ResolveAutomatic(InformationOverlayRoomContent? room = null) =>
+        AutomaticContext(room ?? _room()) is { } context
+            ? OverlayModuleSourceResolver.Resolve(OverlayPresetSources.Default, context, activeModules: []).PresetSource
+            : null;
+
+    internal bool AutomaticCandidatesPending
+    {
+        get { lock (_sync) { CheckScope(); return ResolveAutomatic()?.WaitingForAutomaticCandidate == true; } }
     }
 
     internal InformationOverlayCommunityContent? ReadForDisplay()
@@ -166,7 +217,6 @@ internal sealed partial class OverlayCommunitySource : IDisposable
             CheckScope();
             if (_explicitCode == code) return;
             _explicitCode = code;
-            if (code is not null) _focusedModuleCommunity = code;
             _choice = _choice with { Mode = code is null ? "auto" : "community", Code = code };
             _content = null;
             _transientFailures = 0;
@@ -198,6 +248,10 @@ internal sealed partial class OverlayCommunitySource : IDisposable
         long communicationRevision = -1;
         string? selected;
         string? automatic;
+        string? attemptedCommunity = null;
+        bool resolveAutomatically;
+        bool requestFleet = false;
+        Task fleetRefresh = Task.CompletedTask;
         try
         {
             lock (_sync)
@@ -206,16 +260,55 @@ internal sealed partial class OverlayCommunitySource : IDisposable
                 if (_disposed || _scope.Owner is null) return;
                 if (waitForGate && Read() is not null) return;
                 scope = _scope; revision = _revision; communicationRevision = _communicationRevision;
-                selected = _explicitCode; automatic = _pageCode ?? _automaticCode;
+                selected = _explicitCode; automatic = _automaticCode;
+                resolveAutomatically = IsAutomatic;
+                if (resolveAutomatically)
+                {
+                    var context = AutomaticContext(_room());
+                    if (context is null || !OverlayModuleSourceResolver.RequestsAutomaticDirectory(
+                        OverlayPresetSources.Default, context, AutomaticDisplayModules)) return;
+                    requestFleet = OverlayModuleSourceResolver.RequestsFleetRefresh(
+                        OverlayPresetSources.Default, context, AutomaticDisplayModules);
+                }
             }
-            var targets = await CatalogAsync(scope, false, deadline.Token).ConfigureAwait(false);
-            var target = selected is not null
-                ? targets.SingleOrDefault(x => x.Code == selected)
-                : targets.FirstOrDefault(x => x.Code == automatic) ??
-                  targets.OrderBy(x => x.Code, StringComparer.Ordinal).FirstOrDefault();
+            // Fleet discovery owns its own lease and must not delay organization
+            // discovery or hide its roster if the fleet read is still pending.
+            if (requestFleet && _fleetSource is not null)
+                fleetRefresh = _fleetSource.RefreshAsync(deadline.Token, waitForGate, includeCommunication);
+            // This refresh has not requested content yet. Carry it across its
+            // own directory invalidation without reviving an already stale read.
+            var targets = await CatalogAsync(scope, false, deadline.Token, (previousRoster, previousCommunication) =>
+            {
+                if (revision == previousRoster) revision = _revision;
+                if (communicationRevision == previousCommunication) communicationRevision = _communicationRevision;
+            }).ConfigureAwait(false);
+            if (!requestFleet && resolveAutomatically && _fleetSource is not null)
+            {
+                lock (_sync)
+                {
+                    if (!CurrentCommunication(scope, communicationRevision)) return;
+                    requestFleet = AutomaticContext(_room()) is { } context &&
+                        OverlayModuleSourceResolver.RequestsFleetRefresh(OverlayPresetSources.Default, context, AutomaticDisplayModules);
+                }
+                if (requestFleet) fleetRefresh = _fleetSource.RefreshAsync(deadline.Token, waitForGate, includeCommunication);
+            }
+            OverlayCommunityTarget? target;
             lock (_sync)
             {
                 if (!CurrentCommunication(scope, communicationRevision)) return;
+                if (resolveAutomatically)
+                {
+                    var requested = AutomaticContext(_room()) is { } context
+                        ? OverlayModuleSourceResolver.RequestedCommunities(OverlayPresetSources.Default, context, AutomaticDisplayModules)
+                        : [];
+                    target = targets.FirstOrDefault(row => row.Code == _pageCode && requested.Contains(row.Code)) ??
+                        targets.FirstOrDefault(row => requested.Contains(row.Code));
+                    // A higher-priority source may suppress organization reads without revoking a still-valid lease.
+                    if (target is null) { _transientFailures = 0; return; }
+                    attemptedCommunity = target.Code;
+                }
+                else target = selected is not null ? targets.SingleOrDefault(x => x.Code == selected) :
+                    _isFleetSession ? targets.SingleOrDefault() : null;
                 // A successful membership read revokes the old content before
                 // fetching a replacement. Explicit targets never fall through.
                 if (target is null || _content?.Code != target.Code) _content = null;
@@ -229,7 +322,8 @@ internal sealed partial class OverlayCommunitySource : IDisposable
                 lock (_sync)
                 {
                     if (!Current(scope, revision)) return;
-                    var previous = Read();
+                    if (_failedAutomaticCommunity == roster.Code) _failedAutomaticCommunity = null;
+                    var previous = ReadOwn();
                     var members = Array.AsReadOnly(roster.Members.ToArray());
                     rosterAcceptedAt = _now();
                     _latestRosterReadStartedAt = readStartedAt;
@@ -272,14 +366,15 @@ internal sealed partial class OverlayCommunitySource : IDisposable
                 // extend its permission lifetime with communication data.
                 var newerRoster = !Current(scope, revision);
                 if (newerRoster && (_content?.Code != content.Code || _now() >= _validUntil)) return;
-                var previous = Read();
+                var previous = ReadOwn();
                 var members = Array.AsReadOnly((newerRoster ? previous!.Members : content.Members).ToArray());
                 if (newerRoster) content = content with { Name = previous!.Name };
                 var resetSource = previous is null || content.LatestChatSequence < previous.LatestChatSequence;
                 var resetChat = resetSource || _chatNeedsBaseline;
+                var previousMessages = previous?.Messages ?? [];
                 var messages = resetChat ? Array.Empty<InformationOverlayRoomMessage>() :
-                    previous!.Messages.Concat(content.Messages.Where(message => message.Sequence > previous.LatestChatSequence ||
-                            previous.Messages.Any(known => known.Sequence == message.Sequence)))
+                    previousMessages.Concat(content.Messages.Where(message => message.Sequence > previous!.LatestChatSequence ||
+                            previousMessages.Any(known => known.Sequence == message.Sequence)))
                         // Refresh known author projections too: later anonymous data wins.
                         .GroupBy(message => message.Sequence).Select(group => group.Last())
                         .OrderBy(message => message.Sequence).TakeLast(50).ToArray();
@@ -290,7 +385,7 @@ internal sealed partial class OverlayCommunitySource : IDisposable
                 _content = !resetChat && previous is not null && previous.Code == content.Code &&
                     previous.Name == content.Name && previous.Members.SequenceEqual(members) &&
                     previous.AnnouncementTitle == content.AnnouncementTitle && previous.AnnouncementText == content.AnnouncementText &&
-                    previous.LatestChatSequence == content.LatestChatSequence && previous.Messages.SequenceEqual(messages)
+                    previous.LatestChatSequence == content.LatestChatSequence && previousMessages.SequenceEqual(messages)
                     ? previous
                     : content with { Members = members,
                         Messages = Array.AsReadOnly(messages),
@@ -300,15 +395,16 @@ internal sealed partial class OverlayCommunitySource : IDisposable
                         ContinuityId = resetSource ? Guid.NewGuid() : previous!.ContinuityId };
                 _chatNeedsBaseline = false;
                 _transientFailures = 0;
+                if (_failedAutomaticCommunity == content.Code) _failedAutomaticCommunity = null;
                 if (selected is null) _automaticCode = target.Code;
                 TraceRead("completed", "none", started);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && !_stop.IsCancellationRequested)
-        { TraceRead("transient", "timeout", started); RetainUntilOriginalExpiry(scope, revision); }
+        { TraceRead("transient", "timeout", started); RetainUntilOriginalExpiry(scope, revision, attemptedCommunity); }
         catch (OperationCanceledException) { throw; }
         catch (Exception error) when (IsTransientReadFailure(error))
-        { TraceRead("transient", error.GetType().Name, started); RetainUntilOriginalExpiry(scope, revision); }
+        { TraceRead("transient", error.GetType().Name, started); RetainUntilOriginalExpiry(scope, revision, attemptedCommunity); }
         catch (Exception error)
         {
             // Permission/schema/unclassified failures fail closed. A failure
@@ -322,7 +418,12 @@ internal sealed partial class OverlayCommunitySource : IDisposable
                 }
             }
         }
-        finally { _readGate.Release(); SignalReadProgress(); }
+        finally
+        {
+            try { await fleetRefresh.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && !_stop.IsCancellationRequested) { }
+            finally { _readGate.Release(); SignalReadProgress(); }
+        }
     }
 
     // Called under _sync for both membership probes and ordinary content reads.
@@ -333,6 +434,9 @@ internal sealed partial class OverlayCommunitySource : IDisposable
         _catalogRevision++;
         _catalog = [];
         _catalogAt = default;
+        _workspaceDirectoryCodes = null;
+        _workspacePageCode = null;
+        _failedAutomaticCommunity = null;
         _authorityRejectionVersion++;
         _content = null;
         RevokeWorkspace();
@@ -349,14 +453,16 @@ internal sealed partial class OverlayCommunitySource : IDisposable
         _ => false
     };
 
-    private void RetainUntilOriginalExpiry((BridgeAccountContext? Owner, long Generation) scope, long revision)
+    private void RetainUntilOriginalExpiry((BridgeAccountContext? Owner, long Generation) scope, long revision,
+        string? attemptedCommunity)
     {
         lock (_sync)
         {
             if (!Current(scope, revision)) return;
             _chatNeedsBaseline = true;
             _transientFailures = Math.Min(4, _transientFailures + 1);
-            Read(); // Enforce, never renew, the last successful authorization lease.
+            if (attemptedCommunity is not null) _failedAutomaticCommunity = attemptedCommunity;
+            ReadOwn(); // Enforce, never renew, the last successful authorization lease.
         }
     }
 
@@ -417,6 +523,9 @@ internal sealed partial class OverlayCommunitySource : IDisposable
         _supportsPresenceChanges = null;
         _explicitCode = null;
         _automaticCode = null;
+        _workspaceDirectoryCodes = null;
+        _workspacePageCode = null;
+        _failedAutomaticCommunity = null;
         _pageCode = null;
         _pageFleet = false;
         _fleetReference = null;
@@ -429,7 +538,8 @@ internal sealed partial class OverlayCommunitySource : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { _choice = new(0, "unavailable"); _choiceFailed = true; _choiceRetryAt = _now().AddSeconds(10); }
         _explicitCode = _choice.Code;
-        _focusedModuleCommunity = _choice.Code;
+        if (current.Owner is not null && _choiceStore is not null)
+            (_pageFleet, _pageCode) = _choiceStore.ReadRecentPage(current.Owner);
         if (KeepSourceReady() && _wake.CurrentCount == 0) _wake.Release();
         InvalidateRead();
     }

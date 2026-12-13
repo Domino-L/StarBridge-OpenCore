@@ -285,7 +285,8 @@ void main() {
     );
     mode.clear();
     expect(controller.value.earnedAt, isEmpty);
-    expect(controller.value.status, AchievementCollectionStatus.unavailable);
+    // Not signed in asks to sign in (12-02 wording), not "unavailable".
+    expect(controller.value.status, AchievementCollectionStatus.signedOut);
   });
   test('offline parser rejects malformed dates and discontinuous collection without remote fallback', () async {
     final mode = _Mode();
@@ -332,7 +333,9 @@ void main() {
       h.earned = {'hangar-home-1': at, 'hangar-home-2': at};
       h.progress = {'hangar-home': 4};
       final good = await h.port.read(generation: 1);
-      expect(good.rank('hangar-home'), 2);
+      expect(good.isEarned('hangar-home-1'), isTrue);
+      expect(good.isEarned('hangar-home-2'), isTrue);
+      expect(good.dateFor('hangar-home-2'), DateTime.parse(at));
       expect(good.progressFor('hangar-home'), 4);
       h.progress = {'hangar-home': 1};
       expect((await h.port.read(generation: 1)).isReady, isFalse);
@@ -389,7 +392,7 @@ void main() {
     expect(collection.isReady, isTrue);
     expect(collection.isEarned('first-entry'), isTrue);
     expect(collection.isEarned('journey-lorville'), isTrue);
-    expect(collection.rank('hangar-home'), 1);
+    expect(collection.isEarned('hangar-home-1'), isTrue);
     expect(collection.progressFor('hangar-home'), 2);
     expect(collection.progressFor('journey-stanton'), 1);
   }

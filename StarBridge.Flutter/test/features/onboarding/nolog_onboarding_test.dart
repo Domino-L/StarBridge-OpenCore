@@ -164,10 +164,10 @@ void main() {
           text,
           contains(
             locale.languageCode == 'en'
-                ? 'cannot sign in'
+                ? 'Available after sign-in'
                 : locale.countryCode == 'TW'
-                ? '無法登入'
-                : '不能登录',
+                ? '登入後可用'
+                : '登录后可用',
           ),
         );
       },

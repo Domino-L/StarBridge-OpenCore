@@ -5,6 +5,49 @@ using StarBridge.NativeBridge;
 
 internal static class HelpSupportTests
 {
+    internal static async Task OpenRsiCitizen()
+    {
+        const string capability = "helpSupport.openRsiCitizen";
+        BridgeEnvelope Open(object payload, long epoch = 2) => BridgeEnvelope.Request(
+            capability, Guid.NewGuid().ToString(), epoch, payload);
+
+        var destinations = new List<Uri>();
+        using var dispatcher = new HelpSupportBridgeDispatcher(null, () => 2, openRsiCitizen: destinations.Add);
+        foreach (var handle in new[] { "A", "Pilot_42-alpha", new string('z', 60) })
+        {
+            var result = (await dispatcher.DispatchAsync(Open(new { schemaVersion = 1, handle }))).Response;
+            Check(result.Status == "ok" && result.Payload.GetProperty("schemaVersion").GetInt32() == 1 &&
+                result.Payload.GetProperty("opened").GetBoolean(), "citizen page launch confirmed");
+            Check(destinations.Last().AbsoluteUri == "https://robertsspaceindustries.com/citizens/" + handle,
+                "citizen page uses fixed RSI origin and exact handle");
+        }
+        foreach (var handle in new[] { "", new string('a', 61), "A/B", "A?B", "A.B", "A B", "公民", "https://example.com" })
+            Check((await dispatcher.DispatchAsync(Open(new { schemaVersion = 1, handle }))).Response.Error?.Code ==
+                "helpSupport.invalid", "invalid citizen handle is rejected");
+        foreach (var payload in new object[] { new { schemaVersion = 1, handle = "Pilot", extra = true },
+            new { schemaVersion = 1 }, new { schemaVersion = 2, handle = "Pilot" },
+            new { schemaVersion = "1", handle = "Pilot" }, new { schemaVersion = 1, handle = 7 } })
+            Check((await dispatcher.DispatchAsync(Open(payload))).Response.Error?.Code == "helpSupport.invalid",
+                "citizen command accepts only schema 1 and a handle");
+        var valid = new { schemaVersion = 1, handle = "Pilot" };
+        Check((await dispatcher.DispatchAsync(Open(valid, 1))).Response.Error?.Code == "helpSupport.unavailable",
+            "stale citizen command cannot launch a browser");
+        using var offline = new HelpSupportBridgeDispatcher(null, () => 2,
+            network: new StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission(() => false), openRsiCitizen: destinations.Add);
+        Check((await offline.DispatchAsync(Open(valid))).Response.Error?.Code == "helpSupport.offline",
+            "offline citizen command cannot launch a browser");
+        Check(destinations.Count == 3, "only valid current online requests launched a browser");
+        Check(HelpSupportBridgeDispatcher.Capabilities.Contains(capability), "citizen command is advertised");
+        using var host = new StarBridge.HostRuntime.HostBridgeDispatcher("citizen-test", () => 2,
+            capabilities: ["host.lifecycle", .. HelpSupportBridgeDispatcher.Capabilities],
+            additionalCapabilities: () => ["personalProfile.readUnlocks"]);
+        var hello = (await host.DispatchAsync(BridgeEnvelope.Request("host.hello", "citizen-hello", 2,
+            new { protocols = new { minimum = 1, maximum = 1 }, capabilities = Array.Empty<string>() }))).Response;
+        var capabilities = hello.Payload.GetProperty("hostCapabilities").EnumerateArray().Select(item => item.GetString()).ToArray();
+        Check(capabilities.Contains(capability) && capabilities.Contains("personalProfile.readUnlocks"),
+            "hello includes the static citizen command alongside dynamic account capabilities");
+    }
+
     internal static async Task RunAll()
     {
         var opened = 0;
@@ -181,21 +224,101 @@ internal static class HelpSupportTests
         handler.ProtocolJson = null;
         await dispatcher.DispatchAsync(Request("helpSupport.stats"));
         Check(capability.Protocol == 1, "old GET revokes shared modern capability");
+        await ColdStartEndpointAsync();
         Console.WriteLine("PASS help support offline history, stats, feedback validation and no implicit upload/retry");
     }
+    internal static async Task LocalPublicEndpoints(StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission network, string root)
+    {
+        var origin = new Uri("https://support.invalid/");
+        var help = new Transport();
+        var stats = new Transport();
+        using var support = new HelpSupportBridgeDispatcher(origin, () => 1, help, network: network);
+        using var heartbeat = new AppStatsHeartbeatRuntime(origin, null, network, null, TimeProvider.System, root, stats);
+        BridgeEnvelope Request(string name, object body) => BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), 1, body);
+
+        Check((await support.DispatchAsync(Request("helpSupport.stats", new { schemaVersion = 1 }))).Response.Status == "ok",
+            "Confirmed signed-out device can read usage statistics");
+        Check((await support.DispatchAsync(Request("helpSupport.feedback",
+            new { schemaVersion = 1, contact = "", message = "synthetic public feedback" }))).Response.Status == "ok",
+            "Confirmed signed-out device can send feedback");
+        await heartbeat.HeartbeatAsync();
+        Check(help.Calls == 2 && stats.Calls == 0 && !help.HadCredentials,
+            "Signed-out public stats and feedback stay anonymous; heartbeat stays silent");
+        var probe = new PublicProbeTransport();
+        var health = await DiagnosticConnectionProbe.CheckAsync(origin, default, probe, network);
+        Check(health.State == ApplicationSupportStates.Healthy && probe.Anonymous,
+            "Confirmed signed-out device can probe anonymously");
+    }
+
+    private sealed class PublicProbeTransport : HttpMessageHandler
+    {
+        internal bool Anonymous;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Anonymous = request.Headers.Authorization is null && !request.Headers.Contains("Cookie");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+        }
+    }
+
+    private static async Task ColdStartEndpointAsync()
+    {
+        var online = false;
+        Uri? origin = null;
+        long generation = 2;
+        var network = new StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission(() => online);
+        var support = new Transport();
+        var stats = new Transport();
+        using var dispatcher = new HelpSupportBridgeDispatcher(null, () => generation, support,
+            network: network, readOrigin: () => origin);
+        var root = Path.Combine(Path.GetTempPath(), "starbridge-support-endpoint", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var heartbeat = new AppStatsHeartbeatRuntime(null, null, network,
+                "0.7.4", TimeProvider.System, root, stats, readOrigin: () => origin,
+                usageScope: () => online ? generation : null);
+            async Task<BridgeEnvelope> Send(string name, object payload) =>
+                (await dispatcher.DispatchAsync(BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), generation, payload))).Response;
+            var query = new { schemaVersion = 1 };
+            var feedback = new { schemaVersion = 1, contact = "", message = "synthetic feedback" };
+            Check((await Send("helpSupport.stats", query)).Error?.Code == "helpSupport.offline", "cold start remains isolated");
+            await heartbeat.HeartbeatAsync();
+            Check(support.Calls == 0 && stats.Calls == 0, "cold start issues no HTTP work");
+
+            origin = new Uri("https://help-after-login.invalid/");
+            online = true;
+            generation++;
+            Check((await Send("helpSupport.stats", query)).Status == "ok", "stats use the installed origin");
+            Check((await Send("helpSupport.feedback", feedback)).Status == "ok", "feedback uses the installed origin");
+            await heartbeat.HeartbeatAsync();
+            Check(support.Calls == 2 && stats.Calls == 1 &&
+                support.LastUri?.Host == origin.Host && stats.LastUri?.Host == origin.Host &&
+                !support.HadCredentials && !stats.HadCredentials, "live origin is shared by anonymous support and heartbeat");
+
+            online = false;
+            generation++;
+            Check((await Send("helpSupport.feedback", feedback)).Error?.Code == "helpSupport.offline", "logout stops feedback");
+            await heartbeat.HeartbeatAsync();
+            Check(support.Calls == 2 && stats.Calls == 1, "retained origin cannot grant network admission");
+            Console.WriteLine("PASS help support and heartbeat acquire the relay origin after cold start");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private static void Check(bool value, string label) { if (!value) throw new Exception(label); }
     private sealed class Transport : HttpMessageHandler
     {
         internal int Calls;
         internal bool Fail, HadCredentials;
         internal HttpMethod? LastMethod;
+        internal Uri? LastUri;
         internal string? LastBody;
         internal string? AccountCountJson;
         internal string? ScmUserCountJson;
         internal string? ProtocolJson;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Calls++; LastMethod = request.Method;
+            Calls++; LastMethod = request.Method; LastUri = request.RequestUri;
             HadCredentials |= request.Headers.Authorization != null || request.Headers.Contains("X-StarBridge-Key");
             if (request.Content != null) LastBody = await request.Content.ReadAsStringAsync(token);
             if (Fail) throw new HttpRequestException("synthetic transport loss");

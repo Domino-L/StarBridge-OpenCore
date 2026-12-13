@@ -1,3 +1,4 @@
+import '../../shared/visible_surface.dart';
 import '../../design_system/theme/classic_font_scope.dart';
 import '../../shared/guide/guide_empty_state.dart';
 import 'community_directory_controls.dart';
@@ -16,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/controls/semantic_action_style.dart';
@@ -24,8 +26,12 @@ import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/organization_workspace_frame.dart';
 import '../common/social_read_activity.dart';
+import '../common/chat_reconnect_recovery.dart';
+import 'community_activity_port.dart';
+import 'community_chat_recovery.dart';
 import 'communities_module.dart';
 import 'community_directory_details.dart';
+import 'community_public_directory_actions.dart';
 import 'example_communities.dart';
 import 'community_filter_panel.dart';
 import 'community_visible_refresh.dart';
@@ -47,17 +53,24 @@ class CommunitiesPage extends StatefulWidget {
     required this.createPort,
     this.module,
     this.createAdmissionPrivacy,
+    this.rereadOnReconnect = false,
     super.key,
   });
   final CommunitiesPort Function() createPort;
   final CommunitiesModule? module;
+
+  /// TODO 77: off by default; the composition decides (the main window and
+  /// the in-game menu both turn it on).
+  final bool rereadOnReconnect;
   final LocalPrivacyPort Function()? createAdmissionPrivacy;
   @override
   State<CommunitiesPage> createState() => _CommunitiesPageState();
 }
 
 class _CommunitiesPageState extends State<CommunitiesPage>
-    with CommunityVisibleRefresh<CommunitiesPage> {
+    with
+        VisibleSurface<CommunitiesPage>,
+        CommunityVisibleRefresh<CommunitiesPage> {
   @override
   Future<void> refreshVisibleCommunity() async {
     if (!model.busy && model.selected == null && model.error != null) {
@@ -91,6 +104,26 @@ class _CommunitiesPageState extends State<CommunitiesPage>
   }
 
   String t(String key) => _strings.text('communities.$key');
+  late final ChatReconnectRecovery _reread;
+  @override
+  void communityVisibilityChanged(bool visible, bool initial) {
+    if (visible && widget.rereadOnReconnect) {
+      _reread.start();
+    } else {
+      _reread.stop();
+    }
+  }
+
+  /// What a recovery does (TODO 77), for tests.
+  @visibleForTesting
+  Future<void> rereadChatNow() => _rereadChat();
+
+  Future<void> _rereadChat() => rereadOpenOrganizationChat(
+    model: model,
+    view: () => _workspaceKey.currentState,
+    mounted: () => mounted,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -98,6 +131,12 @@ class _CommunitiesPageState extends State<CommunitiesPage>
     example = port is ExampleCommunities;
     model = widget.module ?? CommunitiesModule(port);
     model.confirmWorkspaceLeave = _confirmWorkspaceLeave;
+    _reread = ChatReconnectRecovery(
+      healthy: () => model.port is CommunityActivityPort
+          ? (model.port as CommunityActivityPort).activityHealthy
+          : null,
+      recover: _rereadChat,
+    );
     _directoryActivity = SocialReadActivityBinding(
       model,
       () => model.showDirectoryProgress,
@@ -114,7 +153,11 @@ class _CommunitiesPageState extends State<CommunitiesPage>
     revision = model.accountRevision;
     model.addListener(_changed);
     search.text = model.query;
+    // 全部组织 asked for the joined list; only plain entry defaults to 发现.
+    final joinedRequested = model.joinedDirectoryRequested;
+    model.joinedDirectoryRequested = false;
     if (model.selected == null &&
+        !joinedRequested &&
         (model.directory == null || model.view != 'discover')) {
       scheduleMicrotask(() {
         if (mounted) unawaited(model.refresh(newView: 'discover'));
@@ -127,6 +170,8 @@ class _CommunitiesPageState extends State<CommunitiesPage>
   }
 
   void _changed() {
+    // Already showing: 全部组织's request is met here, not by a later mount.
+    model.joinedDirectoryRequested = false;
     if (revision != model.accountRevision) {
       revision = model.accountRevision;
       search.clear();
@@ -157,6 +202,7 @@ class _CommunitiesPageState extends State<CommunitiesPage>
       retireStarBridgeDialog(route);
     }
     _directoryActivity.dispose();
+    _reread.dispose();
     model.removeListener(_changed);
     if (model.confirmWorkspaceLeave == _confirmWorkspaceLeave) {
       model.confirmWorkspaceLeave = null;
@@ -171,23 +217,26 @@ class _CommunitiesPageState extends State<CommunitiesPage>
     final currentRevision = model.accountRevision;
     final confirmed = await showStarBridgeDialog<bool>(
       context,
-      builder: (context) => AlertDialog(
-        title: Text(t('action.$action')),
-        content: Text('${card.name}\n\n${t('confirm.$action')}'),
+      builder: (context) => StarBridgeAlertDialog(
+        title: t('action.$action'),
+        message: '${card.name}\n\n${t('confirm.$action')}',
         actions: [
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+          StarBridgeDialogAction.close(
+            label: t('cancel'),
+            result: false,
             controlKey: const Key('community-command-cancel'),
-            onActivate: (source) =>
-                dismissStarBridgeDialog(context, source: source, result: false),
-            child: Text(t('cancel')),
           ),
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.primary,
+          StarBridgeDialogAction(
+            label: t('action.$action'),
+            kind: action == 'leave' || action == 'withdraw'
+                ? StarBridgeActionKind.danger
+                : StarBridgeActionKind.primary,
             controlKey: const Key('community-command-confirm'),
-            onActivate: (source) =>
-                dismissStarBridgeDialog(context, source: source, result: true),
-            child: Text(t('action.$action')),
+            onActivate: (source) => dismissStarBridgeDialog<bool>(
+              context,
+              source: source,
+              result: true,
+            ),
           ),
         ],
       ),
@@ -229,7 +278,7 @@ class _CommunitiesPageState extends State<CommunitiesPage>
                       dialogContext,
                       source: currentStarBridgeActivationSource,
                     );
-                    model.open(row);
+                    unawaited(model.openJoined(row, current: () => mounted));
                   },
           );
         },
@@ -465,34 +514,56 @@ class _CommunitiesPageState extends State<CommunitiesPage>
     }
   }
 
-  Widget _workspaceView(CommunityCard selected, {bool holo = false}) =>
-      CommunityWorkspaceView(
-        holo: holo,
-        key: _workspaceKey,
-        port: model.port as CommunityWorkspacePort,
-        targetRef: selected.targetRef,
-        organizationKey: selected.key,
-        session: model.workspaceSession,
-        onFocused: model.onWorkspaceFocused,
-        onGovernanceChanged: model.refreshCurrentMembership,
-        onNameConfirmed: (code, name) =>
-            model.applyOrganizationName(selected.key, code, name),
-        actions: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final action in selected.actions)
-              StarBridgeActionButton(
-                controlKey: ValueKey('community-workspace-command-$action'),
-                tone: action == 'leave' ? ActionTone.warning : null,
-                onActivate: !model.canExecute(selected)
-                    ? null
-                    : (_) => act(selected, action),
-                child: Text(t('action.$action')),
-              ),
-          ],
-        ),
-      );
+  /// Hands a settings page the sidebar menu asked for to the workspace of
+  /// that organization once it is on screen.
+  void _handOverSettings(String key) {
+    if (model.settingsDestination?.$1 != key) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final view = _workspaceKey.currentState;
+      if (!mounted || view == null || model.selected?.key != key) return;
+      final request = model.takeSettingsDestination(key);
+      if (request != null) unawaited(view.openSettingsTab(request));
+    });
+  }
+
+  Widget _workspaceView(CommunityCard selected, {bool holo = false}) {
+    _handOverSettings(selected.key);
+    return CommunityWorkspaceView(
+      holo: holo,
+      key: _workspaceKey,
+      port: model.port as CommunityWorkspacePort,
+      targetRef: selected.targetRef,
+      organizationKey: selected.key,
+      logo: selected.logo,
+      activityOpen: model.activityDestination?.$1 == selected.key
+          ? model.activityDestination?.$2
+          : null,
+      consumeActivityDestination: model.consumeActivityDestination,
+      opening: model.activityDestination?.$1 == selected.key
+          ? model.activityDestination?.$3
+          : null,
+      session: model.workspaceSession,
+      onFocused: model.onWorkspaceFocused,
+      onGovernanceChanged: model.refreshCurrentMembership,
+      onNameConfirmed: (code, name) =>
+          model.applyOrganizationName(selected.key, code, name),
+      actions: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final action in selected.actions)
+            StarBridgeActionButton(
+              controlKey: ValueKey('community-workspace-command-$action'),
+              tone: action == 'leave' ? ActionTone.warning : null,
+              onActivate: !model.canExecute(selected)
+                  ? null
+                  : (_) => act(selected, action),
+              child: Text(t('action.$action')),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _content({bool showFilterButton = true}) {
     final selected = model.selected;
@@ -526,6 +597,7 @@ class _CommunitiesPageState extends State<CommunitiesPage>
               showFilterButton: showFilterButton,
               onFilters: _showFilters,
             ),
+            CommunityPublicDirectoryActions(model.port),
             if (model.message != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),

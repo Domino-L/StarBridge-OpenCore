@@ -8,6 +8,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "application_lifecycle_bridge.h"
+#include "loading_window.h"
 #include "native_host_bridge.h"
 #include "hangar_browser_bridge.h"
 #include "overlay_editor_window.h"
@@ -18,6 +19,7 @@
 #include "menu_overlay_bridge.h"
 #endif
 #include "utils.h"
+#include "video_playback_capability.h"
 
 namespace {
 
@@ -71,9 +73,18 @@ void PickGameLog(
 
 }  // namespace
 
+namespace {
+constexpr UINT kRequestLoadingFrame = WM_APP + 0x95;
+constexpr UINT kLoadingFrameReady = WM_APP + 0x96;
+}
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
-                             bool startup_launch)
-    : project_(project), startup_launch_(startup_launch) {}
+                             bool startup_launch, loading_ui::Window* loading,
+                             bool wait_for_startup_preferences,
+                             std::optional<main_placement::Placement> placement)
+    : project_(project), startup_launch_(startup_launch), loading_(loading),
+      wait_for_startup_preferences_(wait_for_startup_preferences),
+      placement_(placement) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -82,6 +93,29 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  if (placement_) {
+    const RECT bounds = placement_->bounds;
+    SetWindowPos(GetHandle(), nullptr, bounds.left, bounds.top,
+                 bounds.right - bounds.left, bounds.bottom - bounds.top,
+                 SWP_NOACTIVATE | SWP_NOZORDER);
+  } else {
+    // No saved position (first launch): the default 1280x720 DIP at (10,10)
+    // is larger than a 1024x768 screen or a 1080p screen at 150 %, which put
+    // the bottom of the window and centred dialogs under the taskbar (12-08).
+    // Shrink it into the work area of its monitor; never maximize.
+    RECT bounds{};
+    MONITORINFO monitor{sizeof(monitor)};
+    if (GetWindowRect(GetHandle(), &bounds) &&
+        GetMonitorInfoW(MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST),
+                        &monitor)) {
+      const RECT fitted = main_placement::FitToWorkArea(bounds, monitor.rcWork);
+      if (!EqualRect(&fitted, &bounds)) {
+        SetWindowPos(GetHandle(), nullptr, fitted.left, fitted.top,
+                     fitted.right - fitted.left, fitted.bottom - fitted.top,
+                     SWP_NOACTIVATE | SWP_NOZORDER);
+      }
+    }
+  }
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -114,6 +148,18 @@ bool FlutterWindow::OnCreate() {
   window_chrome_channel_->SetMethodCallHandler(
       [this](const auto& call, auto result) {
         const auto& method = call.method_name();
+        if (method == "videoPlaybackSupported") {
+          // Checked once, on the home page's first ask, never at startup:
+          // a tray start or a hidden window pays nothing.
+          if (!video_playback_supported_) {
+            video_playback_supported_ = flutter_controller_ &&
+                flutter_controller_->view() &&
+                VideoPlaybackSupported(
+                    flutter_controller_->view()->GetGraphicsAdapter());
+          }
+          result->Success(flutter::EncodableValue(*video_playback_supported_));
+          return;
+        }
         if (method == "enterOverlayEditor" || method == "exitOverlayEditor") {
           const bool success = method == "enterOverlayEditor"
               ? overlay_editor_window_->Enter() : overlay_editor_window_->Exit();
@@ -192,7 +238,14 @@ bool FlutterWindow::OnCreate() {
   application_lifecycle_bridge_ =
       std::make_unique<ApplicationLifecycleBridge>(
           GetHandle(), flutter_controller_->engine()->messenger(),
-          startup_launch_);
+          startup_launch_, loading_, wait_for_startup_preferences_,
+          placement_ && placement_->maximized, [window = GetHandle()] {
+            PostMessageW(window, kRequestLoadingFrame, 0, 0);
+          });
+  if (early_open_requested_) {
+    application_lifecycle_bridge_->HandleWindowMessage(
+        RegisterWindowMessageW(loading_ui::kActivationMessage), 0, 0);
+  }
   flutter_view_handle_ = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(flutter_view_handle_);
   hangar_browser_bridge_ = std::make_unique<HangarBrowserBridge>(
@@ -290,6 +343,37 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  ObserveMainInput(message, wparam);
+  if (const auto activation = main_window_activation::ActivationClick(message))
+    return *activation;
+  if ((message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE) ||
+      message == WM_SETFOCUS)
+    main_window_activation::FocusView(hwnd, flutter_view_handle_);
+  if (!application_lifecycle_bridge_ &&
+      message == RegisterWindowMessageW(loading_ui::kActivationMessage)) {
+    if (loading_ && loading_->active()) loading_->Activate();
+    else early_open_requested_ = true;
+    return 0;
+  }
+  if ((message == WM_SHOWWINDOW && wparam) ||
+      (message == WM_WINDOWPOSCHANGED &&
+       (reinterpret_cast<const WINDOWPOS*>(lparam)->flags & SWP_SHOWWINDOW))) {
+    main_window_shown_ = true;
+  }
+  if (message == WM_DESTROY && main_window_shown_ && loading_)
+    main_placement::Save(hwnd, application_lifecycle_bridge_ &&
+        application_lifecycle_bridge_->RestoreMaximizedPending());
+  if (message == kRequestLoadingFrame && flutter_controller_) {
+    flutter_controller_->engine()->SetNextFrameCallback([hwnd]() {
+      PostMessageW(hwnd, kLoadingFrameReady, 0, 0);
+    });
+    flutter_controller_->ForceRedraw();
+    return 0;
+  }
+  if (message == kLoadingFrameReady && application_lifecycle_bridge_) {
+    application_lifecycle_bridge_->OnLoadingHandoffFrame();
+    return 0;
+  }
   if (overlay_editor_window_ && overlay_editor_window_->active()) {
     if (message == WM_ACTIVATE) {
       overlay_editor_window_->OnActivate(LOWORD(wparam) != WA_INACTIVE);
@@ -396,6 +480,10 @@ LRESULT CALLBACK FlutterWindow::FlutterViewWindowProc(
     return DefWindowProc(window, message, wparam, lparam);
   }
 
+  owner->ObserveMainInput(message, wparam);
+  if (const auto activation = main_window_activation::ActivationClick(message))
+    return *activation;
+
   if (message == WM_NCHITTEST && owner->GetResizeHitTest(lparam)) {
     // Ask Windows to continue hit-testing windows underneath this child. The
     // top-level StarBridge window then returns the standard resize direction.
@@ -404,6 +492,14 @@ LRESULT CALLBACK FlutterWindow::FlutterViewWindowProc(
 
   return CallWindowProc(owner->flutter_view_window_proc_, window, message,
                         wparam, lparam);
+}
+
+void FlutterWindow::ObserveMainInput(UINT message, WPARAM wparam) {
+  first_input_.Observe(GetHandle(), message, wparam);
+  if (!window_chrome_channel_) return;
+  if (auto line = first_input_.Take())
+    window_chrome_channel_->InvokeMethod("mainWindowActivation",
+        std::make_unique<flutter::EncodableValue>(*line));
 }
 
 std::optional<LRESULT> FlutterWindow::GetResizeHitTest(

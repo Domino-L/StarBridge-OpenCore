@@ -123,6 +123,7 @@ final class ExamplePartyRoomsAdapter
             RoomInviteTarget(
               'example-friend',
               '示例好友 (Example_Friend)',
+              gameId: 'Example_Friend',
               alreadyInvited: _sent.isNotEmpty,
             ),
           ],

@@ -45,6 +45,13 @@ final class AccountRestoreDisplay extends ValueNotifier<AccountProjection?> {
   int _epoch = 0;
   bool _disposed = false;
 
+  /// Abandons the stalled snapshot so the next read reaches the Host.
+  void abandonReads() {
+    for (final operation in _operations.toList()) {
+      unawaited(_session.abandonAccountRead(operation));
+    }
+  }
+
   void withdraw() {
     if (_disposed) return;
     ++_epoch;

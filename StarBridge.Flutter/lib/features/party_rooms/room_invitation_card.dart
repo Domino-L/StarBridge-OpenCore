@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_expandable_text.dart';
+
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'party_rooms_module.dart';
 import 'room_display.dart';
 import 'room_directory_card.dart';
 import 'room_invitations.dart';
+import 'room_inviter_label.dart';
 
 class RoomInvitationCard extends StatelessWidget {
   const RoomInvitationCard({
@@ -53,17 +56,19 @@ class RoomInvitationCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            Text(
-              '${roomText(context, sent ? 'inviteRecipient' : 'inviteSender')}：${sent ? invitation.recipient : invitation.inviter}',
-            ),
+            if (sent)
+              Text(
+                '${roomText(context, 'inviteRecipient')}：${invitation.recipient}',
+              )
+            else
+              RoomInviterLabel(
+                prefix: '${roomText(context, 'inviteSender')}：',
+                invitation: invitation,
+              ),
             if (details != null) ...[
               if (details.goal.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(
-                  details.goal,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                StarBridgeExpandableText(details.goal, collapsedLines: 2),
               ],
               const SizedBox(height: 12),
               RoomJoinFacts(room: details),

@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'app_strings_zh_cn.dart';
 import 'app_strings_zh_tw.dart';
 import 'app_strings_en.dart';
+import 'profile_wallpaper_strings.dart';
 
 final class AppStrings {
   const AppStrings._(this.locale, this._values);
@@ -28,7 +29,16 @@ final class AppStrings {
     return Localizations.of<AppStrings>(context, AppStrings)!;
   }
 
-  String text(String key) => _values[key] ?? key;
+  String text(String key) {
+    final labels = profileWallpaperCopy[key];
+    if (labels == null) return _values[key] ?? key;
+    return switch (locale) {
+      Locale(countryCode: 'XA' || 'XB') => '⟦ ${labels.$3} · ${labels.$3} ⟧',
+      Locale(languageCode: 'en') => labels.$3,
+      Locale(countryCode: 'TW') || Locale(scriptCode: 'Hant') => labels.$2,
+      _ => labels.$1,
+    };
+  }
 
   static AppStrings resolve(Locale locale) {
     if (locale.countryCode == 'XA') {

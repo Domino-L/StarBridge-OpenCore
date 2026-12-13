@@ -49,6 +49,7 @@ class LocalHangarSearchField extends StatelessWidget {
                   onActivate: (_) => onClear(),
                 ),
         ),
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     );
   }

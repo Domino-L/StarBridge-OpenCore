@@ -14,8 +14,8 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/tray_surface_test.dart' show native;
 import '../../features/friends/social_layout_test.dart' show loadFonts;
+import '../../support/tray_brand_images.dart';
 import 'interaction_batch3ct_geometry_test.dart' show pixels;
-import 'interaction_batch3cz_actions_test.dart' show fire;
 import 'interaction_batch3cz_presence_test.dart' show menuSurface;
 
 Future<void> capture(WidgetTester t, GlobalKey key, String name) async {
@@ -43,7 +43,7 @@ void main() {
         for (final input in ['keyboard', 'hover']) {
           if (mode == 'keyboard' && input == 'hover') continue;
           testWidgets(
-            '$suite light=$light mode=$mode $input actual tray menu static feedback',
+            '$suite light=$light mode=$mode $input actual tray presence static feedback',
             (t) async {
               const channel = MethodChannel('starbridge/tray-surface');
               final calls = <MethodCall>[];
@@ -74,23 +74,22 @@ void main() {
               );
               TestGesture? mouse;
               try {
+                await t.pumpWidget(const SizedBox.shrink());
+                await precacheTrayBrandImages(
+                  t,
+                  t.element(find.byType(SizedBox)),
+                  const Locale('zh', 'CN'),
+                );
                 await t.pumpWidget(
                   RepaintBoundary(key: boundary, child: const TraySurfaceApp()),
                 );
                 await t.pumpAndSettle();
-                await t.runAsync(() async {
-                  await precacheImage(
-                    AssetImage(
-                      'assets/brand/small_icons/${light ? 'light' : 'dark'}_surface/36.png',
-                    ),
-                    t.element(find.byType(TrayQuickPanel)),
-                  );
-                });
-                await t.pumpAndSettle();
-                await fire(t, 'keyboard', 'tray-presence-menu');
-                await t.pump();
-                await t.pump();
-                expect(menuSurface(), findsOneWidget);
+                // 0.7.4 tray B: presence is a segmented row in the panel.
+                final online = find.byKey(
+                  const Key('tray-manual-presence-online'),
+                );
+                expect(online, findsOneWidget);
+                expect(menuSurface(), findsNothing);
                 if (mode == 'live-reduce') {
                   await native(t.binding, channel.name, 'snapshot', {
                     ...initial,
@@ -101,7 +100,7 @@ void main() {
                   await t.pump();
                 }
                 expect(
-                  InteractionScope.of(t.element(menuSurface())).reduceMotion,
+                  InteractionScope.of(t.element(online)).reduceMotion,
                   mode != 'keyboard',
                 );
                 if (input == 'hover') {
@@ -111,10 +110,10 @@ void main() {
                 }
                 final before = await pixels(t, boundary);
                 if (input == 'keyboard') {
-                  await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+                  await t.sendKeyEvent(LogicalKeyboardKey.tab);
                 } else {
                   final row = find.byKey(
-                    const Key('manual-presence-invisible'),
+                    const Key('tray-manual-presence-invisible'),
                   );
                   expect(row, findsOneWidget);
                   await mouse!.moveTo(t.getCenter(row));

@@ -51,7 +51,13 @@ final class HostUnavailableAppPreferences implements AppPreferencesPort {
   Future<bool> setHolidayAppearance(bool enabled) async => false;
 
   @override
+  Future<bool> setTrayLeftClick(TrayLeftClick target) async => false;
+
+  @override
   Future<bool> setPerformanceMode(bool enabled) async => false;
+
+  @override
+  Future<bool> setShowOrganizationPresence(bool enabled) async => false;
 
   @override
   Future<bool> setReadOwnHealth(bool enabled) async => false;

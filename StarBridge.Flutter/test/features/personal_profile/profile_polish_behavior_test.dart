@@ -45,12 +45,16 @@ void main() {
       await module.initialize();
       await tester.pumpWidget(app(PersonalProfilePage(module: module)));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('profile-positions-edit')), findsNothing);
+      expect(find.byKey(const Key('profile-play-style-visible')), findsNothing);
       await tester.tap(find.byKey(const Key('profile-edit')));
       await tester.pumpAndSettle();
-      final shortcut = find.byKey(const Key('profile-positions-edit'));
-      await tester.ensureVisible(shortcut);
-      await tester.tap(shortcut);
+      expect(
+        find.byKey(const Key('profile-play-style-visible')),
+        findsOneWidget,
+      );
+      final roles = find.byKey(const Key('profile-roles-editor'));
+      await tester.ensureVisible(roles);
+      await tester.tap(roles);
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
       final pilot = find.byKey(const Key('profile-roles-pilot'));
@@ -69,7 +73,7 @@ void main() {
       await tester.tap(save);
       await tester.pumpAndSettle();
       expect(h.connection.content, isNotNull);
-      expect(find.byKey(const Key('profile-positions-edit')), findsNothing);
+      expect(find.byKey(const Key('profile-play-style-visible')), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       module.dispose();

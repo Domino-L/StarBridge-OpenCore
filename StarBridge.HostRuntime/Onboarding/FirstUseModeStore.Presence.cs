@@ -12,7 +12,7 @@ internal sealed partial class FirstUseModeStore
     private FirstUseModeChoice AbsentTree(bool originalWriter)
     {
         Safe(PresencePath);
-        if (!originalWriter && PresenceExists()) throw new InvalidDataException();
+        if (!originalWriter && PresenceExists() && !HasUnreadableHistory) throw new InvalidDataException();
         return FirstUseModeChoice.Unchosen;
     }
 

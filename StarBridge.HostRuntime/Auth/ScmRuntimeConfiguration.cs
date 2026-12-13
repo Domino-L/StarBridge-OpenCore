@@ -31,13 +31,20 @@ internal sealed record ScmRuntimeConfiguration(
         _ = StarBridgeDotEnv.Load();
         var settings = ScmEnvironmentSettings.Load();
         var regionCachePath = Path.Combine(dataRoot, settings.RegionCacheFileName);
-        using var regionHttpClient = new HttpClient(CreateRegionHttpHandler());
-        var router = new ScmRegionRouter(regionHttpClient, regionCachePath);
         return await ResolveAsync(
                 settings,
                 dataRoot,
-                router.ResolveAsync,
-                cancellationToken)
+                async (current, token) =>
+                {
+                    using var http = new HttpClient(CreateRegionHttpHandler());
+                    return await new ScmRegionRouter(http, regionCachePath).ResolveAsync(current, token);
+                },
+                cancellationToken,
+                preflightDomestic: async (route, token) =>
+                {
+                    using var http = new HttpClient(CreateRegionHttpHandler());
+                    return await new ScmRegionRouter(http, regionCachePath).PreflightAsync(route, settings, token);
+                })
             .ConfigureAwait(false);
     }
 
@@ -46,22 +53,42 @@ internal sealed record ScmRuntimeConfiguration(
         string dataRoot,
         Func<ScmEnvironmentSettings, CancellationToken, Task<ScmRegionRoute>> resolveRoute,
         CancellationToken cancellationToken,
-        Action<string>? diagnostic = null)
+        Action<string>? diagnostic = null,
+        Func<ScmRegionRoute, CancellationToken, Task<ScmRegionRoute>>? preflightDomestic = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
         ArgumentNullException.ThrowIfNull(resolveRoute);
-        var state = new ScmRouteState(Path.Combine(dataRoot, "scm-route-state.json"));
-        var fallback = state.StartupFallback(settings.AccountAccessEnabled && !settings.IsDevelopment &&
-            !settings.HasExplicitRouteOverride);
-        var route = settings.AccountAccessEnabled && fallback is null
-            ? await resolveRoute(settings, cancellationToken).ConfigureAwait(false)
-            : new ScmRegionRoute(
+        var userRouting = settings.AccountAccessEnabled && !settings.IsDevelopment && !settings.HasExplicitRouteOverride;
+        Task<ScmRegionRoute> ResolvePolicy(string? fallback, CancellationToken token) =>
+            settings.AccountAccessEnabled && fallback is null
+            ? resolveRoute(settings, token)
+            : Task.FromResult(new ScmRegionRoute(
                 settings.ApiBaseUri,
                 settings.ResourceBaseUri,
                 settings.AccountAccessEnabled ? fallback! : "environment-locked",
                 DateTimeOffset.UtcNow,
-                settings.EffectiveWebSocketBaseUri);
+                settings.EffectiveWebSocketBaseUri));
+        var state = new ScmRouteState(Path.Combine(dataRoot, "scm-route-state.json"))
+        {
+            RegionCachePath = Path.Combine(dataRoot, settings.RegionCacheFileName),
+            PreflightDomestic = preflightDomestic,
+            DetectRoute = (mode, token) => userRouting && mode == "domestic"
+                ? Task.FromResult(ScmRegionRouter.ForcedDomestic())
+                : ResolvePolicy(null, token)
+        };
+        var fallback = state.StartupFallback(userRouting);
+        ScmRegionRoute route;
+        if (fallback == "user-domestic")
+        {
+            route = ScmRegionRouter.ForcedDomestic();
+            if (preflightDomestic is not null)
+                route = await preflightDomestic(route, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            route = await ResolvePolicy(fallback, cancellationToken).ConfigureAwait(false);
+        }
         state.SetActive(route);
         ScmWebsiteRouting.SetActive(route);
         ScmRegionDiagnostics.WriteRoute(route, diagnostic);

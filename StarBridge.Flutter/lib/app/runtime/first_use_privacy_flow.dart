@@ -8,6 +8,7 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 
 import '../../features/account/account_models.dart';
+import '../../features/local_records/bridge_local_records.dart';
 import '../../features/account/account_module.dart';
 import '../../features/settings/first_use_privacy_dialog.dart';
 import '../../features/settings/local_privacy_controller.dart';
@@ -16,6 +17,10 @@ import '../../features/communities/community_hangar_sharing_port.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import 'startup_prompt_queue.dart';
 import 'community_sharing_flow.dart';
+import 'community_join_pending_store.dart';
+import 'sharing_defaults_notice_flow.dart';
+import 'local_records_notice_flow.dart';
+import 'unasked_sharing_consent_flow.dart';
 
 /// Binds one composition's account to a remembered, Host-owned privacy choice.
 /// No preference file is touched until the user chooses a dialog action.
@@ -26,18 +31,70 @@ final class FirstUsePrivacyFlow {
     required this.queue,
     required this.ready,
     required this.onAdjust,
+    VoidCallback? onLocalRecordsAdjust,
     Listenable? membershipChanges,
     CommunityHangarSharingPort? hangarSharing,
     BridgeClientSession? eventSession,
   }) {
     account.projection.addListener(wake);
     privacy.addListener(_privacyChanged);
+    if (eventSession?.hostCapabilities.contains(
+          'privacy.sharingDefaultsNotice',
+        ) ==
+        true) {
+      _sharingDefaults = SharingDefaultsNoticeFlow(
+        session: eventSession!,
+        queue: queue,
+        ready: () =>
+            ready() &&
+            _signedIn &&
+            !account.projection.value.isBusy &&
+            !blocksOptionalPrompt,
+        onAdjust: onAdjust,
+      );
+    }
+    if (eventSession != null &&
+        onLocalRecordsAdjust != null &&
+        eventSession.hostCapabilities.contains(BridgeLocalRecords.capability)) {
+      _localRecords = LocalRecordsNoticeFlow(
+        port: BridgeLocalRecords(eventSession),
+        account: account.projection,
+        eligible: () =>
+            account.projection.value.generation ==
+                eventSession.activeGeneration &&
+            (account.projection.value.isSignedIn ||
+                account.projection.value.isLegacyAccount),
+        ready: () =>
+            ready() &&
+            !account.projection.value.isBusy &&
+            !blocksOptionalPrompt,
+        queue: queue,
+        onAdjust: onLocalRecordsAdjust,
+      );
+    }
+    _unasked = UnaskedSharingConsentFlow(
+      privacy: privacy,
+      queue: queue,
+      onAdjust: onAdjust,
+      session: () => _signedIn ? account.projection.value.generation : null,
+      ready: () =>
+          !_disposed &&
+          ready() &&
+          _signedIn &&
+          _checked &&
+          !_reading &&
+          !account.projection.value.isBusy &&
+          !blocksOptionalPrompt,
+    );
     _communities = CommunitySharingFlow(
       privacy: privacy,
       queue: queue,
       membershipChanges: membershipChanges,
       hangarSharing: hangarSharing,
       eventSession: eventSession,
+      pendingStore: eventSession == null
+          ? null
+          : CommunityJoinPendingStore.forDevice(),
       ready: () =>
           !_disposed &&
           ready() &&
@@ -53,6 +110,9 @@ final class FirstUsePrivacyFlow {
   final VoidCallback onAdjust;
   final Object _key = Object();
   late final CommunitySharingFlow _communities;
+  late final UnaskedSharingConsentFlow _unasked;
+  SharingDefaultsNoticeFlow? _sharingDefaults;
+  LocalRecordsNoticeFlow? _localRecords;
   bool _disposed = false, _reading = false, _checked = false, _showing = false;
   int? _generation;
   int _readToken = 0;
@@ -68,10 +128,10 @@ final class FirstUsePrivacyFlow {
   bool get blocksOptionalPrompt =>
       privacy.publicationSupported &&
       _newAccount &&
-      !privacy.hasSaved &&
-      (!_checked ||
-          _reading ||
-          privacy.publicationView.firstUseRequired == true);
+      (!_checked || _reading || _needsFirstChoice);
+
+  bool get _needsFirstChoice =>
+      !privacy.hasSaved && privacy.publicationView.firstUseRequired == true;
 
   bool get _newAccount =>
       account.projection.value.sessionState == AccountSessionState.signedIn;
@@ -85,7 +145,8 @@ final class FirstUsePrivacyFlow {
   void wake() {
     if (_disposed) return;
     final generation = account.projection.value.generation;
-    if (_generation != generation) {
+    final accountChanged = _generation != generation;
+    if (accountChanged) {
       _generation = generation;
       _adjusting = false;
       _checked = false;
@@ -94,6 +155,11 @@ final class FirstUsePrivacyFlow {
       _dismiss();
     }
     if (!_signedIn) _dismiss();
+    _sharingDefaults?.wake(_signedIn ? generation : null);
+    // Runs before the early returns so a sign-out also closes its notice.
+    _unasked.wake();
+    _localRecords?.wake();
+    _communities.wake(accountChanged: accountChanged);
     queue.wake();
     if (!ready() ||
         !_signedIn ||
@@ -111,9 +177,7 @@ final class FirstUsePrivacyFlow {
       unawaited(_read());
       return;
     }
-    if (_newAccount &&
-        !privacy.hasSaved &&
-        privacy.publicationView.firstUseRequired == true) {
+    if (_newAccount && _needsFirstChoice) {
       queue.enqueue(
         _key,
         priority: 100,
@@ -127,7 +191,7 @@ final class FirstUsePrivacyFlow {
             !_adjusting &&
             privacy.canEdit &&
             !privacy.dirty &&
-            privacy.publicationView.firstUseRequired == true,
+            _needsFirstChoice,
         show: _show,
       );
     } else {
@@ -242,6 +306,9 @@ final class FirstUsePrivacyFlow {
   void dispose() {
     _disposed = true;
     _communities.dispose();
+    _unasked.dispose();
+    _sharingDefaults?.dispose();
+    _localRecords?.dispose();
     _retry?.cancel();
     _dismiss();
     queue.cancel(_key);

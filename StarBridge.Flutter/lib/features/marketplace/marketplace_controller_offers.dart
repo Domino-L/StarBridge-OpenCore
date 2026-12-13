@@ -39,6 +39,7 @@ mixin MarketplaceOffers on ChangeNotifier {
     int side,
     int page,
     bool append,
+    bool quiet,
     Map<String, String> options,
   });
 

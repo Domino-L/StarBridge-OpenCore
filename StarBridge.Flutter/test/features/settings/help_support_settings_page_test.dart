@@ -9,7 +9,6 @@ import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/localization/help_support_strings.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/design_system/brand/scm_brand_mark.dart';
-import 'package:starbridge_flutter/design_system/brand/starbridge_app_icon.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -21,6 +20,7 @@ import 'package:starbridge_flutter/features/settings/help_support_port.dart';
 import 'package:starbridge_flutter/features/settings/spiritual_support_button.dart';
 
 import 'daily_support_test.dart' show FakeSupport;
+
 import 'package:starbridge_flutter/features/settings/help_support_live_content.dart';
 
 import 'dart:async';
@@ -30,11 +30,15 @@ import 'dart:io';
 void main() {
   // User 11-10: "不展示这个按钮". The help page no longer shows daily support;
   // the button itself is still tested directly below.
-  testWidgets('help page does not show the daily support button', (tester) async {
+  testWidgets('help page does not show the daily support button', (
+    tester,
+  ) async {
     final support = FakeSupport();
     addTearDown(support.changed.close);
     await tester.pumpWidget(
-      _app(HelpSupportSettingsPage(port: _ScmLinkFake(), dailySupport: support)),
+      _app(
+        HelpSupportSettingsPage(port: _ScmLinkFake(), dailySupport: support),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('help-spiritual-support')), findsNothing);
@@ -43,27 +47,34 @@ void main() {
     expect((support.claims, support.reads), (0, 0));
     expect(support.changed.hasListener, isFalse);
   });
-  testWidgets('spiritual support never opens payment or claims an unissued trial', (tester) async {
-    await tester.pumpWidget(_app(const SpiritualSupportButton()));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('help-spiritual-support')));
-    await tester.pumpAndSettle();
-    expect(find.text('我们已经收到你的精神赞助，谢谢你！'), findsOneWidget);
-    expect(find.textContaining('当前尚未发放体验'), findsNothing);
-    expect(find.text('无需付款，也不会打开支付页面。'), findsOneWidget);
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'spiritual support never opens payment or claims an unissued trial',
+    (tester) async {
+      await tester.pumpWidget(_app(const SpiritualSupportButton()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('help-spiritual-support')));
+      await tester.pumpAndSettle();
+      expect(find.text('我们已经收到你的精神赞助，谢谢你！'), findsOneWidget);
+      expect(find.textContaining('当前尚未发放体验'), findsNothing);
+      expect(find.text('无需付款，也不会打开支付页面。'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final locale in [
     const Locale('zh', 'CN'),
     const Locale('zh', 'TW'),
     const Locale('en'),
   ]) {
-    testWidgets('spiritual support opens and dismisses locally in $locale', (tester) async {
-      await tester.pumpWidget(_app(const SpiritualSupportButton(), locale: locale));
+    testWidgets('spiritual support opens and dismisses locally in $locale', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(const SpiritualSupportButton(), locale: locale),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('help-spiritual-support')));
       await tester.pumpAndSettle();
@@ -114,6 +125,62 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+  // TODO 51: a release with a catalog summary shows its 3-4 key points first;
+  // releases without one (0.7.3 and earlier) look exactly as before.
+  testWidgets(
+    'release history shows the summary key points before the full list',
+    (tester) async {
+      final port = _SupportFake()
+        ..historyEntries = [
+          {
+            'version': '0.7.4',
+            'publishedOn': '2026-12-01',
+            'title': '新版标题（测试版）',
+            'summary': '一句话概述。',
+            'highlights': ['完整第一条', '完整第二条'],
+            'poster': {
+              'headline': '新版标题（测试版）',
+              'subline': '一句话概述。',
+              'cards': [
+                {'label': '个人页', 'text': '要点一'},
+                {'label': '成就', 'text': '要点二'},
+                {'label': '工具', 'text': '要点三'},
+              ],
+            },
+          },
+          {
+            'version': '0.7.3',
+            'publishedOn': '2026-11-21',
+            'title': '旧版标题（测试版）',
+            'summary': '旧版概述。',
+            'highlights': ['旧版第一条'],
+          },
+        ];
+      await tester.pumpWidget(
+        _app(
+          SingleChildScrollView(
+            child: HelpSupportReadCard(name: 'helpSupport.history', port: port),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('v0.7.4 · 新版标题（测试版）'));
+      await tester.pumpAndSettle();
+      for (final line in ['【个人页】要点一', '【成就】要点二', '【工具】要点三']) {
+        expect(find.text(line), findsOneWidget);
+      }
+      expect(
+        tester.getTopLeft(find.text('【工具】要点三')).dy,
+        lessThan(tester.getTopLeft(find.text('一句话概述。')).dy),
+      );
+      expect(find.text('• 完整第二条'), findsOneWidget);
+      await tester.tap(find.text('v0.7.3 · 旧版标题（测试版）'));
+      await tester.pumpAndSettle();
+      expect(find.text('旧版概述。'), findsOneWidget);
+      expect(find.textContaining('【'), findsNWidgets(3));
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('SCM affiliation opens website only on click', (tester) async {
     final port = _ScmLinkFake();
     await tester.pumpWidget(_app(HelpSupportSettingsPage(port: port)));
@@ -385,6 +452,8 @@ void main() {
     expect(find.byKey(const Key('help-log-category-10')), findsNothing);
     expect(find.textContaining('不会自动上传地点代码'), findsNothing);
 
+    await tester.ensureVisible(find.byKey(const Key('help-log-category-4')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('help-log-category-4')));
     await tester.pumpAndSettle();
     expect(find.textContaining('不会自动上传地点代码'), findsOneWidget);
@@ -481,7 +550,7 @@ void main() {
     expect(find.textContaining('暂时无法读取，请重试。'), findsWidgets);
   });
 
-  testWidgets('copies the real feedback group number', (tester) async {
+  testWidgets('copies the SCM team feedback group number', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -505,95 +574,97 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
     await tester.pumpAndSettle();
-    final copyButton = find.byKey(const Key('help-copy-feedback-group'));
+    final copyButton = find.byKey(const Key('help-copy-feedback-team-group'));
     await tester.ensureVisible(copyButton);
     await tester.tap(copyButton);
     await tester.pump();
 
-    expect(clipboardText, '534268220');
-    expect(find.text('星海舰桥反馈群号已复制。'), findsOneWidget);
+    expect(clipboardText, '588620092');
+    expect(find.text('SCM 团队群号已复制。'), findsOneWidget);
   });
 
-  // User 11-16: two QQ groups and an email, each copied on tap.
-  testWidgets('feedback lists both QQ groups and the email, each copyable', (
-    tester,
-  ) async {
-    final copied = <String?>[];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied.add(
-              (call.arguments as Map<Object?, Object?>)['text'] as String?,
-            );
-          }
-          return null;
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, null),
-    );
+  // User 11-22: one QQ group only (the SCM team group) plus email; the old
+  // StarBridge group must stay hidden.
+  testWidgets(
+    'feedback lists the SCM team QQ group and the email, each copyable',
+    (tester) async {
+      final copied = <String?>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied.add(
+                (call.arguments as Map<Object?, Object?>)['text'] as String?,
+              );
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
 
-    await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
-    await tester.pumpAndSettle();
-    expect(find.text('SCM 星海舰桥反馈群'), findsOneWidget);
-    expect(find.text('SCM 团队 QQ 反馈群'), findsOneWidget);
-    expect(find.textContaining('如果希望加入我们，也请进入此群'), findsOneWidget);
-    expect(find.text('邮箱：scstarbridge.app@gmail.com'), findsOneWidget);
-    for (final (key, value, notice) in [
-      ('help-copy-feedback-team-group', '588620092', 'SCM 团队群号已复制。'),
-      ('help-copy-feedback-email', 'scstarbridge.app@gmail.com', '邮箱地址已复制。'),
-    ]) {
-      final button = find.byKey(Key(key));
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await tester.pump();
-      expect(copied.last, value);
-      expect(find.text(notice), findsOneWidget);
-    }
-    expect(tester.takeException(), isNull);
-  });
+      await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
+      await tester.pumpAndSettle();
+      expect(find.text('SCM 星海舰桥反馈群'), findsNothing);
+      expect(find.textContaining('5342' '68220'), findsNothing);
+      expect(find.byKey(const Key('help-copy-feedback-group')), findsNothing);
+      expect(find.text('SCM 团队 QQ 反馈群'), findsOneWidget);
+      expect(find.textContaining('如果希望加入我们，也请进入此群'), findsOneWidget);
+      expect(find.text('邮箱：scstarbridge.app@gmail.com'), findsOneWidget);
+      for (final (key, value, notice) in [
+        ('help-copy-feedback-team-group', '588620092', 'SCM 团队群号已复制。'),
+        ('help-copy-feedback-email', 'scstarbridge.app@gmail.com', '邮箱地址已复制。'),
+      ]) {
+        final button = find.byKey(Key(key));
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pump();
+        expect(copied.last, value);
+        expect(find.text(notice), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   // User 11-16: "反馈群第一个用星海舰桥logo 中间用scmlogo". Email keeps its
   // glyph; the SCM artwork is tinted only on the light theme.
   for (final mode in [AppearanceMode.dark, AppearanceMode.light]) {
-    testWidgets('feedback cards show StarBridge, SCM, then email marks ($mode)', (
-      tester,
-    ) async {
-      await tester.pumpWidget(_app(const HelpSupportSettingsPage(), mode: mode));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
-      await tester.pumpAndSettle();
-      final light = mode == AppearanceMode.light;
+    testWidgets(
+      'feedback cards show the SCM mark, then the email mark ($mode)',
+      (tester) async {
+        await tester.pumpWidget(
+          _app(const HelpSupportSettingsPage(), mode: mode),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
+        await tester.pumpAndSettle();
+        final light = mode == AppearanceMode.light;
 
-      final group = find.byKey(const Key('help-feedback-mark-group'));
-      expect(
-        find.descendant(of: group, matching: find.byType(StarBridgeAppIcon)),
-        findsOneWidget,
-      );
-      expect(tester.getSize(group), const Size(26, 26));
+        expect(find.byKey(const Key('help-feedback-mark-group')), findsNothing);
 
-      final team = find.byKey(const Key('help-feedback-mark-team-group'));
-      final scm = tester.widget<Image>(
-        find.descendant(of: team, matching: find.byType(Image)),
-      );
-      expect((scm.image as AssetImage).assetName, ScmBrandMark.markAssetPath);
-      expect(scm.color != null, light);
-      expect(scm.colorBlendMode, light ? BlendMode.srcIn : null);
-      expect(tester.getSize(team), const Size(26, 26));
+        final team = find.byKey(const Key('help-feedback-mark-team-group'));
+        final scm = tester.widget<Image>(
+          find.descendant(of: team, matching: find.byType(Image)),
+        );
+        expect((scm.image as AssetImage).assetName, ScmBrandMark.markAssetPath);
+        expect(scm.color != null, light);
+        expect(scm.colorBlendMode, light ? BlendMode.srcIn : null);
+        expect(tester.getSize(team), const Size(26, 26));
 
-      final email = find.byKey(const Key('help-feedback-mark-email'));
-      expect(
-        find.descendant(of: email, matching: find.byType(StarBridgeIcon)),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: email, matching: find.byType(Image)),
-        findsNothing,
-      );
-      expect(tester.takeException(), isNull);
-    });
+        final email = find.byKey(const Key('help-feedback-mark-email'));
+        expect(
+          find.descendant(of: email, matching: find.byType(StarBridgeIcon)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: email, matching: find.byType(Image)),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   // User 11-16: StarBridge icon opens our website, GitHub icon our repository.

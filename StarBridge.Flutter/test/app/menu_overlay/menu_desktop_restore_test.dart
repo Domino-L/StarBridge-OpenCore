@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_preview.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_layout_sync.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_workspace_controller.dart';
 import 'package:starbridge_flutter/platform/window/menu_window_preferences.dart';
 
@@ -63,7 +64,7 @@ void main() {
       isNotNull,
     );
     for (final open in [
-      ['p1'],
+      ['P1'],
       ['friends', 'friends'],
       [123],
     ]) {
@@ -148,4 +149,58 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  for (final oversizedOpen in [false, true]) {
+    testWidgets(
+      'unknown panels survive workspace restore (large open=$oversizedOpen)',
+      (tester) async {
+        size(tester, const Size(1600, 1000));
+        final unknown = List.generate(32, (i) => 'futurePanel$i');
+        final extra = [
+          for (final id in unknown)
+            {
+              'id': id,
+              'bounds': [22, 33, 400, 300],
+            },
+        ];
+        final friends = {
+          'id': 'friends',
+          'bounds': [120, 110, 340, 500],
+        };
+        final ordered = [...extra.take(16), friends, ...extra.skip(16)];
+        final open = oversizedOpen
+            ? [...unknown.take(16), 'friends', ...unknown.skip(16)]
+            : ['friends'];
+        final saved = MenuWindowPreferences.parse({
+          'revision': 2,
+          'layout': {'version': 1, 'panels': ordered, 'open': open},
+          'settings': settings,
+        })!;
+        MenuWindowPreferences? written;
+        await tester.pumpWidget(
+          app(
+            MenuBridgePreview(
+              visible: true,
+              onDismiss: () {},
+              initialLayout: saved.layout,
+              initialSettings: saved.settings,
+              localCall: (_, _) async => null,
+              onLayoutChanged: (layout) =>
+                  written = MenuWindowPreferences.parse(
+                    jsonDecode(MenuLayoutSync.payload(saved, layout)),
+                  ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final panel = find.byKey(const ValueKey('menu-panel-friends'));
+        expect(panel, findsOneWidget);
+        expect(tester.getRect(panel), const Rect.fromLTWH(120, 110, 340, 500));
+        final panels = (written!.layout['panels'] as List).cast<Map>();
+        expect(panels.singleWhere((row) => row['id'] == 'friends'), friends);
+        expect(panels.take(16), extra.take(16));
+        expect(panels.skip(17).take(16), extra.skip(16));
+        expect(written!.layout['open'], open);
+      },
+    );
+  }
 }

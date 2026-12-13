@@ -21,7 +21,7 @@ import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import '../../features/settings/daily_support_test.dart'
     show FakeSupport, thanks;
 import 'interaction_batch3cz_actions_test.dart' show fire;
-import 'interaction_batch3dc_actions_test.dart' show hitRow;
+import '../../_support/social_activation_helpers.dart' show hitRow;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 class HelpMotionPort implements HelpSupportPort {
@@ -236,6 +236,7 @@ void main() {
             await t.pumpWidget(
               scopedApp(
                 FirstUseSetupEntry(
+                  manualEntryAvailable: ValueNotifier(true),
                   open: (_) async =>
                       calls.add(('setup', currentStarBridgeActivationSource)),
                   child: SettingsEntryOverrides(
@@ -257,9 +258,7 @@ void main() {
             // Developer profile intentionally retains the original first-use gate.
             expect(
               find.byKey(const Key('first-use-setup-entry')),
-              OfficialClientProfile.firstUseGuide
-                  ? findsOneWidget
-                  : findsNothing,
+              findsOneWidget,
             );
             if (OfficialClientProfile.firstUseGuide) {
               await fire(t, input, 'first-use-setup-entry');

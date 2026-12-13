@@ -30,10 +30,19 @@ internal static class FirstUseLogSearchTests
         var live = Log(root, "LIVE");
         Check(Find() is [{ Version: "LIVE" }] && Find()[0].Path.Equals(Path.GetFullPath(live), StringComparison.OrdinalIgnoreCase), "One safe result");
         Console.WriteLine("PASS log search: one result");
-        Log(root, "PTU"); Log(root, "EPTU"); Log(root, "HOTFIX"); Log(root, "bad version");
+        Log(root, "PTU"); Log(root, "EPTU"); Log(root, "TECH-PREVIEW"); Log(root, "bad version");
+        var crashes = Log(root, "crashes");
+        var backups = Log(root, "logbackups");
+        var dumps = Log(root, "crashdumps");
         Log(Path.Combine(root, "nested"), "LIVE");
-        Check(Find().Select(c => c.Version).Order().SequenceEqual(new[] { "EPTU", "HOTFIX", "LIVE", "PTU" }),
+        Check(Find().Select(c => c.Version).Order().SequenceEqual(new[] { "EPTU", "LIVE", "PTU", "TECH-PREVIEW" }),
             "Only legal immediate folders; never recurse");
+        var locator = new GameLogLocator(() => []);
+        var launcherPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "synthetic", "Star Citizen", "LIVE", "Game.log");
+        Check(!locator.CandidatePaths(new("running", LogPath: crashes), [backups, dumps, launcherPath], () => { }).Any(),
+            "Running and saved crash, backup, dump and launcher logs are excluded");
+        Check(GameLogLocator.ChannelOf(crashes) == "CRASHES", "Channel parsing is independent of discovery");
         Console.WriteLine("PASS log search: multiple versions, invalid names and no recursion");
         var previous = Log(Path.Combine(data.Root, "previous"), "PTU");
         var running = Log(Path.Combine(data.Root, "running"), "LIVE");
@@ -77,8 +86,88 @@ internal static class FirstUseLogSearchTests
         using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
         try { search.Find([], () => { }, cancelled.Token); throw new Exception("Cancellation ignored"); } catch (OperationCanceledException) { }
         Console.WriteLine("PASS log search: caller cancellation");
+        FreshEvidenceWhileWriting(data.Root);
         await Protocol(data, root);
     }
+
+    private static void FreshEvidenceWhileWriting(string root)
+    {
+        var path = Log(Path.Combine(root, "fresh-evidence"), "LIVE");
+        var at = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var process = new GameProcessSession("running", LogPath: path,
+            StartedAt: at.AddMinutes(-1), SessionId: "synthetic-session");
+        const string prefix = "header\n";
+        const string identity = "<2026-01-01T12:00:01Z> nickname=\"Pilot-Example\" playerGEID=100\n";
+        var directoryChecks = 0;
+        using (CheckedGameLogAccess.PinnedDirectories.Open(Path.GetDirectoryName(path)!, () => directoryChecks++)) { }
+
+        // Budget takes one timestamp at construction and one per pinned directory
+        // before checking each small hash block or parsing a complete line.
+        FreshGameEvidenceReader Reader(DateTimeOffset now, int check = 0, Action? mutate = null) =>
+            new(() => process, new ReadClock(now, 1 + directoryChecks + check, mutate));
+
+        File.WriteAllText(path, prefix);
+        var baseline = Reader(at, 2, () => File.AppendAllText(path, identity)).Capture(path, "LIVE");
+        Check(baseline.Cursor == prefix.Length && new FileInfo(path).Length > baseline.Cursor,
+            "Capture keeps its original cursor during an append between hash passes");
+        Console.WriteLine("PASS fresh evidence: append during capture preserves the old cursor");
+
+        foreach (var replacement in new[] { "", "HEADER\n" })
+        {
+            File.WriteAllText(path, prefix);
+            try
+            {
+                Reader(at, 2, () => File.WriteAllText(path, replacement)).Capture(path, "LIVE");
+                throw new InvalidOperationException("Capture accepted a shortened or rewritten prefix");
+            }
+            catch (LocalFirstUseException error) when (error.Code == "firstUse.evidence_changed") { }
+        }
+        Console.WriteLine("PASS fresh evidence: shortening and prefix rewrites reject capture");
+
+        var now = at.AddSeconds(5);
+        foreach (var (line, expected) in new[]
+        {
+            ("<2026-01-01T12:00:02Z> <SystemQuit> CSystem::Quit\n", "waiting"),
+            ("<2026-01-01T12:00:02Z> nickname=\"Other-Pilot\" playerGEID=101\n", "conflict"),
+            ("unrelated complete line\n", "candidate")
+        })
+        {
+            File.WriteAllText(path, prefix + identity);
+            var result = Reader(now, 3, () => File.AppendAllText(path, line)).Read(path, "LIVE", baseline);
+            Check(result.State == expected && (expected != "candidate" || result.Handle == "Pilot-Example"),
+                "Read checks complete lines appended during verification: " + expected);
+            Console.WriteLine("PASS fresh evidence: append during verification returns " + expected);
+        }
+
+        File.WriteAllText(path, prefix + identity);
+        var growing = new FreshGameEvidenceReader(() => process, new ReadClock(now, 4 + directoryChecks,
+            () => File.AppendAllText(path, "unrelated complete line\n"), repeat: true));
+        Check(growing.Read(path, "LIVE", baseline).State == "changed", "Read rejects ongoing growth");
+        Console.WriteLine("PASS fresh evidence: ongoing growth exhausts rereads");
+
+        File.WriteAllText(path, prefix + identity);
+        var changed = Reader(now, 3, () => File.WriteAllText(path, "HEADER\n" + identity))
+            .Read(path, "LIVE", baseline);
+        Check(changed.State == "changed", "Read rechecks the baseline prefix after scanning new lines");
+        Console.WriteLine("PASS fresh evidence: prefix rewrite during read rejects the candidate");
+    }
+
+    private sealed class ReadClock(DateTimeOffset now, int mutateAt, Action? mutate, bool repeat = false) : TimeProvider
+    {
+        private int _calls;
+        public override DateTimeOffset GetUtcNow() => now;
+        public override long GetTimestamp()
+        {
+            if (++_calls == mutateAt || repeat && _calls > mutateAt) mutate?.Invoke();
+            return 0;
+        }
+    }
+
+    private sealed class FutureStoreClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private static async Task Protocol(LocalDeviceSetupReaderTests.Fixture data, string root)
     {
         using var noNetwork = new NoNetwork();
@@ -87,7 +176,10 @@ internal static class FirstUseLogSearchTests
             new("fixture", origin, origin, origin, "synthetic", "synthetic", "profile.read", "/callback"));
         using var host = new ScmAccountBridgeHost(oauth, new ScmProfileCacheStore(Path.Combine(data.Device, "cache")), "fixture", () => null);
         await host.GetCurrentAsync(default);
-        using var runtime = new AccountBridgeRuntime(host, gameLog: new GameLogSettingsStore(data.Device));
+        // The background sampler shares the mode-store counter with the dispatcher.
+        // Keep its clock idle in this fixture so only the request contributes reads.
+        using var runtime = new AccountBridgeRuntime(host, gameLog: new GameLogSettingsStore(data.Device),
+            backgroundTime: new IdleSamplerClock());
         await AccountBridgeRuntime.CreateWithFirstUseModeAsync(data.Device, _ => Task.FromResult(runtime), localGameProbe: () => new("notRunning"));
         runtime.ConfigureFirstUseDeviceSetup(data.Application, data.Overlay, data.Notifications, data.Reminder);
         await using var native = new NativeAccountRuntimeBinding(runtime);
@@ -119,6 +211,23 @@ internal static class FirstUseLogSearchTests
             return BridgeEnvelope.Request("onboarding.execute", Id(), generation ?? mode.ControlGeneration, body);
         }
         var read = await Read();
+        {
+            var directory = Path.Combine(data.Root, "onboarding-diagnostics");
+            using var diagnosticRoot = HostDataRoot.PushPreparedTestRoot(directory);
+            const string handle = "Synthetic-Onboarding-Handle";
+            var privatePath = Path.Combine(root, "LIVE", "Game.log");
+            var known = await guide.DispatchAsync(Request(read, "selectLog", index: 0, generation: mode.ControlGeneration + 1));
+            var unknown = await guide.DispatchAsync(Request(read, handle + privatePath, generation: mode.ControlGeneration + 1));
+            var lines = File.ReadAllLines(Path.Combine(directory, FirstUseIdentityDiagnostics.FileName));
+            Check(known.Response.Error is { } knownError && lines.Any(line => line.EndsWith(
+                    $"onboarding name=onboarding.execute action=selectLog code={knownError.Code}", StringComparison.Ordinal)) &&
+                unknown.Response.Error is { } unknownError && lines.Any(line => line.EndsWith(
+                    $"onboarding name=onboarding.execute action=other code={unknownError.Code}", StringComparison.Ordinal)) &&
+                lines.All(line => !line.Contains(handle, StringComparison.Ordinal) &&
+                    !line.Contains(privatePath, StringComparison.Ordinal)),
+                "Onboarding diagnostics contain request, allowlisted action and reason code only");
+            Console.WriteLine("PASS log search protocol: onboarding failures log safe reason codes");
+        }
         Check((await guide.DispatchAsync(Request(read, "locateLogs"))).Response.Status == "error", "Discovery requires actual local mode");
         // The real bootstrap: the guide's log step asks Host to prepare a device
         // that has no mode and no account. Nothing is sent by hand here.
@@ -132,6 +241,32 @@ internal static class FirstUseLogSearchTests
         var again = (await guide.DispatchAsync(Request(prepared.Payload, "prepareLog"))).Response;
         Check(again.Status == "ok" && mode.LocalMode().Active, "prepareLog on local mode changes nothing");
         Console.WriteLine("PASS log search protocol: new device prepared through the real log-step action");
+        {
+            var diagnosticDirectory = Path.Combine(data.Root, "log-reset-diagnostics");
+            using var diagnosticRoot = HostDataRoot.PushPreparedTestRoot(diagnosticDirectory);
+            var healthy = await Read();
+            Check((await guide.DispatchAsync(Request(healthy, "resetLogSources"))).Response.Error?.Code ==
+                "firstUse.invalid_request", "Wire reset is refused for healthy state");
+
+            searchRoot = Path.Combine(data.Root, "log-reset-source");
+            var path = Log(searchRoot, "LIVE");
+            var time = new FutureStoreClock(DateTimeOffset.UtcNow.AddHours(1));
+            var store = new LocalFirstUseStore(data.Device, time);
+            var source = store.SelectSource(store.Read().Revision, Id(), path, "LIVE", () => true);
+            store.RequireFreshGameEvidence(source.Revision, Id(), source.SelectedSourceKey!,
+                new(time.GetUtcNow(), null, 0, null, null, null), () => true);
+            var list = (await guide.DispatchAsync(Request(await Read(), "locateLogs"))).Response;
+            Check(list.Status == "ok" && list.Payload.GetProperty("facts").GetProperty("logCandidates").GetArrayLength() == 1,
+                "Future saved baseline still permits candidate discovery");
+            var failed = (await guide.DispatchAsync(Request(list.Payload, "selectLog", index: 0))).Response;
+            Check(failed.Error?.Code == "firstUse.invalid_state", "Wire selection reports state validation failure");
+            var reset = (await guide.DispatchAsync(Request(await Read(), "resetLogSources"))).Response;
+            Check(reset.Status == "ok" && !reset.Payload.GetProperty("resetStatisticsChoiceCleared").GetBoolean() &&
+                reset.Payload.GetProperty("facts").GetProperty("sourceKey").ValueKind == JsonValueKind.Null &&
+                data.Store.Read().Sources.Count == 0, "Wire reset commits and returns cleared selection");
+            searchRoot = root;
+            Console.WriteLine("PASS log search protocol: invalid state can be reset via the bridge");
+        }
         data.Generation = mode.ControlGeneration;
         var before = data.Store.Read(); read = await Read();
         Check((await guide.DispatchAsync(Request(read, "locateLogs", "mode"))).Response.Status == "error", "Wrong step denied");
@@ -162,21 +297,31 @@ internal static class FirstUseLogSearchTests
         located = finished;
         Console.WriteLine("PASS log search protocol: budget-ended scan with no candidate is unfinished, not empty");
         searchRoot = root;
+        var scanRequest = Request(located.Payload, "locateLogs");
         var reads = mode.ModeStoreReads;
-        located = (await guide.DispatchAsync(Request(located.Payload, "locateLogs"))).Response;
-        // Two full checks before and after, plus the dispatcher's own capture and
-        // projection. The scan itself, over 8+ folders and their parents, reads none.
-        Check(mode.ModeStoreReads - reads <= 40, "Scan keeps mode checks in memory: " + (mode.ModeStoreReads - reads));
-        Console.WriteLine("PASS log search protocol: mode store reads for one scan = " + (mode.ModeStoreReads - reads));
+        located = (await guide.DispatchAsync(scanRequest)).Response;
+        var scanReads = mode.ModeStoreReads - reads;
+        // Each dispatcher capture reads 10 times: 4 for mode snapshots, 1 for
+        // evidence admission, 3 for completion and 2 for the search facts.
+        // The handler reads once for admission and 3 times per boundary check.
+        // Traversing the folders and their parents adds zero reads.
+        const int expectedReads = 2 * 10 + 1 + 2 * 3;
+        Check(scanReads == expectedReads, $"Scan keeps mode checks in memory: expected {expectedReads}, got {scanReads}");
+        Console.WriteLine("PASS log search protocol: mode store reads for one scan = " + scanReads);
         Check(located.Status == "ok" && located.Payload.GetProperty("facts").GetProperty("logCandidates").GetArrayLength() == 8, "Search response candidates: " + located.Payload.GetProperty("facts").GetProperty("logCandidates").GetArrayLength());
         Check(!located.Payload.GetProperty("facts").GetProperty("logSearchBlocked").GetBoolean(), "A finished search is not reported as blocked");
         Check(JsonSerializer.Serialize(data.Store.Read()) == JsonSerializer.Serialize(before) && noNetwork.Calls == 0, "Discovery cannot select, persist or contact services");
         Console.WriteLine("PASS log search protocol: no automatic selection, writes or network");
         Check((await guide.DispatchAsync(Request(read, "selectLog", index: 0))).Response.Status == "error", "Old candidate state denied");
         var chosen = located.Payload.GetProperty("facts").GetProperty("logCandidates")[0].GetProperty("path").GetString()!;
+        File.WriteAllText(chosen, "<2026-01-01T12:00:00Z> nickname=\"Synthetic-Pilot\" playerGEID=123\n");
         var selected = (await guide.DispatchAsync(Request(located.Payload, "selectLog", index: 0))).Response;
         Check(selected.Status == "ok" && data.Store.Read().Sources.Any(s => s.SourceKey == data.Store.Read().SelectedSourceKey && s.LogPath == chosen),
             "Candidate selection uses real selectLog and evidence owner: " + selected.Error?.Code);
+        var selectedFacts = selected.Payload.GetProperty("facts");
+        Check(selectedFacts.GetProperty("evidence").GetString() == "candidate" &&
+            selectedFacts.GetProperty("observedAt").GetString() == "2026-01-01T12:00:00Z",
+            "Selected log identity must use the UTC timestamp shape accepted by the UI");
         Console.WriteLine("PASS log search protocol: explicit candidate uses selectLog");
         read = await Read(); located = (await guide.DispatchAsync(Request(read, "locateLogs"))).Response;
         var candidate = located.Payload.GetProperty("facts").GetProperty("logCandidates")[1].GetProperty("path").GetString()!;
@@ -266,6 +411,18 @@ internal static class FirstUseLogSearchTests
         var retirement = guide.RetireAsync(); release.Set(); var late = await pending; await retirement;
         Check(late.Response.Status != "ok", "Retired request cannot publish late candidates");
         Console.WriteLine("PASS log search protocol: retirement drains and rejects late results");
+    }
+    private sealed class IdleSamplerClock : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            new IdleTimer();
+
+        private sealed class IdleTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
     private sealed class Clock : TimeProvider { internal long Tick; public override long TimestampFrequency => 1000; public override long GetTimestamp() => Tick; }
     private sealed class NoPicker : IFirstUseLogPicker { public Task<string?> PickAsync(string locale, CancellationToken token) => throw new Exception("Candidate selection must not open picker"); }

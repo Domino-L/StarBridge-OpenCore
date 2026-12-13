@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "flutter_window.h"
+#include "loading_window.h"
 #include "utils.h"
 
 namespace {
@@ -55,27 +56,34 @@ void ActivateExistingInstance(bool startup_launch) {
   if (startup_launch) {
     return;
   }
-  HWND existing = nullptr;
-  for (int attempt = 0; attempt < 40 && !existing; ++attempt) {
+  const UINT activate = RegisterWindowMessageW(kActivateInstanceMessage);
+  const auto allow_foreground = [](HWND window) {
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    if (owner) AllowSetForegroundWindow(owner);
+  };
+  for (int attempt = 0; attempt < 40; ++attempt) {
+    if (const HWND splash = FindWindowW(loading_ui::kWindowClass, nullptr)) {
+      allow_foreground(splash);
+      DWORD_PTR handled = 0;
+      if (SendMessageTimeoutW(splash, activate, 0, 0, SMTO_ABORTIFHUNG,
+                              50, &handled) && handled) return;
+    }
     for (const auto* title : kWindowTitles) {
-      existing = FindWindowW(kFlutterWindowClass, title);
-      if (existing) break;
+      if (const HWND main = FindWindowW(kFlutterWindowClass, title)) {
+        allow_foreground(main);
+        if (PostMessageW(main, activate, 0, 0)) return;
+      }
     }
-    if (!existing) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
-  if (!existing) {
-    return;
-  }
-  PostMessageW(existing, RegisterWindowMessageW(kActivateInstanceMessage), 0,
-               0);
 }
 
 }  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  const auto launched = GetTickCount64();
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -84,15 +92,52 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
-  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const auto com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const auto uninitialize = [](void*) { CoUninitialize(); };
+  const std::unique_ptr<void, decltype(uninitialize)> com_scope(
+      SUCCEEDED(com_result) ? reinterpret_cast<void*>(1) : nullptr, uninitialize);
+
+#ifndef NDEBUG
+  if (const auto exported = loading_ui::RenderRequestedPreviews()) return *exported;
+#endif
 
   HANDLE single_instance = CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
   if (single_instance && GetLastError() == ERROR_ALREADY_EXISTS) {
     const auto arguments = GetCommandLineArguments();
     ActivateExistingInstance(IsStartupLaunch(arguments));
     CloseHandle(single_instance);
-    ::CoUninitialize();
     return EXIT_SUCCESS;
+  }
+
+  auto command_line_arguments = GetCommandLineArguments();
+  for (const char* own : {"--native-loading-window", "--native-loading-available"}) {
+    command_line_arguments.erase(std::remove(command_line_arguments.begin(),
+        command_line_arguments.end(), own), command_line_arguments.end());
+  }
+  const bool startup_launch = IsStartupLaunch(command_line_arguments);
+  const auto placement = main_placement::Read();
+  wchar_t loading_setting[8]{};
+  const bool enabled = !(GetEnvironmentVariableW(L"STARBRIDGE_LOADING_WINDOW",
+      loading_setting, ARRAYSIZE(loading_setting)) == 3 &&
+      _wcsicmp(loading_setting, L"off") == 0);
+  const auto record = enabled
+      ? loading_record::ParsePreferences(loading_record::Read(L"loading-window.txt"))
+      : loading_record::Preferences{};
+  const bool wait_for_startup_preferences =
+      loading_ui::WaitForStartupPreferences(enabled, startup_launch);
+  const bool show_loading = enabled && !startup_launch;
+  const auto* scene = show_loading || wait_for_startup_preferences
+      ? loading_ui::ChooseScene() : nullptr;
+  loading_ui::Window loading(launched, record.language.value_or(
+      loading_record::SystemLanguage()), scene, placement);
+  if (show_loading) loading.Show();
+  if (loading.active()) command_line_arguments.emplace_back("--native-loading-window");
+  // The channel side exists whenever the feature is on, even before the window
+  // shows (autostart waits for preferences); Dart only waits on it then.
+  if (enabled) command_line_arguments.emplace_back("--native-loading-available");
+  if (scene && (loading.active() || wait_for_startup_preferences)) {
+    // Read by Dart's HomeScenes.forLaunch; process-local, set before the engine.
+    SetEnvironmentVariableW(L"STARBRIDGE_HOME_SCENE", scene->id);
   }
 
   flutter::DartProject project(L"data");
@@ -110,13 +155,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     if (!impeller) project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
   }
 
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
-  const bool startup_launch = IsStartupLaunch(command_line_arguments);
-
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project, startup_launch);
+  FlutterWindow window(project, startup_launch, &loading,
+                       wait_for_startup_preferences, placement);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(ProductWindowTitle(), origin, size)) {
@@ -124,7 +166,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       ReleaseMutex(single_instance);
       CloseHandle(single_instance);
     }
-    ::CoUninitialize();
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
@@ -135,7 +176,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  ::CoUninitialize();
   if (single_instance) {
     ReleaseMutex(single_instance);
     CloseHandle(single_instance);

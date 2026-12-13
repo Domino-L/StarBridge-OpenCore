@@ -107,6 +107,7 @@ internal sealed class QuietCardSummary
             "announcement" => zh ? "公告" : "announcements",
             "roomInvite" => zh ? "房间邀请" : "room invites",
             "chat" => zh ? "组织聊天" : "organization chat",
+            "spaceMessage" => zh ? "群和房间消息" : "group and room messages",
             "management" => zh ? "管理待办" : "management tasks",
             _ => zh ? "提醒" : "reminders",
         };

@@ -38,6 +38,8 @@ class SharingStatusMonitor extends ValueNotifier<String?> {
   bool _overdue = false, _disposed = false;
   int? _epoch;
   bool _retryAvailable = false;
+  List<String> _unconfirmedNames = const [];
+  List<String> get unconfirmedNames => _unconfirmedNames;
   bool _offline = false;
   bool get isOffline => presence?.isOffline ?? false;
   SharingIndicatorState _indicator = SharingIndicatorState.unknown;
@@ -83,7 +85,12 @@ class SharingStatusMonitor extends ValueNotifier<String?> {
         presence?.snapshot.confirmedMode == PresenceVisibility.invisible) {
       return null;
     }
+    // A stale receipt must not hide a failed read or its read-only retry.
     if (controller.publicationReadFailures >= 2) return 'statusRead';
+    if (controller.publicationView.state == 'withdrawalPending') {
+      return 'withdrawal';
+    }
+    if (_unconfirmedNames.isNotEmpty) return 'organizationPending';
     if (!controller.publicationObserved) return null;
     return sharingStatusIssue(controller.publicationView, controller.revision);
   }
@@ -111,6 +118,14 @@ class SharingStatusMonitor extends ValueNotifier<String?> {
       _epoch = controller.scopeEpoch;
       _clearGrace();
     }
+    final names = controller.savedCommunityChoicesPending
+        ? unconfirmedOrganizationNames(
+            controller.savedSettings,
+            controller.communityTargets,
+          )
+        : const <String>[];
+    final namesChanged = !listEquals(names, _unconfirmedNames);
+    _unconfirmedNames = names;
     final issue = _project();
     // A server that cannot be reached for a few minutes is not worth a banner:
     // 'service' waits five minutes before the strip appears.
@@ -144,7 +159,7 @@ class SharingStatusMonitor extends ValueNotifier<String?> {
     _indicator = indicator;
     _retryAvailable = canRetry;
     if (value == next) {
-      if (actionChanged) notifyListeners();
+      if (actionChanged || namesChanged) notifyListeners();
     } else {
       value = next;
     }

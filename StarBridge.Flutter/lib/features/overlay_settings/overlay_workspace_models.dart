@@ -11,6 +11,7 @@ import 'overlay_workspace_appearance.dart';
 import 'overlay_appearance_options.dart';
 import 'overlay_appearance_configuration.dart';
 import 'overlay_workspace_hotkey_model.dart';
+import 'overlay_workspace_runtime_draft.dart';
 
 export 'overlay_workspace_appearance.dart';
 export 'overlay_appearance_options.dart';
@@ -18,41 +19,13 @@ export 'overlay_appearance_options.dart';
 export 'overlay_workspace_layout_item.dart';
 export 'overlay_preset_sources.dart';
 export 'overlay_workspace_hotkey_model.dart';
+export 'overlay_workspace_runtime_draft.dart';
 
 enum OverlayWorkspaceAvailability { unavailable, available }
 
 enum OverlayRuntimeAction { getState, open, close, retry }
 
 enum OverlayRuntimeOperation { none, reading, opening, closing, retrying }
-
-@immutable
-final class OverlayWorkspaceRuntimeDraft {
-  const OverlayWorkspaceRuntimeDraft({
-    required this.expectedRevision,
-    required this.settings,
-    required this.layout,
-    required this.hotkey,
-    this.sources,
-    this.appearanceOptions,
-  });
-
-  final int expectedRevision;
-  final OverlayWorkspaceSettings settings;
-  final List<OverlayWorkspaceLayoutItem> layout;
-  final OverlayWorkspaceHotkey hotkey;
-  final OverlayPresetSources? sources;
-  final OverlayAppearanceOptions? appearanceOptions;
-
-  Map<String, Object?> toMap() => <String, Object?>{
-    'expectedRevision': expectedRevision,
-    'settings': settings.toMap(),
-    'layout': layout.map((item) => item.toMap()).toList(growable: false),
-    'hotkey': hotkey.toUpdateMap(),
-    if (sources != null) 'sources': sources!.toMap(),
-    if (appearanceOptions != null)
-      'appearanceOptions': appearanceOptions!.toMap(),
-  };
-}
 
 @immutable
 final class OverlayRuntimeSnapshot {
@@ -65,9 +38,9 @@ final class OverlayRuntimeSnapshot {
     required this.requestedSkin,
     required this.effectiveSkin,
     required this.usedFallbackSkin,
+    this.appearanceRevision = 0,
     this.failureCode,
     this.retryable = false,
-    this.hotkeyRegistrationFailures,
   });
 
   const OverlayRuntimeSnapshot.unavailable({
@@ -80,8 +53,8 @@ final class OverlayRuntimeSnapshot {
        requestedSkin = 'Default',
        effectiveSkin = 'Default',
        usedFallbackSkin = false,
-       retryable = true,
-       hotkeyRegistrationFailures = null;
+       appearanceRevision = 0,
+       retryable = true;
 
   final String windowState;
   final bool isVisible;
@@ -91,14 +64,16 @@ final class OverlayRuntimeSnapshot {
   final String requestedSkin;
   final String effectiveSkin;
   final bool usedFallbackSkin;
+  final int appearanceRevision;
   final String? failureCode;
   final bool retryable;
 
   /// Shortcuts Windows refused to register; they stay on Raw Input.
-  final String? hotkeyRegistrationFailures;
 
   bool get available => windowState != 'unavailable';
   bool get failed => windowState == 'failed';
+  bool get graphicsUnsupported =>
+      failed && failureCode == 'overlay.graphics_unsupported';
   bool get temporarilyHidden => windowState == 'suppressed';
   bool get enabled => isVisible || temporarilyHidden;
 
@@ -115,11 +90,7 @@ final class OverlayRuntimeSnapshot {
       'usedFallbackSkin',
       'retryable',
     };
-    const optionalFields = <String>{
-      'failureCode',
-      'hotkeyRegistrationFailures',
-    };
-    final registrationFailures = source['hotkeyRegistrationFailures'];
+    const optionalFields = <String>{'failureCode', 'appearanceRevision'};
     final fields = source.keys.toSet();
     final windowState = source['windowState'];
     final isVisible = source['isVisible'];
@@ -129,6 +100,7 @@ final class OverlayRuntimeSnapshot {
     final requestedSkin = source['requestedSkin'];
     final effectiveSkin = source['effectiveSkin'];
     final usedFallbackSkin = source['usedFallbackSkin'];
+    final appearanceRevision = source['appearanceRevision'] ?? 0;
     final failureCode = source['failureCode'];
     final retryable = source['retryable'];
     if (!fields.containsAll(requiredFields) ||
@@ -170,9 +142,10 @@ final class OverlayRuntimeSnapshot {
         effectiveSkin is! String ||
         effectiveSkin.isEmpty ||
         usedFallbackSkin is! bool ||
+        appearanceRevision is! int ||
+        appearanceRevision < 0 ||
         (failureCode != null && failureCode is! String) ||
         retryable is! bool ||
-        (registrationFailures != null && registrationFailures is! String) ||
         isVisible != (windowState == 'open')) {
       throw const FormatException('Invalid overlay runtime response.');
     }
@@ -185,9 +158,9 @@ final class OverlayRuntimeSnapshot {
       requestedSkin: requestedSkin,
       effectiveSkin: effectiveSkin,
       usedFallbackSkin: usedFallbackSkin,
+      appearanceRevision: appearanceRevision,
       failureCode: failureCode as String?,
       retryable: retryable,
-      hotkeyRegistrationFailures: registrationFailures as String?,
     );
   }
 }
@@ -241,6 +214,7 @@ final class OverlayWorkspaceSettings {
     'memberScopeMode',
     'memberNameColumnRatio',
     'eventNotificationTypes',
+    'contractEventTypes',
     'eventNotificationMaxVisibleCount',
     'eventNotificationPinImportant',
     'eventNotificationAnimationSpeed',
@@ -320,6 +294,7 @@ final class OverlayWorkspaceSettings {
   factory OverlayWorkspaceSettings.fromMap(Map<String, Object?> source) {
     source = Map<String, Object?>.from(source)
       ..putIfAbsent('eventNotificationDecorationOpacity', () => 1.0)
+      ..putIfAbsent('contractEventTypes', () => overlayContractEventDefault)
       // A Host from before calm display: treat it as an older file (Unset).
       ..putIfAbsent('calmDisplay', () => 'Unset')
       ..putIfAbsent('calmWaitSeconds', () => 10)
@@ -381,7 +356,7 @@ final class OverlayWorkspaceSettings {
         OverlayWorkspaceFieldKind.color =>
           value is String && RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(value),
         OverlayWorkspaceFieldKind.eventTypes =>
-          value is int && value >= 0 && (value & ~_eventTypeMask) == 0,
+          value is int && value >= 0 && (value & ~_mask(field.field)) == 0,
         OverlayWorkspaceFieldKind.eventDurations => true,
         OverlayWorkspaceFieldKind.hotkey =>
           value is String &&
@@ -409,7 +384,10 @@ final class OverlayWorkspaceSettings {
     'chatMaxVisibleCount',
   };
 
-  static const _eventTypeMask = 1 | 2 | 4 | 8 | 16 | 128 | 256 | 512 | 1024;
+  static const _eventTypeMask =
+      1 | 2 | 4 | 8 | 16 | 128 | 256 | 512 | 1024 | 2048;
+  static int _mask(String f) =>
+      f == 'contractEventTypes' ? overlayContractEventMask : _eventTypeMask;
 
   OverlayWorkspaceSettings withValue(String field, Object? value) {
     if (!requiredFields.contains(field)) {
@@ -699,6 +677,8 @@ final class OverlayWorkspaceSnapshot {
     this.livePreviewAppearanceIds = const {},
     this.appearanceProgressIds = const {},
     this.visorSwitchNotice = false,
+    this.nightShadowNotice = false,
+    this.verdictNotice = false,
   });
 
   const OverlayWorkspaceSnapshot.unavailable({
@@ -727,6 +707,8 @@ final class OverlayWorkspaceSnapshot {
     OverlayAppearanceOptions appearanceOptions =
         const OverlayAppearanceOptions.empty(),
     bool visorSwitchNotice = false,
+    bool nightShadowNotice = false,
+    bool verdictNotice = false,
   }) : this._(
          availability: OverlayWorkspaceAvailability.available,
          revision: revision,
@@ -746,6 +728,8 @@ final class OverlayWorkspaceSnapshot {
          appearanceProgressIds: appearanceProgressIds,
          appearanceOptions: appearanceOptions,
          visorSwitchNotice: visorSwitchNotice,
+         nightShadowNotice: nightShadowNotice,
+         verdictNotice: verdictNotice,
        );
 
   final OverlayWorkspaceAvailability availability;
@@ -770,6 +754,10 @@ final class OverlayWorkspaceSnapshot {
   /// 0.7.3 switched this standard overlay to the visor once and the line
   /// saying so has not been shown yet. False on an older Host.
   final bool visorSwitchNotice;
+
+  /// 0.7.4: the earlier 夜影 was switched to the new 夜影; the line is unseen.
+  final bool nightShadowNotice;
+  final bool verdictNotice;
 }
 
 Map<String, Object?> stringMap(Object? value) {

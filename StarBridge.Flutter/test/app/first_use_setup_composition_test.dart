@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/composition/first_use_setup_composition.dart';
+import 'package:starbridge_flutter/app/feature_registry.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
@@ -81,6 +82,33 @@ Future<void> pump(
 }
 
 void main() {
+  test('retired setup routes open account and identity', () {
+    FeatureDescriptor feature(
+      String id,
+      String route,
+      NavigationRegion region,
+    ) => FeatureDescriptor(
+      id: id,
+      route: route,
+      labelKey: id,
+      descriptionKey: id,
+      icon: StarBridgeIconSemantic.settings,
+      navigationRegion: region,
+      order: 0,
+      buildDestination: (_) => const SizedBox(),
+    );
+    final account = feature(
+      'account',
+      '/settings/account',
+      NavigationRegion.shortcut,
+    );
+    final registry = FeatureRegistry([
+      feature('home', '/', NavigationRegion.brand),
+      account,
+    ]);
+    expect(registry.byRoute('/settings/usage-mode'), same(account));
+    expect(registry.byRoute('/settings/setup'), same(account));
+  });
   testWidgets(
     'first-use Native preview borrows the saved workspace, opens read-only and restores its window',
     (tester) async {
@@ -211,31 +239,32 @@ void main() {
         f.editors,
       ).single;
       await pump(tester, feature.buildDestination);
-      expect(bridge.requests, isEmpty);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('first-use-manual-open')));
       await tester.pumpAndSettle();
       final page = tester.widget<OnboardingPage>(find.byType(OnboardingPage));
       expect(page.controller.value.facts.available, true);
       expect(page.controller.value.facts.handle, 'Pilot-Example');
-      expect(page.deviceReview!.port, isA<BridgeDeviceReviewAdapter>());
-      expect(page.localStatistics!.port, isA<BridgeLocalStatisticsAdapter>());
-      expect(page.editDeviceSettings, isNotNull);
-      expect(page.nativeOverlay!.port, isA<BridgeNativeOverlayObservation>());
-      expect(page.onlineReview!.port, isA<BridgeOnlineReviewAdapter>());
-      expect(page.openNativePreview, isNotNull);
-      // Existing log evidence resumes at identity in the log-first order.
-      // Record that opening UI checkpoint without login or domain writes.
-      expect(bridge.requests.map((request) => request.name), [
-        'onboarding.read',
-        'onboarding.saveProgress',
-      ]);
+      expect(page.controller.twoStepSetup, isTrue);
+      expect(page.deviceReview, isNull);
+      expect(page.localStatistics, isNull);
+      expect(
+        bridge.requests.where((r) => r.name == 'onboarding.saveProgress'),
+        hasLength(1),
+      );
       expect(bridge.requests.every((r) => r.accountContext == null), true);
       expect(
-        (bridge.requests.last.payload['checkpoint']! as Map)['step'],
-        'identity',
+        (bridge.requests
+                .firstWhere((r) => r.name == 'onboarding.saveProgress')
+                .payload['checkpoint']!
+            as Map)['step'],
+        'log',
       );
       expect(
-        (bridge.requests.last.payload['checkpoint']! as Map)['mode'],
+        (bridge.requests
+                .firstWhere((r) => r.name == 'onboarding.saveProgress')
+                .payload['checkpoint']!
+            as Map)['mode'],
         'local',
       );
       await tester.pumpWidget(const SizedBox());
@@ -331,7 +360,7 @@ void main() {
       ).single;
       await pump(tester, feature.buildDestination);
       await tester.pumpAndSettle();
-      expect(bridge.requests, isEmpty);
+      bridge.requests.clear();
       bridge.session.acceptHostCapabilities([]);
       await tester.tap(find.byKey(const Key('first-use-manual-open')));
       await tester.pumpAndSettle();

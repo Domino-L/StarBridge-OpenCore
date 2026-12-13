@@ -14,6 +14,8 @@ final class DirectConversationMemory {
   // Insertion order is recency: a kept conversation moves to the end.
   final _history = <String, List<DirectMessage>>{};
   final _drafts = <String, String>{};
+  bool hasDraftsOutside(String? currentKey) =>
+      _drafts.keys.any((key) => key != currentKey);
 
   List<DirectMessage> history(String? key) =>
       key == null || key.isEmpty ? const [] : _history[key] ?? const [];

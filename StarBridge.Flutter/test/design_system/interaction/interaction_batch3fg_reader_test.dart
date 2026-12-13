@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/hangar/hangar_browser_viewport.dart';
@@ -553,18 +552,7 @@ void main() {
           same(local),
         );
 
-        // The keyed checkbox is decorative/IgnorePointer. Hit the actual
-        // accessible row, not the original raw Checkbox hidden inside it.
-        final confirmation = find.ancestor(
-          of: _key('local-hangar-confirm'),
-          matching: find.byType(StarBridgeCheckboxTile),
-        );
-        expect(confirmation, findsOneWidget);
-        expect(t.widget<StarBridgeCheckboxTile>(confirmation).value, isFalse);
-        await t.ensureVisible(confirmation);
-        await t.tap(confirmation);
-        await _frames(t);
-        expect(t.widget<StarBridgeCheckboxTile>(confirmation).value, isTrue);
+        expect(_key('local-hangar-confirm'), findsNothing);
         await _act(t, 'local-hangar-save', 'keyboard');
         expect(local.commands, [
           (

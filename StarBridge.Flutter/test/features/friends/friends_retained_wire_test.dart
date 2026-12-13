@@ -2,23 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/app/localization/app_strings.dart';
-import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
-import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
-import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/bridge_account_adapter.dart';
 import 'package:starbridge_flutter/features/friends/bridge_friends_adapter.dart';
 import 'package:starbridge_flutter/features/friends/friends_module.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
-import 'package:starbridge_flutter/shared/diagnostics/loading_content_probe.dart';
-import 'package:starbridge_flutter/shared/diagnostics/loading_metrics.dart';
 
 const _path = String.fromEnvironment('STARBRIDGE_FRIENDS_OUTCOMES_WIRE');
 const _skip = _path == ''
@@ -31,82 +22,6 @@ Map<String, Object?> _capture(String outcome) =>
         .cast<String, Object?>();
 
 void main() {
-  for (final locale in AppStrings.supportedLocales) {
-    testWidgets(
-      '$locale Native cached friends remain visible with historical date and read-only notice',
-      (tester) async {
-        final h = (await tester.runAsync(
-          () async => _Harness(_capture('outage')),
-        ))!;
-        addTearDown(() async {
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.runAsync(h.close);
-        });
-        await tester.runAsync(() async {
-          await h.start();
-          await h.progress();
-        });
-        h.friends.select(FriendsSection.incoming);
-        await tester.pumpWidget(
-          MaterialApp(
-            locale: locale,
-            supportedLocales: AppStrings.supportedLocales,
-            localizationsDelegates: const [
-              AppStringsDelegate(),
-              ...GlobalMaterialLocalizations.delegates,
-            ],
-            theme: buildStarBridgeTheme(
-              FutureRestraintStyle.resolve(AppearanceMode.dark),
-              locale,
-            ),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: child!,
-            ),
-            home: Scaffold(
-              body: FriendsPage(
-                createPort: () => throw StateError('borrowed'),
-                module: h.friends,
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('friend-card-0')), findsOneWidget);
-        final text = tester
-            .widget<Text>(find.byKey(const Key('friends-cached-display')))
-            .data!;
-        expect(
-          text,
-          startsWith(
-            AppStrings.resolve(locale)
-                .text('friends.cachedAt')
-                .split('{time}')
-                .first,
-          ),
-        );
-        expect(text, contains('2026'));
-        expect(find.byKey(const Key('friends-syncing')), findsOneWidget);
-        expect(
-          tester
-              .widget<LoadingContentProbe>(find.byType(LoadingContentProbe))
-              .status,
-          LoadingContentStatus.partial,
-        );
-        await tester.runAsync(() async {
-          await h.completeRoot();
-          await h.loading;
-        });
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('friend-card-0')), findsOneWidget);
-        expect(find.byKey(const Key('friends-cached-display')), findsOneWidget);
-        expect(find.byKey(const Key('friends-sync-failed')), findsOneWidget);
-        expect(find.byKey(const Key('friends-syncing')), findsNothing);
-        expect(h.friends.incomingAttention.value, 0);
-      },
-      skip: _path == '',
-    );
-  }
   for (final boundary in ['account', 'generation', 'disconnect', 'mode']) {
     test('Native friends display withdraws during auth: $boundary', () async {
       final h = _Harness(_capture('outage'));

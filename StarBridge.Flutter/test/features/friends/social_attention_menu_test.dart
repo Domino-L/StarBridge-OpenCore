@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +15,8 @@ void main() {
   testWidgets(
     'self avatar uses guarded shell route, peer never opens own profile',
     (tester) async {
-      size(tester, const Size(600, 400));
+      // D583: the menu now opens with the profile header, so it needs room.
+      size(tester, const Size(600, 720));
       String? route;
       for (final self in [true, false]) {
         await tester.pumpWidget(
@@ -39,7 +41,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byType(UserAvatarMenu));
+        final avatar = find.byType(UserAvatarMenu);
+        await tester.tap(avatar, buttons: kSecondaryButton);
         await tester.pumpAndSettle();
         final profile = find.widgetWithText(
           MenuItemButton,
@@ -50,6 +53,11 @@ void main() {
           await tester.tap(profile);
           await tester.pumpAndSettle();
           expect(route, '/profile');
+          route = null;
+          await tester.tap(avatar);
+          await tester.pumpAndSettle();
+          expect(route, '/profile');
+          expect(profile, findsNothing);
           route = null;
         } else {
           expect(tester.widget<MenuItemButton>(profile).onPressed, isNull);

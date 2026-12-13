@@ -4,6 +4,7 @@ using Vortice.DirectWrite;
 using Vortice.Mathematics;
 using DWriteTextAlignment = Vortice.DirectWrite.TextAlignment;
 using WpfRect = System.Windows.Rect;
+using HudColor = StarBridge.Desktop.OverlayCompositionHudWindow.HudColor;
 
 namespace StarBridge.Desktop;
 
@@ -23,14 +24,12 @@ internal sealed partial class OverlayCompositionHudWindow
         var rect = state.ChatRect;
         var style = state.ChatStyle;
         var textOpacity = state.Opacity * style.TextOpacity;
-        var nightShadowJoin = NightShadowPanelJoin.None;
-        const bool useNightShadowLayout = false;
-        DrawPanelFrame(target, rect, state, 28, 142, 28, 126, style.BackgroundOpacity, style.DecorationOpacity, nightShadowJoin, "Chat");
-        var left = (float)rect.X + (useNightShadowLayout ? 28 : 18);
-        var titleLeft = (float)rect.X + (useNightShadowLayout ? 28 : 18);
-        var top = (float)rect.Y + (useNightShadowLayout ? 18 : 14);
-        var contentWidth = (float)Math.Max(1, rect.Width - (useNightShadowLayout ? 56 : 36));
-        var contentTop = top + (useNightShadowLayout ? 36 : 30);
+        DrawPanelFrame(target, rect, state, 28, 142, 28, 126, style.BackgroundOpacity, style.DecorationOpacity);
+        var left = (float)rect.X + 18;
+        var titleLeft = (float)rect.X + 18;
+        var top = (float)rect.Y + 14;
+        var contentWidth = (float)Math.Max(1, rect.Width - 36);
+        var contentTop = top + 30;
         var contentBottom = (float)rect.Bottom - 8;
         var clipRect = RectF((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
         var chatTitleFormat = _titleFormat;
@@ -119,26 +118,52 @@ internal sealed partial class OverlayCompositionHudWindow
         var textOpacity = state.Opacity * style.TextOpacity;
         var now = _frameNowUtc;
         var fontScale = (float)(state.ChatBarrageFontSize / 16d);
-        foreach (var row in state.ChatRows)
+        var appearance = state.VisorStyle ? OverlayBarrageAppearances.Get(SettingsVisorAppearance) : null;
+        var animateEntry = appearance is not null && state.ChatBarrageMotionEnabled && VisorModuleMotion;
+        (string Title, float TitleWidth, float DetailWidth, float TimestampWidth, float TitleDetailGap,
+            float TimestampGap, float HeadWidth, OverlayBarrageCaption? Caption, float CaptionWidth,
+            float CaptionGap, float Travel) MeasureRow(OverlayCompositionEventRow row)
         {
-            var title = string.IsNullOrWhiteSpace(row.Title) ? "聊天消息" : row.Title;
-            var titleWidth = MeasureBarrageTextWidth(title, _chatBarrageTitleFormat, state.ChatBarrageFontSize, 0, 9, 260);
+            // an unnamed main fleet row (D289) is drawn without a name; the hidden-sender setting already reads "聊天消息"
+            var title = row.Title ?? "";
+            var titleWidth = title.Length == 0 ? 0 : MeasureBarrageTextWidth(title, _chatBarrageTitleFormat, state.ChatBarrageFontSize, 0, 9, 260);
             var detailWidth = MeasureBarrageTextWidth(row.Detail, _chatBarrageTextFormat, state.ChatBarrageFontSize, 1, 18, 980);
             var timestampWidth = string.IsNullOrWhiteSpace(row.Timestamp)
                 ? 0
                 : MeasureBarrageTextWidth(row.Timestamp, _chatBarrageTimestampFormat, state.ChatBarrageFontSize * 0.72, 2, 28, 58);
-            var titleDetailGap = 8 * fontScale;
+            var titleDetailGap = titleWidth > 0 ? 8 * fontScale : 0;
             var timestampGap = timestampWidth > 0 ? 10 * fontScale : 0;
-            var totalWidth = 18 * fontScale + titleWidth + titleDetailGap + detailWidth + timestampGap + timestampWidth;
+            var headWidth = (appearance?.GetHeadWidth(row.IsDirectChat) ?? 18) * fontScale;
+            var caption = row.IsDirectChat ? appearance?.DirectCaption : null;
+            var captionWidth = caption is { } label
+                ? MeasureBarrageTextWidth(label.Text, _chatBarrageTimestampFormat, state.ChatBarrageFontSize * 0.72, 2, 0, 58)
+                : 0;
+            var captionGap = captionWidth > 0 ? 6 * fontScale : 0;
+            var totalWidth = headWidth + titleWidth + titleDetailGap + detailWidth + timestampGap + timestampWidth;
+            if (captionWidth > 0) totalWidth += captionGap + captionWidth;
+            var travel = (float)state.Width + totalWidth + 120;
+            return (title, titleWidth, detailWidth, timestampWidth, titleDetailGap, timestampGap, headWidth,
+                caption, captionWidth, captionGap, travel);
+        }
+
+        var layouts = animateEntry ? state.ChatRows.Select(MeasureRow).ToArray() : null;
+        var eligible = layouts is null ? null : ResolveBarrageBreaches(state.ChatRows, now, index => layouts[index].Travel);
+        for (var index = 0; index < state.ChatRows.Count; index++)
+        {
+            var row = state.ChatRows[index];
+            var (title, titleWidth, detailWidth, timestampWidth, titleDetailGap, timestampGap, headWidth,
+                caption, captionWidth, captionGap, travel) = layouts is null ? MeasureRow(row) : layouts[index];
             var durationMs = Math.Max(1, row.BarrageDurationSeconds * 1000);
             var progress = state.ChatBarrageMotionEnabled && row.IsBarrageActive
                 ? (float)Math.Clamp((now - row.BarrageStartedAtUtc).TotalMilliseconds / durationMs, 0, 1)
                 : 0.2f;
-            var travel = (float)state.Width + totalWidth + 120;
             var x = (float)state.Width + 48 - travel * progress;
             var lane = Math.Abs(row.BarrageLane) % laneCount;
             var y = ResolveChatBarrageLaneY(state, lane, laneCount, safeTop, safeBottom);
-            var edgeFade = Math.Clamp(Math.Min(progress / 0.035f, (1 - progress) / 0.055f), 0, 1);
+            var exitFade = (1 - progress) / 0.055f;
+            var edgeFade = appearance is null
+                ? Math.Clamp(Math.Min(progress / 0.035f, exitFade), 0, 1)
+                : Math.Clamp(exitFade, 0, 1);
             var alpha = textOpacity * row.Opacity * edgeFade;
             if (!state.ChatBarrageMotionEnabled)
             {
@@ -148,17 +173,71 @@ internal sealed partial class OverlayCompositionHudWindow
 
 
             var textHeight = (float)state.ChatBarrageFontSize + 8;
-            FillRect(target, x, y + 5, Math.Max(2, 3 * fontScale), Math.Max(8, 11 * fontScale), row.AccentColor, alpha * 0.86);
+            var breach = false;
+            OverlayBarrageRow appearanceRow = default;
+            if (appearance is null)
+            {
+                FillRect(target, x, y + 5, Math.Max(2, 3 * fontScale), Math.Max(8, 11 * fontScale), row.AccentColor, alpha * 0.86);
+            }
+            else
+            {
+                var entrySeconds = ((float)state.Width - x) / (travel / (float)(durationMs / 1000));
+                breach = eligible?[index] == true;
+                var sourceColor = row.ChatSourceColor is { } color
+                    ? HudColor.FromRgb(color.R, color.G, color.B, color.A)
+                    : row.AccentColor;
+                appearanceRow = new OverlayBarrageRow(x, y, (float)state.Width, (float)state.ChatBarrageFontSize,
+                    (float)alpha, breach ? entrySeconds : float.PositiveInfinity, sourceColor, row.IsDirectChat,
+                    row.BarrageStartedAtUtc.Ticks.GetHashCode() ^ row.BarrageLane);
+                appearance.DrawHead(target, appearanceRow);
+            }
 
-            var textX = x + 18 * fontScale;
-            DrawChatBarrageText(target, title, _chatBarrageTitleFormat, textX, y, titleWidth, textHeight, row.AccentColor, alpha, state.ChatTextEdgeStrength);
+            var textX = x + headWidth;
+            if (titleWidth > 0)
+                DrawChatBarrageText(target, title, _chatBarrageTitleFormat, textX, y, titleWidth, textHeight, appearance?.NameColor ?? row.AccentColor, alpha, state.ChatTextEdgeStrength);
             textX += titleWidth + titleDetailGap;
             DrawChatBarrageText(target, row.Detail, _chatBarrageTextFormat, textX, y, detailWidth, textHeight, state.Palette.Text, alpha, state.ChatTextEdgeStrength);
             if (timestampWidth > 0)
             {
                 DrawChatBarrageText(target, row.Timestamp, _chatBarrageTimestampFormat, textX + detailWidth + timestampGap, y + 2, timestampWidth, textHeight, state.Palette.Muted, alpha * 0.72, state.ChatTextEdgeStrength);
             }
+            if (caption is { } directCaption && captionWidth > 0)
+            {
+                DrawChatBarrageText(target, directCaption.Text, _chatBarrageTimestampFormat,
+                    textX + detailWidth + timestampGap + timestampWidth + captionGap, y + 2, captionWidth, textHeight,
+                    directCaption.Color, alpha * 0.85, state.ChatTextEdgeStrength);
+            }
+
+            if (breach) appearance?.DrawBreach(target, appearanceRow);
         }
+    }
+
+    private static bool[] ResolveBarrageBreaches(IReadOnlyList<OverlayCompositionEventRow> rows,
+        DateTimeOffset now, Func<int, float> travelAt)
+    {
+        var entries = new List<(DateTimeOffset EntryAt, int Index)>(rows.Count);
+        var window = TimeSpan.FromMilliseconds(500);
+        for (var index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (!row.IsBarrageActive) continue;
+            var durationMs = Math.Max(1, row.BarrageDurationSeconds * 1000);
+            var entryAt = row.BarrageStartedAtUtc.AddMilliseconds(48d * durationMs / travelAt(index));
+            // An entrant can only affect rows from the following 500 ms.
+            if (entryAt <= now && now - entryAt < window + window) entries.Add((entryAt, index));
+        }
+
+        entries.Sort();
+        var eligible = new bool[rows.Count];
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var (entryAt, rowIndex) = entries[index];
+            // Row order breaks exact ties. A slot is decided at entry, even after its predecessors age out.
+            eligible[rowIndex] = now - entryAt < window &&
+                (index < 4 || entryAt - entries[index - 4].EntryAt >= window);
+        }
+
+        return eligible;
     }
 
     private static float ResolveChatBarrageLaneY(
@@ -272,4 +351,39 @@ internal sealed partial class OverlayCompositionHudWindow
                     maximum * scale);
             });
     }
+}
+
+internal interface IOverlayBarrageAppearance
+{
+    HudColor NameColor { get; }
+    /// <summary>Space reserved for the head mark and its gap, in pixels at a 16 px font size.</summary>
+    float GetHeadWidth(bool isDirect);
+    OverlayBarrageCaption? DirectCaption => null;
+    void DrawHead(ID2D1RenderTarget target, in OverlayBarrageRow row);
+    void DrawBreach(ID2D1RenderTarget target, in OverlayBarrageRow row);
+}
+
+internal readonly record struct OverlayBarrageCaption(string Text, HudColor Color);
+
+/// <summary>EntrySeconds is positive infinity for a settled head when entry motion is suppressed.</summary>
+internal readonly record struct OverlayBarrageRow(
+    float X, float Y, float ViewportWidth, float FontSize, float Opacity,
+    float EntrySeconds, HudColor SourceColor, bool IsDirect, int Seed)
+{
+    public float Scale => FontSize / 16;
+}
+
+internal static partial class OverlayBarrageAppearances
+{
+    public static IOverlayBarrageAppearance? Get(OverlayVisorAppearance appearance)
+    {
+        IOverlayBarrageAppearance? renderer = null;
+        Resolve(appearance, ref renderer);
+        return renderer;
+    }
+
+    internal static void ReleaseTarget(ID2D1RenderTarget target) => ReleaseTargetCore(target);
+
+    static partial void Resolve(OverlayVisorAppearance appearance, ref IOverlayBarrageAppearance? renderer);
+    static partial void ReleaseTargetCore(ID2D1RenderTarget target);
 }

@@ -40,9 +40,10 @@ internal sealed partial class CommunityClient
             var logRef = Guid.NewGuid().ToString("N");
             if (canDelete) pending[logRef] = new("log", scope, reference, target, null, id,
                 version + "\0" + WpfHash(row), _targetClock.GetUtcNow().AddMinutes(5));
-            return new { logRef, timestamp, endTimestamp = end, type = WpfText(row, "type", 128),
+            // Flutter requires both time keys; unknown history is null (null-field audit 11-23).
+            return StarBridge.NativeBridge.BridgePayload.KeepNulls(new { logRef, timestamp, endTimestamp = end, type = WpfText(row, "type", 128),
                 title = WpfText(row, "title", 8192, true), detail = WpfText(row, "detail", 32768, true),
-                occurrenceCount = row.TryGetProperty("occurrenceCount", out var count) ? Math.Max(1, count.GetInt32()) : 1 };
+                occurrenceCount = row.TryGetProperty("occurrenceCount", out var count) ? Math.Max(1, count.GetInt32()) : 1 });
         }).ToArray();
         current();
         token.ThrowIfCancellationRequested();

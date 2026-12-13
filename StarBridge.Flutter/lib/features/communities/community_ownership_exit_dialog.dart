@@ -1,3 +1,4 @@
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
@@ -6,10 +7,11 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../app/shell/chrome/presence_color.dart';
-import '../../design_system/controls/semantic_action_style.dart';
+import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
@@ -229,6 +231,7 @@ class _CommunityOwnershipExitDialogState
                     : (_) => directory.load(search: search.text),
               ),
             ),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
         if (directory.busy)
@@ -277,6 +280,9 @@ class _CommunityOwnershipExitDialogState
                 child: ListTile(
                   leading: UserAvatarMenu(
                     name: member.displayName,
+                    listPresenceKey: member.liveStatus.toLowerCase() == 'paused'
+                        ? null
+                        : 'presence.${member.publicPresence}',
                     avatarBytes: directory.image(member.memberRef),
                     target: UserTarget.community(
                       widget.targetRef,
@@ -353,8 +359,12 @@ class _CommunityOwnershipExitDialogState
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (member.gameName.isNotEmpty && member.gameName != member.displayName)
-          Text(member.gameName, maxLines: 1, overflow: fadeOverflow(context),
-          softWrap: false),
+          Text(
+            member.gameName,
+            maxLines: 1,
+            overflow: fadeOverflow(context),
+            softWrap: false,
+          ),
         Wrap(
           spacing: 8,
           children: [
@@ -433,49 +443,48 @@ class _CommunityOwnershipExitDialogState
   Widget build(BuildContext context) {
     final model = confirmation;
     final closed = invalidated || model?.invalidated == true;
+    final cancelLabel = t(closed ? 'close' : 'cancel');
     return PopScope(
       canPop: model?.submitting != true,
-      child: AlertDialog(
-        icon: StandardIcon(
-          StandardIconSemantic.logout,
-          color: context.tokens.colors.warning,
-        ),
-        title: Text(t(model == null ? 'choose' : 'title')),
+      child: StarBridgeAlertDialog(
+        title: t(model == null ? 'choose' : 'title'),
+        icon: StarBridgeIconSemantic.logout,
+        tone: context.tokens.colors.warning,
+        maxWidth: 520,
         content: SizedBox(
           width: 520,
-          child: SingleChildScrollView(
-            child: invalidated
-                ? Text(t(invalidationError))
-                : model == null
-                ? _candidates()
-                : _confirm(model),
-          ),
+          child: invalidated
+              ? Text(t(invalidationError))
+              : model == null
+              ? _candidates()
+              : _confirm(model),
         ),
         actions: [
-          StarBridgeActionButton(
-            controlKey: const Key('ownership-exit-cancel'),
-            kind: StarBridgeActionKind.quiet,
-            onActivate: model?.submitting == true
-                ? null
-                : (source) => dismissStarBridgeDialog(
-                    context,
-                    source: source,
-                    result: false,
-                  ),
-            child: Text(t(closed ? 'close' : 'cancel')),
-          ),
+          if (model?.submitting == true)
+            StarBridgeDialogAction(
+              label: cancelLabel,
+              controlKey: const Key('ownership-exit-cancel'),
+              onActivate: null,
+            )
+          else
+            StarBridgeDialogAction.close(
+              label: cancelLabel,
+              controlKey: const Key('ownership-exit-cancel'),
+              result: false,
+            ),
           if (!closed && model != null && !model.requiresRetryConfirmation)
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: t('back'),
               controlKey: const Key('ownership-exit-back'),
               kind: StarBridgeActionKind.quiet,
               onActivate: model.submitting ? null : (_) => _back(),
-              child: Text(t('back')),
             ),
           if (!closed &&
               (model?.error != null ||
                   directory.error != null ||
                   model?.requiresRetryConfirmation == true))
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: t('reload'),
               controlKey: const Key('ownership-exit-reload'),
               kind: StarBridgeActionKind.quiet,
               onActivate:
@@ -486,10 +495,10 @@ class _CommunityOwnershipExitDialogState
                   : (_) => model != null
                         ? model.load()
                         : directory.load(search: search.text),
-              child: Text(t('reload')),
             ),
           if (model != null)
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: t(model.requiresRetryConfirmation ? 'retry' : 'title'),
               controlKey: const Key('ownership-exit-confirm'),
               kind: StarBridgeActionKind.primary,
               tone: ActionTone.warning,
@@ -507,9 +516,6 @@ class _CommunityOwnershipExitDialogState
                         );
                       }
                     },
-              child: Text(
-                t(model.requiresRetryConfirmation ? 'retry' : 'title'),
-              ),
             ),
         ],
       ),

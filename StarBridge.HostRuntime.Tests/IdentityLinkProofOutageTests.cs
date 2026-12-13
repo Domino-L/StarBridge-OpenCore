@@ -7,7 +7,7 @@ internal static class IdentityLinkProofOutageTests
     {
         var scm = new ScmHttpClient();
         using var http = new HttpClient(new UnavailableProof());
-        var client = new IdentityLinkClient(scm, http, ScmOAuthOptions.CreateDefault(),
+        var client = new IdentityLinkClient(scm, http, RelayTestOptions.Create(),
             () => new Uri("https://synthetic.invalid/"));
         try
         {

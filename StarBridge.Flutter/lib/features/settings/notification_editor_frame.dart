@@ -5,6 +5,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog_owner.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -180,28 +181,28 @@ class _NotificationEditorFrameState extends State<NotificationEditorFrame> {
 
         return StarBridgeDialogOwnerGuard(
           isCurrent: current,
-          child: AlertDialog(
+          child: StarBridgeAlertDialog(
             key: const Key('notification-leave-dialog'),
-            title: Text(title),
-            content: Text(message),
+            title: title,
+            message: message,
             actions: [
-              StarBridgeActionButton(
+              StarBridgeDialogAction(
                 controlKey: const Key('notification-leave-stay'),
                 kind: StarBridgeActionKind.quiet,
                 onActivate: (source) => choose('stay', source),
-                child: Text(stay),
+                label: stay,
               ),
-              StarBridgeActionButton(
+              StarBridgeDialogAction(
                 controlKey: const Key('notification-leave-discard'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.danger,
                 onActivate: (source) => choose('discard', source),
-                child: Text(discardLabel),
+                label: discardLabel,
               ),
-              StarBridgeActionButton(
+              StarBridgeDialogAction(
                 controlKey: const Key('notification-leave-save'),
                 kind: StarBridgeActionKind.primary,
                 onActivate: (source) => choose('save', source),
-                child: Text(saveLabel),
+                label: saveLabel,
               ),
             ],
           ),

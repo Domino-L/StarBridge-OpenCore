@@ -10,13 +10,14 @@ class OrganizationEvidenceRefresh extends StatefulWidget {
     required this.text,
     required this.enabled,
     required this.onBusyChanged,
+    this.alwaysShow = false,
     super.key,
   });
   final OrganizationEvidenceRefreshPort port;
   final Future<void> Function() onRequested;
   final bool stale;
   final String Function(String) text;
-  final bool enabled;
+  final bool enabled, alwaysShow;
   final ValueChanged<bool> onBusyChanged;
   @override
   State<OrganizationEvidenceRefresh> createState() => _RefreshState();
@@ -54,7 +55,7 @@ class _RefreshState extends State<OrganizationEvidenceRefresh> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (widget.stale)
+        if (widget.stale || widget.alwaysShow)
           OutlinedButton(
             key: const Key('governance-refresh-evidence'),
             onPressed: _sending || !widget.enabled ? null : _refresh,

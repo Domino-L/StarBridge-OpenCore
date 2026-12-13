@@ -1,4 +1,5 @@
 using StarBridge.Core.ShipMedia;
+using StarBridge.HostRuntime.Hangar;
 using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Account;
@@ -11,8 +12,13 @@ internal sealed partial class ScmAccountBridgeHost
         ExecuteHangarMediaAsync(context, (bearer, owner, current, ct) => _hangarMedia!.ReadAsync(bearer, owner, current, ct), token);
 
     internal Task<ShipMediaSummaryContract> UploadOwnHangarMediaAsync(BridgeAccountContext context,
-        ShipMediaUploadRequestContract prepared, CancellationToken token) =>
-        ExecuteHangarMediaAsync(context, (bearer, owner, current, ct) => _hangarMedia!.UploadAsync(bearer, owner, prepared, current, ct), token);
+        ShipMediaUploadRequestContract prepared, CancellationToken token)
+    {
+        var generation = Generation;
+        return ExecuteHangarMediaAsync(context, (bearer, owner, current, ct) =>
+            _hangarMedia!.UploadAsync(bearer, owner, prepared, current, ct,
+                (send, sendToken) => SendWithSharingConsentAsync(context, generation, current, send, sendToken)), token);
+    }
 
     internal Task<bool> DeleteOwnHangarMediaAsync(BridgeAccountContext context, string preparedMediaId, CancellationToken token) =>
         ExecuteHangarMediaAsync(context, async (bearer, owner, current, ct) =>

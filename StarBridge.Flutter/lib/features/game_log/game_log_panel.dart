@@ -18,6 +18,7 @@ import '../../platform/window/gameplay_log_picker.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import '../account/account_models.dart';
 import 'game_log_controller.dart';
+import 'game_log_panel_parts.dart';
 
 class GameLogPanel extends StatefulWidget {
   const GameLogPanel({
@@ -138,8 +139,9 @@ class _GameLogPanelState extends State<GameLogPanel> {
       String text(String key) => AppStrings.of(context).text('gameLog.$key');
       final status =
           value.error ?? (value.match != 'unknown' ? value.match : value.state);
+      // Account still connecting is a wait, not a fault: pending colour.
       final warning =
-          value.error != null ||
+          value.error != null && value.error != 'ownerPending' ||
           const {
             'mismatch',
             'ambiguous',
@@ -150,37 +152,52 @@ class _GameLogPanelState extends State<GameLogPanel> {
             'multipleLogs',
             'otherVersion',
           }.contains(status);
-      final color = warning
-          ? t.colors.warning
-          : status == 'match'
-          ? t.colors.success
-          : t.colors.textSecondary;
       final enabled = !value.busy && value.error != 'unsupported';
+      // The recent Handle in the log counts as agreeing when the game is
+      // closed; the head carries the outcome colour and mark (D523).
+      final recentAgrees =
+          value.handle == null &&
+          value.recentHandle != null &&
+          value.recentHandle == value.expectedHandle;
+      final matched = value.match == 'match' || recentAgrees;
+      final verdictColor = warning
+          ? t.colors.warning
+          : matched
+          ? t.colors.success
+          : t.colors.info;
+      final verdictIcon = warning
+          ? StarBridgeIconSemantic.warning
+          : matched
+          ? StarBridgeIconSemantic.connected
+          : StarBridgeIconSemantic.pending;
+      Widget find({required bool primary}) => StarBridgeActionButton(
+        kind: primary
+            ? StarBridgeActionKind.primary
+            : StarBridgeActionKind.quiet,
+        controlKey: const Key('game-log-find'),
+        onActivate: enabled
+            ? (source) => _act(source, () => controller.run(command: 'find'))
+            : null,
+        child: Text(text('find')),
+      );
+      Widget retry({required bool primary}) => StarBridgeActionButton(
+        kind: primary
+            ? StarBridgeActionKind.primary
+            : StarBridgeActionKind.quiet,
+        controlKey: const Key('game-log-retry'),
+        onActivate: enabled
+            ? (source) => _act(source, () => controller.run(command: 'retry'))
+            : null,
+        child: Text(text('retry')),
+      );
       return StarBridgeSurface(
         role: SurfaceRole.panel,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                StarBridgeIcon(
-                  StarBridgeIconSemantic.account,
-                  size: t.icons.medium,
-                  color: t.colors.accent,
-                ),
-                SizedBox(width: t.space.sm),
-                Expanded(
-                  child: Text(
-                    text('title'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: t.space.sm),
-            Text(
-              text('description'),
-              style: TextStyle(color: t.colors.textSecondary),
+            GameLogPanelHeading(
+              title: text('title'),
+              description: text('description'),
             ),
             SizedBox(height: t.space.md),
             Text(text('version')),
@@ -258,77 +275,66 @@ class _GameLogPanelState extends State<GameLogPanel> {
               style: TextStyle(color: t.colors.textSecondary),
             ),
             SizedBox(height: t.space.md),
-            Text(
-              text(value.selection),
-              style: TextStyle(color: t.colors.textSecondary),
+            GameLogSourceRow(
+              selection: text(value.selection),
+              path: value.path,
             ),
-            SizedBox(height: t.space.sm),
-            if (value.path != null) ...[
-              SelectableText(
-                value.path!,
-                style: TextStyle(color: t.colors.textSecondary),
-              ),
-              SizedBox(height: t.space.md),
-            ],
-            Wrap(
-              spacing: t.space.xl,
-              runSpacing: t.space.sm,
-              children: [
-                Text('${text('expected')} · ${value.expectedHandle ?? '—'}'),
-                Text('${text('detected')} · ${value.handle ?? '—'}'),
+            SizedBox(height: t.space.md),
+            GameLogHandleTable(
+              cells: [
+                (text('expected'), value.expectedHandle),
+                (text('detected'), value.handle),
                 if (value.handle == null && value.recentHandle != null)
-                  Text('${text('recentDetected')} · ${value.recentHandle}'),
+                  (text('recentDetected'), value.recentHandle),
               ],
+              matched: matched,
+              verdict: GameLogVerdict(
+                color: verdictColor,
+                icon: verdictIcon,
+                text: text(value.busy ? 'busy' : status),
+                waiting: value.busy
+                    ? _LogWaiting(
+                        source:
+                            _source ??
+                            resolveStarBridgeInitialReadSource(
+                              context,
+                              InteractionSource.programmatic,
+                            ),
+                      )
+                    : null,
+              ),
             ),
             SizedBox(height: t.space.md),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (value.busy) ...[
-                  SizedBox(
-                    width: 32,
-                    child: _LogWaiting(
-                      source:
-                          _source ??
-                          resolveStarBridgeInitialReadSource(
-                            context,
-                            InteractionSource.programmatic,
-                          ),
-                    ),
-                  ),
-                  SizedBox(width: t.space.sm),
-                ],
                 Expanded(
-                  child: Text(
-                    text(value.busy ? 'busy' : status),
-                    style: TextStyle(color: color),
+                  child: Wrap(
+                    spacing: t.space.sm,
+                    key: const Key('game-log-actions'),
+                    runSpacing: t.space.sm,
+                    children: [
+                      // The next step leads: find a log first, re-check once
+                      // one is chosen. Every action stays visible.
+                      if (value.path == null) find(primary: true),
+                      if (value.path != null) retry(primary: true),
+                      StarBridgeActionButton(
+                        controlKey: const Key('game-log-select'),
+                        onActivate: enabled
+                            ? (source) =>
+                                  _act(source, () => controller.pick(pickLog))
+                            : null,
+                        child: Text(text('select')),
+                      ),
+                      if (value.path != null) find(primary: false),
+                      if (value.path == null) retry(primary: false),
+                    ],
                   ),
                 ),
-              ],
-            ),
-            SizedBox(height: t.space.md),
-            Wrap(
-              spacing: t.space.sm,
-              key: const Key('game-log-actions'),
-              runSpacing: t.space.sm,
-              children: [
-                StarBridgeActionButton(
-                  kind: StarBridgeActionKind.primary,
-                  controlKey: const Key('game-log-find'),
-                  onActivate: enabled
-                      ? (source) =>
-                            _act(source, () => controller.run(command: 'find'))
-                      : null,
-                  child: Text(text('find')),
-                ),
-                StarBridgeActionButton(
-                  controlKey: const Key('game-log-select'),
-                  onActivate: enabled
-                      ? (source) => _act(source, () => controller.pick(pickLog))
-                      : null,
-                  child: Text(text('select')),
-                ),
+                SizedBox(width: t.space.sm),
                 if (value.enabled)
                   StarBridgeActionButton(
+                    kind: StarBridgeActionKind.quiet,
                     controlKey: const Key('game-log-stop'),
                     onActivate: enabled
                         ? (source) => _act(
@@ -349,15 +355,6 @@ class _GameLogPanelState extends State<GameLogPanel> {
                         : null,
                     child: Text(text('resume')),
                   ),
-                StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
-                  controlKey: const Key('game-log-retry'),
-                  onActivate: enabled
-                      ? (source) =>
-                            _act(source, () => controller.run(command: 'retry'))
-                      : null,
-                  child: Text(text('retry')),
-                ),
               ],
             ),
             if (value.observedAt case final checkedAt?) ...[

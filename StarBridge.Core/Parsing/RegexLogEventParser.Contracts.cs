@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using StarBridge.Core.Achievements;
 using StarBridge.Core.Events;
 
 namespace StarBridge.Core.Parsing;
@@ -13,9 +14,12 @@ public sealed partial class RegexLogEventParser
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex ContractMission = ContractPattern(@"\bmission(?:_id|Id)\s*:?\s*\[?(?<id>" + GuidText + @")\b");
     private static readonly Regex ContractObjective = ContractPattern(@"\bobjective(?:_id|Id)\s*:?\s*\[?(?<id>(?:(?:phase|pickup|dropoff)_)?" + GuidText + @")\b");
+    // Keep the complete token, including version suffixes on Gauntlet scenarios.
     private static readonly Regex ContractCode = ContractPattern(@"\bcontract\s*\[(?<code>[A-Za-z0-9_][A-Za-z0-9_-]{0,127})\](?:\[(?<definition>" + GuidText + @")\])?");
     private static readonly Regex ContractDefinition = ContractPattern(@"\bcontractDefinitionId\s*\[(?<id>" + GuidText + @")\]");
     private static readonly Regex ContractHud = ContractPattern(@"<SHUDEvent_OnNotification>\s+Added notification ""(?<kind>已接受合约|Contract Accepted|新的任务|New Objective|任务完成|Objective Complete|Objective Completed)[:：]\s*(?<text>[^""]*)""");
+    private static readonly Regex ContractLimitHud = ContractPattern(
+        @"^<[^>\r\n]+>(?:\s+\[[^\]\r\n]+\])*\s+<SHUDEvent_OnNotification>\s+Added notification ""Contract Not Accepted: Contract Limit Exceeded""");
     private static readonly Regex ObjectiveState = ContractPattern(@"\bstate\s+MISSION_OBJECTIVE_STATE_(?<state>[A-Z]+)\b");
     private static readonly Regex MissionState = ContractPattern(@"\bmission_state\s+MISSION_STATE_(?<state>[A-Z]+)\b");
     private static readonly Regex EndState = ContractPattern(@"\bCompletionType\[(?<state>Complete|Fail|Deactivate|Abandon)\]");
@@ -24,13 +28,29 @@ public sealed partial class RegexLogEventParser
     // Audited PlayerJoined push: player_id is a GEID, not a display name.
     private static readonly Regex ContractPlayer = ContractPattern(@"\bplayer_id\s+(?<id>[0-9]+)\b");
 
+    // PlayerLeft uses the same mission GUID and numeric GEID as PlayerJoined.
+    private static readonly Regex ContractPlayerLeft = ContractPattern(
+        @"^<[^>\r\n]+>(?:\s+\[[^\]\r\n]+\])*\s+<PlayerLeft> Received PlayerLeft push message for: mission_id (?<mission>" + GuidText +
+        @") - player_id (?<player>[0-9]+)\b");
+
     private static FleetEvent? TryParseContract(string line)
     {
+        if (line.Contains("<PlayerLeft> Received PlayerLeft push message for:", StringComparison.Ordinal))
+        {
+            var left = ContractPlayerLeft.Match(line);
+            if (left.Success && Guid.TryParse(left.Groups["mission"].Value, out var missionId) &&
+                missionId != Guid.Empty && ParseTimestamp(line) is { } timestamp)
+                return new(FleetEventType.ContractPlayerLeft, "LocalPlayer", Timestamp: timestamp,
+                    Contract: new(missionId.ToString(), PlayerId: left.Groups["player"].Value));
+        }
         if (!line.Contains("<Mission", StringComparison.Ordinal) && !line.Contains("<EndMission>", StringComparison.Ordinal) &&
             !line.Contains("<Objective", StringComparison.Ordinal) && !line.Contains("<CLocalMissionPhaseMarker::CreateMarker>", StringComparison.Ordinal) &&
             !line.Contains("<SHUDEvent_OnNotification>", StringComparison.Ordinal) &&
             !line.Contains("<PlayerJoined>", StringComparison.Ordinal)) return null;
         if (ParseTimestamp(line) is not { } at) return null;
+        // Local HUD queue insertion. Ignore playback and other rejection reasons.
+        if (ContractLimitHud.IsMatch(line))
+            return new(FleetEventType.ContractLimitReached, "LocalPlayer", Timestamp: at);
         var mission = ContractMission.Match(line);
         if (!mission.Success || !Guid.TryParse(mission.Groups["id"].Value, out var id) || id == Guid.Empty) return null;
         var objective = ContractObjective.Match(line);
@@ -79,9 +99,11 @@ public sealed partial class RegexLogEventParser
         if (kind is "已接受合约" || kind.Equals("Contract Accepted", StringComparison.OrdinalIgnoreCase))
             // Presentation only: retain the acceptance HUD name; it never identifies a template.
             return objectiveId is null ? Event(FleetEventType.ContractAccepted, data with { Text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ') }) : null;
-        if (objectiveId is null) return null;
         var completed = kind is "任务完成" || kind.StartsWith("Objective Complete", StringComparison.OrdinalIgnoreCase);
+        var text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ');
+        // Onyx arrivals can carry a MissionId without an objective ID.
+        if (objectiveId is null && !(completed && ContractAchievementPolicy.IsHyperionArrival(text))) return null;
         return Event(FleetEventType.ContractObjective, data with { Created = !completed,
-            State = completed ? "COMPLETED" : "INPROGRESS", Text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ').TrimEnd(':', ' ') });
+            State = completed ? "COMPLETED" : "INPROGRESS", Text = text });
     }
 }

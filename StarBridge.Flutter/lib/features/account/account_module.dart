@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../settings/scm_route_port.dart';
 import 'account_models.dart';
 import 'account_port.dart';
+import 'account_login_browser_link.dart';
 import 'legacy_profile_migration.dart';
 import 'password_recovery.dart';
 import 'legacy_password_login.dart';
@@ -11,8 +13,10 @@ import 'account_preferences_draft.dart';
 import 'account_read_preparation.dart';
 import 'account_avatar_read_preparation.dart';
 import 'account_restore_display.dart';
+import 'account_restore_display_projection.dart';
 import 'account_visible_reads.dart';
 import 'account_details_readiness.dart';
+import 'account_quiet_signed_out_read.dart';
 
 abstract interface class AccountModule {
   AccountPreferencesDraft get preferencesDraft;
@@ -20,7 +24,6 @@ abstract interface class AccountModule {
   PasswordRecoveryPort? get passwordRecovery;
   LegacyProfileMigrationPort? get legacyMigration;
   ValueListenable<AccountProjection> get projection;
-
   Future<AccountActionResult> initialize();
   Future<AccountActionResult> refresh();
   Future<AccountActionResult> beginLogin();
@@ -40,6 +43,7 @@ abstract interface class AccountModule {
   void dispose();
 }
 
+const _slowRead = Duration(seconds: 15);
 AccountModule createAccountModule(AccountPort port) =>
     _DefaultAccountModule(port);
 
@@ -73,46 +77,42 @@ extension AccountLoginFeedback on AccountModule {
 final class _DefaultAccountModule
     implements
         AccountModule,
+        AccountLoginBrowserLinkProvider,
         AccountReadPreparation,
         AccountPresentationReadiness,
         AccountDetailsReadiness,
+        ScmRouteRedetectionProvider,
         AccountVisibleReads {
   _DefaultAccountModule(this._port) {
     _invalidationSubscription = _port.invalidations.listen(_onInvalidated);
     _restoreDisplay?.addListener(_onRestoreDisplay);
   }
-
   ValueListenable<AccountProjection?>? get _restoreDisplay =>
       _port is AccountRestoreDisplayPort
       ? (_port as AccountRestoreDisplayPort).restoreDisplay
       : null;
-
   void _onRestoreDisplay() {
     if (_disposed) return;
-    final display = _restoreDisplay?.value;
-    if (_projection.value.displayHandoff != null &&
-        display?.displayHandoff == null) {
-      final current = _projection.value;
-      _projection.value = _snapshot == null
-          ? const AccountProjection.loading().copyWith(
-              generation: current.generation,
-              operation: current.operation,
-            )
-          : current.copyWith(clearDisplayHandoff: true);
-    }
-    if (!_readInFlight || _snapshot != null) return;
-    if (display != null &&
-        display.generation == _projection.value.generation &&
-        _projection.value.sessionState == AccountSessionState.loading) {
-      _projection.value = display;
-    } else if (_projection.value.isPreparingDisplay && display == null) {
-      _projection.value = const AccountProjection.loading().copyWith(
-        generation: _projection.value.generation,
-      );
-    }
+    applyAccountRestoreDisplay(
+      _projection,
+      _restoreDisplay?.value,
+      snapshot: () => _snapshot,
+      readInFlight: () => _readInFlight,
+    );
   }
 
   final AccountPort _port;
+  @override
+  ValueListenable<String?> get loginBrowserLink => switch (_port) {
+    final AccountLoginBrowserLinkProvider provider => provider.loginBrowserLink,
+    _ => _emptyLoginBrowserLink,
+  };
+  static final _emptyLoginBrowserLink = ValueNotifier<String?>(null);
+  @override
+  ScmRouteRedetectionPort? get routeRedetection => switch (_port) {
+    final ScmRouteRedetectionProvider provider => provider.routeRedetection,
+    _ => null,
+  };
   @override
   late final AccountPreferencesDraft preferencesDraft = AccountPreferencesDraft(
     _projection,
@@ -138,12 +138,13 @@ final class _DefaultAccountModule
     const AccountProjection.loading(),
   );
   late final StreamSubscription<AccountInvalidation> _invalidationSubscription;
-
   AccountHostSnapshot? _snapshot;
   bool _initialized = false;
   bool _disposed = false;
   bool _refreshPending = false;
-  bool _readInFlight = false;
+  // A read pending 15 s (_readSlow) may be replaced by an explicit retry.
+  bool _readInFlight = false, _readSlow = false;
+  Timer? _readWatch;
   bool _preparationInFlight = false, _readPreparationRetryDue = false;
   int _preparationEpoch = 0;
   // The account page shows the staged details (2026-10-21).
@@ -158,7 +159,6 @@ final class _DefaultAccountModule
   Timer? _avatarRecovery;
   AccountAvatarReadResult? _avatarPresentation;
   bool _avatarAttemptFailed = false;
-
   @override
   bool get presentationSettled {
     final value = _projection.value;
@@ -178,7 +178,6 @@ final class _DefaultAccountModule
       presentationSettled &&
       !(_preparationPort?.hasPendingReadPreparation ?? false) &&
       !_readPreparationRetryDue;
-
   AccountAvatarReadPreparationPort? get _avatarPort =>
       _port is AccountAvatarReadPreparationPort &&
           (_port as AccountAvatarReadPreparationPort)
@@ -194,13 +193,10 @@ final class _DefaultAccountModule
   Timer? _profileRecovery;
   int _profileRecoveryAttempt = 0;
   static const _profileBackoff = [2, 5, 10, 30];
-
   @override
   ValueListenable<AccountProjection> get projection => _projection;
-
   @override
   bool get supportsPreparedReads => _preparationPort != null;
-
   @override
   Future<AccountActionResult> initialize() {
     if (_initialized) {
@@ -214,12 +210,8 @@ final class _DefaultAccountModule
 
   @override
   Future<AccountActionResult> refresh() => _refresh(recovery: false);
-
-  // Warm-up deferral and same-account refreshes cancel only the staged
-  // metadata reads. The call sign/photo read is first-glance content (the
-  // shell and startup wait for it): cancelling it on every click left the
-  // first read failing in 40/40 device samples and the name missing for
-  // 27-50 s until the whole warm-up queue drained (2026-10-20).
+  // Clicks cancel only staged metadata reads, never the first-glance call
+  // sign/photo read (2026-10-20: cancelling it left names missing 27-50 s).
   @override
   void cancelReadPreparation() {
     // A click must not cancel what the visible account page is reading.
@@ -269,9 +261,8 @@ final class _DefaultAccountModule
     return true;
   }
 
-  // Admit presentation before the client's phased metadata queue. Native still
-  // owns its account/credential serialization; this is not a bypass of that
-  // barrier. Merge only presentation into the latest snapshot, never old grants.
+  // Admit presentation before the phased metadata queue (Native still owns
+  // credential serialization). Merge only presentation, never old grants.
   void _startAvatarRead() {
     final port = _avatarPort;
     if (_disposed ||
@@ -342,9 +333,8 @@ final class _DefaultAccountModule
     if (_disposed) {
       return const AccountActionResult(AccountActionOutcome.rejected);
     }
-    if (_readInFlight) {
-      // A completed profile write may request a read while an older read is
-      // still pending. Coalesce, rather than lose, that refresh intent.
+    if (_readInFlight && (recovery || !_readSlow)) {
+      // Coalesce, rather than lose, a refresh asked for during a pending read.
       _refreshPending = true;
       return const AccountActionResult(AccountActionOutcome.rejected);
     }
@@ -361,17 +351,23 @@ final class _DefaultAccountModule
     }
     final generationBeforeRead = _projection.value.generation;
     final revision = ++_operationRevision;
+    if (_readInFlight) abandonStalledRead(_port); // Only a slow read gets here.
     _readInFlight = true;
+    _readSlow = false;
+    _readWatch?.cancel();
+    final watch = _readWatch = Timer(_slowRead, () => _readSlow = true);
     _setOperation(AccountOperation.refreshing);
     final AccountPortResult result;
     try {
       result = await _port.read();
     } finally {
-      _readInFlight = false;
+      if (identical(watch, _readWatch)) _readInFlight = false;
+      watch.cancel();
     }
     return _finish(
       revision,
       result,
+      backgroundRead: true,
       transitionFromGeneration: generationBeforeRead,
     );
   }
@@ -547,10 +543,13 @@ final class _DefaultAccountModule
     AccountOperation operation, {
     required String successMessageKey,
   }) async {
-    if (_disposed || _projection.value.isBusy) {
+    final reading = _projection.value.operation == AccountOperation.refreshing;
+    final superseding = reading && command is BeginAccountLogin;
+    if (_disposed || _projection.value.isBusy && !superseding) {
       return const AccountActionResult(AccountActionOutcome.rejected);
     }
-    final revision = ++_operationRevision;
+    if (superseding) abandonStalledRead(_port);
+    final revision = ++_operationRevision; // A superseded read is ignored.
     final wasLegacy = _projection.value.isLegacyAccount;
     final generationBeforeCommand = _projection.value.generation;
     _setOperation(operation);
@@ -567,7 +566,7 @@ final class _DefaultAccountModule
         ),
       );
     }
-    return _finish(
+    final action = _finish(
       revision,
       result,
       transitionFromGeneration:
@@ -585,6 +584,7 @@ final class _DefaultAccountModule
             )
           : null,
     );
+    return action;
   }
 
   AccountActionResult _finish(
@@ -594,6 +594,7 @@ final class _DefaultAccountModule
     AccountNotice? cancelledNotice,
     int? transitionFromGeneration,
     bool preserveNotice = false,
+    bool backgroundRead = false,
   }) {
     if (_disposed) return const AccountActionResult(AccountActionOutcome.stale);
     var snapshot = result.snapshot;
@@ -622,7 +623,10 @@ final class _DefaultAccountModule
       unawaited(refresh());
       return const AccountActionResult(AccountActionOutcome.stale);
     }
-    if (snapshot != null &&
+    final quiet = backgroundRead && _projection.isQuietRead(result);
+    if (quiet) {
+      _projection.value = _projection.value.withoutQuietReadFailure();
+    } else if (snapshot != null &&
         (_snapshot == null || snapshot.generation >= _snapshot!.generation)) {
       final display = _restoreDisplay?.value;
       final handoff = display?.displayHandoff;
@@ -691,7 +695,7 @@ final class _DefaultAccountModule
       _refreshPending = false;
       unawaited(refresh());
     } else {
-      _scheduleProfileRecovery();
+      _scheduleProfileRecovery(quietSignedOutRead: quiet);
       unawaited(_visibleReads.drain());
     }
     return AccountActionResult(result.outcome, failure: result.failure);
@@ -711,23 +715,19 @@ final class _DefaultAccountModule
     );
   }
 
-  void _scheduleProfileRecovery() {
+  void _scheduleProfileRecovery({bool quietSignedOutRead = false}) {
     _profileRecovery?.cancel();
     _profileRecovery = null;
-    final current = _projection.value;
     final preparation = _preparationPort;
-    if (preparation?.hasPendingReadPreparation == true) return;
-    if (_disposed ||
-        !current.isSignedIn ||
-        !(preparation != null
-            ? preparation.shouldRetryReadPreparation
-            : current.profileFreshness == AccountProfileFreshness.cached)) {
-      _profileRecoveryAttempt = 0;
-      return;
-    }
-    if (current.isBusy || _profileRecoveryAttempt >= _profileBackoff.length) {
-      return;
-    }
+    final step = _projection.value.profileRecoveryStep(
+      preparation,
+      quiet: quietSignedOutRead,
+      disposed: _disposed,
+      attempt: _profileRecoveryAttempt,
+      backoffLength: _profileBackoff.length,
+    );
+    if (step == ProfileRecoveryStep.reset) _profileRecoveryAttempt = 0;
+    if (step != ProfileRecoveryStep.schedule) return;
     final revision = _operationRevision;
     final delay = _profileBackoff[_profileRecoveryAttempt++];
     _profileRecovery = Timer(Duration(seconds: delay), () {
@@ -735,7 +735,7 @@ final class _DefaultAccountModule
       if (!_disposed &&
           revision == _operationRevision &&
           !_projection.value.isBusy) {
-        if (preparation != null) {
+        if (preparation != null && !quietSignedOutRead) {
           // Signal the idle owner; a backoff timer never starts private IO.
           _readPreparationRetryDue = true;
           _projection.value = _projection.value.copyWith();
@@ -786,6 +786,7 @@ final class _DefaultAccountModule
       return;
     }
     _disposed = true;
+    _readWatch?.cancel();
     _restoreDisplay?.removeListener(_onRestoreDisplay);
     _cancelReadPreparation();
     _cancelAvatarRead();

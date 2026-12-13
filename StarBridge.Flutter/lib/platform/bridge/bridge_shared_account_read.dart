@@ -14,26 +14,61 @@ final class SharedAccountRead {
     this.displayCorrelationKey = 'rootCorrelationId',
   }) {
     operation.future.then(
-      (_) {
-        settled = true;
-        retire();
-        clearDisplay();
-      },
-      onError: (Object _, StackTrace _) {
-        settled = true;
-        retire();
-        clearDisplay();
-      },
+      (value) => _settle((subscriber) => subscriber.complete(value)),
+      onError: (Object error, StackTrace stack) =>
+          _settle((subscriber) => subscriber.fail(error, stack)),
     );
   }
   final BridgeRequestOperation operation;
   final void Function() retire;
   final String requestName, displayCorrelationKey;
-  int consumers = 0;
   bool settled = false;
   BridgeEnvelope? _display;
   bool _displayEnabled;
+  final _subscribers = <BridgeRequestOperation, _ReadSubscriber>{};
   final _displayObservers = <_DisplayObserver>{};
+
+  bool hasSubscriber(BridgeRequestOperation operation) =>
+      _subscribers.containsKey(operation);
+
+  void _settle(void Function(_ReadSubscriber) finish) {
+    settled = true;
+    retire();
+    for (final subscriber in _subscribers.values) {
+      finish(subscriber);
+    }
+    _subscribers.clear();
+    clearDisplay();
+  }
+
+  Future<void> abandon(
+    BridgeRequestOperation caller,
+    SharedAccountRead Function(bool displayEnabled) startReplacement,
+  ) {
+    final leaving = _subscribers.remove(caller);
+    if (leaving == null) return caller.cancel();
+
+    settled = true;
+    retire();
+    final cancellation = operation.cancel();
+    leaving.fail(BridgeCancelledException(requestName), StackTrace.current);
+    try {
+      if (_subscribers.isNotEmpty) {
+        final replacement = startReplacement(_displayEnabled);
+        for (final subscriber in _subscribers.values) {
+          replacement._attach(subscriber);
+        }
+      }
+    } on Object catch (error, stack) {
+      for (final subscriber in _subscribers.values) {
+        subscriber.fail(error, stack);
+      }
+    } finally {
+      _subscribers.clear();
+      clearDisplay();
+    }
+    return cancellation;
+  }
 
   void publishDisplay(BridgeEnvelope frame) {
     if (!_displayEnabled ||
@@ -80,61 +115,75 @@ final class SharedAccountRead {
     void Function(BridgeEnvelope)? responseObserver,
   ) {
     // Every subscription owns its lease, even if callers reuse one callback.
-    final displayObserver = observer == null
-        ? null
-        : _DisplayObserver(observer, responseObserver);
-    final completion = Completer<BridgeEnvelope>();
-    consumers++;
-    if (displayObserver != null) {
-      _displayObservers.add(displayObserver);
-      if (_display != null) displayObserver.progress(_display);
-    }
-    late final Timer timer;
-    Future<void> leave(BridgeClientException error) async {
-      if (completion.isCompleted) return;
-      timer.cancel();
-      completion.completeError(error, StackTrace.current);
-      consumers--;
-      final abandoned = !settled && consumers == 0;
-      if (abandoned) {
-        // Retire before the async cancel so a new caller cannot join an
-        // abandoned transport. The producer still receives best-effort cancel.
-        settled = true;
-        retire();
-      }
-      if (displayObserver != null &&
-          _displayObservers.remove(displayObserver)) {
-        displayObserver.progress(null);
-      }
-      if (abandoned) {
-        await operation.cancel();
-      }
-    }
+    final subscriber = _ReadSubscriber(
+      this,
+      timeout,
+      observer == null ? null : _DisplayObserver(observer, responseObserver),
+    );
+    _attach(subscriber);
+    return subscriber.operation;
+  }
 
-    timer = Timer(timeout, () {
-      unawaited(leave(BridgeTimeoutException(requestName)));
-    });
-    operation.future.then(
-      (value) {
-        if (!completion.isCompleted) {
-          timer.cancel();
-          consumers--;
-          completion.complete(value);
-        }
-      },
-      onError: (Object error, StackTrace stack) {
-        if (!completion.isCompleted) {
-          timer.cancel();
-          consumers--;
-          completion.completeError(error, stack);
-        }
-      },
+  void _attach(_ReadSubscriber subscriber) {
+    subscriber.read = this;
+    _subscribers[subscriber.operation] = subscriber;
+    if (subscriber.display case final observer?) {
+      _displayObservers.add(observer);
+      if (_display != null) observer.progress(_display);
+    }
+  }
+
+  Future<void> _leave(
+    _ReadSubscriber subscriber,
+    BridgeClientException error,
+  ) async {
+    if (_subscribers.remove(subscriber.operation) == null) return;
+    subscriber.fail(error, StackTrace.current);
+    final empty = !settled && _subscribers.isEmpty;
+    if (empty) {
+      settled = true;
+      retire();
+    }
+    final observer = subscriber.display;
+    if (observer != null && _displayObservers.remove(observer)) {
+      observer.progress(null);
+    }
+    if (empty) await operation.cancel();
+  }
+}
+
+final class _ReadSubscriber {
+  _ReadSubscriber(this.read, Duration timeout, this.display) {
+    operation = BridgeRequestOperation(
+      _completion.future,
+      _cancel,
+      correlationId: read.operation.correlationId,
     );
-    return BridgeRequestOperation(
-      completion.future,
-      () => leave(BridgeCancelledException(requestName)),
-      correlationId: operation.correlationId,
-    );
+    _timer = Timer(timeout, _timeOut);
+  }
+
+  SharedAccountRead read;
+  final _DisplayObserver? display;
+  final _completion = Completer<BridgeEnvelope>();
+  late final BridgeRequestOperation operation;
+  late final Timer _timer;
+
+  // The delegate follows the transport; the future and timer stay with the caller.
+  Future<void> _cancel() =>
+      read._leave(this, BridgeCancelledException(read.requestName));
+
+  void _timeOut() {
+    unawaited(read._leave(this, BridgeTimeoutException(read.requestName)));
+  }
+
+  void complete(BridgeEnvelope value) {
+    _timer.cancel();
+    _completion.complete(value);
+  }
+
+  void fail(Object error, StackTrace stack) {
+    _timer.cancel();
+    _completion.completeError(error, stack);
   }
 }
 

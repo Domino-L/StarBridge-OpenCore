@@ -143,9 +143,9 @@ class PlayerActivityNotificationPanel extends StatelessWidget {
                   settingKey: const Key('notification-activity-fleet'),
                   icon: StarBridgeIconSemantic.officialFleet,
                   titleKey:
-                      'settings.notification.activity.audience.officialFleet',
+                      'settings.notification.activity.audience.organization',
                   titleOverride: communityAudienceLabel,
-                  value: activity.includeOfficialFleet,
+                  value: activity.includeOrganization,
                   enabled: enabled && activity.enabled,
                   color: tokens.domainColors
                       .resolve(DomainColorRole.command)
@@ -153,11 +153,27 @@ class PlayerActivityNotificationPanel extends StatelessWidget {
                   onChanged: (value) => onSave(
                     settings.copyWith(
                       playerActivity: activity.copyWith(
-                        includeOfficialFleet: value,
+                        includeOrganization: value,
                       ),
                     ),
                   ),
                 ),
+                if (activity.includeOfficialFleet case final bool includeFleet)
+                  _CompactToggle(
+                    settingKey: const Key('notification-activity-official-fleet'),
+                    icon: StarBridgeIconSemantic.officialFleet,
+                    titleKey: 'settings.notification.activity.audience.officialFleet',
+                    value: includeFleet,
+                    enabled: enabled && activity.enabled,
+                    color: tokens.domainColors
+                        .resolve(DomainColorRole.command)
+                        .foreground,
+                    onChanged: (value) => onSave(
+                      settings.copyWith(
+                        playerActivity: activity.copyWith(includeOfficialFleet: value),
+                      ),
+                    ),
+                  ),
                 _CompactToggle(
                   settingKey: const Key('notification-activity-friends'),
                   icon: StarBridgeIconSemantic.friends,

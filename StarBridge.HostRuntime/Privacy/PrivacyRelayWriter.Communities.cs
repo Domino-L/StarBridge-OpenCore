@@ -20,6 +20,18 @@ internal sealed record CommunitySharingTargets(
 
 internal sealed partial class PrivacyRelayWriter
 {
+    internal async Task<Dictionary<string, DateTimeOffset>> ReadSharingMembershipsAsync(string bearer, CancellationToken token)
+    {
+        try
+        {
+            var targets = await ReadCommunityTargetsAsync(bearer, token).ConfigureAwait(false);
+            return targets.Communities.ToDictionary(row => row.Code, row => row.JoinedAt, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is AccountBridgeHostException or HttpRequestException or IOException ||
+            error is OperationCanceledException && !token.IsCancellationRequested)
+        { throw new AccountBridgeHostException("communities.refreshRequired"); }
+    }
+
     // This is a capability probe and authenticated membership read, never an
     // authorization migration. In particular, JoinedAt is never rebound here.
     internal async Task<CommunitySharingTargets> ReadCommunityTargetsAsync(string bearer, CancellationToken token)

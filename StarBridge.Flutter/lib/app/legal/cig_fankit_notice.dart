@@ -1,5 +1,4 @@
 import 'dart:io' show Platform;
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart'
@@ -15,6 +14,7 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 abstract final class CigFankitLegalNotice {
   static const requiredEnglish =
@@ -26,88 +26,46 @@ abstract final class CigFankitLegalNotice {
       'LLC. All rights reserved.';
 }
 
-Future<void> showCigFankitNoticeDialog(BuildContext context) {
+Future<void> showCigFankitNoticeDialog(
+  BuildContext context, {
+  bool officialMedia = false,
+}) {
   return showStarBridgeDialog<void>(
     context,
     builder: (context) => StarBridgeInteractionConfiguration(
       suite: InteractionScope.of(context).suite,
       reduceMotion: InteractionScope.of(context).reduceMotion,
-      child: const _CigFankitNoticeDialog(),
+      child: _CigFankitNoticeDialog(officialMedia: officialMedia),
     ),
   );
 }
 
 class CigFankitNoticeButton extends StatelessWidget {
-  const CigFankitNoticeButton({super.key});
+  const CigFankitNoticeButton({super.key, this.officialMedia = false});
+
+  /// D58: a picture from an official CIG release, not the Fan Kit.
+  final bool officialMedia;
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
-    final theme = Theme.of(context);
     final title = strings.text('legal.fankit.inlineAction');
-    final style = OutlinedButton.styleFrom(
-      foregroundColor: tokens.colors.textPrimary,
-      backgroundColor: tokens.surfaces.floating.fill,
-      side: BorderSide(
-        color: tokens.surfaces.floating.border,
-        width: tokens.stroke.regular,
-      ),
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space.sm,
-        vertical: tokens.space.xs,
-      ),
-    ).merge(OutlinedButtonTheme.of(context).style);
-    final defaults = OutlinedButton(
-      onPressed: () {},
-      child: const SizedBox.shrink(),
-    ).defaultStyleOf(context);
-    final effective = style.merge(defaults);
-    final minimum = effective.minimumSize!.resolve({})!;
-    final adjustment =
-        (effective.visualDensity ?? theme.visualDensity).baseSizeAdjustment;
-    final target =
-        (effective.tapTargetSize ?? theme.materialTapTargetSize) ==
-            MaterialTapTargetSize.padded
-        ? kMinInteractiveDimension
-        : 0.0;
-    final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
-      1.0,
-      2.0,
-    );
-    final labelStyle = effective.textStyle?.resolve({});
-    final icon = StarBridgeIcon(
-      StarBridgeIconSemantic.legalNotice,
-      size: tokens.icons.small,
-    );
-    final label = Flexible(
-      child: Text(
-        title,
-        style: labelStyle?.copyWith(
-          inherit: false,
-          color: tokens.colors.textPrimary,
-        ),
-      ),
-    );
-    final alignment =
-        OutlinedButtonTheme.of(context).style?.iconAlignment ??
-        style.iconAlignment ??
-        IconAlignment.start;
     return StarBridgeActionButton(
-      nativeStyle: style,
-      minHeight: math.max(
-        minimum.height + adjustment.dy,
-        target + adjustment.dy,
-      ),
-      padding: effective.padding?.resolve({}),
+      kind: StarBridgeActionKind.secondary,
       semanticLabel: title,
-      onActivate: (_) => showCigFankitNoticeDialog(context),
+      onActivate: (_) =>
+          showCigFankitNoticeDialog(context, officialMedia: officialMedia),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        spacing: 8 - (scale - 1) * 4,
-        children: alignment == IconAlignment.start
-            ? [icon, label]
-            : [label, icon],
+        children: [
+          StarBridgeIcon(
+            StarBridgeIconSemantic.legalNotice,
+            size: tokens.icons.small,
+          ),
+          SizedBox(width: tokens.space.xs),
+          Flexible(child: Text(title)),
+        ],
       ),
     );
   }
@@ -178,6 +136,7 @@ class CigFankitNoticeContent extends StatelessWidget {
           CigFankitLegalNotice.requiredEnglish,
           key: const Key('cig-fankit-required-notice'),
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
         const _CommunityMark(),
         SizedBox(height: tokens.space.lg),
@@ -185,6 +144,12 @@ class CigFankitNoticeContent extends StatelessWidget {
         SizedBox(height: tokens.space.md),
         Text(
           strings.text('legal.fankit.watermark'),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: tokens.colors.textSecondary),
+        ),
+        SizedBox(height: tokens.space.xs),
+        Text(
+          strings.text('legal.fankit.makerMarks'),
           style: Theme.of(context).textTheme.bodySmall
               ?.copyWith(color: tokens.colors.textSecondary),
         ),
@@ -224,8 +189,35 @@ class _CommunityMark extends StatelessWidget {
   }
 }
 
+/// D58: the notice for pictures from official CIG releases.
+class CigOfficialMediaNoticeContent extends StatelessWidget {
+  const CigOfficialMediaNoticeContent({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          strings.text('legal.cigOfficial.title'),
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        SizedBox(height: context.tokens.space.sm),
+        SelectableText(
+          strings.text('legal.cigOfficial.notice'),
+          key: const Key('cig-official-media-notice'),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55),
+          contextMenuBuilder: starBridgeTextContextMenu,
+        ),
+      ],
+    );
+  }
+}
+
 class _CigFankitNoticeDialog extends StatelessWidget {
-  const _CigFankitNoticeDialog();
+  const _CigFankitNoticeDialog({required this.officialMedia});
+  final bool officialMedia;
 
   @override
   Widget build(BuildContext context) {
@@ -260,8 +252,12 @@ class _CigFankitNoticeDialog extends StatelessWidget {
                 ],
               ),
               SizedBox(height: tokens.space.md),
-              const Flexible(
-                child: SingleChildScrollView(child: CigFankitNoticeContent()),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: officialMedia
+                      ? const CigOfficialMediaNoticeContent()
+                      : const CigFankitNoticeContent(),
+                ),
               ),
             ],
           ),

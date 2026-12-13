@@ -16,7 +16,7 @@ abstract interface class ApplicationLifecyclePort {
 
   Future<void> configure(ApplicationWindowBehavior behavior);
 
-  Future<void> hideToTray({required bool showHint});
+  Future<void> hideToTray({required bool showHint, bool quiet = false});
 
   Future<void> exitApplication();
 

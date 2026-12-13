@@ -3,10 +3,30 @@ import '../../platform/bridge/bridge_envelope.dart';
 import 'onboarding_models.dart';
 import 'onboarding_port.dart';
 
+final class OnboardingObservationChanged extends StateError {
+  OnboardingObservationChanged(super.message);
+}
+
+Future<T> retryOnboardingObservation<T>(Future<T> Function() operation) async {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error is! OnboardingObservationChanged &&
+        !(error is BridgeClientException &&
+            error.code == 'firstUse.context_changed')) {
+      rethrow;
+    }
+    return operation();
+  }
+}
+
 /// Device-local bridge contract. No invented account/legacy identity is sent.
 /// Host advertises this capability only after all required owners are connected.
 final class BridgeOnboardingAdapter
-    implements OnboardingPort, OnboardingLogCandidatePort {
+    implements
+        OnboardingPort,
+        OnboardingLogCandidatePort,
+        OnboardingLocalRecordsPort {
   BridgeOnboardingAdapter(this.session, {this.onGenerationAdvanced});
   static const capability = 'onboarding.firstUse.v1';
   final BridgeClientSession session;
@@ -56,7 +76,7 @@ final class BridgeOnboardingAdapter
         ? session.runConnectionModeChange(() {
             if (operation != _operation ||
                 !session.hostCapabilities.contains(capability)) {
-              throw StateError(
+              throw OnboardingObservationChanged(
                 'Onboarding observation changed while draining.',
               );
             }
@@ -71,7 +91,9 @@ final class BridgeOnboardingAdapter
     OnboardingCheckpoint checkpoint,
   ) {
     if (index < 0 || index >= (_facts?.logCandidates?.length ?? 0)) {
-      throw StateError('Game log candidate is no longer current.');
+      throw OnboardingObservationChanged(
+        'Game log candidate is no longer current.',
+      );
     }
     return _request('onboarding.execute', {
       ..._expected(checkpoint),
@@ -88,6 +110,19 @@ final class BridgeOnboardingAdapter
   Future<OnboardingReply> finish(OnboardingCheckpoint checkpoint) =>
       _request('onboarding.finish', _expected(checkpoint));
 
+  @override
+  bool get supportsLocalRecordsChoice =>
+      session.hostCapabilities.contains('localRecords.settings');
+
+  @override
+  Future<OnboardingReply> finishWithLocalRecords(
+    OnboardingCheckpoint checkpoint,
+    bool enabled,
+  ) => _request('onboarding.finish', {
+    ..._expected(checkpoint),
+    if (supportsLocalRecordsChoice) 'localRecordsEnabled': enabled,
+  });
+
   Map<String, Object?> _expected(OnboardingCheckpoint checkpoint) {
     if (!session.hostCapabilities.contains(capability) ||
         _stateKey == null ||
@@ -95,7 +130,9 @@ final class BridgeOnboardingAdapter
         _generation != session.activeGeneration ||
         checkpoint.sourceKey != _facts!.sourceKey ||
         checkpoint.evidenceKey != _facts!.evidenceKey) {
-      throw StateError('Onboarding observation is no longer current.');
+      throw OnboardingObservationChanged(
+        'Onboarding observation is no longer current.',
+      );
     }
     return {
       'expectedStateKey': _stateKey,
@@ -115,23 +152,33 @@ final class BridgeOnboardingAdapter
         name,
         payload: {'schemaVersion': 1, ...payload},
       );
-    } on Object {
+    } on Object catch (error) {
       if (operation == _operation) _invalidate();
+      if (error is BridgeStaleGenerationException) {
+        throw OnboardingObservationChanged('Onboarding generation changed.');
+      }
+      if (error is BridgeRemoteException &&
+          error.code.startsWith('firstUse.')) {
+        throw BridgeClientException(error.code);
+      }
       rethrow;
     }
     if (operation != _operation ||
         !session.hostCapabilities.contains(capability) ||
         session.activeGeneration != generation ||
-        response.sessionGeneration != generation ||
-        response.status != 'ok' ||
+        response.sessionGeneration != generation) {
+      if (operation == _operation) _invalidate();
+      throw OnboardingObservationChanged(
+        'Onboarding observation is no longer current.',
+      );
+    }
+    if (response.status != 'ok' ||
         response.accountContext != null ||
         response.error != null) {
       if (operation == _operation) _invalidate();
-      if (response.error?.code == 'firstUse.source_invalid') {
-        throw const BridgeClientException('firstUse.source_invalid');
-      }
-      if (response.error?.code == 'firstUse.storage_unavailable') {
-        throw const BridgeClientException('firstUse.storage_unavailable');
+      final code = response.error?.code;
+      if (code != null && code.startsWith('firstUse.')) {
+        throw BridgeClientException(code);
       }
       throw StateError('Onboarding request was not confirmed.');
     }
@@ -147,7 +194,9 @@ final class BridgeOnboardingAdapter
         session.advanceGeneration(control);
         await onGenerationAdvanced?.call();
         if (operation != _operation || session.activeGeneration != control) {
-          throw StateError('Setup context changed after installation.');
+          throw OnboardingObservationChanged(
+            'Setup context changed after installation.',
+          );
         }
       }
       _stateKey = parsed.$1;
@@ -181,14 +230,23 @@ abstract final class OnboardingWire {
             (payload['controlGeneration']! as int) > 9223372036854775807)) {
       _bad();
     }
-    _shape({...payload}..remove('controlGeneration'), const {
-      'schemaVersion',
-      'stateKey',
-      'facts',
-      'restored',
-      'saved',
-      'completed',
-    });
+    final resetStatisticsChoiceCleared =
+        payload.containsKey('resetStatisticsChoiceCleared')
+        ? _bool(payload, 'resetStatisticsChoiceCleared')
+        : null;
+    _shape(
+      {...payload}
+        ..remove('controlGeneration')
+        ..remove('resetStatisticsChoiceCleared'),
+      const {
+        'schemaVersion',
+        'stateKey',
+        'facts',
+        'restored',
+        'saved',
+        'completed',
+      },
+    );
     if (payload['schemaVersion'] is! int || payload['schemaVersion'] != 1) {
       _bad();
     }
@@ -291,6 +349,7 @@ abstract final class OnboardingWire {
         restored: _checkpoint(payload['restored']),
         saved: _checkpoint(payload['saved']),
         completed: completed,
+        resetStatisticsChoiceCleared: resetStatisticsChoiceCleared,
       ),
     );
   }

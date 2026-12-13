@@ -14,6 +14,20 @@ String memberBoardTextForLocale(Locale locale, String key) {
   }
   const copy = <String, (String, String, String)>{
     'member': ('成员', '成員', 'Member'),
+    'menu': ('成员操作', '成員操作', 'Member actions'),
+    'viewProfile': ('查看资料', '查看資料', 'View profile'),
+    'profileUnavailable': (
+      '无法打开对方的个人页',
+      '無法開啟對方的個人頁',
+      'Can’t open this person’s profile',
+    ),
+    'identityUnavailable': (
+      '资料暂时无法确认',
+      '資料暫時無法確認',
+      'Details temporarily unverified',
+    ),
+    'copyCallsign': ('复制呼号', '複製呼號', 'Copy callsign'),
+    'copyGameId': ('复制游戏 ID', '複製遊戲 ID', 'Copy game ID'),
     'role': ('角色', '角色', 'Role'),
     'rank': ('RSI 官网职位', 'RSI 官網職位', 'RSI rank'),
     'presence': ('状态', '狀態', 'Status'),

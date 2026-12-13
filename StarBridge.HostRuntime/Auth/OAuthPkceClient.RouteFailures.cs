@@ -16,7 +16,7 @@ public sealed partial class OAuthPkceClient
         {
             response = await scmHttpClient.SendAsync(request, cancellationToken: token,
                 requestTimeout: TokenRequestTimeout, completionOption: HttpCompletionOption.ResponseHeadersRead);
-            if ((int)response.StatusCode >= 500) RouteState?.LoginNetworkFailed();
+            if (!callerToken.IsCancellationRequested && (int)response.StatusCode >= 500) RouteState?.LoginNetworkFailed();
             await BoundTokenResponseAsync(response, token);
             // Detect domestic HTML/gateway bodies on both success and error statuses.
             // The overseas token parser and its exception behavior remain unchanged.

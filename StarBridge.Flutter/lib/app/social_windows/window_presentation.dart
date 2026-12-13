@@ -6,6 +6,31 @@ import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../preferences/app_preferences.dart';
+import '../localization/app_strings.dart';
+
+/// Native opening chrome uses the same effective presentation as the engine.
+Map<String, Object?> encodeWindowFrame(
+  AppPreferences preferences,
+  String kind,
+) {
+  final presentation = WindowPresentation(
+    encodeWindowPresentation(preferences),
+  );
+  final tokens = presentation.tokens;
+  final strings = AppStrings.resolve(preferences.locale);
+  return {
+    'background': tokens.surfaces.raised.fill.toARGB32(),
+    'border': tokens.surfaces.windowFrame.toARGB32(),
+    'caption': tokens.surfaces.chrome.fill.toARGB32(),
+    'captionLine': tokens.surfaces.chrome.border.toARGB32(),
+    'titleColor': tokens.colors.textSecondary.toARGB32(),
+    'title': strings.text(switch (kind) {
+      'messages' => 'socialWindow.chatTitle',
+      'notifications' => 'navigation.notifications',
+      _ => 'navigation.friends',
+    }),
+  };
+}
 
 /// Only presentation preferences cross the engine boundary, never account data.
 Map<String, Object?> encodeWindowPresentation(AppPreferences preferences) => {

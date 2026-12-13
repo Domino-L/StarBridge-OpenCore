@@ -1,4 +1,5 @@
 import 'menu_overlay_locale.dart';
+import '../../shared/auxiliary_window_memory.dart';
 
 import 'package:flutter/material.dart';
 
@@ -9,15 +10,12 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../shell/chrome/presence_color.dart';
 
 import 'menu_bridge_style.dart';
-import 'menu_comms_panel.dart' show MenuInlineAvatar;
 import 'menu_loading.dart';
-import 'menu_avatar_actions.dart';
+import 'menu_friend_row.dart';
 import 'menu_friends_controls.dart';
 import 'menu_friends_projection.dart';
 
 export 'menu_friends_projection.dart' show MenuFriend, MenuFriendsView;
-import '../localization/app_strings.dart';
-import '../../features/common/social_identity_text.dart';
 
 // The menu keeps its dark surface even in a light client. Reuse the client's
 // dark status tokens and mapping, never the menu's decorative cyan palette.
@@ -47,6 +45,8 @@ class MenuFriendsPanel extends StatefulWidget {
     required this.onClose,
     this.onProfile,
     this.embedded = false,
+    this.inWindow = false,
+    this.compact,
     this.onAction,
     this.onChat,
     this.sort = 'onlineFirst',
@@ -56,6 +56,14 @@ class MenuFriendsPanel extends StatefulWidget {
   final ValueChanged<String>? onProfile;
   final ValueChanged<String>? onChat;
   final bool embedded;
+
+  /// True only in the friends small window: its right-click menus close when
+  /// the window stops being active. The game menu (also embedded) keeps it off.
+  final bool inWindow;
+
+  /// Compact roster rows (about 34 px) shared by the small window and the
+  /// game menu. Defaults to [inWindow].
+  final bool? compact;
   final String sort;
   final void Function(String action, String key, String value)? onAction;
   @override
@@ -63,18 +71,44 @@ class MenuFriendsPanel extends StatefulWidget {
 }
 
 class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
+  bool get _compact => widget.compact ?? widget.inWindow;
+  AuxiliaryWindowMemory? _windowMemory;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final memory = AuxiliaryWindowScope.maybeOf(context);
+    if (identical(memory, _windowMemory)) return;
+    _windowMemory?.remove(this);
+    _windowMemory = memory;
+    offline = memory?.values['friendsOffline'] as bool? ?? true;
+    memory?.blockers[this] = () => query.isNotEmpty;
+    memory?.readers[this] = () {
+      memory.values['friendsOffline'] = offline;
+    };
+  }
+
+  @override
+  void dispose() {
+    _windowMemory?.remove(this);
+    super.dispose();
+  }
+
   MenuBridgeColors get ink => MenuBridgeColors.of(context);
   Color _statusColor(String value) =>
       menuPresenceColor(value, context: context);
 
   String query = '';
   bool offline = true;
+  // The controls move between the pinned and scrolled layouts as the window
+  // height crosses 440; a global key keeps the open filter and its text.
+  var _controlsKey = GlobalKey();
   @override
   void didUpdateWidget(MenuFriendsPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.view.section != widget.view.section ||
         oldWidget.view.scope != widget.view.scope) {
       query = '';
+      if (oldWidget.view.scope != widget.view.scope) _controlsKey = GlobalKey();
     }
   }
 
@@ -101,9 +135,19 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
         return name != 0 ? name : a.$1.compareTo(b.$1);
       });
     }
+    // The local filter matches callsign and game ID.
+    final needle = query.trim().toLowerCase();
     final rows = ordered
         .map((entry) => entry.$2)
-        .where((r) => r.name.toLowerCase().contains(query.toLowerCase()));
+        .where(
+          (r) =>
+              needle.isEmpty ||
+              r.name.toLowerCase().contains(needle) ||
+              (view.gameIds[r.key]?.toLowerCase().contains(needle) ?? false),
+        );
+    bool offlineRow(MenuFriend r) =>
+        (r.presence == 'offline' || r.presence == 'unknown') &&
+        !view.kept.contains(r.key);
     final content = <Widget>[
       if (!widget.embedded)
         Row(
@@ -114,7 +158,7 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
               ),
             ),
-            if (view.state == 'ready')
+            if (view.state == 'ready' && !view.refreshing && onlineCount > 0)
               BridgeCaption(
                 menuText(context, 'menu.overlay.friends.onlineCount', {
                   'count': onlineCount,
@@ -134,22 +178,32 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
         MenuLoading(feedback: view.readFeedback),
       if (view.interactive && widget.onAction != null)
         MenuFriendsControls(
-          key: ValueKey(view.scope),
+          key: _controlsKey,
           view: view,
+          // The small window's bar hands account search and management to
+          // the main window; the game menu keeps its own full controls.
+          compact: widget.inWindow,
           onAction: widget.onAction!,
           onFilter: (value) =>
               setState(() => query = view.section == 'friends' ? value : ''),
         ),
-      if (view.state != 'ready')
+      if (view.state != 'ready' || view.refreshing)
         BridgeCaption(switch (view.state) {
           'idle' || 'loading' => menuText(context, 'friends.loading'),
+          'ready' when view.refreshing => menuText(context, 'friends.loading'),
+          'unavailable' when view.retrying => menuText(
+            context,
+            'menu.overlay.friends.retrying',
+          ),
           'signedOut' => menuText(context, 'menu.overlay.friends.signIn'),
           _ =>
             view.requiresRefresh
                 ? menuText(context, 'menu.overlay.friends.checkList')
                 : menuText(context, 'menu.overlay.friends.unavailable'),
-        })
-      else ...[
+        }),
+      if (view.retrying)
+        for (final row in rows) _person(row),
+      if (view.state == 'ready') ...[
         if (!view.interactive)
           StarBridgeFieldFrame(
             key: const ValueKey('menu-friends-filter-frame'),
@@ -176,46 +230,67 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
                 ),
                 isDense: true,
               ),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
         if (view.section == 'friends') ...[
-          BridgeMenuAction(
-            key: ValueKey('friends-requests'),
-            label: menuText(context, 'menu.overlay.friends.requestCount', {
-              'count': view.incoming,
-            }),
-            padding: EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-            onPressed: widget.onAction == null || view.busy
-                ? null
-                : () => widget.onAction!('section', '', 'incoming'),
-            child: Row(
-              children: [
-                MenuGlyphView(
-                  MenuGlyph.addFriend,
-                  size: 18,
-                  color: view.incoming > 0 ? ink.amber : ink.muted,
-                ),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    menuText(context, 'menu.overlay.friends.requests'),
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: view.incoming > 0 ? ink.amber : ink.text,
-                    ),
-                  ),
-                ),
-                Text(
-                  '${view.incoming}',
-                  style: TextStyle(
+          // D573/D574: pending requests sit at the top of the friends list and
+          // are answered in place; the row still opens the full requests page.
+          // With none pending the row is left out (lighter list).
+          if (view.incoming > 0 || view.refreshing)
+            BridgeMenuAction(
+              key: ValueKey('friends-requests'),
+              label: menuText(context, 'menu.overlay.friends.requestCount', {
+                'count': view.refreshing ? '—' : view.incoming,
+              }),
+              padding: EdgeInsets.symmetric(
+                vertical: _compact ? 6 : 10,
+                horizontal: 6,
+              ),
+              // With no requests the row is a quiet note, not a button; the
+              // requests themselves are listed once, on the requests page.
+              onPressed:
+                  widget.onAction == null ||
+                      view.busy ||
+                      view.refreshing ||
+                      view.incoming == 0
+                  ? null
+                  : () => widget.onAction!('section', '', 'incoming'),
+              child: Row(
+                children: [
+                  MenuGlyphView(
+                    MenuGlyph.addFriend,
+                    size: 18,
                     color: view.incoming > 0 ? ink.amber : ink.muted,
                   ),
-                ),
-                SizedBox(width: 8),
-                MenuGlyphView(MenuGlyph.next, size: 16, color: ink.muted),
-              ],
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      menuText(context, 'menu.overlay.friends.requests'),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: view.incoming > 0 ? ink.amber : ink.muted,
+                      ),
+                    ),
+                  ),
+                  if (view.refreshing)
+                    Text('—', style: TextStyle(fontSize: 12, color: ink.muted))
+                  else if (view.incoming > 0) ...[
+                    Text(
+                      '${view.incoming}',
+                      style: TextStyle(color: ink.amber),
+                    ),
+                    SizedBox(width: 8),
+                    MenuGlyphView(MenuGlyph.next, size: 16, color: ink.muted),
+                  ] else
+                    Text(
+                      menuText(context, 'menu.overlay.friends.noRequests'),
+                      key: const ValueKey('friends-no-requests'),
+                      style: TextStyle(fontSize: 12, color: ink.muted),
+                    ),
+                ],
+              ),
             ),
-          ),
           for (final row in view.requests) _person(row, request: true),
         ] else if (view.section == 'search')
           ..._searchResults(view)
@@ -241,7 +316,12 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
         if (view.section != 'friends' && view.section != 'search')
           for (final row in rows)
             _person(row, request: view.section == 'incoming'),
-        if (view.section == 'friends') ...[
+        // A row kept after a command (removed, blocked) stays at the top,
+        // outside the presence groups and their counts.
+        if (view.section == 'friends')
+          for (final row in rows.where((r) => view.kept.contains(r.key)))
+            _person(row),
+        if (view.section == 'friends' && onlineCount > 0) ...[
           _section(
             menuText(context, 'menu.overlay.friends.online'),
             onlineCount,
@@ -252,31 +332,28 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
           ))
             _person(row),
         ],
-        if (view.section == 'friends' &&
-            rows.any(
-              (r) => r.presence == 'offline' || r.presence == 'unknown',
-            )) ...[
+        if (view.section == 'friends' && rows.any(offlineRow)) ...[
           BridgeMenuAction(
             label: menuText(context, 'menu.overlay.friends.toggleOffline'),
             onPressed: () => setState(() => offline = !offline),
             padding: EdgeInsets.zero,
             child: _section(
-              menuText(context, 'menu.overlay.friends.offlineSection', {
-                'arrow': offline ? '▾' : '▸',
-              }),
-              rows
-                  .where(
-                    (r) => r.presence == 'offline' || r.presence == 'unknown',
-                  )
-                  .length,
+              menuText(context, 'menu.overlay.friends.offlineSection'),
+              rows.where(offlineRow).length,
               ink.muted,
+              // An icon, not a text arrow: every window font draws it.
+              leading: MenuGlyphView(
+                offline ? MenuGlyph.down : MenuGlyph.next,
+                key: ValueKey(
+                  offline ? 'friends-offline-open' : 'friends-offline-closed',
+                ),
+                size: 12,
+                color: ink.muted,
+              ),
             ),
           ),
           if (offline)
-            for (final row in rows.where(
-              (r) => r.presence == 'offline' || r.presence == 'unknown',
-            ))
-              _person(row),
+            for (final row in rows.where(offlineRow)) _person(row),
         ],
         SizedBox(height: 12),
         if (!view.interactive)
@@ -304,8 +381,7 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
             controls >= 0 &&
             bounds.maxHeight >= 440 &&
             MediaQuery.textScalerOf(context).scale(14) <= 21 &&
-            view.confirmation == null &&
-            view.feedback.isEmpty;
+            (view.feedback.isEmpty || view.feedback.startsWith('success.'));
         if (pinned) {
           return plate(
             column([
@@ -372,233 +448,56 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
     ];
   }
 
-  Widget _section(String label, int count, Color color) => Container(
-    margin: EdgeInsets.only(top: 10, bottom: 4),
-    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+  // The popup (D573) uses slimmer group bands than the game menu.
+  Widget _section(
+    String label,
+    int count,
+    Color color, {
+    Widget? leading,
+  }) => Container(
+    margin: EdgeInsets.only(top: _compact ? 6 : 10, bottom: _compact ? 2 : 4),
+    padding: EdgeInsets.symmetric(horizontal: 6, vertical: _compact ? 4 : 7),
     width: double.infinity,
     color: color.withValues(alpha: .08),
-    child: Text(
-      '$label · $count',
-      style: TextStyle(fontSize: 12, color: color),
+    child: Row(
+      children: [
+        if (leading != null) ...[leading, SizedBox(width: 4)],
+        Flexible(
+          child: Text(
+            "$label · ${widget.view.refreshing ? '—' : count}",
+            style: TextStyle(fontSize: 12, color: color),
+          ),
+        ),
+      ],
     ),
   );
 
   Widget _person(MenuFriend row, {bool request = false}) {
-    // Presentation only: retain unknown in the source for privacy/event gates.
-    final color = request
-        ? ink.amber
-        : _statusColor(row.presence == 'unknown' ? 'offline' : row.presence);
-    final canChat =
-        row.key != null &&
-        widget.view.chatKeys.contains(row.key) &&
-        widget.onChat != null &&
-        !widget.view.busy &&
-        !widget.view.requiresRefresh;
-    final allowed = widget.view.actions[row.key] ?? <String>[];
-    return Container(
-      key: ValueKey('friend-row-${row.key ?? row.name}'),
-      margin: EdgeInsets.symmetric(vertical: 3),
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: color, width: 2)),
-      ),
-      padding: EdgeInsets.only(left: 8, top: 4, bottom: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              MenuAvatarActions(
-                key: row.key == null ? null : ValueKey<String>(row.key!),
-                identity: (widget.view.scope, row.key),
-                name: row.name,
-                actions: [
-                  if (row.key != null &&
-                      widget.view.chatKeys.contains(row.key) &&
-                      widget.onChat != null)
-                    StarBridgeMenuEntry(
-                      id: 'friend-chat-${row.key}',
-                      controlKey: ValueKey('friend-chat-${row.key}'),
-                      label: menuText(context, 'menu.overlay.friends.message'),
-                      onActivate: (_) => widget.onChat!(row.key!),
-                      child: Text(
-                        menuText(context, 'menu.overlay.friends.message'),
-                      ),
-                    ),
-                  if (row.key != null &&
-                      widget.onAction != null &&
-                      !widget.view.busy &&
-                      !widget.view.requiresRefresh)
-                    for (final action
-                        in widget.view.actions[row.key] ?? <String>[])
-                      StarBridgeMenuEntry(
-                        id: 'friend-$action-${row.key}',
-                        controlKey: ValueKey('friend-$action-${row.key}'),
-                        label: menuFriendActionLabel(context, action),
-                        onActivate: (_) =>
-                            widget.onAction!('prepare', row.key!, action),
-                        child: Text(
-                          menuFriendActionLabel(context, action),
-                          style: TextStyle(
-                            color: {'remove', 'block'}.contains(action)
-                                ? ink.danger
-                                : ink.text,
-                          ),
-                        ),
-                      ),
-                ],
-                onProfile: row.key == null || widget.onProfile == null
-                    ? null
-                    : () => widget.onProfile!(row.key!),
-                child: MenuInlineAvatar(source: row.avatar, name: row.name),
-              ),
-              SizedBox(width: 12),
-              Expanded(
-                child: BridgeMenuAction(
-                  key: ValueKey('friend-open-${row.key}'),
-                  label: canChat
-                      ? menuText(context, 'menu.overlay.friends.openChat', {
-                          'name': row.name,
-                        })
-                      : row.name,
-                  onPressed: canChat ? () => widget.onChat!(row.key!) : null,
-                  padding: EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SocialIdentityText(
-                              callsign: row.name,
-                              gameId: widget.view.gameIds[row.key] ?? '',
-                              callsignStyle: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              gameIdColor: ink.muted,
-                            ),
-                            Wrap(
-                              key: ValueKey('friend-shared-details-${row.key}'),
-                              spacing: 8,
-                              runSpacing: 2,
-                              children: [
-                                Text(
-                                  request
-                                      ? menuText(
-                                          context,
-                                          'menu.overlay.friends.requested',
-                                        )
-                                      : switch (row.presence) {
-                                          'inGame' => menuText(
-                                            context,
-                                            'presence.inGame',
-                                          ),
-                                          'online' => menuText(
-                                            context,
-                                            'presence.online',
-                                          ),
-                                          'away' => menuText(
-                                            context,
-                                            'presence.away',
-                                          ),
-                                          'offline' => menuText(
-                                            context,
-                                            'presence.offline',
-                                          ),
-                                          _ => menuText(
-                                            context,
-                                            'presence.offline',
-                                          ),
-                                        },
-                                  style: TextStyle(fontSize: 12, color: color),
-                                ),
-                                if (!request && row.presence == 'inGame') ...[
-                                  for (final detail
-                                      in widget.view.details[row.key]
-                                              ?.localized(
-                                                AppStrings.of(context),
-                                              ) ??
-                                          <String>[])
-                                    Text(
-                                      detail,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: color,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (canChat)
-                        MenuGlyphView(
-                          MenuGlyph.next,
-                          size: 16,
-                          color: ink.muted,
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (widget.view.notAddable.contains(row.key))
-            Padding(
-              padding: EdgeInsets.only(left: 48, top: 4),
+    if (widget.view.identityUnavailable.contains(row)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        child: Row(
+          children: [
+            CircleAvatar(radius: 12, backgroundColor: ink.line),
+            const SizedBox(width: 8),
+            Flexible(
               child: BridgeCaption(
-                menuText(context, 'menu.overlay.friends.notAddableHere'),
+                menuText(context, 'menu.overlay.friends.identityUnavailable'),
               ),
             ),
-          if (widget.onAction != null &&
-              (request || widget.view.section != 'friends'))
-            Padding(
-              padding: EdgeInsets.only(left: 48, top: 4),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  for (final action in allowed.where(
-                    (a) => {
-                      'accept',
-                      'reject',
-                      'send',
-                      'cancel',
-                      'unblock',
-                    }.contains(a),
-                  ))
-                    BridgeMenuAction(
-                      key: ValueKey('friend-inline-$action-${row.key}'),
-                      label: menuFriendActionLabel(context, action),
-                      onPressed:
-                          widget.view.busy ||
-                              widget.view.requiresRefresh ||
-                              row.key == null
-                          ? null
-                          : () => widget.onAction!('prepare', row.key!, action),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      child: Text(
-                        menuFriendActionLabel(context, action),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: action == 'accept'
-                              ? ink.green
-                              : action == 'send'
-                              ? ink.blue
-                              : ink.muted,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
-      ),
+          ],
+        ),
+      );
+    }
+    return MenuFriendRow(
+      view: widget.view,
+      row: row,
+      request: request,
+      onAction: widget.onAction,
+      onChat: widget.onChat,
+      onProfile: widget.onProfile,
+      inWindow: widget.inWindow,
+      compact: _compact,
     );
   }
 }

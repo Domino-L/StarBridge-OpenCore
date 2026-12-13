@@ -32,6 +32,9 @@ void notifySocialReadChanged(BridgeClientSession session) {
 class SocialActivity {
   SocialActivity(this.session) {
     _events = session.events.listen((event) {
+      if (!_closed && _coreDirect && event.name == 'directMessages.changed') {
+        _directSignal(session).add(null);
+      }
       if (!_closed && event.name == 'account.presentationChanged') {
         // Display-only refresh: do not retire writes, drafts or the live wait.
         _signal(session).add(null);
@@ -50,6 +53,7 @@ class SocialActivity {
     _schedule(Duration.zero);
   }
   final BridgeClientSession session;
+  bool get _coreDirect => session.hostCapabilities.contains('directMessages.core');
   late final StreamSubscription<Object?> _events;
   BridgeRequestOperation? _pending;
   Timer? _timer;
@@ -85,7 +89,7 @@ class SocialActivity {
           !RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(instance) || version is! int || version < 0) {
         throw const FormatException('Invalid social cursor');
       }
-      final changed = instance != _instance || version != _version;
+      final changed = instance != _instance || version != _version || _failures > 0;
       _instance = instance;
       _version = version;
       _failures = 0;
@@ -95,11 +99,13 @@ class SocialActivity {
       _directPush[session] = reply.payload['directMessagesPushHealthy'] == true;
       if (changed) {
         _signal(session).add(null);
-        final targets = reply.payload['directMessageTargets'];
-        _directSignal(session).add(
-          reply.payload['directMessagesOnly'] == true && targets is List && targets.every((v) => v is String)
-              ? List<String>.from(targets) : null,
-        );
+        if (!_coreDirect) {
+          final targets = reply.payload['directMessageTargets'];
+          _directSignal(session).add(
+            reply.payload['directMessagesOnly'] == true && targets is List && targets.every((v) => v is String)
+                ? List<String>.from(targets) : null,
+          );
+        }
       }
     } catch (_) {
       if (epoch == _epoch) {

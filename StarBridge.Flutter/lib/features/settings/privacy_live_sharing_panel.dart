@@ -72,7 +72,8 @@ class _PrivacyLiveSharingPanelState extends State<PrivacyLiveSharingPanel> {
         draft.publicationEnabled &&
         // Reapplying the same out-of-date main fleet choice only fails again;
         // the main fleet page asks for the explicit confirmation instead.
-        controller.publicationView.errorCode != 'official_fleet.choice_changed' &&
+        controller.publicationView.errorCode !=
+            'official_fleet.choice_changed' &&
         const {
           'inactive',
           'withdrawn',
@@ -94,6 +95,12 @@ class _PrivacyLiveSharingPanelState extends State<PrivacyLiveSharingPanel> {
               controller.savedCommunityChoicesPending
         ? 'organizationPending'
         : controller.publicationView.state;
+    final unconfirmed = controller.savedCommunityChoicesPending
+        ? unconfirmedOrganizationNames(
+            controller.savedSettings,
+            controller.communityTargets,
+          )
+        : const <String>[];
     final active =
         !readUnavailable &&
         const {
@@ -120,6 +127,34 @@ class _PrivacyLiveSharingPanelState extends State<PrivacyLiveSharingPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (controller.communityDefaultsApplied.isNotEmpty)
+            Text(strings.text('privacy.community.defaultsApplied')),
+          ValueListenableBuilder<bool>(
+            valueListenable: controller.communitySharingUnsaved,
+            builder: (_, unsaved, _) {
+              if (!unsaved && unconfirmed.isEmpty) return const SizedBox();
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.text('privacy.community.unconfirmed')),
+                subtitle: unconfirmed.isEmpty
+                    ? null
+                    : Text(unconfirmed.join(' · ')),
+                trailing: HelpSupportAction(
+                  controlKey: const Key('privacy-community-review'),
+                  onActivate: controller.requestCommunityConfirmation == null
+                      ? null
+                      : (_) => controller.requestCommunityConfirmation?.call(),
+                  child: Text(
+                    strings.text(
+                      unsaved
+                          ? 'communities.sharing.unsavedRetry'
+                          : 'privacy.community.review',
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -248,4 +283,3 @@ class _PrivacyLiveSharingPanelState extends State<PrivacyLiveSharingPanel> {
     );
   }
 }
-

@@ -9,6 +9,31 @@ public sealed record DesktopNotification(Guid Id, bool Test, int Invitations, in
     bool GameIdentityMismatch = false, ExecHangarNotificationContent? ExecHangar = null,
     GameStartupHintContent? GameStartupHint = null, TradeNotificationContent? Trade = null)
 {
+    public QuietKind QuietDeliveryKind => this switch
+    {
+        { ContinuousPlay: not null } => QuietKind.ContinuousPlay,
+        { GameStartupHint: not null } => QuietKind.StartupHint,
+        { ExecHangar: not null } => QuietKind.ExecHangar,
+        { Activity: not null } => QuietKind.CardPresence,
+        { Trade: not null } => QuietKind.CardTrade,
+        { DirectMessage: not null } => QuietKind.CardDirect,
+        { SpaceMessage: not null } => QuietKind.CardDirect,
+        { FriendRequests: > 0 } => QuietKind.CardFriendRequest,
+        { Community: not null } => QuietKind.CardCommunity,
+        { GameIdentityMismatch: true } => QuietKind.GameIdentity,
+        { Reminder: not null } => QuietKind.CardActivity,
+        _ => QuietKind.CardRoom
+    };
+
+    /// D389: SCM Core group invitations, apart from room invitations and join requests.
+    public int GroupInvitations { get; init; }
+
+    /// D413: an SCM Core group or room chat message.
+    public SpaceMessageNotificationContent? SpaceMessage { get; init; }
+
+    public bool AllowsGlobalQuiet(GlobalQuietRuntime? quiet) =>
+        quiet is null || (GlobalQuietSummaryGeneration is not null ? !quiet.IsQuiet : quiet.Peek(QuietDeliveryKind) == QuietAdmission.Allow);
+
     public Action<string>? Diagnostic { get; init; }
     // 0.7.3 social cards (user: "windows提醒默认是需要都开的，无视免打扰也是"): Windows do-not-disturb and
     // quiet time do not hold this card back; lock, presentation and unknown states still do.
@@ -18,6 +43,8 @@ public sealed record DesktopNotification(Guid Id, bool Test, int Invitations, in
     public bool IsSocial => ContinuousPlay is null && Trade is null && ExecHangar is null && Activity is null && GameStartupHint is null;
     // Host-written quiet-time summary text; never text supplied by Flutter.
     public ReminderNotificationContent? Reminder { get; init; }
+    public long? GlobalQuietSummaryGeneration { get; internal init; }
+    internal bool DeferWhileSuppressed { get; init; }
     public ContinuousPlayNotificationContent? ContinuousPlay { get; init; }
     public DateTimeOffset? PresentUntil { get; init; }
     public Func<CancellationToken, Task<bool>>? RevalidateBeforePresent { get; init; }
@@ -59,8 +86,13 @@ public sealed record ExecHangarNotificationContent(bool Opening, bool AtOpen, Da
 }
 
 /// <summary>Label is the summary card's small source line ("免打扰期间").</summary>
-public sealed record ReminderNotificationContent(string Label, string Title, string Body);
+public sealed record ReminderNotificationContent(string Label, string Title, string Body)
+{
+    public string? RallyId { get; init; }
+}
 
+/// D413: Name is empty with hidden details; Text only with full-content previews.
+public sealed record SpaceMessageNotificationContent(string Name, string Text, bool Party);
 public sealed record DirectMessageNotificationContent(string Callsign, string Text, int Conversations,
     string? AvatarImageData = null);
 

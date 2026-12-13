@@ -159,16 +159,19 @@ class _ConnectionStatusNoticeState extends State<ConnectionStatusNotice> {
                 onActivate: _retrying ? null : (source) => _retry(source),
                 minHeight: tokens.density.statusBarHeight - tokens.space.xxs,
                 padding: EdgeInsets.symmetric(horizontal: tokens.space.sm),
-                nativeStyle: TextButton.styleFrom(
-                  foregroundColor: tone.foreground,
-                  disabledForegroundColor: tone.foreground.withValues(
-                    alpha: 0.72,
+                nativeStyle: ButtonStyle(
+                  foregroundColor: WidgetStateProperty<Color>.fromMap({
+                    WidgetState.disabled: tone.foreground.withValues(
+                      alpha: 0.72,
+                    ),
+                    WidgetState.any: tone.foreground,
+                  }),
+                  minimumSize: WidgetStatePropertyAll(
+                    Size(0, tokens.density.statusBarHeight - tokens.space.xxs),
                   ),
-                  minimumSize: Size(
-                    0,
-                    tokens.density.statusBarHeight - tokens.space.xxs,
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: tokens.space.sm),
                   ),
-                  padding: EdgeInsets.symmetric(horizontal: tokens.space.sm),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   visualDensity: VisualDensity.compact,
                 ),
@@ -224,9 +227,6 @@ class _ConnectionStatusNoticeState extends State<ConnectionStatusNotice> {
                       strings.text(
                         _retrying
                             ? 'connection.action.retrying'
-                            : widget.issue.action ==
-                                  ConnectionIssueAction.restoreOnline
-                            ? 'connection.action.restoreOnline'
                             : 'connection.action.retryNow',
                       ),
                     ),

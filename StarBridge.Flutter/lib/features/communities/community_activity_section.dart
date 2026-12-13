@@ -1,44 +1,110 @@
 import 'package:flutter/material.dart';
 
+import '../../platform/bridge/activity_protocol.dart';
+
+import '../common/organization_activity_announcements.dart';
 import '../common/organization_activity_page.dart';
+import '../common/organization_holo_art.dart';
 import '../common/social_read_activity.dart';
 import 'community_announcements_dialog.dart';
 import 'community_announcements_port.dart';
+import 'community_bridge_transport.dart';
 import 'community_workspace_controller.dart';
-import 'community_workspace_copy.dart';
+
+bool communityPollsVisible(Object port) =>
+    port is CommunityBridgeTransport &&
+    ActivityProtocol.of(port.session).visible;
 
 bool communityActivityAvailable(Object port) =>
+    communityPollsVisible(port) ||
     port is CommunityAnnouncementsPort && port.announcementsAvailable;
 
-/// 组织活动: announcements and their history. Communities have no rally, so
-/// nothing stands in for one.
-class CommunityActivitySection extends StatelessWidget {
+class CommunityActivitySection extends StatefulWidget {
   const CommunityActivitySection({
     required this.port,
     required this.model,
+    this.opening,
     super.key,
   });
 
-  final CommunityAnnouncementsPort port;
+  final Object port;
   final CommunityWorkspaceController model;
+  final ActivityOpening? opening;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: const EdgeInsetsDirectional.only(end: 16),
-    child: OrganizationActivityPage(
-      title: workspaceText(context, 'activity.title'),
-      children: [
-        CommunityAnnouncementEntry(
-          key: ValueKey('activity-announcements:${model.targetRef}'),
-          controller: model.announcements,
-          port: port,
-          targetRef: model.targetRef,
-          expanded: true,
-        ),
-      ],
-    ),
-  );
+  State<CommunityActivitySection> createState() => _ActivitySectionState();
 }
+
+class _ActivitySectionState extends State<CommunityActivitySection> {
+  final _pageKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final model = widget.model, port = widget.port;
+    final workspace = model.workspace;
+    if (workspace == null) return const SizedBox.shrink();
+    final announcements = port;
+    // Without the activity methods (D151) the same page renders with its
+    // poll and schedule rows marked "coming soon" and reads nothing (D204).
+    final visible = communityPollsVisible(port);
+    if (!visible &&
+        (announcements is! CommunityAnnouncementsPort ||
+            !announcements.announcementsAvailable)) {
+      return const SizedBox.shrink();
+    }
+    Widget content(
+      ActivityAnnouncement? entry,
+      VoidCallback? history,
+      Widget? create,
+      Widget? readFeedback,
+    ) => OrganizationActivityPage(
+      key: _pageKey,
+      title: workspace.name,
+      art: OrganizationHoloArt.fromBytes(
+        model.image('background') ?? model.image('banner'),
+      ),
+      session: visible ? (port as CommunityBridgeTransport).session : null,
+      opening: visible ? widget.opening : null,
+      target: visible ? (type: 'COMMUNITY', id: workspace.code) : null,
+      notOffered:
+          port is! CommunityBridgeTransport ||
+          ActivityProtocol.of(port.session).notOffered,
+      announcement: entry,
+      history: history,
+      announcementAction: create,
+      announcementReadFeedback: readFeedback,
+    );
+    return announcements is CommunityAnnouncementsPort &&
+            announcements.announcementsAvailable
+        ? activityAnnouncements(
+            CommunityAnnouncementEntry(
+              key: ValueKey('activity-announcements:${model.targetRef}'),
+              controller: model.announcements,
+              port: announcements,
+              targetRef: model.targetRef,
+            ),
+            content,
+          )
+        : content(null, null, null, null);
+  }
+}
+
+Widget? communityMemberRefreshProgress(
+  CommunityWorkspaceController model,
+  SocialReadActivityBinding activity,
+  String label,
+) => model.showProgress
+    ? KeyedSubtree(
+        key: ValueKey((model, activity.revision)),
+        child: ExcludeSemantics(
+          child: SocialReadActivity(
+            source: activity.source,
+            opening: false,
+            label: label,
+          ),
+        ),
+      )
+    : null;
 
 /// The workspace's thin read indicator.
 Widget communityRefreshProgress(

@@ -7,6 +7,7 @@ import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -560,15 +561,13 @@ class _LegacyOrganizationMigrationState
       context,
       source: source,
       onRouteCreated: (route) => _route = owned = route,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          strings.text('privacy.scope.organizations.migrate.dialogTitle'),
-        ),
-        content: Text(
-          strings.text('privacy.scope.organizations.migrate.dialogBody'),
-        ),
+      builder: (dialogContext) => StarBridgeAlertDialog(
+        title: strings.text('privacy.scope.organizations.migrate.dialogTitle'),
+        message: strings.text('privacy.scope.organizations.migrate.dialogBody'),
         actions: [
-          StarBridgeActionButton(
+          // The route can still be visible while retirement is pending.
+          StarBridgeDialogAction(
+            label: strings.text('privacy.scope.cancel'),
             kind: StarBridgeActionKind.quiet,
             controlKey: const Key('privacy-organizations-migrate-cancel'),
             onActivate: (source) {
@@ -579,9 +578,9 @@ class _LegacyOrganizationMigrationState
                 result: false,
               );
             },
-            child: Text(strings.text('privacy.scope.cancel')),
           ),
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: strings.text('privacy.scope.organizations.migrate.confirm'),
             kind: StarBridgeActionKind.primary,
             controlKey: const Key('privacy-organizations-migrate-confirm'),
             onActivate: (source) {
@@ -592,9 +591,6 @@ class _LegacyOrganizationMigrationState
                 result: true,
               );
             },
-            child: Text(
-              strings.text('privacy.scope.organizations.migrate.confirm'),
-            ),
           ),
         ],
       ),

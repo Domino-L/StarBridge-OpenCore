@@ -1,12 +1,191 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
+import 'package:starbridge_flutter/features/account/account_restore_display.dart';
+import 'package:starbridge_flutter/features/account/bridge_account_failure.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 
 void main() {
+  testWidgets('first read failure stays quiet and retries once', (
+    tester,
+  ) async {
+    final port = _FirstReadFailurePort();
+    final module = createAccountModule(port);
+    addTearDown(module.dispose);
+    final failures = <AccountFailure?>[];
+    module.projection.addListener(
+      () => failures.add(module.projection.value.failure),
+    );
+
+    expect((await module.initialize()).outcome, AccountActionOutcome.failed);
+    expect(module.projection.value.failure, isNull);
+    expect(module.projection.value.notice, isNull);
+    expect(module.projection.value.sessionState, AccountSessionState.signedOut);
+    expect(module.projection.value.operation, AccountOperation.none);
+    expect(module.projection.value.canLogin, isTrue);
+    expect(port.reads, 1);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(port.reads, 2);
+    expect(module.projection.value.failure, isNull);
+    expect(module.projection.value.sessionState, AccountSessionState.signedOut);
+    expect(module.projection.value.operation, AccountOperation.none);
+    expect(module.projection.value.canLogin, isTrue);
+    await tester.pump(const Duration(hours: 1));
+    expect(port.reads, 2);
+    expect(failures, isNotEmpty);
+    expect(failures.whereType<AccountFailure>(), isEmpty);
+  });
+
+  for (final restore in [
+    'preparing display',
+    'profile',
+    'retained read',
+    // Timeout/cancel withdraw the display before the failure arrives.
+    'withdrawn display',
+  ]) {
+    testWidgets('first read failure remains visible during restore: $restore', (
+      tester,
+    ) async {
+      final source = InMemoryAccountAdapter.forReview(
+        AccountReviewState.cached,
+      );
+      addTearDown(source.close);
+      final port = _FirstReadFailurePort(
+        display: AccountProjection(
+          sessionState: AccountSessionState.loading,
+          operation: AccountOperation.refreshing,
+          generation: 0,
+          profile: restore == 'profile' ? source.snapshot.profile : null,
+          preparingDisplay:
+              restore == 'preparing display' || restore == 'withdrawn display',
+          retainedReadId: restore == 'retained read' ? 'synthetic-read' : null,
+          profileFreshness: AccountProfileFreshness.cached,
+          cachedAt: DateTime.utc(2026, 12, 8),
+          identity: const AccountIdentityProjection.unavailable(),
+          compatibility: const AccountCompatibilityProjection.unavailable(),
+          localeOptions: const [],
+          timeZoneOptions: const [],
+        ),
+        withdraw: restore == 'withdrawn display',
+      );
+      final module = createAccountModule(port);
+      addTearDown(module.dispose);
+      final failures = <AccountFailure?>[];
+      module.projection.addListener(
+        () => failures.add(module.projection.value.failure),
+      );
+
+      expect((await module.initialize()).outcome, AccountActionOutcome.failed);
+      expect(module.projection.value.failure, same(port.failure));
+      expect(module.projection.value.sessionState, AccountSessionState.loading);
+      expect(module.projection.value.operation, AccountOperation.none);
+      expect(module.projection.value.canLogin, isFalse);
+      expect(failures, contains(same(port.failure)));
+      await tester.pump(const Duration(hours: 1));
+      expect(port.reads, 1);
+      expect(module.projection.value.failure, same(port.failure));
+      if (restore != 'withdrawn display') return;
+      // A retry that sees no display yet must not turn the account signed out.
+      expect((await module.refresh()).outcome, AccountActionOutcome.failed);
+      expect(port.reads, 2);
+      expect(module.projection.value.failure, same(port.failure));
+      expect(module.projection.value.sessionState, AccountSessionState.loading);
+      expect(module.projection.value.canLogin, isFalse);
+    });
+  }
+
+  testWidgets('signed-out read failure stays quiet with only one re-read', (
+    tester,
+  ) async {
+    final port = InMemoryAccountAdapter.forReview(AccountReviewState.signedOut);
+    final module = createAccountModule(port);
+    addTearDown(module.dispose);
+    await module.initialize();
+    final failure = mapAccountBridgeFailure(
+      const BridgeClientException('bridge.host_error'),
+    );
+    expect(failure.messageKey, 'account.error.unavailable');
+    final failures = <AccountFailure?>[];
+    module.projection.addListener(
+      () => failures.add(module.projection.value.failure),
+    );
+    port.nextFailure = failure;
+    expect((await module.refresh()).outcome, AccountActionOutcome.failed);
+    expect(module.projection.value.failure, isNull);
+    expect(module.projection.value.sessionState, AccountSessionState.signedOut);
+    expect(module.projection.value.operation, AccountOperation.none);
+    expect(module.projection.value.canLogin, isTrue);
+    expect(port.readCount, 2);
+    port.nextFailure = failure;
+    await tester.pump(const Duration(seconds: 2));
+    expect(port.readCount, 3);
+    expect(module.projection.value.failure, isNull);
+    expect(module.projection.value.sessionState, AccountSessionState.signedOut);
+    expect(module.projection.value.operation, AccountOperation.none);
+    expect(module.projection.value.canLogin, isTrue);
+    await tester.pump(const Duration(hours: 1));
+    expect(port.readCount, 3);
+    expect(failures.whereType<AccountFailure>(), isEmpty);
+    expect(port.commands, isEmpty);
+  });
+
+  test('signed-out beginLogin failure remains visible', () async {
+    final port = InMemoryAccountAdapter.forReview(AccountReviewState.signedOut);
+    final module = createAccountModule(port);
+    addTearDown(module.dispose);
+    await module.initialize();
+    final failure = mapAccountBridgeFailure(
+      const BridgeClientException('bridge.host_error'),
+    );
+    port.nextFailure = failure;
+    expect((await module.beginLogin()).outcome, AccountActionOutcome.failed);
+    expect(module.projection.value.failure, same(failure));
+    expect(module.projection.value.sessionState, AccountSessionState.signedOut);
+    expect(module.projection.value.canLogin, isTrue);
+    expect(port.commands.single, isA<BeginAccountLogin>());
+  });
+
+  test('signed-in refresh failure remains visible', () async {
+    final port = InMemoryAccountAdapter.forReview(AccountReviewState.signedIn);
+    final module = createAccountModule(port);
+    addTearDown(module.dispose);
+    await module.initialize();
+    final failure = mapAccountBridgeFailure(
+      const BridgeClientException('bridge.host_error'),
+    );
+    port.nextFailure = failure;
+    expect((await module.refresh()).outcome, AccountActionOutcome.failed);
+    expect(module.projection.value.failure, same(failure));
+    expect(module.projection.value.sessionState, AccountSessionState.signedIn);
+    expect(module.projection.value.operation, AccountOperation.none);
+  });
+
+  test(
+    'signed-out failed read carrying a signed-in session is applied',
+    () async {
+      final port = _SignedInWithFailurePort();
+      final module = createAccountModule(port);
+      addTearDown(module.dispose);
+      await module.initialize();
+      expect(
+        module.projection.value.sessionState,
+        AccountSessionState.signedOut,
+      );
+      port.failNext = true;
+      await module.refresh();
+      expect(
+        module.projection.value.sessionState,
+        AccountSessionState.signedIn,
+      );
+    },
+  );
+
   test('refresh during an in-flight read coalesces one later read', () async {
     final port = _HeldRefreshPort();
     final module = createAccountModule(port);
@@ -284,6 +463,37 @@ void main() {
   });
 }
 
+final class _FirstReadFailurePort
+    implements AccountPort, AccountRestoreDisplayPort {
+  _FirstReadFailurePort({this.display, this.withdraw = false});
+
+  final AccountProjection? display;
+  final bool withdraw;
+  final failure = mapAccountBridgeFailure(
+    const BridgeClientException('bridge.host_error'),
+  );
+  int reads = 0;
+  final _restoreDisplay = ValueNotifier<AccountProjection?>(null);
+  @override
+  ValueListenable<AccountProjection?> get restoreDisplay => _restoreDisplay;
+  @override
+  Stream<AccountInvalidation> get invalidations => const Stream.empty();
+  @override
+  Future<AccountPortResult> read() async {
+    reads++;
+    // Only the first read shows the remembered account; a retry does not.
+    if (display != null && reads == 1) _restoreDisplay.value = display;
+    if (withdraw && reads == 1) _restoreDisplay.value = null;
+    return AccountPortResult.failed(failure);
+  }
+
+  @override
+  Future<AccountPortResult> execute(AccountPortCommand command) =>
+      throw StateError('No account action expected');
+  @override
+  Future<void> close() async => _restoreDisplay.dispose();
+}
+
 Future<void> _waitFor(bool Function() condition) async {
   final deadline = DateTime.now().add(const Duration(seconds: 2));
   while (!condition()) {
@@ -301,9 +511,11 @@ final class _HeldRefreshPort implements AccountPort {
   @override
   Stream<AccountInvalidation> get invalidations => const Stream.empty();
   @override
-  Future<AccountPortResult> read() => ++reads == 1 ? first.future : source.read();
+  Future<AccountPortResult> read() =>
+      ++reads == 1 ? first.future : source.read();
   @override
-  Future<AccountPortResult> execute(AccountPortCommand command) => source.execute(command);
+  Future<AccountPortResult> execute(AccountPortCommand command) =>
+      source.execute(command);
   @override
   Future<void> close() => source.close();
 }
@@ -333,4 +545,37 @@ final class _RecoveringProfilePort implements AccountPort {
     await cached.close();
     await live.close();
   }
+}
+
+final class _SignedInWithFailurePort implements AccountPort {
+  final signedOut = InMemoryAccountAdapter.forReview(
+    AccountReviewState.signedOut,
+  );
+  final signedIn = InMemoryAccountAdapter.forReview(
+    AccountReviewState.signedIn,
+  );
+  bool failNext = false;
+  @override
+  Stream<AccountInvalidation> get invalidations => const Stream.empty();
+  @override
+  Future<AccountPortResult> read() async {
+    if (!failNext) return signedOut.read();
+    failNext = false;
+    final live = await signedIn.read();
+    return AccountPortResult(
+      outcome: AccountActionOutcome.failed,
+      snapshot: live.snapshot,
+      failure: const AccountFailure(
+        code: 'profile.read_transient',
+        messageKey: 'account.error.unavailable',
+        retryable: true,
+      ),
+    );
+  }
+
+  @override
+  Future<AccountPortResult> execute(AccountPortCommand command) =>
+      signedOut.execute(command);
+  @override
+  Future<void> close() async {}
 }

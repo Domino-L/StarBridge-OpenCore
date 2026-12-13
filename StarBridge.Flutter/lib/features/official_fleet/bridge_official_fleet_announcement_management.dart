@@ -4,11 +4,14 @@ import '../../platform/bridge/bridge_client_session.dart';
 import '../common/organization_announcement_management_port.dart';
 import '../communities/communities_module.dart';
 import '../communities/community_bridge_transport.dart';
+import '../common/organization_announcement_related_days.dart';
 
 /// Borrows the existing account transport and its request owner. Host retains
 /// the only durable journal, private authority bindings and management writes.
 final class BridgeOfficialFleetAnnouncementManagement
-    implements OrganizationAnnouncementManagementPort {
+    implements
+        OrganizationAnnouncementManagementPort,
+        AnnouncementRelatedDaysSupport {
   BridgeOfficialFleetAnnouncementManagement(this.transport) {
     _managementKey = _currentManagementKey;
     _outcomeKey = transport.supportsOfficialAnnouncementCommand(outcomeCommand);
@@ -70,6 +73,13 @@ final class BridgeOfficialFleetAnnouncementManagement
   bool get managementAvailable => _admitted && hostAdvertisesManagement;
   @override
   bool get outcomesAvailable => _admitted && hostAdvertisesOutcomes;
+
+  /// D520: the Host saves "关联日期" with publish and edit.
+  static const relatedDaysCapability = 'officialFleet.announcementDays';
+  @override
+  bool get relatedDaysAvailable =>
+      managementAvailable &&
+      transport.session.hostCapabilities.contains(relatedDaysCapability);
   @override
   Stream<void> get invalidations => _changes.stream;
   @override
@@ -160,10 +170,11 @@ final class BridgeOfficialFleetAnnouncementManagement
         management: true,
       );
       return OrganizationAnnouncementOutcome.parseManage(row, intent);
-    } on OfficialAnnouncementNotDispatched {
-      return OrganizationAnnouncementOutcome.unavailable(intent);
-    } catch (_) {
-      return OrganizationAnnouncementOutcome.unknown(intent);
+    } catch (error) {
+      return error is OfficialAnnouncementNotDispatched ||
+              isCommunityPreDispatchFailure(error)
+          ? OrganizationAnnouncementOutcome.unavailable(intent)
+          : OrganizationAnnouncementOutcome.unknown(intent);
     }
   }
 

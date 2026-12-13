@@ -9,9 +9,13 @@ internal static class OverlayStartupFocusPolicyTests
     {
         var settings = OverlayDisplaySettings.Default with
         { EnableStartupTransition = true, StartupTransitionStyle = OverlayStartupTransitionStyle.BridgeTerminal };
-        Check(OverlayStartupFocusPolicy.DelayMs(settings, true) ==
-            Math.Ceiling(OverlayCompositionStartupTransitionWindow.PreferredGameFocusDelayMs),
-            "Default overlay waits for the WPF progress handoff instead of focusing immediately.");
+        // D101: the old startup reveal is gone, but the handoff keeps the value it always had (2150 x 0.494, rounded up)
+        Check(OverlayStartupFocusPolicy.DelayMs(settings, true) == OverlayStartupFocusPolicy.WithOpeningDelayMs &&
+            OverlayStartupFocusPolicy.WithOpeningDelayMs == 1063,
+            "Default overlay keeps its 1063 ms game-focus handoff instead of focusing immediately.");
+        var visor = settings with { Skin = OverlaySkin.Visor };
+        Check(OverlayStartupFocusPolicy.DelayMs(visor, true) == 1063 && OverlayStartupFocusPolicy.DelayMs(visor, false) == 120,
+            "A selected visor hands the game focus back exactly as before: 1063 ms with startup motion, 120 ms with motion off (never earlier, never later).");
         Check(OverlayStartupFocusPolicy.DelayMs(settings, true) > 120,
             "Default animated startup must not use the no-transition delay.");
         Check(OverlayStartupFocusPolicy.DelayMs(settings with { EnableStartupTransition = false }, true) == 120 &&
@@ -21,17 +25,13 @@ internal static class OverlayStartupFocusPolicyTests
         { SkipStartupTransitionWhenGameForeground = true }, true);
         Check(!skipped.EnableStartupTransition && OverlayStartupFocusPolicy.DelayMs(skipped, true) == 120,
             "Foreground skip is applied before choosing focus timing.");
-#if STARBRIDGE_COMMERCIAL_APPEARANCES
-        var night = settings with { StartupTransitionStyle = OverlayStartupTransitionStyle.NightShadowFlowField };
-        Check(OverlayStartupFocusPolicy.DelayMs(night, true) == NightShadowFlowFieldTimeline.FocusHandoffMs &&
-            OverlayStartupFocusPolicy.RetryAtClosedShutter(night, true), "Night Shadow hands off at the closed shutter.");
-        var verdict = settings with { Skin = OverlaySkin.Verdict, StartupTransitionStyle = OverlayStartupTransitionStyle.VerdictProtocol };
-        Check(OverlayStartupFocusPolicy.DelayMs(verdict, true, 350) > 0,
-            "Verdict retains its dedicated or active renderer handoff.");
-#endif
-        Check(!OverlayStartupFocusPolicy.RetryAtClosedShutter(settings, true) &&
-            !OverlayStartupFocusPolicy.RetryAtClosedShutter(settings, false),
-            "Shutter-specific retries do not spread to other transitions.");
+        foreach (var style in new[] { OverlayStartupTransitionStyle.NightShadowFlowField,
+                     OverlayStartupTransitionStyle.NightShadowCrimsonFold, OverlayStartupTransitionStyle.VerdictProtocol })
+        {
+            var legacy = settings with { StartupTransitionStyle = style };
+            Check(OverlayStartupFocusPolicy.DelayMs(legacy, true) == 120,
+                $"Archived startup {style} no longer controls focus timing.");
+        }
     }
     private static void Check(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
 }

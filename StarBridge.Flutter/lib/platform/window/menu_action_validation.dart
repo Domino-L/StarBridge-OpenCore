@@ -3,22 +3,17 @@ bool validMenuFriendsAction(Object? args, int? opening) =>
     args is Map &&
     args['opening'] == opening &&
     const {
-      'prepare',
+      'run',
       'confirm',
-      'dismiss',
       'refresh',
       'section',
       'search',
       'presence',
-      'offlineMode',
-      'resumeOnline',
     }.contains(args['action']) &&
     args['key'] is String &&
     (args['key'] as String).length <= 64 &&
     args['value'] is String &&
-    (args['value'] as String).length <= 128 &&
-    (!const {'offlineMode', 'resumeOnline'}.contains(args['action']) ||
-        args['value'] == '');
+    (args['value'] as String).length <= 128;
 
 bool validMenuCommsCompose(Object? args, int? opening) =>
     args is Map &&

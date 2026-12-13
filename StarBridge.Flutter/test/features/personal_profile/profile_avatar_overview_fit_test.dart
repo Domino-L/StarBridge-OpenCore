@@ -1,10 +1,12 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
 import 'package:starbridge_flutter/features/common/user_interaction.dart';
+import 'package:starbridge_flutter/features/common/user_profile_page.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_avatar.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_hangar_overview.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
@@ -20,8 +22,10 @@ void main() {
   ) async {
     final port = VisitorPort();
     addTearDown(port.changes.close);
+    int? socialReadsAtOpen;
     final navigation = UserPageNavigation()
       ..open = (context, builder, _) async {
+        socialReadsAtOpen = port.interactionSocialReads;
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (c) => Scaffold(body: builder(c))),
         );
@@ -30,7 +34,6 @@ void main() {
       UserInteractionScope(
         navigation: navigation,
         port: port,
-        messagePage: null,
         child: app(
           UserAvatarMenu(
             name: 'Peer',
@@ -42,10 +45,40 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(UserAvatarMenu));
+    final avatar = find.byType(UserAvatarMenu);
+    await tester.tap(avatar, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(MenuItemButton, '查看资料'));
     await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PersonalProfileAvatar>(find.byType(PersonalProfileAvatar))
+          .imageData,
+      logo,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(PersonalProfileAvatar),
+        matching: find.byType(Image),
+      ),
+      findsOneWidget,
+    );
+    Navigator.of(tester.element(find.byType(UserProfilePage))).pop();
+    await tester.pumpAndSettle();
+    port.requestedTarget = null;
+    port.requestedMember = null;
+    final socialReadsBeforeClick = port.interactionSocialReads;
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    expect(socialReadsAtOpen, socialReadsBeforeClick);
+    expect(find.widgetWithText(MenuItemButton, '查看资料'), findsNothing);
+    expect(find.byType(UserProfilePage), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    expect(port.requestedTarget, 'a' * 32);
+    expect(port.requestedMember, 'b' * 32);
+    expect(find.byKey(const Key('profile-edit')), findsNothing);
+    expect(find.byKey(const Key('profile-visibility')), findsNothing);
+    expect(port.interactionWrites, 0);
     expect(
       tester
           .widget<PersonalProfileAvatar>(find.byType(PersonalProfileAvatar))

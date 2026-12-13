@@ -1,13 +1,20 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+
+import '../global_quiet/global_quiet_source.dart';
 
 /// Serializes automatic prompts at the root navigator. Manual routes always win.
 /// Callers own persistence and account eligibility; this module owns timing.
 final class StartupPromptQueue extends NavigatorObserver
     with WidgetsBindingObserver {
-  StartupPromptQueue({this.quietPeriod = const Duration(milliseconds: 800)}) {
+  StartupPromptQueue({
+    this.quietPeriod = const Duration(milliseconds: 800),
+    ValueListenable<GlobalQuietState>? quiet,
+  }) {
     WidgetsBinding.instance.addObserver(this);
+    this.quiet = quiet;
   }
 
   final Duration quietPeriod;
@@ -16,6 +23,15 @@ final class StartupPromptQueue extends NavigatorObserver
   Timer? _timer;
   bool _running = false;
   bool _disposed = false;
+
+  ValueListenable<GlobalQuietState>? _quiet;
+  set quiet(ValueListenable<GlobalQuietState>? source) {
+    if (identical(source, _quiet)) return;
+    _quiet?.removeListener(wake);
+    _quiet = source;
+    _quiet?.addListener(wake);
+    wake();
+  }
 
   bool get hasBlockingRoute => _routes.any((r) => r.isActive && !r.isFirst);
   bool get _foreground => switch (WidgetsBinding.instance.lifecycleState) {
@@ -55,6 +71,7 @@ final class StartupPromptQueue extends NavigatorObserver
     if (_disposed ||
         _running ||
         !_foreground ||
+        _quiet?.value.blocksStartupAttention == true ||
         hasBlockingRoute ||
         navigator == null) {
       return;
@@ -102,12 +119,19 @@ final class StartupPromptQueue extends NavigatorObserver
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _routeChanged();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final quiet = _quiet;
+    if (state == AppLifecycleState.resumed && quiet is GlobalQuietSource) {
+      quiet.checkExpiry();
+    }
+    _routeChanged();
+  }
 
   void dispose() {
     _disposed = true;
     _timer?.cancel();
     _pending.clear();
+    quiet = null;
     WidgetsBinding.instance.removeObserver(this);
   }
 }

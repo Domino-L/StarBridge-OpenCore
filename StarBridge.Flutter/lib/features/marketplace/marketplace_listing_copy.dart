@@ -24,6 +24,14 @@ String listingText(
 }
 
 const listingCopy = <String, List<String>>{
+  'batchProcessing': ['正在处理批量操作…', '正在處理批次操作…', 'Processing batch…'],
+  'copyOneListing': ['仅可复制一条', '僅可複製一筆', 'Select one listing to copy'],
+  'deleteTradeInProgress': ['交易进行中，不能删除', '交易進行中，無法刪除', 'This listing cannot be deleted while a trade is in progress.'],
+  'retryListings': ['重试挂单', '重試掛單', 'Retry listings'],
+  'retryTradeProfile': ['重试交易资料', '重試交易資料', 'Retry trade profile'],
+  'retryTimeZones': ['重试时区', '重試時區', 'Retry time zones'],
+  'retryListingItems': ['重试物品', '重試物品', 'Retry items'],
+  'retryListingLocations': ['重试地点', '重試地點', 'Retry locations'],
   '每套价格': ['每套价格', '每套價格', 'Price per set'],
   '由清单物品决定': ['由清单物品决定', '由清單物品決定', 'Determined by checklist items'],
   '每次给出': ['每次给出', '每次給出', 'Items offered per trade'],
@@ -103,6 +111,13 @@ const listingCopy = <String, List<String>>{
   '删除后无法恢复。': ['删除后无法恢复。', '刪除後無法復原。', 'This cannot be undone.'],
   '取消': ['取消', '取消', 'Cancel'],
   '删除挂单': ['删除挂单', '刪除掛單', 'Delete listing'],
+  '删除': ['删除', '刪除', 'Delete'],
+  // The ⋮ menu's greyed 删除 shows the row's own '有进行中的交易' under it.
+  'deleteOngoingLabel': [
+    '删除（有进行中的交易，不能删除）',
+    '刪除（有進行中的交易，不能刪除）',
+    'Delete (a trade is in progress, cannot delete)',
+  ],
   '请核对单价和库存范围': [
     '请核对单价和库存范围',
     '請核對單價和庫存範圍',

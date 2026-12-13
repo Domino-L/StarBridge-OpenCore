@@ -1,4 +1,5 @@
 import '../../platform/bridge/bridge_client_session.dart';
+import '../../platform/bridge/bridge_envelope.dart';
 import 'achievement_collection_port.dart';
 import 'achievement_catalog.dart';
 import 'achievement_extras.dart';
@@ -17,8 +18,10 @@ final class BridgeAchievementCollection
     this.scm = false,
     this.retainedReadId,
     this.displayHandoff,
+    this.onScmRead,
   });
   final bool scm;
+  final void Function(BridgeAccountContext owner, int generation)? onScmRead;
   String get _command => scm ? 'scmAchievements.read' : 'achievements.read';
   final BridgeClientSession session;
   final ConnectionModeControl? mode;
@@ -252,7 +255,7 @@ final class BridgeAchievementCollection
       return unavailable();
     }
     if (scm) {
-      return readScmAchievementPages(
+      final collection = await readScmAchievementPages(
         response.payload,
         (offset, snapshotId) async {
           final page = await session.request(
@@ -280,6 +283,13 @@ final class BridgeAchievementCollection
         generation: generation,
         cached: false,
       );
+      if (collection.status == AchievementCollectionStatus.ready &&
+          generation == session.activeGeneration &&
+          displayHandoff?.call() == expected &&
+          control?.allowsOnlineTraffic != false) {
+        onScmRead?.call(owner, generation);
+      }
+      return collection;
     }
     return parseCollection(response.payload, generation);
   }
@@ -314,13 +324,15 @@ final class BridgeAchievementCollection
     final rawProgress = payload['progress'];
     Map<String, int>? progress;
     if (rawProgress != null) {
-      if (rawProgress is! Map || rawProgress.length > 4) return unavailable();
+      if (rawProgress is! Map || rawProgress.length > 6) return unavailable();
       progress = <String, int>{};
       for (final entry in rawProgress.entries) {
         if (!const [
               'hangar-home',
               'hangar-collection',
               'hangar-paths',
+              'contract-tsg-veteran',
+              'contract-hyperion-veteran',
               'journey-stanton',
             ].contains(entry.key) ||
             entry.value is! int ||
@@ -336,20 +348,14 @@ final class BridgeAchievementCollection
         progress[entry.key as String] = entry.value as int;
       }
     }
-    for (final definition in achievementCatalog.where((d) => d.isSeries)) {
-      var gap = false;
-      for (var rank = 1; rank <= 5; rank++) {
-        final obtained = earned.containsKey('${definition.id}-$rank');
-        if (!obtained) {
-          gap = true;
-          continue;
-        }
-        if (gap ||
-            progress != null &&
-                progress[definition.id] != null &&
-                progress[definition.id]! < definition.thresholds[rank - 1]) {
-          return unavailable();
-        }
+    for (final definition in achievementCatalog) {
+      final series = definition.seriesId;
+      if (series == null || !earned.containsKey(definition.id)) continue;
+      final level = definition.level!;
+      final count = progress?[series];
+      if ((level > 1 && !earned.containsKey('$series-${level - 1}')) ||
+          (count != null && count < definition.target!)) {
+        return unavailable();
       }
     }
     return AchievementCollection(
@@ -357,6 +363,13 @@ final class BridgeAchievementCollection
       status: AchievementCollectionStatus.ready,
       earnedAt: earned,
       progress: progress,
+      rarityState: switch (payload['rarityState']) {
+        'pending' => AchievementRarityState.pending,
+        'ready' => AchievementRarityState.ready,
+        'sampleTooSmall' => AchievementRarityState.sampleTooSmall,
+        'unavailable' => AchievementRarityState.unavailable,
+        _ => null,
+      },
       percentages: parseAchievementRarity(payload['rarity']),
       tiers: parseAchievementTiers(payload['rarity']),
       contractRecords: parseContractRecords(payload['contractRecords']),

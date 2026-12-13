@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../tokens/color_tokens.dart';
+import 'holiday_decoration_limits.dart';
 
 /// 印花里的一个图案。全部是细线稿，像暗纹壁纸一样淡淡印在底色上。
 enum PrintMotif {
@@ -20,6 +21,8 @@ enum PrintMotif {
   moon,
   ghost,
   spider,
+  firework,
+  lantern,
 }
 
 /// 一块印花里的一个图案：放在哪里、多大、什么颜色。
@@ -85,15 +88,16 @@ final class _PrintTile {
     double devicePixelRatio,
   ) {
     final key = (spec, opacity, _sampling(devicePixelRatio));
-    final tile = _live[key] ??= _PrintTile._(
-      key,
-      _bake(spec, opacity, key.$3),
-    );
+    final tile = _live[key] ??= _PrintTile._(key, _bake(spec, opacity, key.$3));
     tile._users++;
     return tile;
   }
 
-  static ui.Image _bake(SurfacePrintSpec spec, double opacity, double sampling) {
+  static ui.Image _bake(
+    SurfacePrintSpec spec,
+    double opacity,
+    double sampling,
+  ) {
     final width = (spec.tileWidth * sampling).ceil();
     final height = (spec.tileHeight * sampling).ceil();
     final recorder = ui.PictureRecorder();
@@ -211,6 +215,11 @@ void _paintStamps(
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round;
   final fill = Paint()..style = PaintingStyle.fill;
+  // 印花也是装饰，同样带模糊下限（只在烤图块时算一次）。
+  canvas.saveLayer(
+    null,
+    Paint()..imageFilter = HolidayDecorationLimits.blur(0, 1),
+  );
   for (final stamp in spec.stamps) {
     final color = stamp.color.withValues(alpha: opacity);
     stroke.color = color;
@@ -224,6 +233,7 @@ void _paintStamps(
       fill,
     );
   }
+  canvas.restore();
 }
 
 class SurfacePrintPainter extends CustomPainter {
@@ -321,6 +331,71 @@ class SurfacePrintPainter extends CustomPainter {
         _ghost(canvas, center, size, stroke, fill);
       case PrintMotif.spider:
         _spider(canvas, center, size, stroke, fill);
+      case PrintMotif.firework:
+        _firework(canvas, center, size, stroke, fill);
+      case PrintMotif.lantern:
+        _lantern(canvas, center, size, stroke, fill);
+    }
+  }
+
+  /// 灯笼：上下盖、圆肚、中间两道竖线，下面一撮流苏。
+  static void _lantern(
+    Canvas canvas,
+    Offset c,
+    double s,
+    Paint stroke,
+    Paint fill,
+  ) {
+    canvas.drawLine(c + Offset(0, -13 * s), c + Offset(0, -10 * s), stroke);
+    canvas.drawRect(
+      Rect.fromCenter(
+        center: c + Offset(0, -9 * s),
+        width: 10 * s,
+        height: 2.4 * s,
+      ),
+      fill,
+    );
+    final body = Rect.fromCenter(center: c, width: 18 * s, height: 15 * s);
+    canvas.drawOval(body, stroke);
+    canvas.drawOval(
+      Rect.fromCenter(center: c, width: 8 * s, height: 15 * s),
+      stroke,
+    );
+    canvas.drawRect(
+      Rect.fromCenter(
+        center: c + Offset(0, 9 * s),
+        width: 10 * s,
+        height: 2.4 * s,
+      ),
+      fill,
+    );
+    for (final dx in const [-3.0, 0.0, 3.0]) {
+      canvas.drawLine(
+        c + Offset(dx * s, 10 * s),
+        c + Offset(dx * s * 1.2, 16 * s),
+        stroke,
+      );
+    }
+  }
+
+  /// 烟花：八条从中心外推的短线，线尖各带一个小点，中心留空。
+  static void _firework(
+    Canvas canvas,
+    Offset c,
+    double r,
+    Paint stroke,
+    Paint fill,
+  ) {
+    for (var i = 0; i < 8; i++) {
+      final a = i * math.pi / 4 + math.pi / 8;
+      final d = Offset(math.cos(a), math.sin(a));
+      final long = i.isEven;
+      canvas.drawLine(
+        c + d * (r * .28),
+        c + d * (r * (long ? .78 : .62)),
+        stroke,
+      );
+      canvas.drawCircle(c + d * (r * (long ? 1.0 : .84)), r * .06, fill);
     }
   }
 

@@ -10,3 +10,10 @@ abstract interface class LocalPrivacyPort {
   Future<LocalPrivacySnapshot> save(LocalPrivacySettings settings);
   Future<void> close();
 }
+
+abstract interface class GuardedLocalPrivacyPort {
+  Future<LocalPrivacySnapshot> saveExpectingPublication(
+    LocalPrivacySettings settings, {
+    required int publicationRevision,
+  });
+}

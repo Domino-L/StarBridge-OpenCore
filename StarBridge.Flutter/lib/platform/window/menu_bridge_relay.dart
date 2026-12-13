@@ -7,9 +7,19 @@ import 'package:flutter/services.dart';
 
 import '../../features/account/account_models.dart';
 import '../../features/onboarding/connection_mode_port.dart';
+import '../../features/social_spaces/bridge_social_spaces.dart';
+import '../../features/social_spaces/core_party_view_leases.dart';
+import '../bridge/activity_protocol.dart';
+import '../bridge/activity_scope_handoff.dart';
 import '../bridge/bridge_client_session.dart';
 import '../bridge/bridge_envelope.dart';
 import '../../shared/bounded_inline_avatar.dart';
+import 'menu_activity_members.dart';
+import 'menu_activity_scope.dart';
+import 'menu_bridge_request_policy.dart';
+import 'menu_bridge_payload.dart';
+import 'menu_bridge_relay_envelopes.dart';
+import 'menu_bridge_relay_names.dart';
 
 /// Lets client pages shown in the menu engine reach the primary Host session.
 /// The Host pipe has one client, so the menu engine sends here. Only the listed
@@ -69,268 +79,37 @@ final class MenuBridgeRelay {
   final _pauses = <int, Completer<bool>>{};
   int _pauseSerial = 0;
 
-  /// The trading hall's reads and writes, and its trade chat. `tradeProfile.write`
-  /// stays out: the contact number is edited in the client, not in the game.
-  static const hallRequests = {
-    'account.getCurrent',
-    'marketplace.read',
-    'marketplace.trade',
-    'marketplace.records',
-    'marketplace.contracts',
-    'marketplace.warehouse',
-    'marketplace.notices',
-    'marketplace.listings',
-    'marketplace.preferences',
-    'marketplace.chat',
-    'tradeProfile.read',
-    'helpSupport.openScm',
-    'imageCache.open',
-    'imageCache.read',
-    'imageCache.beginWrite',
-    'imageCache.append',
-    'imageCache.commit',
-    'imageCache.reject',
-    'imageCache.close',
-  };
+  static const hallRequests = menuHallRequests;
+  static const fleetRequests = menuFleetRequests;
 
-  /// The main fleet page as in the client: reads, fleet chat, and the writes the
-  /// scheduler approved 11-05 (roles, announcements, own hangar sharing,
-  /// rallies, image reports). Host and Java still check every right. The first
-  /// sharing choice and RSI refresh stay in the client ([clientOnly]).
-  static const fleetRequests = {
-    'officialFleet.getCurrent',
-    'officialFleet.getIdentity',
-    'officialFleet.getPublicProfile',
-    'officialFleet.getMembers',
-    'officialFleet.getRuntimeMembers',
-    // No 'officialFleet.waitRuntimeActivity': the Host holds one such wait at
-    // a time and the client's page may hold it. Without its capability the
-    // menu's member list rereads every 15 s instead (CommunityActivity).
-    'officialFleet.ships',
-    'officialFleet.shipImage',
-    'officialFleet.shipImageReportStatus',
-    'officialFleet.hangarSharing',
-    'officialFleet.hangarSharingPage',
-    'officialFleet.readGovernanceContext',
-    'officialFleet.readAnnouncementEditor',
-    'officialFleet.readAnnouncementOutcome',
-    'officialFleet.communication',
-    'officialFleet.governanceRole',
-    'officialFleet.manageAnnouncements',
-    'officialFleet.saveHangarSharing',
-    'officialFleet.rally',
-    'officialFleet.rallyStarter',
-    'officialFleet.reportShipImage',
-    'communities.ships',
-    'communities.shipImage',
-    'communities.reportShipImage',
-    'helpSupport.openRsiOrganization',
-  };
-
-  /// The organization page as in the client: reads, chat, and the management
-  /// writes the scheduler approved 11-05. What is irreversible for the whole
-  /// organization, opens a Windows file dialog over the game, changes overlay
-  /// presets or refreshes RSI data stays in the client ([clientOnly]).
-  static const communityRequests = {
-    'communities.read',
-    'communities.readTransient',
-    'communities.workspace',
-    'communities.profile',
-    'communities.roles',
-    'communities.logs',
-    'communities.admissions',
-    'communities.invitationOutbox',
-    'communities.previewInvite',
-    'communities.memberPersonalProfile',
-    'communities.announcements',
-    'communities.announcementDetail',
-    'communities.chat',
-    'communities.chatDetail',
-    'communities.sendChat',
-    'communities.markChatRead',
-    'communities.media',
-    'communities.logo',
-    'communities.wideImage',
-    'communities.hangarSharing',
-    'communities.saveHangarSharing',
-    'communities.saveProfile',
-    'communities.saveRoles',
-    'communities.memberRole',
-    'communities.saveMemberRole',
-    'communities.memberRemoval',
-    'communities.removeMember',
-    'communities.manageAdmissions',
-    'communities.manageAnnouncements',
-    'communities.sendInvite',
-    'communities.resumeInvite',
-    'communities.acceptInvite',
-    'communities.execute',
-    'communities.deleteLog',
-    'officialFleet.read',
-    'officialFleet.readMemberRoles',
-    'officialFleet.readRoleTemplates',
-    'officialFleet.readRoleTemplateOutcome',
-    'officialFleet.readRankPolicy',
-    'officialFleet.readGovernanceAudit',
-    'officialFleet.assignRole',
-    'officialFleet.revokeRole',
-    'officialFleet.updateRolePermissions',
-    'officialFleet.writeRankPolicy',
-    'officialFleet.manageRoleTemplates',
-  };
-
-  /// Offered to the pages so their buttons look as in the client, but never
-  /// relayed: the menu answers them with "do this in the client".
-  static const clientOnly = {
-    'communities.create',
-    'communities.creationOptions',
-    'communities.disband',
-    'communities.disbandPreview',
-    'communities.transferOwnership',
-    'communities.ownershipTransfer',
-    'communities.leaveWithSuccessor',
-    'communities.ownershipExit',
-    'communities.pickLogo',
-    'communities.pickWideImage',
-    'communities.cropLogo',
-    'communities.cropWideImage',
-    'communities.clearLogo',
-    'communities.clearWideImage',
-    'overlay.getWorkspace',
-    'overlay.updateWorkspace',
-    'account.refreshRsiData',
-    'officialFleet.governance.activate',
-    'officialFleet.governance.revokeActivation',
-  };
-  static const requests = {
-    ...hallRequests,
-    ...fleetRequests,
-    ...communityRequests,
-  };
-  static const _capabilities = {
-    ...requests,
-    ...clientOnly,
-    'communities.commands',
-    'communities.invites',
-    'overlay.presetSharing',
-    'imageCache.resources.v1',
-    'officialFleet.deferredProfile',
-    'officialFleet.runtimeMembers',
-    'officialFleet.communication.authorIdentities',
-    'officialFleet.communication.previewAuthors',
-    'officialFleet.communication.chatAuthorRenewal',
-    'communities.chatAuthorRenewal',
-    'communities.announcementsChanged',
-    'communities.mediaChanged',
-    'communities.shipsChanged',
-  };
-  static const _events = {
-    'marketplace.changed',
-    'marketplace.chatPushed',
-    'account.changed',
-    'account.avatarChanged',
-    'account.presentationChanged',
-    'hangarReader.changed',
-    'bootstrap.invalidated',
-  };
-
-  /// Names that only read (images included), cancelled when the menu hides.
-  /// Anything that may write is left to finish, so a done write never reads
-  /// as a failure; a name missing here only keeps running as before.
-  static const _readOnly = {
-    'account.getCurrent',
-    'marketplace.read',
-    'marketplace.records',
-    'tradeProfile.read',
-    'imageCache.open',
-    'imageCache.read',
-    'imageCache.beginWrite',
-    'imageCache.append',
-    'imageCache.commit',
-    'imageCache.reject',
-    'imageCache.close',
-    'officialFleet.getCurrent',
-    'officialFleet.getIdentity',
-    'officialFleet.getPublicProfile',
-    'officialFleet.getMembers',
-    'officialFleet.getRuntimeMembers',
-    'officialFleet.ships',
-    'officialFleet.shipImage',
-    'officialFleet.shipImageReportStatus',
-    'officialFleet.hangarSharing',
-    'officialFleet.hangarSharingPage',
-    'officialFleet.readGovernanceContext',
-    'officialFleet.readAnnouncementEditor',
-    'officialFleet.readAnnouncementOutcome',
-    'officialFleet.read',
-    'officialFleet.readMemberRoles',
-    'officialFleet.readRoleTemplates',
-    'officialFleet.readRoleTemplateOutcome',
-    'officialFleet.readRankPolicy',
-    'officialFleet.readGovernanceAudit',
-    'communities.ships',
-    'communities.shipImage',
-    'communities.read',
-    'communities.readTransient',
-    'communities.workspace',
-    'communities.profile',
-    'communities.roles',
-    'communities.logs',
-    'communities.admissions',
-    'communities.invitationOutbox',
-    'communities.previewInvite',
-    'communities.memberPersonalProfile',
-    'communities.announcements',
-    'communities.announcementDetail',
-    'communities.chat',
-    'communities.chatDetail',
-    'communities.media',
-    'communities.logo',
-    'communities.wideImage',
-    'communities.hangarSharing',
-    'communities.memberRole',
-    'communities.memberRemoval',
-  };
-
-  /// A profile save that sets or clears the logo, banner or background image
-  /// is done in the client too (like `communities.pickLogo`), though its name
-  /// is relayed for the rest of the profile.
-  static bool changesImages(String name, Map<String, Object?> payload) {
-    if (name != 'communities.saveProfile') return false;
-    final changes = payload['changes'];
-    if (changes is! Map) return false;
-    return changes.entries.any(
-      (entry) =>
-          const {
-            'logoImageData',
-            'bannerImageData',
-            'backgroundImageData',
-          }.contains(entry.key) ||
-          const {
-                'clearLogoImage',
-                'clearBannerImage',
-                'clearBackgroundImage',
-              }.contains(entry.key) &&
-              entry.value != false,
-    );
-  }
+  /// The organization page as in the client (see menu_bridge_relay_names.dart).
+  static const communityRequests = menuRelayCommunityRequests;
+  static const clientOnly = menuRelayClientOnly;
+  static const requests = menuRelayRequests;
+  static const _capabilities = menuRelayCapabilities;
+  static const _events = menuRelayEvents;
+  static const _readOnly = menuRelayReadOnly;
+  static bool changesImages(String name, Map<String, Object?> payload) =>
+      menuRelayChangesImages(name, payload);
 
   static const _deadline = Duration(seconds: 25);
   static const _pauseWait = Duration(seconds: 3);
 
   final _open = <String, (String, BridgeRequestOperation)>{};
   StreamSubscription<BridgeEnvelope>? _eventWork;
-  StreamSubscription<void>? _capabilityWork;
   int? _opening;
   int _revision = 0;
+  late final _activities = MenuActivityScope(session);
 
   /// Each opening that hid, until the menu engine says its cancelled work has
   /// exited. Another hide never stands in for that word.
   final _exits = <int, Completer<void>>{};
 
   static bool accepts(String method) => method == 'bridgeRelay';
-
-  Map<String, Object?> get presentation => {'pageRelay': !session.isClosed};
+  Map<String, Object?> get presentation => {
+    'pageRelay': !session.isClosed,
+    'pageRelayActivityIdentity': _activityIdentity,
+  };
 
   Future<Object?> handle(
     Object? arguments, {
@@ -352,7 +131,10 @@ final class MenuBridgeRelay {
     }
     return switch (arguments['action']) {
       'hello' => _hello(opening),
-      'request' => _request(arguments['payload']),
+      'request' => _request(
+        arguments['payload'],
+        arguments['activityConnection'],
+      ),
       'cancel' => _cancel(arguments['payload']),
       'paused' => _paused(arguments['payload']),
       _ => throw PlatformException(code: 'menu.invalidRelay'),
@@ -365,6 +147,7 @@ final class MenuBridgeRelay {
   /// and a mode change must not find them still running at the Host.
   void retire() {
     if (_opening case final opening?) {
+      ActivityProtocol.of(session).windowChanged();
       _exits[opening] ??= Completer<void>();
       // A menu engine that never answers must not grow this without end.
       while (_exits.length > 4) {
@@ -374,15 +157,57 @@ final class MenuBridgeRelay {
     for (final (name, operation) in _open.values.toList()) {
       if (_readOnly.contains(name)) unawaited(operation.cancel());
     }
+    _activities.retire();
+    _releaseMenuParty();
     _unsubscribe();
   }
+
+  /// C6: the PARTY the menu's rooms page shows, held for it in this engine
+  /// beside the client's own rooms page; only the last viewer deactivates.
+  ({SpaceRef ref, BridgeAccountContext owner})? _menuParty;
+
+  /// Core user id → the opaque number the menu sees (R1 P1-1).
+  final _people = <int, int>{};
+  // R2 P2: numbers keep counting after a clear, so no stale page row can
+  // ever be shown under someone else's name.
+  int _nextPerson = 1000001;
+  int _opaquePerson(int real) => _people[real] ??= _nextPerson++;
+
+  void _releaseMenuParty() {
+    final party = _menuParty;
+    _menuParty = null;
+    if (party == null ||
+        !CorePartyViewLeases.of(session).release(this, party.ref) ||
+        session.isClosed) {
+      return;
+    }
+    unawaited(
+      session
+          .request(
+            'socialSpaces.write',
+            accountContext: party.owner,
+            payload: {
+              'schemaVersion': 1,
+              'operation': 'deactivate',
+              'kind': party.ref.kind.wire,
+              'spaceKey': party.ref.key,
+            },
+          )
+          .then<void>((_) {}, onError: (Object _) {}),
+    );
+  }
+
+  static SpaceRef? _partyRef(Map<String, Object?> payload) =>
+      payload['kind'] == 'PARTY' && payload['spaceKey'] is String
+      ? (kind: SocialSpaceKind.party, key: payload['spaceKey'] as String)
+      : null;
 
   /// [endPauses] is false for another page greeting the same opening: a
   /// pause question in flight still waits for this engine's answer.
   void _unsubscribe({bool endPauses = true}) {
     _opening = null;
     unawaited(_eventWork?.cancel());
-    unawaited(_capabilityWork?.cancel());
+    ActivityProtocol.of(session).removeListener(_activityGateChanged);
     for (final pause in _pauses.values) {
       if (endPauses && !pause.isCompleted) pause.complete(false);
     }
@@ -393,7 +218,6 @@ final class MenuBridgeRelay {
     _presenceListened?.removeListener(_publishState);
     _presenceListened = null;
     _eventWork = null;
-    _capabilityWork = null;
   }
 
   /// The menu sees an opaque owner per account, never the Host's subject
@@ -419,8 +243,12 @@ final class MenuBridgeRelay {
   }
 
   void _forgetOwners() {
+    // R1 P1-2: a forgotten owner must not keep the menu's lease forever.
+    _releaseMenuParty();
+    _people.clear();
     _owners.clear();
     _ownerTokens.clear();
+    _activities.forget();
   }
 
   void _exited(int opening) {
@@ -447,10 +275,16 @@ final class MenuBridgeRelay {
     _removeModeWork = null;
   }
 
-  Map<String, Object?> get _state => {
-    'kind': 'state',
+  Map<String, Object?> get _activityIdentity => {
     'relay': identityHashCode(this),
     'generation': session.activeGeneration,
+    'activityConnection': ActivityProtocol.of(session).connection.value,
+  };
+  Map<String, Object?> get _state => {
+    'kind': 'state',
+    ..._activityIdentity,
+    'activityBlock': ActivityProtocol.of(session).block.value,
+    'activityAccountAbsent': ActivityProtocol.of(session).accountAbsent,
     'capabilities': [
       for (final name in session.hostCapabilities)
         if (_capabilities.contains(name)) name,
@@ -467,14 +301,18 @@ final class MenuBridgeRelay {
     // so does a pause question asked of it. A new opening ends that question,
     // but a hidden opening's exit is still awaited (within the same 3 s): its
     // cancelled work may not have exited yet. The next hide replaces it.
+    if (_opening != opening) {
+      ActivityProtocol.of(session).windowChanged();
+      if (_opening != null) _activities.retire();
+    }
     _unsubscribe(endPauses: _opening != opening);
     _opening = opening;
+    final activities = ActivityProtocol.of(session);
+    _activitiesVisible = activities.visible;
+    activities.addListener(_activityGateChanged);
     _eventWork = session.events
         .where((event) => _events.contains(event.name))
         .listen(_publishEvent);
-    _capabilityWork = session.capabilitiesChanged.listen(
-      (_) => _publishState(),
-    );
     _listened = mode()?..addListener(_publishState);
     _profileListened = ownProfileChanges?..addListener(_publishState);
     _presenceListened = presenceChanges?.call()?..addListener(_publishState);
@@ -488,6 +326,14 @@ final class MenuBridgeRelay {
       ),
     );
     return jsonEncode(_state);
+  }
+
+  bool _activitiesVisible = false;
+  void _activityGateChanged() {
+    final visible = ActivityProtocol.of(session).visible;
+    if (_activitiesVisible && !visible) _activities.forget();
+    _activitiesVisible = visible;
+    _publishState();
   }
 
   void _publishState() => _publish(_state);
@@ -546,24 +392,36 @@ final class MenuBridgeRelay {
     return null;
   }
 
-  void _publishEvent(BridgeEnvelope event) => _publish({
-    'kind': 'event',
-    'envelope': BridgeEnvelope(
-      protocolVersion: event.protocolVersion,
-      messageType: event.messageType,
-      name: event.name,
-      sessionGeneration: event.sessionGeneration,
-      sequence: event.sequence,
-      // An account event only moves the generation; its body stays here.
-      payload: switch (event.name) {
-        'marketplace.changed' =>
-          _withoutContact(event.payload) as Map<String, Object?>,
-        'marketplace.chatPushed' =>
-          _withoutContact(event.payload) as Map<String, Object?>,
-        _ => const {},
-      },
-    ).toJson(),
-  });
+  void _publishEvent(BridgeEnvelope event) {
+    if (event.name == activityInvalidatedEvent &&
+        !_activities.matchesEvent(event)) {
+      return;
+    }
+    _publish({
+      'kind': 'event',
+      'envelope': BridgeEnvelope(
+        protocolVersion: event.protocolVersion,
+        messageType: event.messageType,
+        name: event.name,
+        sessionGeneration: event.sessionGeneration,
+        sequence: event.sequence,
+        // An account event only moves the generation; its body stays here.
+        payload: switch (event.name) {
+          'marketplace.changed' =>
+            menuWithoutContact(event.payload) as Map<String, Object?>,
+          'marketplace.chatPushed' || 'marketplace.realtime' =>
+            menuWithoutContact(event.payload) as Map<String, Object?>,
+          activityInvalidatedEvent || activityConnectionEvent => {
+            'schemaVersion': event.payload['schemaVersion'],
+            'connectionGeneration': event.payload['connectionGeneration'],
+            if (event.name == activityInvalidatedEvent)
+              'scopeRef': event.payload['scopeRef'],
+          },
+          _ => const {},
+        },
+      ).toJson(),
+    });
+  }
 
   void _publish(Map<String, Object?> message) {
     final opening = _opening;
@@ -579,7 +437,7 @@ final class MenuBridgeRelay {
     );
   }
 
-  Future<String> _request(Object? payload) async {
+  Future<String> _request(Object? payload, Object? activityConnection) async {
     if (payload is! String) throw PlatformException(code: 'menu.invalidRelay');
     final request = BridgeEnvelope.fromJson(
       (jsonDecode(payload) as Map).cast<String, Object?>(),
@@ -587,15 +445,30 @@ final class MenuBridgeRelay {
     final id = request.correlationId!;
     // One answer per id: a reused id would hide the first one from cancel.
     if (_open.containsKey(id)) {
-      return jsonEncode(_error(request, id, 'menu.duplicate_request').toJson());
+      return jsonEncode(
+        menuRelayError(request, id, 'menu.duplicate_request').toJson(),
+      );
     }
     if (request.messageType != 'request' ||
         !requests.contains(request.name) ||
-        changesImages(request.name, request.payload)) {
-      return jsonEncode(_error(request, id, 'menu.relay_not_allowed').toJson());
+        changesImages(request.name, request.payload) ||
+        (request.name == 'wallpapers.imageStatus' &&
+            (request.accountContext != null ||
+                request.payload['audience'] != 'owner'))) {
+      return jsonEncode(
+        menuRelayError(request, id, 'menu.relay_not_allowed').toJson(),
+      );
+    }
+    if (request.name == 'socialSpaces.write' &&
+        menuRelaySpaceClientOnly.contains(request.payload['operation'])) {
+      return jsonEncode(
+        menuRelayError(request, id, 'menu.relay_not_allowed').toJson(),
+      );
     }
     if (request.sessionGeneration != session.activeGeneration) {
-      return jsonEncode(_answer(request, id, status: 'cancelled').toJson());
+      return jsonEncode(
+        menuRelayAnswer(request, id, status: 'cancelled').toJson(),
+      );
     }
     final owner = request.accountContext;
     final realOwner = owner == null ? null : _owners[owner.subject];
@@ -606,7 +479,7 @@ final class MenuBridgeRelay {
       // An owner this relay never handed out, or one from before an account
       // change: the page reads the account again.
       return jsonEncode(
-        _error(
+        menuRelayError(
           request,
           id,
           request.name.startsWith('marketplace.')
@@ -620,39 +493,159 @@ final class MenuBridgeRelay {
     }
     if (session.connectionModeChanging) {
       return jsonEncode(
-        _error(request, id, 'bridge.mode_changing', retryable: true).toJson(),
+        menuRelayError(
+          request,
+          id,
+          'bridge.mode_changing',
+          retryable: true,
+        ).toJson(),
+      );
+    }
+    final opening = _opening;
+    if (request.name == activityScopeMethod ||
+        activityScopedReads.contains(request.name) ||
+        activityScopedWrites.contains(request.name)) {
+      if (opening == null || realOwner == null) {
+        return jsonEncode(
+          menuRelayError(request, id, 'activities.staleScope').toJson(),
+        );
+      }
+      return _activities.forward(
+        opening,
+        request,
+        realOwner,
+        current: () =>
+            _opening == opening &&
+            session.activeGeneration == request.sessionGeneration &&
+            (request.payload['openIntent'] != true ||
+                activityConnection ==
+                    ActivityProtocol.of(session).connection.value) &&
+            sameActivityAccount(_owners[owner?.subject], realOwner),
+        send: (observe, members) => _forward(
+          request,
+          id,
+          realOwner,
+          onResponse: observe,
+          members: members,
+        ),
+        stale: () => jsonEncode(
+          menuRelayError(request, id, 'activities.staleScope').toJson(),
+        ),
+      );
+    }
+    if (request.name == 'socialSpaces.write' &&
+        request.payload['operation'] == 'deactivate') {
+      // The client's own page may still show this PARTY: keep its presence.
+      final ref = _partyRef(request.payload);
+      if (ref != null && _menuParty?.ref == ref) _menuParty = null;
+      if (ref != null && !CorePartyViewLeases.of(session).release(this, ref)) {
+        return jsonEncode(
+          menuRelayAnswer(
+            request,
+            id,
+            status: 'ok',
+            payload: const {'schemaVersion': 1, 'data': true},
+            owner: _toMenu(realOwner),
+          ).toJson(),
+        );
+      }
+    }
+    return _forward(
+      request,
+      id,
+      realOwner,
+      onResponse:
+          request.name == 'socialSpaces.read' &&
+              request.payload['operation'] == 'history' &&
+              request.payload['passive'] != true &&
+              realOwner != null
+          ? (response) {
+              // Opening a PARTY in the menu: hold it beside the client page.
+              final ref = _partyRef(request.payload);
+              if (ref == null ||
+                  (response.status ?? 'ok') != 'ok' ||
+                  _opening == null) {
+                return;
+              }
+              CorePartyViewLeases.of(session).hold(this, ref);
+              _menuParty = (ref: ref, owner: realOwner);
+            }
+          : null,
+    );
+  }
+
+  Future<String> _forward(
+    BridgeEnvelope request,
+    String id,
+    BridgeAccountContext? realOwner, {
+    void Function(BridgeEnvelope)? onResponse,
+    MenuActivityMembers? members,
+  }) async {
+    if (_open.containsKey(id)) {
+      return jsonEncode(
+        menuRelayError(request, id, 'menu.duplicate_request').toJson(),
+      );
+    }
+    final payload = members == null
+        ? request.payload
+        : members.command(request.name, request.payload);
+    if (payload == null) {
+      return jsonEncode(
+        menuRelayError(request, id, 'activities.staleScope').toJson(),
       );
     }
     final operation = session.beginRequest(
       request.name,
-      payload: request.payload,
+      payload: payload,
       accountContext: realOwner,
       timeout: _deadline,
     );
     _open[id] = (request.name, operation);
     try {
       final response = await operation.future;
+      onResponse?.call(response);
       return jsonEncode(
-        _answer(
+        menuRelayAnswer(
           request,
           id,
           status: response.status ?? 'ok',
           generation: response.sessionGeneration,
-          payload: _visiblePayload(request.name, response.payload),
+          payload: request.name.startsWith('socialSpaces.')
+              ? menuSpacePayload(response.payload, _opaquePerson)
+                    as Map<String, Object?>
+              : menuVisiblePayload(
+                  request.name,
+                  members?.response(request.name, response.payload) ??
+                      response.payload,
+                ),
           owner: _toMenu(response.accountContext),
         ).toJson(),
       );
     } on BridgeRemoteException catch (error) {
       return jsonEncode(
-        _error(request, id, error.code, retryable: error.retryable).toJson(),
+        menuRelayError(
+          request,
+          id,
+          error.code,
+          retryable: error.retryable,
+          payload: menuVisiblePayload(
+            request.name,
+            members?.response(request.name, error.activityDetails) ??
+                error.activityDetails,
+          ),
+        ).toJson(),
       );
     } on BridgeCancelledException {
-      return jsonEncode(_answer(request, id, status: 'cancelled').toJson());
+      return jsonEncode(
+        menuRelayAnswer(request, id, status: 'cancelled').toJson(),
+      );
     } on BridgeStaleGenerationException {
-      return jsonEncode(_answer(request, id, status: 'cancelled').toJson());
+      return jsonEncode(
+        menuRelayAnswer(request, id, status: 'cancelled').toJson(),
+      );
     } on BridgeTimeoutException {
       return jsonEncode(
-        _error(request, id, 'bridge.timeout', retryable: true).toJson(),
+        menuRelayError(request, id, 'bridge.timeout', retryable: true).toJson(),
       );
     } finally {
       _open.remove(id);
@@ -660,84 +653,13 @@ final class MenuBridgeRelay {
   }
 
   String? _cancel(Object? payload) {
-    if (payload is String) unawaited(_open.remove(payload)?.$2.cancel());
+    if (payload is String) {
+      final work = _open[payload];
+      if (work != null && !activityScopedWrites.contains(work.$1)) {
+        _open.remove(payload);
+        unawaited(work.$2.cancel());
+      }
+    }
     return null;
   }
-
-  /// Two reads carry more than the hall shows: the account read needs only its
-  /// state and owner, and the contact number stays out of this engine.
-  static Map<String, Object?> _visiblePayload(
-    String name,
-    Map<String, Object?> payload,
-  ) => switch (name) {
-    'account.getCurrent' => {
-      'schemaVersion': payload['schemaVersion'],
-      'state': payload['state'],
-    },
-    // Image bytes carry no person; everything else loses the private keys.
-    _
-        when name.startsWith('imageCache.') ||
-            _images.contains(name.split('.').last) =>
-      payload,
-    _ => _withoutContact(payload) as Map<String, Object?>,
-  };
-
-  /// Contact details and account ids (a legacy account's id included) never
-  /// enter the menu engine, wherever they sit in a reply or push. None of the
-  /// three pages reads these keys.
-  static const _contactKeys = {
-    'userMobile',
-    'email',
-    'accountId',
-    'legacyAccountId',
-    'userId',
-    'scmUserId',
-    'scmMemberId',
-    'memberId',
-  };
-  static const _images = {'shipImage', 'logo', 'wideImage', 'media'};
-
-  static Object? _withoutContact(Object? value) => switch (value) {
-    final Map<dynamic, dynamic> row => <String, Object?>{
-      for (final entry in row.entries)
-        if (!_contactKeys.contains(entry.key))
-          entry.key as String: _withoutContact(entry.value),
-    },
-    final List<dynamic> rows => [for (final row in rows) _withoutContact(row)],
-    _ => value,
-  };
-
-  BridgeEnvelope _error(
-    BridgeEnvelope request,
-    String id,
-    String code, {
-    bool retryable = false,
-  }) => BridgeEnvelope(
-    protocolVersion: request.protocolVersion,
-    messageType: 'response',
-    name: request.name,
-    correlationId: id,
-    sessionGeneration: request.sessionGeneration,
-    payload: const {},
-    status: 'error',
-    error: BridgeErrorBody(code: code, message: code, retryable: retryable),
-  );
-
-  BridgeEnvelope _answer(
-    BridgeEnvelope request,
-    String id, {
-    required String status,
-    int? generation,
-    Map<String, Object?> payload = const {},
-    BridgeAccountContext? owner,
-  }) => BridgeEnvelope(
-    protocolVersion: request.protocolVersion,
-    messageType: 'response',
-    name: request.name,
-    correlationId: id,
-    sessionGeneration: generation ?? request.sessionGeneration,
-    accountContext: owner,
-    payload: payload,
-    status: status,
-  );
 }

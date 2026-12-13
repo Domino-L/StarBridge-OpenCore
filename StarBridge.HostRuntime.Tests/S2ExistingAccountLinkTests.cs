@@ -181,7 +181,7 @@ internal static class S2ExistingAccountLinkTests
         {
             Business = new(Links);
             var coordinator = new ScmAccountCompatibilityCoordinator(new IdentityLinkCoordinator(Authorization, Links, Store), Links, Store);
-            Host = new(new OAuthPkceClient(_http, new Vault(), ScmOAuthOptions.CreateDefault()), new ScmProfileCacheStore(),
+            Host = new(new OAuthPkceClient(_http, new Vault(), RelayTestOptions.Create()), new ScmProfileCacheStore(),
                 "development", () => null, initialSession: Session, compatibilityReader: new S2CompatibilityReader(coordinator, Relay),
                 friends: new StarBridge.HostRuntime.Friends.FriendsReader(new Uri("https://synthetic.invalid"), Business),
                 communities: new StarBridge.HostRuntime.Communities.CommunityClient(new Uri("https://synthetic.invalid"), Business));
@@ -273,7 +273,7 @@ internal static class S2ExistingAccountLinkTests
             {
                 using var legacy = new HttpClient(new RejectUnexpectedProofHandler());
                 var http = new ScmHttpClient(new LinkWireHandler(status));
-                var client = new IdentityLinkClient(http, legacy, ScmOAuthOptions.CreateDefault(),
+                var client = new IdentityLinkClient(http, legacy, RelayTestOptions.Create(),
                     () => new Uri("http://127.0.0.1:18767/"));
                 return await client.ConsumeProofAsync(session, proof, token);
             }

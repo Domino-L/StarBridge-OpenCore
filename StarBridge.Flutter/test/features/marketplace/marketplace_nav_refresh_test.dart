@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/routing/chat_window_entry.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_attention.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_banner.dart';
@@ -205,18 +206,45 @@ void main() {
     expect(p.fake.calls, isNot(contains('trade:list')));
     noHall(p.fake);
     final listings = tester.widget<MarketplaceListingsPage>(find.byType(MarketplaceListingsPage)).controller;
-    for (final operation in ['create', 'update', 'delete', 'visibility']) {
-      final row = <String, Object?>{'id': operation, 'name': 'fixture', 'visible': true};
-      p.rows..clear()..add(row);
+    const row = {'id': 'L1', 'name': 'fixture', 'visible': true, 'price': 10};
+    p.rows.add(row);
+    p.fake.calls.clear();
+    expect(await listings.write('create', {'itemId': 1, 'price': 10}), isTrue);
+    await frames(tester);
+    expect(c.myListings.single['id'], 'L1');
+    // The fixture returns no ID, so sync merges just the first page.
+    expect(p.fake.calls.where((v) => v == 'listings:read'), hasLength(1));
+
+    for (final (operation, change) in [
+      ('update', <String, Object?>{'price': 12}),
+      ('visibility', <String, Object?>{'visible': false}),
+    ]) {
+      p.rows[0] = {...p.rows.single, ...change};
       p.fake.calls.clear();
-      expect(await listings.write(operation, {'id': operation}), isTrue);
-      expect(c.myListings.single['id'], operation);
-      // Listings readback plus the hall's own paged snapshot read.
-      expect(p.fake.calls.where((v) => v == 'listings:read'), hasLength(2));
+      expect(await listings.write(operation, {'id': 'L1', ...change}), isTrue);
+      expect(c.myListings.single[change.keys.single], change.values.single);
+      await frames(tester);
+      expect(c.myListings.single['id'], 'L1');
+      expect(c.myListings.single[change.keys.single], change.values.single);
+      expect(p.fake.calls.where((v) => v == 'order'), hasLength(1));
+      // The fixture has no detail projection, so visibility falls back to an own page.
+      expect(p.fake.calls.where((v) => v == 'listings:read'), hasLength(1));
     }
-    p.rows..clear()..add({'id': 'batch', 'name': 'fixture', 'visible': false});
-    await listings.setVisibility([{'id': 'batch', 'name': 'fixture'}], false);
-    expect(c.myListings.single['visible'], isFalse);
+    p.rows[0] = {...p.rows.single, 'visible': true};
+    p.fake.calls.clear();
+    final batch = await listings.setVisibility([c.myListings.single], true);
+    expect(batch.single['success'], isTrue);
+    expect(c.myListings.single['visible'], isTrue);
+    await frames(tester);
+    expect(p.fake.calls.where((v) => v == 'order'), hasLength(1));
+    expect(p.fake.calls.where((v) => v == 'listings:read'), hasLength(1));
+
+    p.rows.clear();
+    p.fake.calls.clear();
+    expect(await listings.write('delete', {'id': 'L1'}), isTrue);
+    expect(c.myListings, isEmpty);
+    await frames(tester);
+    expect(p.fake.calls.where((v) => v == 'listings:read' || v == 'order'), isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -364,21 +392,30 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('unread trade message row requests the trade inbox destination', (tester) async {
+  testWidgets('unread trade message row opens the chat window trade section', (tester) async {
     wide(tester);
     final p = NavPort();
     final c = MarketplaceController(p);
     final chat = MarketplaceChatController(p);
     final attention = MarketplaceAttention(c, chat);
     String? route;
+    final openings = <OpenChatWindowIntent>[];
     c.openDestination = (value) => route = value;
     addTearDown(() { attention.dispose(); chat.dispose(); c.dispose(); });
-    await tester.pumpWidget(preview(MarketplaceAttentionCard(attention, open: c.openMyTrades), AppearanceMode.dark));
+    await tester.pumpWidget(preview(ChatWindowScope(
+      openWindow: (intent) async => openings.add(intent),
+      child: MarketplaceAttentionCard(attention, open: c.openMyTrades),
+    ), AppearanceMode.dark));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey(('market-attention-row', 'messages'))));
     await frames(tester);
-    expect(route, '/messages');
-    expect(chat.takeRequest(), '');
+    expect(route, isNull);
+    expect(openings, hasLength(1));
+    expect(openings.single.trade, isTrue);
+    expect(openings.single.tradeReference, isNull);
+    expect(openings.single.target, isNull);
+    expect(openings.single.group, isNull);
+    expect(chat.takeRequest(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

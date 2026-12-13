@@ -12,6 +12,9 @@ internal sealed record FriendView(string Callsign, string GameId, string Relatio
     string? AvatarImageData, DateTimeOffset UpdatedAt)
 {
     [JsonIgnore] public string AccountId { get; init; } = "";
+    [JsonIgnore] public string? AvatarSourceUrl { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IdentityUnavailable { get; init; }
     [JsonIgnore] public string? ObservedPresence { get; init; }
     // False when Relay cannot deliver a request to this search result.
     [JsonIgnore] public bool Addable { get; init; } = true;
@@ -58,12 +61,14 @@ internal sealed partial class FriendsReader : IDisposable
     {
         init { if (RealtimeClient is { } client) client.Diagnostic = value; }
     }
-    internal FriendsReader(Uri origin, HttpMessageHandler? handler = null, bool realtime = false)
+    internal FriendsReader(Uri origin, HttpMessageHandler? handler = null, bool realtime = false,
+        Func<Uri, CancellationToken, Task<byte[]?>>? rsiAvatarDownload = null)
     {
         if (!origin.IsAbsoluteUri || origin.UserInfo.Length != 0 || origin.Query.Length != 0 ||
             origin.Fragment.Length != 0 || (origin.Scheme != "https" && !(origin.Scheme == "http" && origin.IsLoopback)))
             throw new ArgumentException("A trusted Relay origin is required.", nameof(origin));
         _origin = origin;
+        _rsiAvatarDownload = rsiAvatarDownload ?? RsiAvatarImage.DownloadAsync;
         _http = new(handler ?? new HttpClientHandler {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli

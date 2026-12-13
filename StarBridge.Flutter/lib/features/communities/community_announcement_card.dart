@@ -1,6 +1,20 @@
 import 'package:flutter/material.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
+import 'community_announcements_copy.dart';
+
+Widget communityAnnouncementState(BuildContext context, String state) {
+  final colors = context.tokens.colors;
+  final color = switch (state) {
+    'published' => colors.success,
+    'withdrawn' => colors.warning,
+    _ => colors.textSecondary,
+  };
+  return Text(
+    communityAnnouncementText(context, state),
+    style: TextStyle(color: color, fontWeight: FontWeight.w600),
+  );
+}
 
 class CommunityAnnouncementCard extends StatelessWidget {
   const CommunityAnnouncementCard({

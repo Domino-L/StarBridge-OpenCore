@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Onboarding;
 using StarBridge.HostRuntime.Settings;
@@ -40,11 +41,36 @@ internal static class FirstUseOnlineReviewBridgeTests
         await Case("new setup without a log cannot begin online through the subset route", NoLogBeginDenied);
         await Case("real PKCE login, review, polling and confirmation keep the installed local owner", Matching);
         await Case("strict wire rejects stale revisions, generations, contexts and invented actions", Strict);
+        await Case("online review errors record only action and code alongside legacy identity notes", DiagnosticCodes);
         await Case("fresh confirmation observes actual revocation and never grants online completion", Revoked);
         await Case("cancel waits for actual OAuth exit and preserves independent local data", Drain);
         await Case("cold started candidates expose recovery, not a fresh-login or cleanup receipt", Cold);
         await Case("a replaced login invalidates previous review before authorization begins", ReplacedLogin);
         await Case("real Composite routing retains device preferences and sanitizes display-only facts", Composite);
+    }
+    private static async Task DiagnosticCodes()
+    {
+        using var f = new FirstUseOnlineReturnTests.Fixture(); await f.Prepare();
+        var directory = Path.Combine(f.Local.Root, "review-diagnostics");
+        using var root = HostDataRoot.PushPreparedTestRoot(directory);
+        var previous = FirstUseIdentityDiagnostics.Last ?? "start";
+        const string reason = "diagnostic-test-before";
+        FirstUseIdentityDiagnostics.Note(reason);
+        const string privateInput = "Synthetic-Handle";
+        var read = await Send(f, FirstUseOnlineReviewBridgeDispatcher.ReadRequest,
+            new { schemaVersion = privateInput });
+        var unknown = await Send(f, "onboarding.onlineReview." + privateInput);
+        FirstUseIdentityDiagnostics.Note(reason);
+        var lines = File.ReadAllLines(Path.Combine(directory, FirstUseIdentityDiagnostics.FileName));
+        const string timestamp = @"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} [+-]\d{2}:\d{2}\] ";
+        Check(read.Response.Error?.Code == "firstUse.invalid_request" &&
+            unknown.Response.Error?.Code == "firstUse.invalid_request" && lines.Length == 3,
+            "The dispatcher records both caught and ordinary errors without disturbing legacy deduplication.");
+        Check(Regex.IsMatch(lines[0], timestamp + $"installedIdentity from={Regex.Escape(previous)} to={reason}$") &&
+            FirstUseIdentityDiagnostics.Last == reason, "Legacy Note format and Last are intact.");
+        Check(Regex.IsMatch(lines[1], timestamp + @"onlineReview action=read code=firstUse\.invalid_request$") &&
+            Regex.IsMatch(lines[2], timestamp + @"onlineReview action=other code=firstUse\.invalid_request$") &&
+            lines.All(line => !line.Contains(privateInput, StringComparison.Ordinal)), "Only canonical action and code are logged.");
     }
     private static async Task Read()
     {

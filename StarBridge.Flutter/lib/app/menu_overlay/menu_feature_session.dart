@@ -15,6 +15,7 @@ abstract class MenuFeatureSession implements MenuFeatureLease {
     this.publish,
     Stream<void> invalidations, {
     Locale Function()? locale,
+    this.accountAvailable,
   }) : locale = locale ?? _defaultLocale {
     _subscription = invalidations.listen((_) {
       generation++;
@@ -30,6 +31,7 @@ abstract class MenuFeatureSession implements MenuFeatureLease {
   }
   static Locale _defaultLocale() => const Locale('zh', 'CN');
   final Locale Function() locale;
+  final bool Function()? accountAvailable;
   AppStrings get strings => AppStrings.resolve(locale());
   final void Function(Map<String, Object?>) publish;
   late final StreamSubscription<void> _subscription;
@@ -155,6 +157,14 @@ abstract class MenuFeatureSession implements MenuFeatureLease {
 
   Future<void> refresh({bool silent = false}) async {
     if (disposed || !visible || _busy || _writing) return;
+    if (accountAvailable?.call() == false) {
+      _actions.clear();
+      _silentKeys.clear();
+      _readFeedback = null;
+      reset();
+      emit({'state': 'signInRequired'});
+      return;
+    }
     _busy = true;
     silentRead = silent;
     _readFeedback = silent

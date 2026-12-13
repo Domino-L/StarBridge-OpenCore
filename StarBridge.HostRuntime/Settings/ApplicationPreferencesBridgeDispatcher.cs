@@ -6,7 +6,7 @@ using System.Text.Json;
 public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispatcher
 {
     public static IReadOnlyList<string> AdvertisedCapabilities { get; } =
-        ["applicationPreferences.read", "applicationPreferences.write", "applicationPreferences.menu", "applicationPreferences.menu.recovery", "applicationPreferences.menu.startup"];
+        ["applicationPreferences.read", "applicationPreferences.write", "applicationPreferences.menu", "applicationPreferences.menu.recovery", "applicationPreferences.menu.startup", "applicationPreferences.menu.externalBrowser"];
 
     private readonly IApplicationPreferencesStore _store;
     private readonly IApplicationStartupRegistration _startupRegistration;
@@ -15,6 +15,8 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
     private ApplicationPreferencesReadResult? _current;
     private readonly MenuPreferencesStore? _menu;
     private readonly MenuSessionRecoveryStore? _menuRecovery;
+    // Device-local, account-free: local mode can use the default-browser window too.
+    private readonly MenuExternalBrowserStore? _externalBrowser;
     public IMenuHotkeyPreferences? MenuHotkeyPreferences => _menu;
     private readonly Lazy<string?> _initialLocale;
     private readonly Lazy<ApplicationPreferencesSnapshot> _initialPresentation;
@@ -49,6 +51,7 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
     {
         _menu = new MenuPreferencesStore(dataRoot);
         _menuRecovery = new MenuSessionRecoveryStore(dataRoot);
+        _externalBrowser = new MenuExternalBrowserStore(dataRoot);
     }
 
     internal ApplicationPreferencesBridgeDispatcher(
@@ -110,6 +113,8 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
                 "applicationPreferences.menu.begin" => BeginMenu(request),
                 "applicationPreferences.menu.finish" => FinishMenu(request),
                 "applicationPreferences.menu.startup" => StartupMenu(request),
+                "applicationPreferences.menu.externalBrowser.get" => ReadExternalBrowser(request),
+                "applicationPreferences.menu.externalBrowser.update" => WriteExternalBrowser(request),
                 _ => throw new BridgeProtocolException(
                     BridgeErrorCodes.InvalidEnvelope,
                     "Unsupported application preferences request.")
@@ -178,10 +183,10 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
 
     private BridgeEnvelope WriteMenu(BridgeEnvelope request)
     {
-        RejectUnknownProperties(request.Payload, "schemaVersion", "expectedRevision", "layout", "settings");
+        RejectUnknownProperties(request.Payload, "schemaVersion", "expectedRevision", "layout", "settings", "tools");
         if (_menu is null) throw new ApplicationPreferencesException("menuPreferences.unavailable", "Storage unavailable");
         var revision = RequireNonNegativeInt64(request.Payload, "expectedRevision");
-        var value = _menu.Save(revision, RequireObject(request.Payload, "layout"), RequireObject(request.Payload, "settings"));
+        var value = _menu.Save(revision, RequireObject(request.Payload, "layout"), RequireObject(request.Payload, "settings"), request.Payload.TryGetProperty("tools", out var tools) ? RequireObject(request.Payload, "tools") : null);
         return MenuResponse(request, value);
     }
 
@@ -212,8 +217,44 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
         return BridgeEnvelope.Response(request, new { schemaVersion = 1, safe = _menu.BeginStartup(token.GetString()!) }, preserveRequestAccountContext: false);
     }
 
+    private BridgeEnvelope ReadExternalBrowser(BridgeEnvelope request)
+    {
+        RejectUnknownProperties(request.Payload, "schemaVersion");
+        var value = _externalBrowser?.ReadStrict() ?? MenuExternalBrowserStore.Default;
+        return BridgeEnvelope.Response(request, MenuExternalBrowserStore.Payload(value), preserveRequestAccountContext: false);
+    }
+
+    // A partial patch: {schemaVersion, patch: {mode?, fallbackNoticeShown?, bounds?}}.
+    private BridgeEnvelope WriteExternalBrowser(BridgeEnvelope request)
+    {
+        var fields = request.Payload.EnumerateObject().ToList();
+        if (fields.Any(p => p.Name is not ("schemaVersion" or "patch")) ||
+            fields.Count(p => p.Name == "patch") != 1 || fields.Count(p => p.Name == "schemaVersion") != 1 ||
+            !request.Payload.TryGetProperty("patch", out var patch))
+            throw new ApplicationPreferencesException("menuExternalBrowser.invalid", "Invalid external browser preference");
+        if (_externalBrowser is null) throw new ApplicationPreferencesException("menuExternalBrowser.unavailable", "Storage unavailable", true);
+        var value = _externalBrowser.Update(patch);
+        return BridgeEnvelope.Response(request, MenuExternalBrowserStore.Payload(value), preserveRequestAccountContext: false);
+    }
+
     private static BridgeEnvelope MenuResponse(BridgeEnvelope request, MenuPreferencesStore.Snapshot value) =>
-        BridgeEnvelope.Response(request, new { schemaVersion = 1, revision = value.Revision, layout = value.Layout, settings = value.Settings }, preserveRequestAccountContext: false);
+        BridgeEnvelope.Response(request, MenuPayload(value), preserveRequestAccountContext: false);
+
+    private static Dictionary<string, object?> MenuPayload(MenuPreferencesStore.Snapshot value)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["schemaVersion"] = 1,
+            ["revision"] = value.Revision,
+            ["layout"] = value.Layout,
+            ["settings"] = value.Settings
+        };
+        if (value.Tools is { } tools) payload["tools"] = tools;
+        // D402: read-only, never saved back. The menu opens SCM favourites on
+        // the website root of the region startup resolved (one of two roots).
+        payload["scmWebsiteRoot"] = StarBridge.HostRuntime.Auth.ScmWebsiteRouting.CurrentRoot.AbsoluteUri;
+        return payload;
+    }
 
     private BridgeEnvelope Update(BridgeEnvelope request)
     {
@@ -233,6 +274,7 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
             "appearancePreviewGuideSeen",
             "holidayAppearance",
             "performanceMode",
+            "showOrganizationPresence",
             "readOwnHealth",
             "readOwnHealthInBackground",
             "applicationBehavior");
@@ -293,12 +335,24 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
         if (loaded.Snapshot.StartupChoiceMade &&
             !_startupRegistration.TrySetEnabled(
                 loaded.Snapshot.LaunchAtStartup,
-                out _))
+                out var startupError))
         {
-            throw new ApplicationPreferencesException(
-                ApplicationPreferencesStableErrors.StartupRegistrationFailed,
-                "Windows startup registration could not be synchronized.",
-                retryable: true);
+            // Initial reconciliation is best-effort. Cache the saved preferences
+            // below so unrelated reads/writes stay usable; retry on next launch.
+            // Never forward arbitrary registration details (which may contain paths).
+            var exceptionType = startupError switch
+            {
+                nameof(IOException) => nameof(IOException),
+                nameof(UnauthorizedAccessException) => nameof(UnauthorizedAccessException),
+                nameof(System.Security.SecurityException) => nameof(System.Security.SecurityException),
+                _ => "unknown"
+            };
+            try
+            {
+                System.Diagnostics.Trace.TraceWarning("{0} ({1}).",
+                    ApplicationPreferencesStableErrors.StartupRegistrationFailed, exceptionType);
+            }
+            catch (Exception) { /* A trace listener must not interrupt preferences loading. */ }
         }
 
         if (loaded.MigrationPending)
@@ -394,6 +448,8 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
                 ? RequireBoolean(patch, "holidayAppearance") : current.HolidayAppearance,
             PerformanceMode = patch.TryGetProperty("performanceMode", out _)
                 ? RequireBoolean(patch, "performanceMode") : current.PerformanceMode,
+            ShowOrganizationPresence = patch.TryGetProperty("showOrganizationPresence", out _)
+                ? RequireBoolean(patch, "showOrganizationPresence") : current.ShowOrganizationPresence,
             ReadOwnHealth = patch.TryGetProperty("readOwnHealth", out _)
                 ? RequireBoolean(patch, "readOwnHealth") : current.ReadOwnHealth,
             ReadOwnHealthInBackground = patch.TryGetProperty("readOwnHealthInBackground", out _)
@@ -426,6 +482,7 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
                     ["appearancePreviewGuideSeen"] = result.Snapshot.AppearancePreviewGuideSeen,
                     ["holidayAppearance"] = result.Snapshot.HolidayAppearance,
                     ["performanceMode"] = result.Snapshot.PerformanceMode,
+                    ["showOrganizationPresence"] = result.Snapshot.ShowOrganizationPresence,
                     ["readOwnHealth"] = result.Snapshot.ReadOwnHealth,
                     ["readOwnHealthInBackground"] = result.Snapshot.ReadOwnHealthInBackground,
                     ["applicationBehavior"] = new Dictionary<string, object?>

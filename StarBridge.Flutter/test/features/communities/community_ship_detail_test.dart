@@ -274,7 +274,8 @@ void main() {
             _catalog,
           );
           final size = tester.getSize(artwork);
-          expect(size.width / size.height, greaterThan(2.7));
+          expect(size.width / size.height, closeTo(2.4, .01));
+          expect(tester.widget<CommunityCatalogShipImage>(artwork).fit, BoxFit.cover);
           expect(find.byIcon(Icons.flag_outlined), findsNothing);
           expect(port.imageReads, 0);
           expect(port.reports, 0);
@@ -320,7 +321,7 @@ void main() {
           ..withCatalog = false;
         addTearDown(port.changes.close);
         await _open(tester, port, const Locale('zh', 'CN'));
-        expect(find.text('尚无可用舰船图片。'), findsOneWidget);
+        expect(find.byKey(const Key('ship-info-placeholder')), findsOneWidget);
         expect(find.byIcon(Icons.flag_outlined), findsNothing);
         expect(port.imageReads, 0);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);

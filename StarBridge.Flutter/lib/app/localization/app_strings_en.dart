@@ -1,4 +1,7 @@
+import 'page_state_strings.dart';
+import 'account_header_strings.dart';
 import 'leaderboard_strings.dart';
+import 'points_strings.dart';
 import 'menu_overlay_strings.dart';
 import 'room_tag_strings.dart';
 import 'community_tag_strings.dart';
@@ -8,6 +11,7 @@ import 'notification_audio_strings.dart';
 import 'profile_settings_strings.dart';
 import 'official_fleet_strings.dart';
 import 'official_fleet_rally_strings.dart';
+import 'organization_activity_strings_en.dart';
 import 'party_rooms_strings.dart';
 import 'friends_strings.dart';
 import 'communities_strings.dart';
@@ -20,6 +24,7 @@ import 'local_profile_strings.dart';
 import 'startup_strings.dart';
 import 'account_migration_strings.dart';
 import 'gameplay_time_strings.dart';
+import 'local_records_strings.dart';
 import 'game_log_strings.dart';
 import 'help_support_strings.dart';
 import 'overlay_settings_strings.dart';
@@ -31,10 +36,17 @@ import 'exec_hangar_strings.dart';
 import 'key_bindings_strings.dart';
 import 'catalog_strings.dart';
 import 'mission_records_strings.dart';
+import 'contract_collaboration_strings.dart';
 import 'terminal_strings.dart';
+import 'social_spaces_strings.dart';
+import 'lobby_strings.dart';
 
 const englishAppStrings = <String, String>{
+  ...pageStateEn,
   ...leaderboardEn,
+  ...spacesEn,
+  ...lobbyEn,
+  ...pointsEn,
   ...menuOverlayEn,
   'account.error.compatibilityProofRejected':
       'The linking proof is invalid or expired. Start account linking again.',
@@ -44,6 +56,7 @@ const englishAppStrings = <String, String>{
   ...keyBindingsEn,
   ...catalogEn,
   ...missionRecordsEn,
+  ...contractCollaborationEn,
   ...terminalEn,
   ...achievementsEn,
   ...handleMismatchEn,
@@ -85,13 +98,20 @@ const englishAppStrings = <String, String>{
   'navigation.achievements.description':
       'Your collection and journey through the stars',
   'navigation.personal': 'Personal',
+  'navigation.collapse': 'Collapse sidebar',
+  'settings.sidebarHoverPeek': 'Expand sidebar on hover',
+  'navigation.expand': 'Expand sidebar',
+  'common.text.expand': 'Show full text',
+  'common.text.collapse': 'Show less',
+  'navigation.collapse.narrow':
+      'The window is narrow, so the sidebar stays collapsed',
   'deferredFeature.title': 'Coming soon',
   'comingSoon.body':
       '{feature} is in development and will appear here when it launches.',
   'comingSoon.section': '{feature} is coming soon.',
   'deferredFeature.marketplace.body': 'Trading and services are in development and will appear here when they launch.',
   'deferredFeature.tools.body': 'Personal utilities are in development and will appear here when they launch.',
-  'top.overlayScene': 'Info source',
+  'top.overlayScene': 'Overlay info source',
   'top.friends': 'Friends',
   'top.notifications': 'Notifications',
   'top.account': 'Account',
@@ -110,6 +130,7 @@ const englishAppStrings = <String, String>{
   ...englishPrivacyScopeSettingsStrings,
   ...englishOfficialFleetStrings,
   ...englishOfficialFleetRallyStrings,
+  ...englishOrganizationActivityStrings,
   ...englishPartyRoomsStrings,
   ...englishRoomTagStrings,
   ...englishCommunityTagStrings,
@@ -119,15 +140,27 @@ const englishAppStrings = <String, String>{
   ...englishLocalProfileStrings,
   ...englishStartupStrings,
   ...gameplayTimeEn,
+  ...localRecordsEnglish,
   ...accountMigrationEn,
   ...gameLogEn,
+  ...accountHeaderEn,
   ...helpSupportEnUs,
   ...overlaySettingsEn,
   ...homeEn,
   'account.notSignedIn': 'Not signed in',
+  'account.menu.signedOutNote': 'Sign in to show your profile, friends and notifications. Other tools work signed out.',
+  'account.menu.recoveringNote':
+      'Your account connection is recovering; switch once it is back.',
+  'account.menu.invisibleNote':
+      'Friends see you offline; you can still send and receive messages.',
+  'account.menu.onlineNote': 'In game shows automatically; no need to switch.',
   'account.connectionPending': 'Account unconfirmed',
-  'account.offlineMode': 'Offline mode',
+  'account.offlineMode': 'Offline',
   'account.loading': 'Reading account state…',
+  'account.menu.signingIn': 'Signing in in your browser…',
+  'account.menu.signingOut': 'Signing out…',
+  'account.menu.signedOutStatus':
+      'Not signed in · Friends, chat and more after sign-in',
   'account.signedOut.title': 'Continue with your SCM account',
   'account.signedOut.body': 'Authorization completes in your system browser. Sign-in credentials stay in StarBridge\'s local account service and are never exposed to the interface.',
   'account.credentialUnavailable.title': 'SCM is temporarily unavailable',
@@ -142,6 +175,7 @@ const englishAppStrings = <String, String>{
   'account.login.menu': 'Sign in',
   'account.login.waiting': 'Complete authorization in your browser. StarBridge will continue when you return.',
   'account.login.cancel': 'Cancel sign-in',
+  'account.accountChanged.restart': 'Your account details changed. Restart StarBridge.',
   'account.login.cancelling': 'Cancelling sign-in…',
   'account.login.cancelled':
       'Sign-in was cancelled. You can retry at any time.',
@@ -199,6 +233,10 @@ const englishAppStrings = <String, String>{
   'account.cache.cleared':
       'The local profile cache for this account was cleared.',
   'account.logout.action': 'Sign out',
+  'draft.exit.saveFailed':
+      'Drafts could not be saved. Please retry, or choose Quit anyway.',
+  'draft.exit.saving': 'Saving drafts…',
+  'draft.exit.quitAnyway': 'Quit anyway',
   'account.logout.signingOut': 'Signing out…',
   'account.logout.success': 'You are fully signed out of SCM.',
   'account.compatibility.title': 'Legacy data compatibility',
@@ -296,6 +334,27 @@ const englishAppStrings = <String, String>{
   'account.compatibility.createDialog.body': 'New users need this internal profile for legacy fleet, friend, and chat capabilities. It cannot recover any old-account history.',
   'account.compatibility.createDialog.confirm': 'Create compatibility profile',
   'account.error.hostUnavailable': 'The local account service is temporarily unavailable, so account state cannot be read.',
+  'account.error.overseasRouteUnreachable': 'SCM could not connect over the overseas route. If you are in mainland China, turn off your proxy or game accelerator, select Automatic or Mainland China under Settings › SCM route, then select Detect route again.',
+  'account.error.domesticRouteUnreachable': 'The mainland China route could not connect. In Settings › SCM route, switch to Automatic or Overseas and try again.',
+  'settings.scmRoute.domestic': 'Mainland China',
+  'settings.scmRoute.redetect': 'Detect route again',
+  'settings.scmRoute.detecting': 'Detecting the route…',
+  'settings.scmRoute.detectedDomestic': 'Detected route: Mainland China.',
+  'settings.scmRoute.detectedDomesticUnavailable': 'You’re in Mainland China, but the Mainland China route is temporarily unreachable, so the overseas route is selected.',
+  'settings.scmRoute.detectedOverseas': 'Detected route: Overseas.',
+  'settings.scmRoute.detectedUnknown':
+      'Your region could not be detected. Try again shortly.',
+  'settings.scmRoute.unknownOverseas':
+      'Your region could not be detected. The overseas route still applies.',
+  'settings.scmRoute.redetectFailed':
+      'Could not detect the route again. Try again.',
+  'settings.scmRoute.loginBusy':
+      'Wait for sign-in to finish before detecting the route again.',
+  'settings.scmRoute.noRestart': 'No restart is needed.',
+  'settings.scmRoute.fixedDomestic': 'Mainland China mode is selected.',
+  'settings.scmRoute.fixedOverseas': 'Overseas mode is selected.',
+  'account.error.authorizationExpired': 'Authorization expired. Sign in again.',
+  'account.error.authorizationIncomplete': 'The authorization result was incomplete. Sign in again.',
   'account.error.timeout':
       'The operation timed out. Refresh the status and try again.',
   'account.error.sessionChanged':
@@ -307,13 +366,21 @@ const englishAppStrings = <String, String>{
   'account.error.writeForbidden':
       'This account cannot edit profile preferences.',
   'account.error.profileReadForbidden': 'Access to this account profile was denied. Check your account authorization.',
+  'account.login.browserFallback': "The browser could not open automatically. Copy the link below and open it in any browser to finish signing in.",
+  'account.login.copyLink': "Copy link",
+  'account.login.linkCopied': "Copied",
+  'account.error.writeUnavailable': 'SCM is temporarily unreachable. Your profile has not been saved. Check your connection and try again.',
   'account.error.writeConflict':
       'The profile changed elsewhere. Reload it before saving again.',
   'account.error.directoryUnavailable': 'The SCM time-zone directory is unavailable. No profile fields were changed.',
   'account.error.invalidResponse': 'The local account service returned incompatible profile data. Processing stopped safely.',
   'account.error.writeRejected':
       'The profile change is invalid and was not sent.',
-  'account.error.localMode': 'You are in local mode and cannot sign in.',
+  'account.error.localMode': 'Available after sign-in',
+  'profile.publicRsi.lookup': 'Find an RSI public profile',
+  'profile.publicRsi.organization': 'Find a public RSI organization',
+  'profile.publicRsi.mutualFriends': 'Mutual friends',
+  'profile.publicRsi.relationship': 'Friend status',
   'account.error.unavailable':
       'Account data is temporarily unavailable. Please try again.',
   'account.error.compatibilityUnavailable':
@@ -369,16 +436,14 @@ const englishAppStrings = <String, String>{
   'connection.account.limited.title': 'Some synchronization is unavailable',
   'connection.account.limited.detail': 'The operation did not finish. Existing data is preserved and can be retried.',
   'connection.account.actionFailed.title': 'Account action needs attention',
+  'connection.account.readSlow.title': 'Account status is taking too long',
+  'connection.account.readSlow.detail': 'The account service is not responding. You can sign in now or retry later.',
   'connection.relay.unavailable.title': 'Legacy data service unavailable',
   'connection.relay.unavailable.detail': 'Your SCM account and migrated features remain available. Legacy data and online collaboration are temporarily unavailable.',
   'connection.action.retryNow': 'Retry now',
-  'connection.account.restorePending.title': 'Online recovery is unfinished',
-  'connection.account.restorePending.detail': 'The previous recovery did not finish. Account access is paused until you continue.',
-  'connection.action.restoreOnline': 'Continue online recovery',
-  'startup.onlineRecoveryRequired': 'Online recovery needed',
-  'startup.onlineRecovery.detail': 'Enter the app, then select “Continue online recovery”. Your existing account data has not been cleared.',
   'connection.action.retrying': 'Retrying…',
   'window.minimize': 'Minimize',
+  'window.openInMain': 'Open in main window',
   'window.maximize': 'Maximize',
   'window.restore': 'Restore',
   'window.close': 'Close',
@@ -388,5 +453,10 @@ const englishAppStrings = <String, String>{
       'Action not confirmed. Refresh the list to check, then try again.',
   'socialWindow.actionFailed':
       "Couldn't finish the action. Reopen the window to check.",
+  'socialWindow.unavailable': 'The window could not open. Try again shortly.',
+  'socialWindow.chatSignInRequired': 'Sign in to chat',
+  'socialWindow.signInRequired':
+      'Available after sign-in. Other tools still work.',
+  'socialWindow.windowsOnly': 'Separate windows are only on Windows.',
   'friendsWindow.openRecentChat': 'Open recent chats',
 };

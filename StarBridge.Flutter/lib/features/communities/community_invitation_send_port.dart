@@ -80,11 +80,15 @@ final class CommunityInvitationOperation {
 }
 
 final class CommunityInvitationProgress {
-  const CommunityInvitationProgress(
-    this.operationId,
-    this.status, [
-    this.error,
-  ]);
+  const CommunityInvitationProgress(this.operationId, this.status, [this.error])
+    : beforeDispatch = false;
+  const CommunityInvitationProgress.notDispatched(this.operationId)
+    : status = 'rejected',
+      error = 'unavailable',
+      beforeDispatch = true;
+
+  /// Local transport evidence. Wire receipts never set this flag.
+  final bool beforeDispatch;
   final String operationId, status;
   final String? error;
   static CommunityInvitationProgress parse(

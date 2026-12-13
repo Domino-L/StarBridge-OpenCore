@@ -62,7 +62,7 @@ internal sealed partial class CommunityClient
                     Notifications.NotificationPolicyStore.Organization(code, joined), managementConfirmed,
                     Announcements: announcements,
                     AnnouncementSource: announcements == null ? null : NotificationAnnouncementTarget(code, scope, name, viewerId),
-                    AnnouncementIdentity: "community:" + code.ToUpperInvariant()));
+                    AnnouncementIdentity: "community:" + code.ToUpperInvariant(), OrganizationCode: code));
             }
             current(); token.ThrowIfCancellationRequested();
             return new(_targetClock.GetUtcNow(), sources.ToArray());

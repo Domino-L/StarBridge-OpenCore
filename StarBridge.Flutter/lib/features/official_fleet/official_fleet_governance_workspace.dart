@@ -1,11 +1,18 @@
+import '../../design_system/interaction/starbridge_action_button.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../../design_system/icons/standard_icon.dart';
+import '../../platform/bridge/activity_protocol.dart';
 import '../communities/communities_module.dart';
+import '../communities/community_activity_permissions_editor.dart';
 import '../common/organization_governance_port.dart';
 import '../common/organization_governance_settings.dart';
+import '../common/organization_settings_surface.dart';
+import 'official_fleet_activity_section.dart';
+import 'official_fleet_governance_copy.dart';
 import 'official_fleet_governance_management.dart';
 import 'official_fleet_rank_settings.dart';
 import 'official_fleet_role_settings.dart';
@@ -55,6 +62,7 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
       if (mounted) unawaited(_refreshAuthority());
     });
   }
+
   OfficialFleetGovernanceManagementPort? get _port =>
       widget.port is OfficialFleetGovernanceManagementProvider
       ? (widget.port as OfficialFleetGovernanceManagementProvider).management
@@ -72,10 +80,16 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
         setState(() {
           _authority = null;
           _ranks = null;
+          _ranksFailed = false;
         });
       }
     });
   }
+
+  /// D4: the last rank read failed for a reason other than lost rights. A
+  /// leader then keeps the section with the reason and a retry, instead of
+  /// the section silently disappearing.
+  bool _ranksFailed = false;
 
   @override
   void didUpdateWidget(covariant OfficialFleetGovernanceWorkspace oldWidget) {
@@ -85,6 +99,7 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
       unawaited(_subscription?.cancel());
       _authority = null;
       _ranks = null;
+      _ranksFailed = false;
       _bind();
     }
   }
@@ -99,15 +114,27 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
     final port = _port;
     final epoch = ++_epoch;
     if (port == null || !port.supports('readRankPolicy')) return;
+    if (_ranksFailed && mounted) setState(() => _ranksFailed = false);
     try {
       final page = await port.read('readRankPolicy', widget.source);
       if (mounted && epoch == _epoch) setState(() => _ranks = page);
     } on Object catch (error) {
-      if (mounted && epoch == _epoch && _denied(error)) {
-        setState(() => _ranks = null);
+      if (mounted && epoch == _epoch) {
+        setState(() {
+          if (_denied(error)) _ranks = null;
+          _ranksFailed = _retryable(error) && _ranks == null;
+        });
       }
     }
   }
+
+  /// D4: only a read that may succeed later offers a retry. Lost rights, an
+  /// old relay without the route (upgradeRequired) and programming errors
+  /// keep the old behaviour: the section is hidden.
+  bool _retryable(Object error) =>
+      error is! Error &&
+      !_denied(error) &&
+      !(error is CommunityFailure && error.code == 'upgradeRequired');
 
   bool _denied(Object error) =>
       error is CommunityFailure && _deniedCode(error.code);
@@ -158,6 +185,17 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
     });
   }
 
+  Widget _section(String id, Widget content) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      OrganizationSettingsHeading(
+        fleetGovernanceText(context, id),
+        fleetGovernanceText(context, '${id}Help'),
+      ),
+      content,
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final port = _port, authority = _authority, ranks = _ranks;
@@ -184,20 +222,22 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
     final relayConfirmed =
         ranks != null ||
         authority?.capabilities.any((d) => d.key == 'rally.manage') == true;
-    return widget.builder(
+    final rolesVisible =
+        relayConfirmed &&
+        delegate &&
+        (port?.supports('readMemberRoles') ?? false);
+    final activity = port == null ? null : fleetGovernanceActivityGate(port);
+    Widget buildPanes({required bool activityVisible}) => widget.builder(
       [
-        if (port != null &&
-            relayConfirmed &&
-            delegate &&
-            port.supports('readMemberRoles'))
+        if (port != null && rolesVisible)
           OrganizationGovernancePane(
             id: 'roles',
             retainState: true,
             group: 'teamGroup',
             icon: StandardIconSemantic.adminPanelSettings,
-            builder: (_) => Padding(
-              padding: const EdgeInsets.all(24),
-              child: OfficialFleetRoleSettings(
+            builder: (_) => _section(
+              'roles',
+              OfficialFleetRoleSettings(
                 key: ValueKey((port, widget.source, 'roles')),
                 port: port,
                 source: widget.source,
@@ -210,15 +250,69 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
               ),
             ),
           ),
+        if (rolesVisible &&
+            activity != null &&
+            activityVisible &&
+            activity.session.hostCapabilities.contains(
+              activityPermissionRead,
+            ) &&
+            activity.session.hostCapabilities.contains(
+              activityFleetPermissionsCapability,
+            ))
+          OrganizationGovernancePane(
+            id: 'activityPermissions',
+            group: 'teamGroup',
+            icon: StandardIconSemantic.adminPanelSettings,
+            builder: (_) {
+              final target = officialFleetActivityTarget(widget.source);
+              return _section(
+                'activityPermissions',
+                CommunityActivityPermissionsEditor(
+                  key: ValueKey((activity.session, target)),
+                  session: activity.session,
+                  code: target.id,
+                  scopeType: target.type,
+                  canManage: true,
+                ),
+              );
+            },
+          ),
+        if (port != null &&
+            port.supports('readRankPolicy') &&
+            !rankVisible &&
+            _ranksFailed &&
+            delegate)
+          OrganizationGovernancePane(
+            id: 'ranks',
+            group: 'teamGroup',
+            icon: StandardIconSemantic.adminPanelSettings,
+            builder: (_) => _section(
+              'ranks',
+              Column(
+                key: const Key('rank-read-failed'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(fleetGovernanceText(context, 'ranksUnavailable')),
+                  const SizedBox(height: 8),
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.quiet,
+                    controlKey: const Key('rank-reload'),
+                    onActivate: (_) => unawaited(_readRanks()),
+                    child: Text(fleetGovernanceText(context, 'reload')),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (port != null && port.supports('readRankPolicy') && rankVisible)
           OrganizationGovernancePane(
             id: 'ranks',
             retainState: true,
             group: 'teamGroup',
             icon: StandardIconSemantic.adminPanelSettings,
-            builder: (_) => Padding(
-              padding: const EdgeInsets.all(24),
-              child: OfficialFleetRankSettings(
+            builder: (_) => _section(
+              'ranks',
+              OfficialFleetRankSettings(
                 key: ValueKey((port, widget.source, 'ranks')),
                 port: port,
                 source: widget.source,
@@ -240,9 +334,9 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
             retainState: true,
             group: 'teamGroup',
             icon: StandardIconSemantic.history,
-            builder: (_) => Padding(
-              padding: const EdgeInsets.all(24),
-              child: OfficialFleetAuditSettings(
+            builder: (_) => _section(
+              'audit',
+              OfficialFleetAuditSettings(
                 key: ValueKey((port, widget.source, 'audit')),
                 port: port,
                 source: widget.source,
@@ -253,6 +347,11 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
       ],
       _accept,
       _unavailable,
+    );
+    if (activity == null) return buildPanes(activityVisible: false);
+    return ListenableBuilder(
+      listenable: activity,
+      builder: (_, _) => buildPanes(activityVisible: activity.visible),
     );
   }
 }

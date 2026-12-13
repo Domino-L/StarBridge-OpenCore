@@ -37,6 +37,7 @@ class AchievementDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppStrings.of(context), tokens = context.tokens;
     final p = AchievementPresentation(definition, collection, s);
+    final metric = definition.seriesId == null ? null : definition.metricKey;
     final status = [
       ?p.status,
       if (definition.source == AchievementSource.scm) 'SCM',
@@ -71,52 +72,48 @@ class AchievementDetail extends StatelessWidget {
           const SizedBox(height: 18),
         ],
         Text(
-          definition.isSeries && definition.metricKey != null && !p.concealed
-              ? s
+          metric == null
+              ? s.text('achievements.condition')
+              : s
                     .text('achievements.metricCondition')
-                    .replaceAll('{metric}', s.text(definition.metricKey!))
-              : s.text('achievements.condition'),
+                    .replaceAll('{metric}', s.text(metric)),
           style: TextStyle(fontSize: 12, color: tokens.colors.textSecondary),
         ),
         const SizedBox(height: 6),
-        if (!definition.isSeries || p.concealed) ...[
-          Text(p.condition),
+        Text(p.condition),
+        const SizedBox(height: 10),
+        AchievementProgress(presentation: p, showStations: true),
+        if (definition.seriesId != null) ...[
           const SizedBox(height: 10),
-          AchievementProgress(presentation: p, showStations: true),
-          if (collection.dateFor(definition.id) case final date?) ...[
-            const SizedBox(height: 14),
+          if (p.fraction case final fraction?) ...[
             Text(
-              s
-                  .text('achievements.earnedOn')
-                  .replaceAll('{date}', achievementDate(context, date)),
+              fraction >= 1
+                  ? s.text('achievements.awaitingAward')
+                  : s
+                        .text('achievements.remaining')
+                        .replaceAll(
+                          '{count}',
+                          achievementNumber(definition.target! - p.peak!),
+                        )
+                        .replaceAll('{unit}', p.unit),
               style: TextStyle(
                 fontSize: 12,
                 color: tokens.colors.textSecondary,
               ),
             ),
+            const SizedBox(height: 10),
           ],
-        ] else ...[
+          _SeriesPosition(presentation: p),
+        ],
+        if (collection.dateFor(definition.id) case final date?) ...[
+          const SizedBox(height: 14),
           Text(
-            p.peak == null
-                ? s.text('achievements.peakPending')
-                : s
-                      .text('achievements.peak')
-                      .replaceAll('{current}', achievementNumber(p.peak!))
-                      .replaceAll('{unit}', p.unit),
+            s
+                .text('achievements.earnedOn')
+                .replaceAll('{date}', achievementDate(context, date)),
+            key: Key('achievement-date-${definition.id}'),
             style: TextStyle(fontSize: 12, color: tokens.colors.textSecondary),
           ),
-          const SizedBox(height: 6),
-          for (var level = 1; level <= definition.thresholds.length; level++)
-            _Tier(definition: definition, collection: collection, level: level),
-          const SizedBox(height: 8),
-          if (definition.groupId == 'hangar')
-            Text(
-              s.text('achievements.peakNote'),
-              style: TextStyle(
-                fontSize: 12,
-                color: tokens.colors.textSecondary,
-              ),
-            ),
         ],
       ],
     );
@@ -188,11 +185,16 @@ class AchievementDetail extends StatelessWidget {
                               textDirection: TextDirection.rtl,
                             ),
                           ),
-                          Text(
-                            '${index + 1} / $total',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: tokens.colors.textSecondary,
+                          // Sixty entries make a two-digit counter; let it
+                          // wrap at 320 with large text instead of overflowing.
+                          Flexible(
+                            child: Text(
+                              '${index + 1} / $total',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: tokens.colors.textSecondary,
+                              ),
                             ),
                           ),
                           StarBridgeNativeIconAction(
@@ -229,7 +231,6 @@ class AchievementDetail extends StatelessWidget {
                       final art = AchievementArt(
                         definition: definition,
                         earned: p.earned,
-                        rank: p.rank,
                         size: stacked
                             ? constraints.maxWidth.clamp(1, 240)
                             : 240,
@@ -271,157 +272,79 @@ class _NextAchievement extends Intent {
   const _NextAchievement();
 }
 
-class _Tier extends StatelessWidget {
-  const _Tier({
-    required this.definition,
-    required this.collection,
-    required this.level,
-  });
-  final AchievementDefinition definition;
-  final AchievementCollection collection;
-  final int level;
+class _SeriesPosition extends StatelessWidget {
+  const _SeriesPosition({required this.presentation});
+  final AchievementPresentation presentation;
+
   @override
   Widget build(BuildContext context) {
-    final s = AppStrings.of(context), tokens = context.tokens;
-    final p = AchievementPresentation(definition, collection, s);
-    final current = level == p.rank + 1,
-        date = collection.earnedAt['${definition.id}-$level'];
-    final done = date != null,
-        target = definition.thresholds[level - 1],
-        peak = p.peak;
-    final condition = current
-        ? definition.condition(s.text(definition.conditionKey), level)
-        : s
-              .text('achievements.atLeast')
-              .replaceAll('{target}', achievementNumber(target))
-              .replaceAll('{unit}', p.unit)
-              .trim();
-    final progress = peak == null
-        ? p.seriesPending
-        : '${achievementNumber(peak.clamp(0, target))} / ${achievementNumber(target)}';
-    final rarity = p.rarityTextFor(level);
-    final label = p.rarityLabelFor(level);
-    final right = [
-      done ? achievementDate(context, date) : progress,
-      ?rarity,
-      ?label,
-    ].join('\n');
-    final extra = current && peak != null
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 6),
-              LinearProgressIndicator(
-                value: (peak / target).clamp(0, 1),
-                minHeight: 3,
-                borderRadius: BorderRadius.circular(2),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                peak >= target
-                    ? s.text('achievements.awaitingAward')
-                    : s
-                          .text('achievements.remaining')
-                          .replaceAll(
-                            '{count}',
-                            achievementNumber(target - peak),
-                          )
-                          .replaceAll('{unit}', p.unit),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: tokens.colors.textSecondary,
-                ),
-              ),
-            ],
-          )
-        : null;
-    return Container(
-      key: Key('achievement-rank-${definition.id}-$level'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-      margin: const EdgeInsets.only(top: 2),
-      decoration: BoxDecoration(
-        color: current ? tokens.colors.accentSoft : null,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow =
-              MediaQuery.sizeOf(context).width < 760 ||
-              MediaQuery.textScalerOf(context).scale(1) >= 1.5 ||
-              constraints.maxWidth < 420;
-          final info = Text(
-            right,
-            key: !done && peak != null
-                ? Key('achievement-progress-${definition.id}-$level')
-                : Key('achievement-date-${definition.id}-$level'),
-            style: TextStyle(fontSize: 12, color: tokens.colors.textSecondary),
-          );
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (definition.earnedTierAssets.isNotEmpty) ...[
-                AchievementArt(
-                  definition: definition,
-                  earned: done,
-                  rank: level,
-                  size: 36,
-                ),
-                const SizedBox(width: 8),
-              ],
-              SizedBox(
-                width: 18,
-                child: Text(
-                  done
-                      ? '✓'
-                      : current
-                      ? '▸'
-                      : '',
-                  style: TextStyle(color: tokens.colors.accent),
-                ),
-              ),
-              const SizedBox(width: 6),
-              SizedBox(
-                width: 26,
-                child: Text(
-                  AchievementDefinition.roman(level),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+    final p = presentation;
+    final tokens = context.tokens;
+    final s = p.strings;
+    final secondary = TextStyle(
+      fontSize: 12,
+      color: tokens.colors.textSecondary,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(s.text('achievements.seriesPosition'), style: secondary),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final item in achievementCatalog)
+              if (item.seriesId == p.definition.seriesId)
+                Semantics(
+                  label: [
+                    AchievementDefinition.roman(item.level!),
+                    if (p.collection.isEarned(item.id))
+                      s.text('achievements.earned'),
+                  ].join(' · '),
+                  selected: item.id == p.definition.id,
+                  excludeSemantics: true,
+                  child: Container(
+                    key: Key('achievement-series-position-${item.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: item.id == p.definition.id
+                          ? tokens.colors.accentSoft
+                          : null,
+                      border: Border.all(
+                        color: item.id == p.definition.id
+                            ? tokens.colors.accent
+                            : tokens.surfaces.panel.border,
+                      ),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      AchievementDefinition.roman(item.level!),
+                      style: secondary.copyWith(
+                        color: p.collection.isEarned(item.id)
+                            ? tokens.colors.accent
+                            : tokens.colors.textSecondary,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (narrow) ...[
-                      Text(condition, style: const TextStyle(fontSize: 13)),
-                      const SizedBox(height: 4),
-                      info,
-                    ] else
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              condition,
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          // Longer wording wraps instead of overflowing.
-                          Flexible(child: info),
-                        ],
-                      ),
-                    ?extra,
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          p.peak == null
+              ? s.text('achievements.peakPending')
+              : s
+                    .text('achievements.peak')
+                    .replaceAll('{current}', achievementNumber(p.peak!))
+                    .replaceAll('{unit}', p.unit),
+          style: secondary,
+        ),
+        Text(s.text('achievements.peakNote'), style: secondary),
+      ],
     );
   }
 }

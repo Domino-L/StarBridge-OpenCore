@@ -110,16 +110,23 @@ void main() {
           ...base,
           'hidden': ['browser', 'browser'],
         },
-        {
-          ...base,
-          'order': ['browser'],
-        },
         {...base, 'density': 'unknown'},
         {...base, 'labels': 'unknown'},
         {...base, 'account': 'forbidden'},
       ]) {
         expect(MenuToolbarPreferences.parse(value), isNull);
       }
+      // Step 1: a partial order is kept and the missing tools join the end.
+      expect(
+        MenuToolbarPreferences.parse({
+          ...base,
+          'order': ['browser'],
+        })!.order,
+        [
+          'browser',
+          ...MenuToolbarPreferences.ids.where((id) => id != 'browser'),
+        ],
+      );
       expect(
         MenuToolbarPreferences.parse(null)!.order,
         MenuToolbarPreferences.ids,
@@ -267,15 +274,12 @@ void main() {
       await tester.pumpWidget(
         app(
           BridgePreviewDock(
-            selected: BridgePreviewPanel.browser,
+            selected: 'browser',
             onToggle: (_) {},
             featuresEnabled: true,
             localToolsEnabled: true,
             preferences: preferences,
-            openPanels: const {
-              BridgePreviewPanel.browser,
-              BridgePreviewPanel.friends,
-            },
+            openPanels: const {'browser', 'friends'},
           ),
         ),
       );

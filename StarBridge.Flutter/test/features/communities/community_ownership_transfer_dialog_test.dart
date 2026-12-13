@@ -80,6 +80,28 @@ String text(WidgetTester tester, String key) => ownershipTransferText(
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets('disabled member-transfer-confirm has neutral paint', (
+    tester,
+  ) async {
+    final port = TransferFake()..canTransfer = false;
+    await openTransfer(tester, port);
+    final finder = find.byKey(const Key('member-transfer-confirm'));
+    final button = tester.widget<FilledButton>(finder);
+    final tokens = tester.element(finder).tokens;
+    expect(button.onPressed, isNull);
+    expect(
+      button.style!.backgroundColor!.resolve({WidgetState.disabled}),
+      tokens.surfaces.raised.fill,
+    );
+    expect(
+      button.style!.backgroundColor!.resolve({WidgetState.disabled}),
+      isNot(tokens.colors.danger),
+    );
+    expect(
+      button.style!.foregroundColor!.resolve({WidgetState.disabled}),
+      tokens.colors.textDisabled,
+    );
+  });
   for (final width in [420.0, 800.0, 1200.0]) {
     testWidgets(
       'role and transfer actions coexist in actual example workspace $width',

@@ -11,7 +11,7 @@ import '../features/onboarding/connection_mode_test.dart'
 import '../app/tray_quick_panel_test.dart' show app;
 
 void main() {
-  testWidgets('primary and tray choices offer offline and resume', (
+  testWidgets('primary visibility choices omit device mode transitions', (
     tester,
   ) async {
     final source = ValueNotifier(
@@ -36,19 +36,15 @@ void main() {
       connectionMode: mode,
       write: (_, _) async {},
     );
-    final release = presence.bindOnlineRestore(() async => false);
     await tester.pumpWidget(app(ManualPresenceChoices(controller: presence)));
-    expect(find.byKey(const Key('manual-presence-offline')), findsOneWidget);
+    expect(find.byKey(const Key('manual-presence-offline')), findsNothing);
     expect(find.text('恢复在线'), findsNothing);
-    expect(presence.canEnterOffline, true);
-    await tester.tap(find.byKey(const Key('manual-presence-offline')));
+    modeSource.value = modeFact('offline');
     await tester.pumpAndSettle();
-    expect(writes, 1);
-    expect(presence.isOffline, true);
     expect(presence.selfKey, 'presence.manualOffline');
-    expect(find.text('恢复在线'), findsOneWidget);
-    expect(presence.canRestoreOnline, true);
-    release();
+    expect(find.byKey(const Key('manual-presence-offline')), findsNothing);
+    expect(find.text('恢复在线'), findsNothing);
+    expect(writes, 0);
     await tester.pumpWidget(const SizedBox());
     presence.dispose();
     mode.dispose();
@@ -64,11 +60,6 @@ void main() {
         source: source,
         connectionMode: mode,
       );
-      var restoreCalls = 0;
-      final release = presence.bindOnlineRestore(() async {
-        restoreCalls++;
-        return true;
-      });
       await mode.refresh();
       expect(port.reads, 1);
       expect(mode.snapshot.state.name, state);
@@ -83,12 +74,7 @@ void main() {
         state == 'offline' ? 'presence.manualOffline' : 'presence.unknown',
         reason: 'never fabricate online identity',
       );
-      expect(await presence.selectOffline(), false);
-      expect(presence.canRestoreOnline, true);
-      expect(await presence.restoreOnline(), true);
-      expect(restoreCalls, 1);
       expect(port.writes, isEmpty);
-      release();
       presence.dispose();
       source.dispose();
       mode.dispose();
@@ -108,10 +94,8 @@ void main() {
     await mode.refresh();
     expect(mode.snapshot.state, ConnectionModeState.unsupported);
     expect(mode.allowsOnlineTraffic, true);
-    expect(presence.canEnterOffline, false);
     expect(presence.isOffline, false);
     expect(presence.selfKey, 'presence.unknown');
-    expect(await presence.selectOffline(), false);
     expect(port.writes, isEmpty);
     presence.dispose();
     source.dispose();

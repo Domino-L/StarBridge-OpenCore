@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../common/dialog_fixed_feedback.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
@@ -187,8 +188,8 @@ class _InvitationDialogState extends State<_InvitationDialog> {
           title: Text(t(widget.host ? 'inviteFriends' : 'invitations')),
           content: SizedBox(
             width: 560,
-            child: SingleChildScrollView(
-              child: Column(
+            child: DialogFormWithFeedback(
+              form: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -285,9 +286,9 @@ class _InvitationDialogState extends State<_InvitationDialog> {
                         ],
                       ),
                     ),
-                  if (_error != null) RoomFeedback(_error!),
                 ],
               ),
+              feedback: _error == null ? null : RoomFeedback(_error!),
             ),
           ),
           actions: [

@@ -39,6 +39,9 @@ internal sealed partial class CommunityClient : IDisposable
         bool OfficialFleet = false, int AuthorIdentitySchemaVersion = 0, bool WpfS2RemoteMedia = false, bool PreviewAuthorsAvailable = false);
     private readonly ConcurrentDictionary<string, Target> _targets = new();
     private readonly ConcurrentDictionary<string, string> _organizationRefs = new();
+
+    internal string? ExistingOrganizationRef(string scope, string code) =>
+        _organizationRefs.TryGetValue(scope + "\0" + code, out var reference) ? reference : null;
     private readonly SemaphoreSlim _write = new(1);
     private readonly Uri _origin;
     private readonly HttpClient _http;
@@ -312,5 +315,5 @@ internal sealed partial class CommunityClient : IDisposable
         return text;
     }
     private static AccountBridgeHostException Invalid() => new("communities.dataInvalid");
-    public void Dispose() { DisposeOfficialRolePages(); DisposeOfficialAnnouncementEditors(); DisposeMembershipReads(); InvalidateInvitePreviews(); InvalidateProfileEdits(); InvalidateRolesEdits(); InvalidateHangarEdits(); ClearDirectoryLogos(); _officialActivityHttp.Dispose(); _http.Dispose(); _targets.Clear(); _organizationRefs.Clear(); _wpfS2DirectoryCursors.Clear(); _creationAttempts.Clear(); ClearMemberReferences(); _profileAttempts.Clear(); _logTargets.Clear(); _disbandConfirmations.Clear(); _chatTargets.Clear(); _chatAttempts.Clear(); _announcementTargets.Clear(); _announcementAttempts.Clear(); _shipTargets.Clear(); _shipReportAttempts.Clear(); }
+    public void Dispose() { ClearOfficialChatAuthorDisplay(); DisposeOfficialRolePages(); DisposeOfficialAnnouncementEditors(); DisposeMembershipReads(); InvalidateInvitePreviews(); InvalidateProfileEdits(); InvalidateRolesEdits(); InvalidateHangarEdits(); ClearDirectoryLogos(); _officialActivityHttp.Dispose(); _http.Dispose(); _targets.Clear(); _organizationRefs.Clear(); _wpfS2DirectoryCursors.Clear(); _creationAttempts.Clear(); ClearMemberReferences(); _profileAttempts.Clear(); _logTargets.Clear(); _disbandConfirmations.Clear(); _chatTargets.Clear(); _chatAttempts.Clear(); _rosterMemberRefs.Clear(); _chatFeatures.Clear(); _announcementTargets.Clear(); _announcementAttempts.Clear(); _shipTargets.Clear(); _shipReportAttempts.Clear(); }
 }

@@ -33,10 +33,12 @@ Finder _k(String key) => find.byKey(Key(key));
 
 Future<(MarketplaceListingsController, _CapturePort)> _editor(
   WidgetTester tester,
-  InteractionSuite suite,
-) async {
+  InteractionSuite suite, {
+  bool ongoing = false,
+}) async {
   size(tester, const Size(1280, 900));
   final port = _CapturePort();
+  if (ongoing) port.rows.first['hasOngoingTransactions'] = true;
   final c = MarketplaceListingsController(port);
   await tester.pumpWidget(scopedApp(MarketplaceListingsPage(c), suite));
   await tester.pumpAndSettle();
@@ -48,6 +50,13 @@ Future<(MarketplaceListingsController, _CapturePort)> _editor(
 }
 
 void main() {
+  testWidgets('listing editor explains why an ongoing trade blocks deletion', (tester) async {
+    final (c, _) = await _editor(tester, InteractionSuite.standard, ongoing: true);
+    addTearDown(c.dispose);
+    expect(find.text('交易进行中，不能删除'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('standard suite keeps the measured native geometry', (
     tester,
   ) async {

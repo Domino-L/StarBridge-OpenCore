@@ -13,7 +13,7 @@ public enum FriendSharedFields
     All = 63
 }
 
-/// <summary>Suggestions are not authorization. Persist only an explicit account choice.</summary>
+/// <summary>Projection requires persisted preferences and independent publication consent.</summary>
 public sealed record FriendSharingPreferences(FriendSharedFields Fields)
 {
     public static FriendSharingPreferences Disabled => new(FriendSharedFields.None);

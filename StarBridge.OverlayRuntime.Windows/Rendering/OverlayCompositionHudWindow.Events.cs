@@ -14,7 +14,7 @@ internal sealed partial class OverlayCompositionHudWindow
             var emptyRect = state.EventRect;
             var opacity = state.Opacity * state.EventStyle.TextOpacity;
             DrawPanelFrame(target, emptyRect, state, 24, 100, 20, 48,
-                state.EventStyle.BackgroundOpacity, state.EventStyle.DecorationOpacity, moduleKey: "Events");
+                state.EventStyle.BackgroundOpacity, state.EventStyle.DecorationOpacity);
             DrawSourceHeader(target, state.EmptyEventsTitle, state.SourceLabels.Events,
                 state.SourceLabels.IsOwn(OverlayModuleFlags.Events), _eventTitleFormat,
                 (float)emptyRect.X + 20, (float)emptyRect.Y + 12, Math.Max(1, (float)emptyRect.Width - 40), state, opacity);

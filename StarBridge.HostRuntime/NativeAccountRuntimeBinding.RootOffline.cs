@@ -81,10 +81,10 @@ public sealed partial class NativeAccountRuntimeBinding
                     !ReferenceEquals(_binding._rootOffline, this) || !Root.HasPreservedRootSessionExit(Generation, Context) ||
                     !Root.HasCurrentFirstUseLocalSources(epoch)) return false;
                 var restored = new Slot(Root);
-                restored.Handler = envelope => _binding.Publish(restored, envelope);
-                restored.Subscribe();
+                _binding.SubscribeSlot(restored);
                 _binding._current = restored;
                 _binding._rootOffline = null;
+                _binding.NotifyPointsOwnershipChanged(restored);
                 return true;
             }
         }

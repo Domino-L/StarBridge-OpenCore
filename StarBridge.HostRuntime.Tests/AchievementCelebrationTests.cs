@@ -15,17 +15,27 @@ internal static class AchievementCelebrationTests
     }
     internal static void Run()
     {
+        var root = Path.Combine(Path.GetTempPath(), "sb-own-delivery-" + Guid.NewGuid().ToString("N"));
+        try { OwnDelivery(root); }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        ScmDelivery();
+        ReceiptRarityParity().GetAwaiter().GetResult();
+    }
+
+    private static void OwnDelivery(string root)
+    {
         var account = new BridgeAccountContext("test", "scm", "synthetic-celebration");
         (BridgeAccountContext? Context, long Generation) current = (account, 1);
         var at = DateTimeOffset.Parse("2026-09-04T12:00:30Z");
-        using var delivery = new AchievementCelebrationDelivery(() => current);
+        using var delivery = new AchievementCelebrationDelivery(() => current, ownStore: new(root));
         var sink = new Sink();
         delivery.FirstEntryEarned(1, at); // A grant can arrive before Windows composition completes.
         delivery.Configure(sink);
         Require(sink.Notices.Count == 1, "Newly earned achievement reaches the independent production presentation sink");
         var first = sink.Notices[0];
-        Require(first.IsCurrent() && first.AchievementId == "first-entry" && first.EarnedAt == at,
-            "The grant timestamp is retained without manufacturing an award");
+        Require(first.IsCurrent() && first.AchievementId == "first-entry" && first.EarnedAt == at &&
+            first.Receipt == "own:first-entry" && first.Backlog,
+            "Late composition drains the durable grant as backlog and retains its original timestamp");
         delivery.FirstEntryEarned(1, at);
         Require(sink.Notices.Count == 1, "Duplicate cloud receipts do not replay a celebration");
         current = (account with { Subject = "other" }, 2);
@@ -43,9 +53,7 @@ internal static class AchievementCelebrationTests
         current = (account, 4);
         delivery.FirstEntryEarned(4, at);
         Require(sink.Notices.Count == 2, "Disposed producer cannot deliver");
-        SeriesDelivery();
-        ScmDelivery();
-        ReceiptRarityParity().GetAwaiter().GetResult();
+        SeriesDelivery(root);
     }
 
     private static async Task ReceiptRarityParity()
@@ -74,10 +82,10 @@ internal static class AchievementCelebrationTests
                 var persisted = Directory.GetFiles(root, "*.json", SearchOption.AllDirectories).Single();
                 var before = File.ReadAllBytes(persisted);
                 var sink = new Sink();
-                using var delivery = new AchievementCelebrationDelivery(() => (owner, 1), root);
+                using var delivery = new AchievementCelebrationDelivery(() => (owner, 1), store);
                 delivery.Configure(sink);
                 var single = pending[0];
-                delivery.ScmEarned(1, single.Item.Id, at, single.Item.Name, null, single.Receipt, tier);
+                delivery.ScmEarned(1, single.Item.Id, at, single.Item.Name, null, single.Receipt, tier, scmType: single.Item.Type);
                 delivery.ScmEarned(1, single.Item.Id, at, single.Item.Name, null, single.Receipt, "RARE");
                 delivery.ScmSummary(1, pending.Select(p => p.Receipt).ToArray(), at);
                 delivery.ScmSummary(1, pending.Select(p => p.Receipt).ToArray(), at);
@@ -86,6 +94,7 @@ internal static class AchievementCelebrationTests
                 var (card, summary) = (sink.Notices[0], sink.Notices[1]);
                 Require(card.RarityTier == tier && card.RarityBasisPoints is null && summary.SummaryCount == 2 &&
                     summary.RarityTier is null && summary.RarityBasisPoints is null, "Only the individual notice carries its optional rarity");
+                Require(card.ScmType == "HOLIDAY" && summary.ScmType is null, "Only the individual SCM card carries the type in memory");
                 Require(File.ReadAllBytes(persisted).SequenceEqual(before), "Admission must leave the durable queue byte-for-byte unchanged");
                 card.MarkPresented();
                 await CelebrationTestClock.Until(() => ScmAchievementUnlockTests.Pending(root, owner).Length == 2);
@@ -134,17 +143,18 @@ internal static class AchievementCelebrationTests
         new AchievementCelebration("scm-1", at, 1, () => true, DisplayName: "星际圣诞") { Presented = () => throw new IOException() }.MarkPresented();
         Require(presented == 1, "MarkPresented reports once and never throws into the receiver");
     }
-    private static void SeriesDelivery()
+    private static void SeriesDelivery(string root)
     {
         var owner = new BridgeAccountContext("test", "scm", "synthetic-series-celebration");
         (BridgeAccountContext? Context, long Generation) current = (owner, 1);
         var at = DateTimeOffset.UnixEpoch.AddDays(1);
-        using var delivery = new AchievementCelebrationDelivery(() => current);
+        using var delivery = new AchievementCelebrationDelivery(() => current, ownStore: new(root));
         foreach (var id in StarBridge.Core.Achievements.HangarAchievementPolicy.Ids)
             delivery.SeriesEarned(1, id, 5, at);
         var sink = new Sink();
         delivery.Configure(sink);
-        Require(sink.Notices.Count == 3 && sink.Notices.All(n => n.Rank == 5 && n.IsCurrent()),
+        Require(sink.Notices.Count == 3 && sink.Notices.All(n => n.Rank == 5 && n.IsCurrent() &&
+            n.Receipt == $"own:{n.AchievementId}-5" && n.Backlog),
             "Three simultaneous grants survive startup and keep distinct series identities");
         delivery.SeriesEarned(1, "hangar-home", 5, at);
         delivery.SeriesEarned(1, "hangar-home", 0, at);

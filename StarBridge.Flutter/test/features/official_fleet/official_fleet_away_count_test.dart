@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_tooltip.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -108,8 +109,22 @@ void _expectPrivateMembersAbsent() {
     'PausedPlaying',
   ]) {
     expect(find.text(name), findsNothing);
-    expect(find.byTooltip(name), findsNothing);
-    expect(find.byTooltip('$name · 暂离'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            (w is StarBridgeTooltip && w.message == name) ||
+            (w is Tooltip && w.message == name),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            (w is StarBridgeTooltip && w.message == '$name · 暂离') ||
+            (w is Tooltip && w.message == '$name · 暂离'),
+      ),
+      findsNothing,
+    );
   }
 }
 
@@ -159,7 +174,9 @@ void main() {
         return OfficialFleetCommandRow(members: _projection(), rally: rally);
       });
       for (final name in ['AwayOne', 'AwayTwo']) {
-        final tooltip = find.byTooltip('$name · 暂离');
+        final tooltip = find.byWidgetPredicate(
+          (w) => w is StarBridgeTooltip && w.message == '$name · 暂离',
+        );
         expect(tooltip, findsOneWidget);
         final dot = find.descendant(
           of: tooltip,
@@ -168,8 +185,18 @@ void main() {
         expect(dot, findsOneWidget);
         expect(tester.widget<ColoredBox>(dot).color, warning);
       }
-      expect(find.byTooltip('Online'), findsOneWidget);
-      expect(find.byTooltip('Playing'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is StarBridgeTooltip && w.message == 'Online',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is StarBridgeTooltip && w.message == 'Playing',
+        ),
+        findsOneWidget,
+      );
       _expectPrivateMembersAbsent();
     },
   );
@@ -219,7 +246,12 @@ void main() {
       );
       expect(find.text(split), findsOneWidget);
       for (final name in ['AwayOne', 'AwayTwo']) {
-        expect(find.byTooltip('$name · $away'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is StarBridgeTooltip && w.message == '$name · $away',
+          ),
+          findsOneWidget,
+        );
         expect(find.text(name.substring(0, 1)), findsWidgets);
       }
       expect(find.text('I'), findsNothing);

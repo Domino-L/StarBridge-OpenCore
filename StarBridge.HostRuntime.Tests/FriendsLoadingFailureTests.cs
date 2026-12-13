@@ -18,7 +18,7 @@ internal static class FriendsLoadingFailureTests
             using var transport = new Handler((_, _) => Task.FromResult(new HttpResponseMessage(status)
                 { Content = new StringContent("{}") }));
             using var reader = new FriendsReader(new("https://relay.example.invalid/"), transport);
-            var oauth = new OAuthPkceClient(new ScmHttpClient(transport), new Vault(), ScmOAuthOptions.CreateDefault());
+            var oauth = new OAuthPkceClient(new ScmHttpClient(transport), new Vault(), RelayTestOptions.Create());
             try
             {
                 if (scm) await oauth.SearchParticipantsAsync(new("synthetic", "owner", "Synthetic", "test-token",

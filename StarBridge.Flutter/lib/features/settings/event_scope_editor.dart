@@ -66,16 +66,16 @@ class EventScopeEditor extends StatelessWidget {
     required this.choice,
     required this.canEdit,
     required this.onChanged,
-    this.canEditInactiveTypes = false,
     this.leading,
+    this.blockedKey,
     super.key,
   });
 
   final String scopeKey, title, description;
   final Widget? leading;
+  final String? blockedKey;
   final EventSharingChoice choice;
   final bool canEdit;
-  final bool canEditInactiveTypes;
   final ValueChanged<EventSharingChoiceEdit> onChanged;
 
   @override
@@ -96,16 +96,20 @@ class EventScopeEditor extends StatelessWidget {
             id: 'events-enabled',
             label: strings.text('settings.privacy.events.enabled'),
             description: strings.text(
-              'settings.privacy.events.enabledDescription',
+              blockedKey ?? 'settings.privacy.events.enabledDescription',
             ),
             selected: choice.enabled,
-            enabled: canEdit,
+            enabled: canEdit && (choice.enabled || blockedKey == null),
             onChanged: (value) =>
                 onChanged((current) => current.copyWith(enabled: value)),
           ),
         ],
       ),
-      fieldsLabel: strings.text('privacy.scope.fields'),
+      fieldsLabel: strings.text(
+        choice.enabled
+            ? 'privacy.scope.fields'
+            : 'settings.privacy.events.disabledHint',
+      ),
       fields: [
         for (final entry in const {
           'presence': 1,
@@ -119,10 +123,15 @@ class EventScopeEditor extends StatelessWidget {
             icon: StarBridgeIconSemantic.activity,
             label: strings.text('settings.privacy.events.${entry.key}'),
             description: strings.text(
-              'settings.privacy.events.${entry.key}Description',
+              blockedKey != null && choice.selectedTypes & entry.value == 0
+                  ? blockedKey!
+                  : 'settings.privacy.events.${entry.key}Description',
             ),
-            selected: choice.selectedTypes & entry.value != 0,
-            enabled: canEdit && (choice.enabled || canEditInactiveTypes),
+            selected: choice.enabled && choice.selectedTypes & entry.value != 0,
+            enabled:
+                canEdit &&
+                choice.enabled &&
+                (choice.selectedTypes & entry.value != 0 || blockedKey == null),
             onChanged: (value) => onChanged(
               (current) => current.copyWith(
                 selectedTypes: value

@@ -4,6 +4,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 
+import '../../features/account/account_authorization_upgrade.dart';
 import '../../features/account/account_models.dart';
 import '../../features/account/account_operation_motion.dart';
 import 'app_composition.dart';
@@ -14,6 +15,13 @@ extension AccountMenuMotion on AppComposition {
       unawaited(logoutWithMenuMotion(currentStarBridgeActivationSource));
   void resolveIssueFromMenu() =>
       unawaited(resolveIssueWithMenuMotion(currentStarBridgeActivationSource));
+  void updateAuthorizationFromMenu() {
+    if (!account.projection.value.needsAuthorizationUpgrade) return;
+    unawaited(
+      runAuthorizationUpgrade(account, currentStarBridgeActivationSource),
+    );
+  }
+
   Future<AccountActionResult> logoutWithMenuMotion(InteractionSource source) =>
       runAccountMotionCommand(
         account,

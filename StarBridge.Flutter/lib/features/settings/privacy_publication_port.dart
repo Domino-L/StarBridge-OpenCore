@@ -20,12 +20,27 @@ class PrivacyPublicationView {
     this.revision,
     this.firstUseRequired,
     this.errorCode,
+    this.consentUnasked,
+    this.consentGranted,
+    this.grantBlocked,
   });
   final String state;
   final int? revision;
   final String? errorCode;
   // Unknown/older Hosts cannot initiate an automatic consent prompt.
   final bool? firstUseRequired;
+
+  /// True only when the Host confirms this account was never asked about
+  /// sharing (D563); null from older Hosts never starts anything.
+  final bool? consentUnasked;
+
+  /// True only on the apply reply that itself turned a never-asked consent
+  /// on; the one-time notice is never inferred from a later read.
+  final bool? consentGranted;
+
+  /// With nothing saved, true when the Host would not grant now (paused,
+  /// invisible or a consent record), so the client writes nothing.
+  final bool? grantBlocked;
 
   /// Ordinary organization saves can only reapply an existing sharing choice.
   bool allowsOrganizationApply({bool firstDefault = false}) =>

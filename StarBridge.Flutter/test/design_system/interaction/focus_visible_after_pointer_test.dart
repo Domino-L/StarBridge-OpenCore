@@ -88,9 +88,19 @@ void main() {
       await focusRow();
       expect(visual?.focused, isFalse);
 
-      // Keyboard input shows focus again.
+      // Modifiers alone (Alt, Shift) and Alt+Tab do not bring it back
+      // (12-03 feedback 2/10).
+      await tester.sendKeyEvent(LogicalKeyboardKey.alt);
       await tester.sendKeyEvent(LogicalKeyboardKey.shift);
-      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await focusRow();
+      expect(visual?.focused, isFalse);
+
+      // Keyboard navigation shows focus again.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await focusRow();
       expect(visual?.focused, isTrue);
       node.requestFocus();
       await tester.pumpAndSettle();

@@ -23,6 +23,7 @@ class AnnouncementsFake
   CommunityAnnouncementOutcome? outcome;
   Completer<CommunityAnnouncementOutcome>? heldWrite;
   Completer<CommunityAnnouncementsPage>? heldRead;
+  Completer<Map<String, Object?>>? heldDetail;
   Map<String, Object?>? current = announcementRow()
     ..['title'] = '远航准备通知'
     ..['content'] = '出发前请检查补给，并在组织聊天中确认分工。'
@@ -85,6 +86,7 @@ class AnnouncementsFake
   ) async {
     if (detailFailure != null) throw CommunityFailure(detailFailure!);
     detailReads++;
+    if (heldDetail != null) return heldDetail!.future;
     final bytes = utf8.encode(
       jsonEncode({
         'authorAvatarImageData': null,
@@ -410,6 +412,82 @@ void main() {
     expect(model.page, isNull);
     expect(model.success, isNull);
   });
+  test('background reads retain the error until a result arrives', () async {
+    port.failure = 'unavailable';
+    await model.refresh();
+    expect(model.error, 'unavailable');
+
+    port.failure = null;
+    port.heldRead = Completer();
+    final failedRetry = model.refresh(background: true);
+    expect(model.loading, isTrue);
+    expect(model.showProgress, isFalse);
+    expect(model.error, 'unavailable');
+    port.heldRead!.completeError(const CommunityFailure('dataInvalid'));
+    await failedRetry;
+    expect(model.loading, isFalse);
+    expect(model.error, 'dataInvalid');
+
+    port.heldRead = Completer();
+    final successfulRetry = model.refresh(background: true);
+    expect(model.error, 'dataInvalid');
+    expect(model.showProgress, isFalse);
+    port.heldRead!.complete(CommunityAnnouncementsPage.parse(port.payload()));
+    await successfulRetry;
+    expect(model.loading, isFalse);
+    expect(model.error, isNull);
+    expect(model.page?.current, isNotNull);
+  });
+
+  for (final error in ['notAllowed', 'refreshRequired']) {
+    test('a late list reply preserves the detail error $error', () async {
+      port.addHistory(1);
+      await model.refresh();
+      final current = model.page!.current!;
+      final stalePage = CommunityAnnouncementsPage.parse(port.payload());
+      port.heldRead = Completer();
+      port.heldDetail = Completer();
+
+      final list = model.refresh(background: true);
+      expect(port.reads, [(0, null), (0, null)]);
+      final detail = expectLater(
+        model.detail(current),
+        throwsA(isA<CommunityFailure>().having((e) => e.code, 'code', error)),
+      );
+      expect(port.detailReads, 1);
+      port.heldDetail!.completeError(CommunityFailure(error));
+      await detail;
+      expect(model.page, isNull);
+      expect(model.history, isEmpty);
+      expect(model.error, error);
+      expect(model.loading, isTrue);
+
+      port.heldRead!.complete(stalePage);
+      await list;
+      expect(model.page, isNull);
+      expect(model.history, isEmpty);
+      expect(model.error, error);
+      expect(model.loading, isFalse);
+    });
+  }
+
+  test(
+    'a pending list reply shows the announcement without a detail error',
+    () async {
+      port.heldRead = Completer();
+      final list = model.refresh();
+      expect(model.loading, isTrue);
+      final next = CommunityAnnouncementsPage.parse(port.payload());
+
+      port.heldRead!.complete(next);
+      await list;
+
+      expect(model.page?.current, same(next.current));
+      expect(model.error, isNull);
+      expect(model.loading, isFalse);
+    },
+  );
+
   test('account invalidation ignores late read', () async {
     port.heldRead = Completer();
     final pending = model.refresh();

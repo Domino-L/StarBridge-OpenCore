@@ -14,7 +14,6 @@ import 'recognition_check_controller.dart';
 enum SummaryStatus { saved, skipped, incomplete, failed }
 
 enum SummaryItem {
-  mode,
   log,
   identity,
   onlineIdentity,
@@ -108,9 +107,6 @@ List<SummaryEntry> buildOnboardingSummary({
   }
 
   return [
-    view.modeApplied
-        ? entry(SummaryItem.mode, SummaryStatus.saved, view.mode!.name)
-        : entry(SummaryItem.mode, SummaryStatus.incomplete, 'pending'),
     view.withoutLog
         ? entry(SummaryItem.log, SummaryStatus.skipped, 'deferred')
         : f.available && f.logReady

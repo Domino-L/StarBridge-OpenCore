@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import '../../platform/bridge/activity_protocol.dart';
 import '../communities/communities_module.dart';
 import '../communities/community_bridge_transport.dart';
 import '../../platform/bridge/bridge_request_operation.dart';
@@ -28,6 +29,12 @@ abstract interface class OfficialFleetGovernanceManagementPort {
   Future<String> roleTemplateOutcome(String source, String requestId);
 }
 
+ActivityProtocol? fleetGovernanceActivityGate(
+  OfficialFleetGovernanceManagementPort port,
+) => port is BridgeOfficialFleetGovernanceManagement
+    ? ActivityProtocol.of(port.transport.session)
+    : null;
+
 const governanceOutcomeNotFound = 'notFound';
 
 String governanceOperationId() {
@@ -40,6 +47,20 @@ const governancePermissions = [
   'rally.manage',
   'audit.view',
 ];
+const governanceActivityPermissions = ['polls.create', 'events.create'];
+const allEditableGovernancePermissions = [
+  ...governancePermissions,
+  ...governanceActivityPermissions,
+];
+
+List<String> governanceRolePermissionKeys(GovernanceRow page) {
+  final rows = governanceRows(page['creationCapabilities']);
+  return governanceActivityPermissions.every(
+        (key) => rows.any((row) => row['capability'] == key),
+      )
+      ? allEditableGovernancePermissions
+      : governancePermissions;
+}
 
 List<GovernanceRow> governanceRows(Object? value) {
   if (value is! List || value.any((row) => row is! GovernanceRow)) {
@@ -92,10 +113,15 @@ final class BridgeOfficialFleetGovernanceManagement
   ]) async {
     if (!supports(command)) throw const CommunityFailure('upgradeRequired');
     final fence = _fence;
+    final activities = ActivityProtocol.of(transport.session).visible;
     final row = await transport.workspaceRead(
       () => transport.sendRequest('officialFleet.$command', {
         'sourceRef': source,
         ...args,
+        if (activities && command == 'readRankPolicy')
+          'include': const ['activitiesV1'],
+        if (activities && command == 'readRoleTemplates')
+          'include': const ['policyV2', 'activitiesV1'],
       }, timeout: const Duration(seconds: 20)),
     );
     if (fence != _fence || !supports(command)) {
@@ -290,12 +316,27 @@ void validateGovernanceRead(String command, GovernanceRow row) {
     case 'readRankPolicy':
       revision('policyRevision');
       final rows = governanceRows(row['rows']);
+      final activities = rows.length == 5;
       require(
-        rows.length == 4 &&
-            rows.map((r) => r['rankValue']).toSet().containsAll([2, 3, 4, 5]),
+        (rows.length == 4 || activities) &&
+            rows.map((r) => r['rankValue']).toSet().containsAll([
+              if (activities) 1,
+              2,
+              3,
+              4,
+              5,
+            ]),
       );
       for (final r in rows) {
         require(['announcements', 'rally', 'audit'].every((k) => r[k] is bool));
+        if (activities) {
+          require(r['polls'] is bool && r['events'] is bool);
+          if (r['rankValue'] == 1) {
+            require(
+              ['announcements', 'rally', 'audit'].every((k) => r[k] == false),
+            );
+          }
+        }
       }
       require(row['write'] is Map && (row['write'] as Map)['reason'] is String);
     case 'readRoleTemplates':

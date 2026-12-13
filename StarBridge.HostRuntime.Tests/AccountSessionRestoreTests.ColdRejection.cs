@@ -7,7 +7,7 @@ internal static partial class AccountSessionRestoreTests
     internal static async Task UnauthorizedIdentityProjectsReauthorization()
     {
         var settings = CreateEnvironmentSettings();
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var accountKey = options.AuthorityId + ":synthetic-identity-denied";
         var memory = new MemoryTokenVault();
         memory.SaveRefreshToken(accountKey, "synthetic-original");

@@ -115,9 +115,14 @@ public sealed record OverlayDisplaySettings(
     // 0.7.3 visor (11-12 user: "我觉得应该允许事件随意调整位置了"): where the events sit across the screen, as a
     // screen fraction of their screen-edge side (the right edge when EventNotificationSide is Right, else the left edge);
     // -1 keeps them at the screen edge as before. CSV 96; older files read -1.
-    double VisorEventsX = OverlayDisplaySettings.UnsetVisorBadge)
+    double VisorEventsX = OverlayDisplaySettings.UnsetVisorBadge,
+    OverlayContractEventTypes ContractEventTypes = OverlayContractEventTypes.Default,
+    // 0.7.4 夜影 (effects spec 9, user 11-21 "默认开、开"): 夜影's module atmosphere (inner glow, stripes, vignette,
+    // corner marks, ticks, the update sweep). Only 夜影 draws them; kept for every
+    // appearance so a choice survives switching. Older settings default to on.
+    bool VisorModuleAtmosphere = true)
 {
-    private const int CurrentEventNotificationSchemaVersion = 3;
+    private const int CurrentEventNotificationSchemaVersion = 5;
     private const string ReservedVisorColumn = "Visor";
     /// <summary>A DM badge coordinate that means "the default spot".</summary>
     public const double UnsetVisorBadge = -1;
@@ -219,7 +224,7 @@ public sealed record OverlayDisplaySettings(
         FleetChatScope: OverlayFleetChatScope.Fleet,
         EventNotificationTextOpacity: 1.0,
         // 11-13: the plate's real opacity; 15% is the faint plate the visor always had
-        EventNotificationBackgroundOpacity: InformationOverlayDefaults.LegacyBackgroundScale,
+        EventNotificationBackgroundOpacity: InformationOverlayDefaults.BackgroundOpacity,
         SkipStartupTransitionWhenGameForeground: false,
         RequestedSkin: OverlaySkin.Default,
         EventNotificationDecorationOpacity: 1.0,
@@ -342,7 +347,9 @@ public sealed record OverlayDisplaySettings(
             NormalizeVisorMembersWidth(VisorEventsWidth).ToString("0", System.Globalization.CultureInfo.InvariantCulture),
             NormalizeVisorMembersWidth(VisorChatWidth).ToString("0", System.Globalization.CultureInfo.InvariantCulture),
             NormalizeVisorViewingDistance(VisorViewingDistance).ToString("0", System.Globalization.CultureInfo.InvariantCulture),
-            NormalizeVisorBadge(VisorEventsX).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture));
+            NormalizeVisorBadge(VisorEventsX).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
+            (int)(ContractEventTypes & OverlayContractEventTypes.All),
+            VisorModuleAtmosphere ? "1" : "0");
     }
 
     public static OverlayDisplaySettings Parse(string? value)
@@ -555,7 +562,13 @@ public sealed record OverlayDisplaySettings(
             parts.Length > 95 && TryParseFiniteDouble(parts[95], out var viewingDistance)
                 ? NormalizeVisorViewingDistance(viewingDistance)
                 : DefaultVisorViewingDistance,
-            parts.Length > 96 && TryParseFiniteDouble(parts[96], out var eventsX) ? NormalizeVisorBadge(eventsX) : UnsetVisorBadge);
+            parts.Length > 96 && TryParseFiniteDouble(parts[96], out var eventsX) ? NormalizeVisorBadge(eventsX) : UnsetVisorBadge,
+            ParseEventNotificationSchemaVersion(parts) >= 5 && parts.Length > 97 &&
+                int.TryParse(parts[97], System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out var contractTypes)
+                ? (OverlayContractEventTypes)contractTypes & OverlayContractEventTypes.All
+                : OverlayContractEventTypes.Default,
+            parts.Length <= 98 || parts[98] != "0");
     }
 
     public static int NormalizeChatVisibleCount(int value) =>
@@ -703,19 +716,18 @@ public sealed record OverlayDisplaySettings(
         return value & OverlayEventNotificationTypes.All;
     }
 
+    private static int ParseEventNotificationSchemaVersion(string[] parts) =>
+        parts.Length > EventNotificationSchemaVersionIndex &&
+        int.TryParse(parts[EventNotificationSchemaVersionIndex],
+            System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture,
+            out var version) ? version : 0;
+
     private static OverlayEventNotificationTypes ParseEventNotificationTypes(string[] parts)
     {
         var types = parts.Length > 34 && TryParseEventNotificationTypes(parts[34], out var parsed)
             ? parsed
             : Default.EventNotificationTypes;
-        var schemaVersion = parts.Length > EventNotificationSchemaVersionIndex &&
-                            int.TryParse(
-                                parts[EventNotificationSchemaVersionIndex],
-                                System.Globalization.NumberStyles.Integer,
-                                System.Globalization.CultureInfo.InvariantCulture,
-                                out var parsedSchemaVersion)
-            ? parsedSchemaVersion
-            : 0;
+        var schemaVersion = ParseEventNotificationSchemaVersion(parts);
         if (schemaVersion < 2)
         {
             types |= OverlayEventNotificationTypes.DeathAndRespawn;
@@ -724,6 +736,11 @@ public sealed record OverlayDisplaySettings(
         if (schemaVersion < 3)
         {
             types |= OverlayEventNotificationTypes.LocalPlayReminder;
+        }
+
+        if (schemaVersion < 4)
+        {
+            types |= OverlayEventNotificationTypes.Contracts;
         }
 
         return NormalizeEventNotificationTypes(types);

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
@@ -78,7 +79,6 @@ void main() {
             UserInteractionScope(
               navigation: navigation,
               port: null,
-              messagePage: null,
               child: SizedBox(
                 width: 320,
                 child: OfficialFleetMemberRow(
@@ -98,7 +98,8 @@ void main() {
           tester.widget<UserAvatarMenu>(find.byType(UserAvatarMenu)).isSelf,
           self,
         );
-        await tester.tap(find.textContaining('StarBridge pilot'));
+        final identity = find.textContaining('StarBridge pilot');
+        await tester.tap(identity, buttons: kSecondaryButton);
         await tester.pumpAndSettle();
         if (self) {
           await tester.tap(find.text('个人页面'));
@@ -110,6 +111,13 @@ void main() {
         }
         expect(selfOpened, self ? 1 : 0);
         expect(visitorOpened, 0);
+        if (self) {
+          await tester.tap(identity);
+          await tester.pumpAndSettle();
+          expect(selfOpened, 2);
+          expect(visitorOpened, 0);
+          expect(find.widgetWithText(MenuItemButton, '个人页面'), findsNothing);
+        }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

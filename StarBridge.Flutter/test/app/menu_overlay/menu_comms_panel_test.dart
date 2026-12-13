@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -13,7 +14,7 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 
 void main() {
   testWidgets(
-    'avatar menu requires an explicit profile click and retires with target',
+    'avatar opens profile directly and its menu retires with target',
     (tester) async {
       var clicks = 0;
       Widget subject(String key, {bool enabled = true}) => MaterialApp(
@@ -27,7 +28,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(subject('first'));
-      await tester.tap(find.text('头像'));
+      await tester.tap(find.text('头像'), buttons: kSecondaryButton);
       await tester.pumpAndSettle();
       expect(clicks, 0);
       expect(find.text('查看个人页面'), findsOneWidget);
@@ -36,10 +37,15 @@ void main() {
       expect(clicks, 1);
       await tester.tap(find.text('头像'));
       await tester.pumpAndSettle();
+      expect(clicks, 2);
+      expect(find.text('查看个人页面'), findsNothing);
+      await tester.tap(find.text('头像'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      expect(find.text('查看个人页面'), findsOneWidget);
       await tester.pumpWidget(subject('next', enabled: false));
       await tester.pumpAndSettle();
       expect(find.text('查看个人页面'), findsNothing);
-      expect(clicks, 1);
+      expect(clicks, 2);
     },
   );
   for (final scale in [1.0, 2.0]) {

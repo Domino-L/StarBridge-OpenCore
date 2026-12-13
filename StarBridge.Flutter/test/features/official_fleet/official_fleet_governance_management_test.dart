@@ -1,15 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/app/localization/app_strings.dart';
-import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
-import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
-import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
-import 'package:starbridge_flutter/features/common/organization_governance_port.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_governance_management.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_governance_workspace.dart';
@@ -22,220 +16,8 @@ import 'package:starbridge_flutter/features/official_fleet/official_fleet_member
 
 import '../communities/bridge_communities_test.dart' show CommunityHarness;
 
-const source = 'officialFleet:7';
-final target = 'a' * 64;
-GovernanceRow sample(String name) => jsonDecode(
-  File('test/fixtures/official_fleet_governance/$name.json').readAsStringSync(),
-) as GovernanceRow;
-Object? _withoutNulls(Object? value) => value is Map
-    ? {
-        for (final entry in value.entries)
-          if (entry.value != null)
-            entry.key as String: _withoutNulls(entry.value),
-      }
-    : value is List
-    ? value.map(_withoutNulls).toList()
-    : value;
-GovernanceRow memberPage() => {
-  ...sample('cxgov-member-relay')..remove('targetSubject'),
-  'targetRef': target,
-};
-GovernanceRow templates({bool closed = false}) => {
-  ..._withoutNulls(sample('cxgov-templates-legacy')) as GovernanceRow,
-  'roles': [
-    {
-      'roleRef': '2' * 32,
-      'roleKey': 'rally-lead',
-      'permissionVersion': 1,
-      'metadataRevision': 1,
-      'enabled': true,
-      'metadata': {
-        'displayName': '召集员',
-        'description': '',
-        'color': '#123456',
-        'sortOrder': 0,
-      },
-      'permissions': [
-        {'capability': 'audit.view', 'canUse': true, 'canDelegate': false},
-      ],
-    },
-  ],
-  'creationCapabilities': [
-    for (final key in governancePermissions)
-      {
-        'capability': key,
-        'state': closed && key == 'rally.manage' ? 'unavailable' : 'allowed',
-        'reason': closed && key == 'rally.manage'
-            ? 'rankPolicyWritesDisabled'
-            : 'explicitRootDelegation',
-      },
-  ],
-};
-GovernanceRow member({bool self = false, int? rank}) => {
-  'memberRef': self ? 'b' * 64 : target,
-  'callsign': self ? '本人' : '成员甲',
-  if (self) 'isSelf': true,
-  'officialRankValue': ?rank,
-};
-
-class ManagementFake implements OfficialFleetGovernanceManagementPort {
-  final changes = StreamController<void>.broadcast(sync: true);
-  Set<String>? commands;
-  final reads = <(String, GovernanceRow)>[];
-  final writes = <(String, GovernanceRow)>[];
-  final outcomes = <String>[];
-  Future<String> Function(String, GovernanceRow)? onWrite;
-  final pages = <String, GovernanceRow>{
-    'readRankPolicy': sample('cxgov-ranks'),
-    'readMemberRoles': memberPage(),
-    'readGovernanceAudit': sample('cxgov-audit'),
-    'readRoleTemplates': templates(),
-    'getMembers': {
-      'schemaVersion': 1,
-      'sourceRef': source,
-      'members': [member(), member(self: true)],
-      'totalPages': 1,
-    },
-  };
-  Completer<GovernanceRow>? held;
-  int inFlight = 0, maximum = 0;
-  @override
-  Stream<void> get invalidations => changes.stream;
-  @override
-  bool supports(String command) => commands?.contains(command) ?? true;
-  @override
-  Future<GovernanceRow> read(
-    String command,
-    String source, [
-    GovernanceRow args = const {},
-  ]) async {
-    reads.add((command, {...args}));
-    if (readError case final error?) throw error;
-    if (command == 'readMemberRoles' && held != null) {
-      ++inFlight;
-      if (inFlight > maximum) maximum = inFlight;
-      try {
-        return {...await held!.future, 'targetRef': args['targetRef']};
-      } finally {
-        --inFlight;
-      }
-    }
-    return pages[command]!;
-  }
-
-  @override
-  Future<String> write(
-    String command,
-    String source,
-    GovernanceRow intent,
-  ) async {
-    writes.add((command, jsonDecode(jsonEncode(intent)) as GovernanceRow));
-    if (onWrite != null) return onWrite!(command, intent);
-    return outcomes.isEmpty ? 'accepted' : outcomes.removeAt(0);
-  }
-
-  final outcomeQueries = <String>[];
-  String templateOutcome = 'accepted';
-  Object? readError;
-  @override
-  Future<String> roleTemplateOutcome(String source, String requestId) async {
-    outcomeQueries.add(requestId);
-    return templateOutcome;
-  }
-}
-
-class AuthorityFake
-    implements
-        OrganizationGovernancePort,
-        OfficialFleetGovernanceManagementProvider {
-  AuthorityFake(this.management, {this.delegate = false, this.audit = false});
-  @override
-  final ManagementFake management;
-  bool delegate, audit;
-  int reads = 0;
-  @override
-  bool get available => true;
-  @override
-  bool get canActivate => true;
-  @override
-  Stream<void> get invalidations => management.invalidations;
-  @override
-  Future<OrganizationGovernanceContext> read(String source) async {
-    ++reads;
-    final row = sample('context-never-activated.bridge');
-    row['capabilities'] = [
-      for (final key in OrganizationGovernanceContext.capabilityKeys)
-        {
-          'capability': key,
-          'state': key == 'audit.view' && audit ? 'allowed' : 'denied',
-          'reason': 'notGranted',
-        },
-    ];
-    row['rootAuthority'] = {
-      'providerState': 'observed',
-      'controls': [
-        for (final key in OrganizationGovernanceContext.rootKeys)
-          {
-            'action': key,
-            'state': key == 'delegate' && delegate ? 'allowed' : 'denied',
-            'reason': 'notGranted',
-          },
-      ],
-    };
-    return OrganizationGovernanceContext.parse(row, source);
-  }
-
-  @override
-  Future<OrganizationActivationOutcome> setActivation(
-    String sourceRef, {
-    required bool active,
-    required String operationId,
-    required int expectedPolicyRevision,
-  }) async => const OrganizationActivationOutcome('accepted');
-  @override
-  Future<void> close() async {}
-}
-
-Future<void> pump(WidgetTester tester, Widget child) async {
-  tester.view.physicalSize = const Size(1400, 1100);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(
-    MaterialApp(
-      locale: const Locale('zh', 'CN'),
-      supportedLocales: AppStrings.supportedLocales,
-      localizationsDelegates: const [
-        AppStringsDelegate(),
-        ...GlobalMaterialLocalizations.delegates,
-      ],
-      theme: buildStarBridgeTheme(
-        FutureRestraintStyle.resolve(AppearanceMode.dark),
-        const Locale('zh', 'CN'),
-      ),
-      home: Scaffold(body: SingleChildScrollView(child: child)),
-    ),
-  );
-  await tester.pumpAndSettle();
-}
-
-Future<void> pumpDialog(WidgetTester tester, Widget dialog) async {
-  await pump(
-    tester,
-    Builder(
-      builder: (context) => TextButton(
-        onPressed: () => showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => dialog,
-        ),
-        child: const Text('打开'),
-      ),
-    ),
-  );
-  await tester.tap(find.text('打开'));
-  await tester.pumpAndSettle();
-}
+import 'official_fleet_governance_test_support.dart';
+export 'official_fleet_governance_test_support.dart';
 
 void main() {
   test(
@@ -246,7 +28,7 @@ void main() {
         'officialFleet.readMemberRoles': memberPage(),
         'officialFleet.readRoleTemplates': templates(),
         'officialFleet.readGovernanceAudit':
-            _withoutNulls(sample('cxgov-audit')) as GovernanceRow,
+            withoutNulls(sample('cxgov-audit')) as GovernanceRow,
       };
       final host = CommunityHarness(
         capabilities: responses.keys.toList(),
@@ -505,7 +287,19 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('rank-discard')));
       await tester.pump();
-      expect(tester.widget<Checkbox>(box).value, isFalse);
+      expect(
+        tester
+            .widget<StarBridgeCheckboxTile>(
+              find
+                  .ancestor(
+                    of: box,
+                    matching: find.byType(StarBridgeCheckboxTile),
+                  )
+                  .first,
+            )
+            .value,
+        isFalse,
+      );
       expect(port.writes, isEmpty);
       await tester.tap(box);
       await tester.pump();
@@ -543,12 +337,28 @@ void main() {
     expect(find.text('星级权限与召集授权尚未开放。'), findsOneWidget);
     expect(
       tester
-          .widget<Checkbox>(find.byKey(const ValueKey('rank-2-rally')))
+          .widget<StarBridgeCheckboxTile>(
+            find
+                .ancestor(
+                  of: find.byKey(const ValueKey('rank-2-rally')),
+                  matching: find.byType(StarBridgeCheckboxTile),
+                )
+                .first,
+          )
           .onChanged,
       isNull,
     );
     expect(
-      tester.widget<FilledButton>(find.byKey(const Key('rank-save'))).onPressed,
+      tester
+          .widget<StarBridgeActionButton>(
+            find
+                .ancestor(
+                  of: find.byKey(const Key('rank-save')),
+                  matching: find.byType(StarBridgeActionButton),
+                )
+                .first,
+          )
+          .onActivate,
       isNull,
     );
   });
@@ -593,7 +403,10 @@ void main() {
         matching: find.byType(ListTile),
       );
       expect(
-        find.descendant(of: self, matching: find.byType(TextButton)),
+        find.descendant(
+          of: self,
+          matching: find.byType(StarBridgeActionButton),
+        ),
         findsNothing,
       );
       expect(find.textContaining('不会减少'), findsOneWidget);
@@ -621,8 +434,13 @@ void main() {
     expect(find.textContaining('未勾选表示不额外授予'), findsOneWidget);
     expect(
       tester
-          .widget<CheckboxListTile>(
-            find.byKey(const ValueKey('role-rally.manage')),
+          .widget<StarBridgeCheckboxTile>(
+            find
+                .ancestor(
+                  of: find.byKey(const ValueKey('role-rally.manage')),
+                  matching: find.byType(StarBridgeCheckboxTile),
+                )
+                .first,
           )
           .onChanged,
       isNull,
@@ -765,9 +583,9 @@ void main() {
     expect(port.maximum, 3);
     final fourth = find.ancestor(
       of: find.text('查看角色').at(3),
-      matching: find.byType(TextButton),
+      matching: find.byType(StarBridgeActionButton),
     );
-    expect(tester.widget<TextButton>(fourth).onPressed, isNull);
+    expect(tester.widget<StarBridgeActionButton>(fourth).onActivate, isNull);
     port.held!.complete(memberPage());
     await tester.pumpAndSettle();
     expect(port.inFlight, 0);
@@ -790,595 +608,5 @@ void main() {
     await tester.tap(find.text('加载更多'));
     await tester.pumpAndSettle();
     expect(port.reads.last.$2, {'offset': 20, 'expectedPolicyRevision': 16});
-  });
-
-  group('review CX-UI-R', () {
-    GovernanceRow create() => {
-      'editRef': 'e' * 32,
-      'action': 'create',
-      'metadata': {'displayName': '甲'},
-      'permissions': const <Object?>[],
-    };
-
-    test('an unknown template write is resolved from its receipt', () async {
-      final port = ManagementFake()..outcomes.add('operationOutcomeUnknown');
-      addTearDown(port.changes.close);
-      final writer = FleetGovernanceWriter(port, source, () async {});
-      addTearDown(writer.dispose);
-      expect(
-        await writer.submit('manageRoleTemplates', create()),
-        'operationOutcomeUnknown',
-      );
-      final id = port.writes.single.$2['requestId'];
-      expect(await writer.submit('', {}), 'accepted');
-      expect(port.outcomeQueries, [id]);
-      expect(port.writes, hasLength(1));
-      expect(writer.pending, isNull);
-    });
-
-    test('a request the Host never saw is sent again with its id', () async {
-      final port = ManagementFake()
-        ..outcomes.add('operationOutcomeUnknown')
-        ..templateOutcome = governanceOutcomeNotFound;
-      addTearDown(port.changes.close);
-      final writer = FleetGovernanceWriter(port, source, () async {});
-      addTearDown(writer.dispose);
-      await writer.submit('manageRoleTemplates', create());
-      expect(await writer.submit('', {}), 'accepted');
-      expect(port.writes, hasLength(2));
-      expect(port.writes[1].$2['requestId'], port.writes[0].$2['requestId']);
-    });
-
-    test('other commands retry the same write and never ask', () async {
-      final port = ManagementFake()..outcomes.add('operationOutcomeUnknown');
-      addTearDown(port.changes.close);
-      final writer = FleetGovernanceWriter(port, source, () async {});
-      addTearDown(writer.dispose);
-      await writer.submit('revokeRole', {'grantId': 'g'});
-      await writer.submit('', {});
-      expect(port.outcomeQueries, isEmpty);
-      expect(port.writes[1].$2['operationId'], port.writes[0].$2['operationId']);
-    });
-
-    for (final (name, row, expected) in <(String, GovernanceRow, String)>[
-      (
-        'accepted',
-        {'status': 'accepted', 'revision': 9, 'sourceRef': source},
-        'accepted',
-      ),
-      (
-        'refused',
-        {'status': 'rejected', 'error': 'notAllowed', 'sourceRef': source},
-        'notAllowed',
-      ),
-      (
-        'still unknown',
-        {'status': 'unknown', 'error': 'outcomeUnknown', 'sourceRef': source},
-        'operationOutcomeUnknown',
-      ),
-      (
-        'another fleet',
-        {'status': 'accepted', 'revision': 9, 'sourceRef': 'officialFleet:8'},
-        'operationOutcomeUnknown',
-      ),
-      (
-        'never recorded',
-        {'status': 'unknown', 'error': 'notFound'},
-        governanceOutcomeNotFound,
-      ),
-    ]) {
-      test('the receipt query reads $name', () async {
-        const name = 'officialFleet.readRoleTemplateOutcome';
-        final id = 'c' * 32;
-        final host = CommunityHarness(
-          capabilities: const [name],
-          responses: {
-            name: {'schemaVersion': 1, 'kind': 'query', 'requestId': id, ...row},
-          },
-        );
-        addTearDown(host.close);
-        final port = BridgeOfficialFleetGovernanceManagement(
-          host.adapter,
-          const Stream.empty(),
-        );
-        expect(await port.roleTemplateOutcome(source, id), expected);
-        final sent = host.requests.firstWhere((r) => r.name == name).payload;
-        expect(sent, {'schemaVersion': 1, 'kind': 'query', 'requestId': id});
-      });
-    }
-
-    testWidgets('a failed read keeps a star table holding an unknown write', (
-      tester,
-    ) async {
-      final management = ManagementFake()
-        ..outcomes.add('operationOutcomeUnknown');
-      addTearDown(management.changes.close);
-      management.pages['readRankPolicy'] = {
-        ...sample('cxgov-ranks'),
-        'write': {'state': 'allowed', 'reason': 'explicitRootControl'},
-      };
-      final authority = AuthorityFake(management, delegate: true, audit: true);
-      await pump(
-        tester,
-        OfficialFleetGovernanceWorkspace(
-          port: authority,
-          source: source,
-          onAuthorityRead: (_) {},
-          builder: (panes, accept, unavailable) => Builder(
-            builder: (context) => Column(
-              children: [
-                TextButton(
-                  onPressed: () async => accept(await authority.read(source)),
-                  child: const Text('读取'),
-                ),
-                TextButton(onPressed: () => unavailable('unavailable'), child: const Text('失败')),
-                for (final pane in panes)
-                  if (pane.id == 'ranks') pane.builder((_) async {}),
-              ],
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('读取'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('rank-2-announcements')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('rank-save')));
-      await tester.pumpAndSettle();
-      final id = management.writes.single.$2['operationId'];
-
-      management.readError = const CommunityFailure('unavailable');
-      await tester.tap(find.text('读取'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('失败'));
-      await tester.pumpAndSettle();
-      management.readError = null;
-
-      await tester.tap(find.byKey(const Key('rank-save')));
-      await tester.pumpAndSettle();
-      expect(management.writes, hasLength(2));
-      expect(management.writes.last.$2['operationId'], id);
-    });
-
-    testWidgets('closing the switch turns an edited star table read-only', (
-      tester,
-    ) async {
-      final port = ManagementFake();
-      addTearDown(port.changes.close);
-      GovernanceRow page(String state, String reason) => {
-        ...sample('cxgov-ranks'),
-        'write': {'state': state, 'reason': reason},
-      };
-      late StateSetter update;
-      var current = page('allowed', 'explicitRootControl');
-      await pump(
-        tester,
-        StatefulBuilder(
-          builder: (_, set) {
-            update = set;
-            return OfficialFleetRankSettings(
-              port: port,
-              source: source,
-              initial: current,
-              onAuthorityRead: () async {},
-            );
-          },
-        ),
-      );
-      const box = ValueKey('rank-2-announcements');
-      final before = tester.widget<Checkbox>(find.byKey(box)).value;
-      await tester.tap(find.byKey(box));
-      await tester.pump();
-      update(() => current = page('unavailable', 'rankPolicyWritesDisabled'));
-      await tester.pumpAndSettle();
-      final after = tester.widget<Checkbox>(find.byKey(box));
-      expect(after.onChanged, isNull);
-      expect(after.value, before);
-      expect(find.text('星级权限与召集授权尚未开放。'), findsOneWidget);
-      expect(
-        tester.widget<FilledButton>(find.byKey(const Key('rank-save'))).onPressed,
-        isNull,
-      );
-    });
-
-    testWidgets('an edit survives a new read while saving stays open', (
-      tester,
-    ) async {
-      final port = ManagementFake();
-      addTearDown(port.changes.close);
-      GovernanceRow page() => {
-        ...sample('cxgov-ranks'),
-        'write': {'state': 'allowed', 'reason': 'explicitRootControl'},
-      };
-      late StateSetter update;
-      var current = page();
-      await pump(
-        tester,
-        StatefulBuilder(
-          builder: (_, set) {
-            update = set;
-            return OfficialFleetRankSettings(
-              port: port,
-              source: source,
-              initial: current,
-              onAuthorityRead: () async {},
-            );
-          },
-        ),
-      );
-      const box = ValueKey('rank-2-announcements');
-      final before = tester.widget<Checkbox>(find.byKey(box)).value;
-      await tester.tap(find.byKey(box));
-      await tester.pump();
-      update(() => current = page());
-      await tester.pumpAndSettle();
-      expect(tester.widget<Checkbox>(find.byKey(box)).value, isNot(before));
-    });
-
-    testWidgets('a refused audit read asks the section to decide again', (
-      tester,
-    ) async {
-      final port = ManagementFake()
-        ..readError = const CommunityFailure('notAllowed');
-      addTearDown(port.changes.close);
-      var asked = 0;
-      await pump(
-        tester,
-        OfficialFleetAuditSettings(
-          port: port,
-          source: source,
-          onAuthorityRead: () async => ++asked,
-        ),
-      );
-      expect(asked, 1);
-    });
-
-    testWidgets('a refused role read asks the section to decide again', (
-      tester,
-    ) async {
-      final port = ManagementFake()
-        ..readError = const CommunityFailure('notAllowed');
-      addTearDown(port.changes.close);
-      var asked = 0;
-      await pump(
-        tester,
-        OfficialFleetRoleSettings(
-          port: port,
-          source: source,
-          viewerIsLeader: true,
-          onAuthorityRead: () async => ++asked,
-        ),
-      );
-      expect(asked, 1);
-    });
-
-    testWidgets('a conflict rereads the role so the next try can succeed', (
-      tester,
-    ) async {
-      final port = ManagementFake()..outcomes.add('conflict');
-      addTearDown(port.changes.close);
-      final moved = templates();
-      (moved['roles'] as List).first['permissionVersion'] = 2;
-      port.pages['readRoleTemplates'] = moved;
-      final read = <(Object?, GovernanceRow?)>[];
-      await pumpDialog(
-        tester,
-        OfficialFleetMemberRoleDialog(
-          port: port,
-          source: source,
-          onAuthorityRead: () async {},
-          member: member(),
-          roles: governanceRows(templates()['roles']),
-          onChanged: (_) async {},
-          onRoleRead: (key, role) => read.add((key, role)),
-        ),
-      );
-      await tester.tap(find.byKey(const Key('member-role-choice')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('召集员').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('member-role-assign')));
-      await tester.pumpAndSettle();
-      expect(port.writes.single.$2['expectedRolePermissionVersion'], 1);
-      expect(read.single.$2!['permissionVersion'], 2);
-      await tester.tap(find.byKey(const Key('member-role-assign')));
-      await tester.pumpAndSettle();
-      expect(port.writes.last.$2['expectedRolePermissionVersion'], 2);
-    });
-
-    testWidgets('an unknown write does not lock the dialog', (tester) async {
-      final port = ManagementFake()..outcomes.add('operationOutcomeUnknown');
-      addTearDown(port.changes.close);
-      await pumpDialog(
-        tester,
-        OfficialFleetMemberRoleDialog(
-          port: port,
-          source: source,
-          onAuthorityRead: () async {},
-          member: member(),
-          roles: governanceRows(templates()['roles']),
-          onChanged: (_) async {},
-        ),
-      );
-      await tester.tap(find.byKey(const Key('member-role-choice')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('召集员').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('member-role-assign')));
-      await tester.pumpAndSettle();
-      expect(find.text('重试原操作'), findsOneWidget);
-      await tester.tap(find.text('放弃修改'));
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
-    });
-
-    testWidgets('closing on an unknown create keeps the same operation', (
-      tester,
-    ) async {
-      final port = ManagementFake()..outcomes.add('operationOutcomeUnknown');
-      addTearDown(port.changes.close);
-      await pump(
-        tester,
-        OfficialFleetRoleSettings(
-          port: port,
-          source: source,
-          viewerIsLeader: true,
-          onAuthorityRead: () async {},
-        ),
-      );
-      await tester.tap(find.text('新建角色'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('role-name')), '甲');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('role-save')));
-      await tester.pumpAndSettle();
-      final id = port.writes.single.$2['requestId'];
-      await tester.tap(find.text('放弃修改'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('新建角色'));
-      await tester.pumpAndSettle();
-      expect(find.text('重试原操作'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('role-save')));
-      await tester.pumpAndSettle();
-      expect(port.outcomeQueries, [id]);
-      expect(port.writes, hasLength(1));
-    });
-
-    testWidgets('a failed refresh keeps a role section holding a write', (
-      tester,
-    ) async {
-      final management = ManagementFake()
-        ..outcomes.add('operationOutcomeUnknown');
-      addTearDown(management.changes.close);
-      final authority = AuthorityFake(management, delegate: true, audit: true);
-      await pump(
-        tester,
-        OfficialFleetGovernanceWorkspace(
-          port: authority,
-          source: source,
-          onAuthorityRead: (_) {},
-          builder: (panes, accept, unavailable) => Column(
-            children: [
-              TextButton(
-                onPressed: () async => accept(await authority.read(source)),
-                child: const Text('读取'),
-              ),
-              TextButton(onPressed: () => unavailable('unavailable'), child: const Text('失败')),
-              for (final pane in panes)
-                if (pane.id == 'roles') pane.builder((_) async {}),
-            ],
-          ),
-        ),
-      );
-      await tester.tap(find.text('读取'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('新建角色'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('role-name')), '甲');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('role-save')));
-      await tester.pumpAndSettle();
-      final id = management.writes.single.$2['requestId'];
-      await tester.tap(find.text('放弃修改'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('失败'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('新建角色'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('role-save')));
-      await tester.pumpAndSettle();
-      expect(management.outcomeQueries, [id]);
-      expect(management.writes, hasLength(1));
-    });
-
-    testWidgets('failed reads keep an unsaved star table edit', (tester) async {
-      final management = ManagementFake();
-      addTearDown(management.changes.close);
-      management.pages['readRankPolicy'] = {
-        ...sample('cxgov-ranks'),
-        'write': {'state': 'allowed', 'reason': 'explicitRootControl'},
-      };
-      final authority = AuthorityFake(management, delegate: true, audit: true);
-      await pump(
-        tester,
-        OfficialFleetGovernanceWorkspace(
-          port: authority,
-          source: source,
-          onAuthorityRead: (_) {},
-          builder: (panes, accept, unavailable) => Column(
-            children: [
-              TextButton(
-                onPressed: () async => accept(await authority.read(source)),
-                child: const Text('读取'),
-              ),
-              TextButton(
-                onPressed: () => unavailable('unavailable'),
-                child: const Text('失败'),
-              ),
-              for (final pane in panes)
-                if (pane.id == 'ranks') pane.builder((_) async {}),
-            ],
-          ),
-        ),
-      );
-      await tester.tap(find.text('读取'));
-      await tester.pumpAndSettle();
-      const box = ValueKey('rank-2-announcements');
-      final before = tester.widget<Checkbox>(find.byKey(box)).value;
-      await tester.tap(find.byKey(box));
-      await tester.pump();
-      await tester.tap(find.text('失败'));
-      await tester.pumpAndSettle();
-      expect(tester.widget<Checkbox>(find.byKey(box)).value, isNot(before));
-    });
-
-    testWidgets('a held write settling reads authority once more, no loop', (
-      tester,
-    ) async {
-      final management = ManagementFake()
-        ..outcomes.add('operationOutcomeUnknown');
-      addTearDown(management.changes.close);
-      management.pages['readRankPolicy'] = {
-        ...sample('cxgov-ranks'),
-        'write': {'state': 'allowed', 'reason': 'explicitRootControl'},
-      };
-      final authority = AuthorityFake(management, delegate: true, audit: true);
-      await pump(
-        tester,
-        OfficialFleetGovernanceWorkspace(
-          port: authority,
-          source: source,
-          onAuthorityRead: (_) {},
-          builder: (panes, accept, unavailable) => Column(
-            children: [
-              TextButton(
-                onPressed: () async => accept(await authority.read(source)),
-                child: const Text('读取'),
-              ),
-              TextButton(
-                onPressed: () => unavailable('unavailable'),
-                child: const Text('失败'),
-              ),
-              for (final pane in panes)
-                if (pane.id == 'ranks') pane.builder((_) async {}),
-            ],
-          ),
-        ),
-      );
-      await tester.tap(find.text('读取'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('rank-2-announcements')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('rank-save')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('失败'));
-      await tester.pumpAndSettle();
-      final ranksBefore = management.reads
-          .where((r) => r.$1 == 'readRankPolicy')
-          .length;
-      await tester.tap(find.byKey(const Key('rank-save')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('rank-save')), findsOneWidget);
-      final ranksAfter = management.reads
-          .where((r) => r.$1 == 'readRankPolicy')
-          .length;
-      // The write's own reload, then the one read after it settled, then stop.
-      expect(ranksAfter - ranksBefore, lessThanOrEqualTo(3));
-    });
-
-    testWidgets('a denied page read clears even with a write held', (
-      tester,
-    ) async {
-      final management = ManagementFake()
-        ..outcomes.add('operationOutcomeUnknown');
-      addTearDown(management.changes.close);
-      final authority = AuthorityFake(management, delegate: true, audit: true);
-      await pump(
-        tester,
-        OfficialFleetGovernanceWorkspace(
-          port: authority,
-          source: source,
-          onAuthorityRead: (_) {},
-          builder: (panes, accept, unavailable) => Column(
-            children: [
-              TextButton(
-                onPressed: () async => accept(await authority.read(source)),
-                child: const Text('读取'),
-              ),
-              TextButton(
-                onPressed: () => unavailable('notAllowed'),
-                child: const Text('拒绝'),
-              ),
-              for (final pane in panes)
-                if (pane.id == 'roles') pane.builder((_) async {}),
-            ],
-          ),
-        ),
-      );
-      await tester.tap(find.text('读取'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('新建角色'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('role-name')), '甲');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('role-save')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('放弃修改'));
-      await tester.pumpAndSettle();
-      expect(find.text('新建角色'), findsOneWidget);
-      await tester.tap(find.text('拒绝'));
-      await tester.pumpAndSettle();
-      expect(find.text('新建角色'), findsNothing);
-    });
-
-    testWidgets('a confirmed write leaves nothing behind to retry', (
-      tester,
-    ) async {
-      final port = ManagementFake();
-      addTearDown(port.changes.close);
-      await pump(
-        tester,
-        OfficialFleetRoleSettings(
-          port: port,
-          source: source,
-          viewerIsLeader: true,
-          onAuthorityRead: () async {},
-        ),
-      );
-      await tester.tap(find.text('新建角色'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('role-name')), '甲');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('role-save')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('新建角色'));
-      await tester.pumpAndSettle();
-      expect(find.text('重试原操作'), findsNothing);
-      expect(find.text('保存'), findsOneWidget);
-    });
-
-    testWidgets('a failed read drops the member roles shown before', (
-      tester,
-    ) async {
-      final port = ManagementFake();
-      addTearDown(port.changes.close);
-      await pump(
-        tester,
-        OfficialFleetRoleSettings(
-          port: port,
-          source: source,
-          viewerIsLeader: true,
-          onAuthorityRead: () async {},
-        ),
-      );
-      await tester.tap(find.text('查看角色').first);
-      await tester.pumpAndSettle();
-      expect(find.text('无额外角色'), findsNothing);
-      expect(find.text('撤销'), findsWidgets);
-      port.readError = const CommunityFailure('notAllowed');
-      await tester.tap(find.text('查看角色').first);
-      await tester.pumpAndSettle();
-      expect(find.text('撤销'), findsNothing);
-    });
   });
 }

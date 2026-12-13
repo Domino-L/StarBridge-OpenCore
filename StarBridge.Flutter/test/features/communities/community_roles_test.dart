@@ -106,6 +106,43 @@ class RolesFake implements CommunityRolesPort {
 }
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets('Role template save timeout before dispatch=$beforeDispatch', (
+      tester,
+    ) async {
+      const command = 'communities.saveRoles';
+      final held = <String>{};
+      final host = CommunityHarness(
+        capabilities: ['communities.roles', command],
+        holdNames: held,
+        responses: {'communities.roles': rolesPayload()},
+      );
+      addTearDown(host.close);
+      final model = CommunityRolesController(host.adapter, 'a' * 32);
+      addTearDown(model.dispose);
+      await model.load();
+      model.select('custom_navigation');
+      expect(model.update(name: 'Draft role'), isTrue);
+      host.requests.clear();
+      held.add(beforeDispatch ? 'account.getCurrent' : command);
+      final pending = model.save();
+      await tester.pump();
+      expect(host.requestNames, [
+        'account.getCurrent',
+        if (!beforeDispatch) command,
+      ]);
+      await tester.pump(const Duration(seconds: 16));
+      await pending;
+      final outcome = model.outcome;
+      expect(host.requestNames, [
+        'account.getCurrent',
+        if (!beforeDispatch) command,
+      ]);
+      expect(outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+      expect(outcome?.error, beforeDispatch ? 'unavailable' : 'outcomeUnknown');
+      expect(model.canSave, beforeDispatch);
+    });
+  }
   test('automatic role lease renewal preserves unsaved role edits', () async {
     final port = RolesFake()..expiredEdits = true;
     final model = CommunityRolesController(port, 'a' * 32);

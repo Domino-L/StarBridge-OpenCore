@@ -45,7 +45,7 @@ internal static class ScmAchievementReviewTests
     {
         var attempts = new List<string>(); var displays = new List<string>();
         var path = Path.Combine(root, "retry");
-        using (var delivery = new AchievementCelebrationDelivery(() => (Owner, 1), path))
+        using (var delivery = new AchievementCelebrationDelivery(() => (Owner, 1), new ScmAchievementUnlockStore(path)))
         using (var runtime = new ScmAchievementUnlockRuntime(path, () => (Owner, 1), (_, _) => Task.CompletedTask,
             (_, _) => Task.FromResult(Catalog()), (generation, item, receipt) => {
                 attempts.Add(item.Id);
@@ -65,7 +65,7 @@ internal static class ScmAchievementReviewTests
             Check(ScmAchievementUnlockTests.Pending(path, Owner).Single().Item.Id == "scm-1", "Only the card never shown remains pending");
             await runtime.RetireAsync();
         }
-        using var restartedDelivery = new AchievementCelebrationDelivery(() => (Owner, 2), path);
+        using var restartedDelivery = new AchievementCelebrationDelivery(() => (Owner, 2), new ScmAchievementUnlockStore(path));
         restartedDelivery.Configure(new PresentingSink(displays));
         using var restarted = new ScmAchievementUnlockRuntime(path, () => (Owner, 2), (_, _) => Task.CompletedTask,
             (_, _) => Task.FromResult(Catalog(Item(1), Item(2), Item(3))), (generation, item, receipt) => {

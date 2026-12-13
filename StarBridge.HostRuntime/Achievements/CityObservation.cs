@@ -16,7 +16,9 @@ internal sealed record CityArrivalEvidence(BridgeAccountContext Owner, long Gene
 public sealed record CityAchievementReceipt(int SchemaVersion, Dictionary<string, DateTimeOffset> EarnedAt,
     string[] NewlyEarned, Dictionary<string, int>? Progress = null)
 {
-    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, Progress);
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, int>? ContractProgress { get; init; }
+    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, AchievementSnapshot.MergeProgress(Progress, ContractProgress));
     public void Validate()
     {
         Snapshot.Validate();

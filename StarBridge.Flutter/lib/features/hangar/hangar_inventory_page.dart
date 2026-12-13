@@ -236,6 +236,7 @@ class _HangarInventoryPageState extends State<HangarInventoryPage> {
                         labelText: c.search,
                         isDense: true,
                       ),
+                      contextMenuBuilder: starBridgeTextContextMenu,
                     ),
                   ),
                 ),

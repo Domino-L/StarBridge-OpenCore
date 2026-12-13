@@ -7,12 +7,26 @@ namespace StarBridge.HostRuntime.Tools;
 public sealed class ExecHangarBridgeDispatcher(ExecHangarRuntime runtime, Func<long> generation,
     ExecHangarGameOverlay? gameOverlay = null) : IBridgeRequestDispatcher
 {
+    internal const string CommittedUnconfirmedCode = "execHangar.committed_unconfirmed";
+
+    private static bool IsMonitoringCommand(string name) => name is "execHangar.start" or "execHangar.continuous" or
+        "execHangar.stop" or "execHangar.extend" or "execHangar.addHour" or "execHangar.restore";
+    internal static bool IsWrite(string name) => name == "execHangar.save" || IsMonitoringCommand(name);
+    internal static bool RequiresOrderedDispatch(string name) =>
+        name is "execHangar.read" or "execHangar.refresh" or "execHangar.preview" or "execHangar.test" || IsWrite(name);
+
+    internal static BridgeEnvelope CommittedUnconfirmedResponse(BridgeEnvelope request) => BridgeEnvelope.ErrorResponse(
+        request, new(CommittedUnconfirmedCode, "Hangar update committed but the result could not be confirmed.", true));
+
     public static IReadOnlyList<string> Capabilities { get; } = ["execHangar.read", "execHangar.refresh", "execHangar.save",
         "execHangar.start", "execHangar.continuous", "execHangar.stop", "execHangar.extend", "execHangar.addHour", "execHangar.restore", "execHangar.preview", "execHangar.test",
         "execHangar.gameOverlay.read", "execHangar.gameOverlay.pin", "execHangar.gameOverlay.unpin"];
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
     public async ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken cancellationToken = default)
     {
+        var save = request.Name == "execHangar.save";
+        var command = IsMonitoringCommand(request.Name);
+        var committed = false;
         try {
             BridgeEnvelopeValidator.ValidateWireShape(request); BridgeEnvelopeValidator.RequireCurrentVersion(request);
             if (request.SessionGeneration != generation()) return Error(request, "stale_generation");
@@ -35,9 +49,7 @@ public sealed class ExecHangarBridgeDispatcher(ExecHangarRuntime runtime, Func<l
                 if (request.SessionGeneration != generation()) { gameOverlay.Read(); return Error(request, "stale_generation"); }
                 return new(BridgeEnvelope.Response(request, state, preserveRequestAccountContext: false), []);
             }
-            var save = request.Name == "execHangar.save";
             var preview = request.Name == "execHangar.preview";
-            var command = request.Name is "execHangar.start" or "execHangar.continuous" or "execHangar.stop" or "execHangar.extend" or "execHangar.addHour" or "execHangar.restore";
             string[] fields = save ? ["schemaVersion", "expectedRevision", "enabled", "onOpen", "beforeOpen", "beforeOpenMinutes", "beforeChange", "beforeChangeMinutes",
                 "beforeClose", "beforeCloseMinutes", "onClose"] : preview
                 ? ["schemaVersion", "durationMinutes", "onlyNext", "enabled", "onOpen", "beforeOpen", "beforeOpenMinutes", "beforeChange", "beforeChangeMinutes", "beforeClose", "beforeCloseMinutes", "onClose"] : request.Name == "execHangar.start"
@@ -63,9 +75,16 @@ public sealed class ExecHangarBridgeDispatcher(ExecHangarRuntime runtime, Func<l
                     request.Name == "execHangar.start" && body.GetProperty("onlyNext").GetBoolean(),
                     () => request.SessionGeneration == generation(), cancellationToken)
                 : await runtime.ReadAsync(request.Name == "execHangar.refresh", cancellationToken);
-            if (request.SessionGeneration != generation()) return Error(request, "stale_generation");
+            committed = save || command;
+            if (request.SessionGeneration != generation())
+                return committed ? new(CommittedUnconfirmedResponse(request), []) : Error(request, "stale_generation");
+            if (committed) cancellationToken.ThrowIfCancellationRequested();
             return new(BridgeEnvelope.Response(request, snapshot, preserveRequestAccountContext: false), []);
-        } catch (ExecHangarConflictException) { return Error(request, "conflict"); }
+        } catch (Exception e) when (committed || e is ExecHangarCommittedException) { return new(CommittedUnconfirmedResponse(request), []); }
+        catch (ExecHangarConflictException) { return Error(request, "conflict"); }
+        // The generation moved while the command waited for the runtime: say so, so the client reads back.
+        catch (OperationCanceledException) when (command && !cancellationToken.IsCancellationRequested &&
+            request.SessionGeneration != generation()) { return Error(request, "stale_generation"); }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
         catch (BridgeProtocolException e) { return new(BridgeEnvelope.ErrorResponse(request, new(e.Code, "Hangar request rejected.")), []); }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException or OverflowException) { return Error(request, "invalid_request"); }

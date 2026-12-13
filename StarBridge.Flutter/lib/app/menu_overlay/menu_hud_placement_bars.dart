@@ -317,11 +317,13 @@ class MenuHudModuleTools extends StatelessWidget {
     required this.onHide,
     this.canHide = true,
     this.canReset = false,
+    this.canSetOpacity = true,
   });
 
   /// The visor's DM badge has no switch of its own: it can go back to its
   /// default spot ([canReset]) but not be hidden.
   final bool canHide, canReset;
+  final bool canSetOpacity;
   final String Function(String key, [Map<String, String> args]) text;
   final String moduleKey;
   final OverlayWorkspaceLayoutItem? item;
@@ -364,12 +366,21 @@ class MenuHudModuleTools extends StatelessWidget {
                   selected: item.isLocked,
                   onPressed: onLock,
                 ),
+                // Greyed out with the reason, never hidden (user rule).
                 MenuHudBarButton(
                   key: const ValueKey('menu-hud-place-opacity'),
                   label: text('menu.hudPlace.opacity'),
-                  selected: opacityOpen,
-                  onPressed: onOpacityOpen,
+                  selected: canSetOpacity && opacityOpen,
+                  onPressed: canSetOpacity ? onOpacityOpen : null,
                 ),
+                if (!canSetOpacity)
+                  Padding(
+                    key: const ValueKey('menu-hud-place-opacity-reason'),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: BridgeCaption(
+                      text('menu.hudPlace.opacityVisorSquads'),
+                    ),
+                  ),
                 MenuHudBarButton(
                   key: const ValueKey('menu-hud-place-reset'),
                   label: text('menu.hudPlace.reset'),
@@ -391,7 +402,7 @@ class MenuHudModuleTools extends StatelessWidget {
             ],
           ),
         ),
-        if (opacityOpen && item != null)
+        if (canSetOpacity && opacityOpen && item != null)
           Container(
             key: const ValueKey('menu-hud-place-opacity-panel'),
             width: 280,

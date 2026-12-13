@@ -182,6 +182,8 @@ class ProfileLifetimeFixture {
     WidgetTester tester, {
     bool authenticated = false,
     bool retained = true,
+    PersonalProfileSnapshot? initialSnapshot,
+    Widget Function(FeatureDescriptor)? workspaceBuilder,
   }) async {
     await tester.binding.setSurfaceSize(const Size(1280, 650));
     if (!authenticated && !retained) {
@@ -199,7 +201,7 @@ class ProfileLifetimeFixture {
         revision: 4,
         state: ConnectionModeState.online,
       );
-      port.pending!.complete(await port.fresh());
+      port.pending!.complete(initialSnapshot ?? await port.fresh());
       await online.initialize();
     } else {
       unawaited(online.initialize());
@@ -219,20 +221,23 @@ class ProfileLifetimeFixture {
             delegates: const [AppStringsDelegate()],
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: StatefulBuilder(
-                builder: (context, setter) {
-                  navigation = setter;
-                  return visible
-                      ? feature!.buildDestination(context)
-                      : const SizedBox.shrink();
-                },
-              ),
+              child: workspaceBuilder?.call(feature!) ??
+                  StatefulBuilder(
+                    builder: (context, setter) {
+                      navigation = setter;
+                      return visible
+                          ? feature!.buildDestination(context)
+                          : const SizedBox.shrink();
+                    },
+                  ),
             ),
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (workspaceBuilder == null) {
+      await tester.pumpAndSettle();
+    }
   }
 
   Future<void> leaveAndReturn(WidgetTester tester) async {
@@ -307,7 +312,10 @@ void main() {
       final f = ProfileLifetimeFixture();
       try {
         await f.mountFeature(tester, authenticated: true);
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, -550));
+        // Profile layout v2 shortened the page: a 550 drag reached the end,
+        // where a late async block decided the restored offset. Stop short
+        // of the end so the test checks the restored departure scroll.
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
         await tester.pumpAndSettle();
         final offset = tester
             .state<ScrollableState>(find.byType(Scrollable).first)

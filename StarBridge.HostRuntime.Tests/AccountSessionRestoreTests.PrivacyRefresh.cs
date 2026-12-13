@@ -18,7 +18,7 @@ internal static partial class AccountSessionRestoreTests
             var root = Directory.CreateTempSubdirectory("sharing-refresh-").FullName;
             try
             {
-                var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+                var options = RelayTestOptions.From(CreateEnvironmentSettings());
                 var vault = new MemoryTokenVault();
                 vault.SaveRefreshToken($"{options.AuthorityId}:subject-1", "synthetic-refresh");
                 var refreshes = 0;

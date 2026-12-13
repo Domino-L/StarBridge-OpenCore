@@ -267,9 +267,10 @@ class _MarketRetryTapPaddingBox extends RenderConstrainedBox {
 }
 
 class MarketStale extends StatelessWidget {
-  const MarketStale(this.readAt, {required this.retry, super.key});
+  const MarketStale(this.readAt, {required this.retry, this.retryLabel, super.key});
   final DateTime readAt;
   final VoidCallback retry;
+  final String? retryLabel;
   @override
   Widget build(BuildContext context) => Wrap(
     spacing: 8,
@@ -282,15 +283,17 @@ class MarketStale extends StatelessWidget {
           '${readAt.toLocal().hour.toString().padLeft(2, '0')}:${readAt.toLocal().minute.toString().padLeft(2, '0')}',
         ),
       ),
-      _MarketRetryAction(retry),
+      _MarketRetryAction(retry, child: retryLabel == null ? null : Text(retryLabel!)),
     ],
   );
 }
 
 class MarketNotice extends StatelessWidget {
-  const MarketNotice(this.text, {this.retry, super.key});
+  const MarketNotice(this.text, {this.retry, this.retryLabel, this.retryEnabled = true, super.key});
   final String text;
   final VoidCallback? retry;
+  final String? retryLabel;
+  final bool retryEnabled;
   @override
   // One centred, fixed-width block wherever it is placed, so a tall parent
   // never stretches it into a narrow column (the empty 合约 tab did).
@@ -330,7 +333,11 @@ class MarketNotice extends StatelessWidget {
                     color: context.tokens.colors.textSecondary,
                   ),
                 ),
-                if (retry != null) _MarketRetryAction(retry!),
+                if (retry != null)
+                  _MarketRetryAction(
+                    retryEnabled ? retry : null,
+                    child: retryLabel == null ? null : Text(retryLabel!),
+                  ),
               ],
             ),
           ),

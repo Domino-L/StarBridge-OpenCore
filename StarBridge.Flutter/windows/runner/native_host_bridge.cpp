@@ -23,7 +23,8 @@ namespace {
 constexpr UINT kPipeEventMessage = WM_APP + 0x53;
 // Transport allocation ceiling. Dart and Host codecs enforce the per-message
 // 1 MiB limit, with 8 MiB for communities.saveProfile requests and 4 MiB for
-// communities.cropWideImage responses (2 MiB JPEG plus base64/JSON overhead).
+// communities.cropWideImage and communities.pickWideImage responses (a 2 MiB
+// JPEG crop result or 2048 px JPEG preview plus base64/JSON overhead).
 constexpr size_t kMaximumFrameBytes = 8 * 1024 * 1024;
 constexpr size_t kMaximumQueuedFrames = 128;
 
@@ -419,7 +420,12 @@ class NativeHostBridge::Impl {
   }
 
   void CloseConnection() noexcept {
-    shutting_down_ = true;
+    {
+      // Set under the writer's lock: a writer that has just found the queue
+      // empty either sees the flag or is already waiting for the notify below.
+      std::scoped_lock lock(write_mutex_);
+      shutting_down_ = true;
+    }
     {
       std::scoped_lock lock(state_mutex_);
       primary_window_lease_.Clear();

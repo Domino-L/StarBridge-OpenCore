@@ -82,6 +82,10 @@ function Assert-CurrentReleaseSurface {
 $privatePublicRoot = Join-Path $Root "open-core"
 $isPrivateProductTree = Test-Path -LiteralPath $privatePublicRoot -PathType Container
 if ($isPrivateProductTree) {
+    # TODO 51: release summary (3 to 4 key points) must exist and match release-notes/<version>.md.
+    # Only the private tree has release-notes/<version>.md at this path; the public export renames it.
+    $summary = Assert-StarBridgeReleaseNotesSummary -Root $Root
+    if ($summary.Required) { Write-Host "Release summary checked for $($summary.Version): $($summary.Cards) key points." }
     $publicBuildPropsPath = Join-Path $privatePublicRoot "Directory.Build.props"
     [xml]$publicBuildProps = Get-Content -LiteralPath $publicBuildPropsPath -Raw -Encoding UTF8
     $publicVersion = [string]$publicBuildProps.SelectSingleNode("/Project/PropertyGroup/StarBridgeVersion").InnerText

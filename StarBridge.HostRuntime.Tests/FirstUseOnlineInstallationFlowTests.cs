@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Onboarding;
 using StarBridge.NativeBridge;
@@ -8,6 +9,7 @@ internal static partial class FirstUseBusinessOwnerTests
     {
         await Case("installation flow refuses login without explicit identity confirmation", FlowUnconfirmed);
         await Case("one Native flow installs and commits the original confirmed fresh graph", FlowFresh);
+        await Case("failed mode commit never admits or refreshes candidate overlay ownership", FlowCommitFailure);
         await Case("retained flow resumes without browser login and can enter offline again", FlowRetained);
         await Case("observer cancellation and duplicate calls retain one physical installation", FlowObserver);
         await Case("changed local evidence cannot install late ownership facts", FlowChangedSource);
@@ -37,12 +39,35 @@ internal static partial class FirstUseBusinessOwnerTests
 
     private static async Task FlowFresh()
     {
-        using var f = new Fixture(); f.Original.Clock.AllowTimers = true; await f.Start();
+        using var f = new Fixture(); f.Original.Clock.AllowTimers = true;
+        EnableOverlayPoints(f);
+        await f.Start();
         await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
+        var overlay = f.Original.Local.Runtime.FirstUseOverlaySource!;
+        Check(overlay.Capture() is not null, "A pending switch must still suppress account overlay sources.");
+        var refreshedOnlineOverlay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var notifications = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        native.PointsOwnershipChanged += () =>
+        {
+            notifications.Enqueue(f.Original.Mode.Current.State);
+            refreshedOnlineOverlay.TrySetResult();
+        };
+        f.Original.Mode.BeforeOnlineCommitWrite = () =>
+        {
+            var scope = native.CaptureOverlayScope();
+            Check(!scope.AllowsOnline && scope.ReadPointsOwnership() is null &&
+                scope.Read(_ => true, false) == false, "The installed candidate is still unavailable before commit.");
+            SetOverlayPoints(f.Original.Candidate!, "test.visor.first");
+        };
         var configurations = 0; Action<AccountBridgeRuntime> configure = owner =>
         { Check(ReferenceEquals(owner, f.Original.Candidate), "Original candidate, never a copied account."); configurations++; };
         var result = await Finish(native.InstallConfirmedOnlineAsync(3, configure));
         Check(f.Original.Mode.HasInstalledOnlineForCompletion, "Only the real live Native graph can qualify online completion.");
+        Check(overlay.Capture() is null, "A committed online switch restores account overlay sources after the local reader retires.");
+        await Finish(refreshedOnlineOverlay.Task);
+        Check(notifications.ToArray() is ["online"], "Every ownership notification must follow the online commit.");
+        Check(native.CaptureOverlayScope().ReadPointsOwnership()?.SetEquals(["test.visor.first"]) == true,
+            "The committed account may read its actual installed ledger.");
         Check(result is { State: "online", Revision: 4 } && f.Original.Mode.Current == result &&
             native.Generation == f.Original.Candidate!.Generation && configurations == 1 && f.Original.Clock.Timers == 7 &&
             f.Coordinator.Reads == 1, "The single flow consumes real Native, local and SCM receipts before mode commit.");
@@ -53,23 +78,67 @@ internal static partial class FirstUseBusinessOwnerTests
         Check(configurations == 1 && f.Original.Clock.Timers == 7, "Completed mode cannot replay old confirmation.");
     }
 
+    private static void EnableOverlayPoints(Fixture fixture)
+    {
+        fixture.Original.Transport.Capabilities = ["profile.read", "profile.write"];
+        fixture.Original.Transport.GrantedScopes = "openid profile.read profile.write offline_access";
+    }
+
+    private static void SetOverlayPoints(AccountBridgeRuntime owner, string item)
+    {
+        var account = owner.OverlayAccount ?? throw new InvalidOperationException("Expected test overlay account.");
+        var ledger = owner.PointsOwnership;
+        ledger.ApplyRead(account, owner.Generation, ledger.BeginRead(), new[] { item }.ToFrozenSet(StringComparer.Ordinal));
+        Check(ledger.OwnedItemIds?.SetEquals([item]) == true, "The candidate ledger actually contains the test item.");
+    }
+
+    private static async Task FlowCommitFailure()
+    {
+        using var f = new Fixture(); f.Original.Clock.AllowTimers = true;
+        EnableOverlayPoints(f);
+        await f.Start();
+        await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
+        var notifications = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        native.PointsOwnershipChanged += () => notifications.Enqueue(f.Original.Mode.Current.State);
+        var entered = Signal();
+        var hiddenBeforeCommit = false;
+        f.Original.Mode.BeforeOnlineCommitWrite = () =>
+        {
+            SetOverlayPoints(f.Original.Candidate!, "test.visor.failed");
+            var scope = native.CaptureOverlayScope();
+            hiddenBeforeCommit = !scope.AllowsOnline && scope.ReadPointsOwnership() is null;
+            entered.TrySetResult();
+            throw new IOException("Synthetic mode write failure.");
+        };
+        var result = await Finish(native.InstallConfirmedOnlineAsync(3, _ => { }));
+        await Finish(entered.Task);
+        var after = native.CaptureOverlayScope();
+        Check(result.State == "local" && hiddenBeforeCommit && !after.AllowsOnline &&
+            after.ReadPointsOwnership() is null && !after.Read(_ => true, false) &&
+            notifications.IsEmpty, "A failed durable commit must keep the candidate ledger and notifications isolated.");
+    }
+
     private static async Task FlowRetained()
     {
         using var f = new Fixture(); f.Original.Clock.AllowTimers = true; await f.Start();
         await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
+        var overlay = f.Original.Local.Runtime.FirstUseOverlaySource!;
         Action<AccountBridgeRuntime> configure = _ => { };
         await Finish(native.InstallConfirmedOnlineAsync(3, configure));
         Check((await Finish(f.Original.Mode.ApplyOfflineAsync(4, Id(), native.Generation))).State == "offline", "First physical offline exit.");
+        Check(overlay.Capture() is not null, "Offline mode selects local overlay sources.");
         var browser = f.Original.BrowserOpens; var requests = f.Original.Transport.TokenRequests;
         f.Original.Mode.RequestResume(6, Id()); await ConfirmRetained(f);
         var next = f.Original.Candidate!;
         var result = await Finish(native.InstallConfirmedOnlineAsync(7, configure));
+        Check(overlay.Capture() is null, "Resuming a retained session restores account overlay sources.");
         Check(result is { State: "online", Revision: 8 } && native.Generation == next.Generation &&
             f.Original.Transport.TokenRequests == requests + 1 && f.Original.BrowserOpens == browser &&
             f.Original.Transport.Revokes == 0 && f.Original.Vault.LoadActiveAccountKey() is not null,
             "Retained resume refreshes the actual credential without a new browser or sign-out.");
         Check((await Finish(f.Original.Mode.ApplyOfflineAsync(8, Id(), native.Generation))).State == "offline" &&
             f.Original.Transport.Revokes == 0, "The newly installed owner supports another physical offline transition.");
+        Check(overlay.Capture() is not null, "Switching offline again suppresses account overlay sources.");
         f.Original.Local.RequireLocalStateUnchanged();
     }
 
@@ -134,6 +203,8 @@ internal static partial class FirstUseBusinessOwnerTests
         using var f = new Fixture(); f.Original.Clock.AllowTimers = true; await f.Start();
         await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
         if (retained) { await EnterOffline(f, native); f.Original.Mode.RequestResume(6, Id()); await ConfirmRetained(f); }
+        var notifications = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        native.PointsOwnershipChanged += () => notifications.Enqueue(f.Original.Mode.Current.State);
         var revision = f.Original.Store.Read().Revision; var release = Signal(); var cancelled = Signal();
         var held = native.ReadAsync(async (_, token) =>
         { using var registration = token.Register(() => cancelled.TrySetResult()); await release.Task; return true; });
@@ -163,7 +234,10 @@ internal static partial class FirstUseBusinessOwnerTests
             Check(retained ? f.Original.Transport.Revokes == 0 && f.Original.Vault.LoadActiveAccountKey() is not null :
                 f.Original.Vault.LoadActiveAccountKey() is null, "Original fresh/retained exit semantics stay distinct.");
         }
-        Check(configurations == 0, "Cancelled preparation never configures online business.");
+        var isolated = native.CaptureOverlayScope();
+        Check(configurations == 0 && !isolated.AllowsOnline && isolated.ReadPointsOwnership() is null &&
+            !isolated.Read(_ => true, false) && notifications.IsEmpty,
+            "Cancelled preparation never configures, reads or refreshes online overlay data.");
     }
 
     private static async Task FlowCloseConfiguration()

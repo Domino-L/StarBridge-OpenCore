@@ -11,6 +11,8 @@ final class LocalHangarSaveModule extends ChangeNotifier {
   final int shipCount;
   LocalHangarSnapshot? current;
   List<LocalHangarRemovalGroup> removals = const [];
+  // A removal preview from an older Host can leave this unknown.
+  bool? movesToFormer = false;
   final Set<String> _selected = {};
   Set<String> get selected => Set.unmodifiable(_selected);
   String phase = 'loading';
@@ -50,6 +52,7 @@ final class LocalHangarSaveModule extends ChangeNotifier {
     phase = 'loading';
     error = null;
     removals = const [];
+    movesToFormer = false;
     _selected.clear();
     _publish();
     try {
@@ -59,9 +62,10 @@ final class LocalHangarSaveModule extends ChangeNotifier {
       if (result.operationId != operationId &&
           port is LocalHangarReconciliationPort &&
           (port as LocalHangarReconciliationPort).reconciliationAvailable) {
-        final groups = await (port as LocalHangarReconciliationPort)
+        final preview = await (port as LocalHangarReconciliationPort)
             .previewRemovals(operationId, result.revision);
         if (_disposed || epoch != _epoch) return;
+        final groups = preview.groups;
         final known = result.ships.map((s) => s.id).toSet(), seen = <String>{};
         if (groups.any(
           (g) =>
@@ -73,6 +77,7 @@ final class LocalHangarSaveModule extends ChangeNotifier {
           throw const LocalHangarFailure('hangar.invalid_inventory');
         }
         removals = groups;
+        movesToFormer = preview.movesToFormer;
       }
       phase = result.operationId == operationId ? 'saved' : 'ready';
     } on Object catch (failure) {

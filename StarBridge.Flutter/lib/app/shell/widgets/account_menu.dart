@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import 'dart:async';
 
 import '../../presence/account_presence_scope.dart';
 import '../../presence/manual_presence_widgets.dart';
-import '../../presence/manual_presence_menu.dart';
 import '../../presence/manual_presence.dart';
 import 'account_identity_button.dart';
+import 'navigation_prefetch.dart';
+import '../../../shared/profile_card_header.dart';
+import '../../../design_system/interaction/starbridge_segmented_control.dart';
 
 import '../../../shared/embedded_avatar.dart';
 
@@ -19,6 +23,7 @@ import '../../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../../design_system/interaction/starbridge_cascading_menu.dart';
 import '../../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../../design_system/interaction/starbridge_tooltip.dart';
+import '../../../design_system/surfaces/slanted_border.dart';
 import '../../feature_registry.dart';
 import '../../localization/app_strings.dart';
 import '../chrome/shell_chrome_projection.dart';
@@ -34,8 +39,11 @@ class AccountMenu extends StatelessWidget {
     required this.onLogin,
     required this.onLogout,
     required this.onIssueAction,
+    this.onAuthorizationUpgrade,
     this.manualPresence,
     this.accountHandle,
+    this.wallpaperId,
+    this.wallpaperBuilder,
     super.key,
   });
 
@@ -46,8 +54,11 @@ class AccountMenu extends StatelessWidget {
   final VoidCallback onLogin;
   final VoidCallback onLogout;
   final VoidCallback onIssueAction;
+  final VoidCallback? onAuthorizationUpgrade;
   final ManualPresenceController? manualPresence;
   final String? accountHandle;
+  final ValueListenable<String>? wallpaperId;
+  final Widget Function(String? id)? wallpaperBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -64,9 +75,12 @@ class AccountMenu extends StatelessWidget {
     final offline = manual?.isOffline ?? false;
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
+    // Sign-in is always offered while signed out; only a re-authorization
+    // issue already carries its own sign-in action.
     final auth =
         (!offline || projection.accountSignedIn) &&
-        (projection.accountIssue == null || projection.accountSignedIn);
+        (projection.accountSignedIn ||
+            projection.accountIssue?.domain != ConnectionStatusDomain.identity);
     Widget row(Widget label, {Widget? leading, Widget? trailing}) => Row(
       children: [
         if (leading != null) ...[leading, SizedBox(width: tokens.space.sm)],
@@ -75,20 +89,7 @@ class AccountMenu extends StatelessWidget {
       ],
     );
     final entries = <StarBridgeCascadeEntry>[
-      if (manual != null && (projection.accountSignedIn || offline))
-        StarBridgeCascadeEntry(
-          id: 'account-presence-menu',
-          label: manualPresenceText(context, manual.selfKey),
-          child: row(
-            ManualPresenceBadge(controller: manual),
-            trailing: const StarBridgeIcon(
-              StarBridgeIconSemantic.forward,
-              size: 12,
-            ),
-          ),
-          children: manualPresenceEntries(context, manual),
-          footer: manualPresenceMenuFeedback(context, manual),
-        ),
+      // D589: online / invisible switch inline in the header (no submenu).
       if (projection.accountIssue case final issue?)
         StarBridgeCascadeEntry(
           id: 'account-issue-action',
@@ -119,6 +120,21 @@ class AccountMenu extends StatelessWidget {
             ),
           ),
         ),
+      if (projection.accountNeedsAuthorizationUpgrade)
+        StarBridgeCascadeEntry(
+          id: 'account-authorization-upgrade',
+          label: strings.text('account.authorizationUpgrade.menu'),
+          onActivate: projection.accountBusy || onAuthorizationUpgrade == null
+              ? null
+              : (_) => onAuthorizationUpgrade!(),
+          child: row(
+            Text(strings.text('account.authorizationUpgrade.menu')),
+            leading: StarBridgeIcon(
+              StarBridgeIconSemantic.login,
+              size: tokens.icons.medium,
+            ),
+          ),
+        ),
       for (final descriptor in destinations)
         StarBridgeCascadeEntry(
           id: 'account-menu-${descriptor.id}',
@@ -127,6 +143,12 @@ class AccountMenu extends StatelessWidget {
               ? Divider(height: tokens.space.md)
               : null,
           onActivate: (_) => onSelect(descriptor),
+          wrapRow: descriptor.prefetch == null
+              ? null
+              : (child) => NavigationPrefetch(
+                  prepare: descriptor.prefetch,
+                  child: child,
+                ),
           child: row(
             Text(
               strings.text(descriptor.labelKey),
@@ -152,7 +174,8 @@ class AccountMenu extends StatelessWidget {
                 : 'account.login.menu',
           ),
           before: Divider(height: tokens.space.md),
-          onActivate: projection.accountBusy
+          // Sign-in opens the account page, which shows any login in progress.
+          onActivate: projection.accountBusy && projection.accountSignedIn
               ? null
               : (_) => projection.accountSignedIn ? onLogout() : onLogin(),
           child: row(
@@ -176,6 +199,15 @@ class AccountMenu extends StatelessWidget {
           ),
         ),
     ];
+    final header = _AccountMenuHeader(
+      projection: projection,
+      wallpaperId: wallpaperId,
+      wallpaperBuilder: wallpaperBuilder,
+      offline: offline,
+      manual: manual,
+      handle:
+          accountHandle ?? scope?.account.value.identity.authoritativeHandle,
+    );
     return Directionality(
       textDirection: TextDirection.ltr,
       child: NativeViewportMenu(
@@ -192,58 +224,72 @@ class AccountMenu extends StatelessWidget {
           )),
           entries: entries,
           label: strings.text('top.account'),
-          header: _AccountMenuHeader(projection: projection, offline: offline),
+          restorePointerFocus: false,
+          header: header,
+          headerTraversalEnabled: header.canSwitchPresence,
           onOpen: () {
             onOpen();
             unawaited(scope?.connection?.refresh());
           },
           onClose: onClose,
-          builder: (context, controller, focus, toggle) =>
-              manual != null && (projection.accountSignedIn || offline)
-              ? AccountIdentityButton(
-                  avatar: _AccountAvatar(
-                    imageData: projection.accountAvatarImageData,
-                    label: _accountDisplayLabel(
+          builder: (context, controller, focus, toggle) {
+            void activate(InteractionSource source) {
+              if (source == InteractionSource.pointer) focus.unfocus();
+              toggle(source);
+            }
+
+            return manual != null && (projection.accountSignedIn || offline)
+                ? AccountIdentityButton(
+                    avatar: _AccountAvatar(
+                      imageData: projection.accountAvatarImageData,
+                      label: _accountDisplayLabel(
+                        strings,
+                        projection,
+                        offline: offline,
+                      ),
+                      signedIn: projection.accountSignedIn,
+                      loading:
+                          !offline && _accountIdentityIsLoading(projection),
+                      presenceColor: presenceColor(
+                        tokens.colors,
+                        manual.selfKey,
+                      ),
+                      issueColor: projection.accountIssue == null
+                          ? null
+                          : _accountIssueTone(
+                              tokens,
+                              projection.accountIssue!,
+                            ).foreground,
+                    ),
+                    name: _accountDisplayLabel(
                       strings,
                       projection,
                       offline: offline,
                     ),
-                    signedIn: projection.accountSignedIn,
-                    loading: !offline && _accountIdentityIsLoading(projection),
-                    presenceColor: presenceColor(tokens.colors, manual.selfKey),
-                    issueColor: projection.accountIssue == null
+                    gameId:
+                        accountHandle ??
+                        scope?.account.value.identity.authoritativeHandle,
+                    issueLabel: projection.accountIssue == null
                         ? null
-                        : _accountIssueTone(
-                            tokens,
-                            projection.accountIssue!,
-                          ).foreground,
-                  ),
-                  name: _accountDisplayLabel(
-                    strings,
-                    projection,
-                    offline: offline,
-                  ),
-                  gameId:
-                      accountHandle ??
-                      scope?.account.value.identity.authoritativeHandle,
-                  issueLabel: projection.accountIssue == null
-                      ? null
-                      : strings.text(projection.accountIssue!.titleKey),
-                  compact: !expanded,
-                  menuOpen: controller.isOpen,
-                  presence: manual,
-                  focusNode: focus,
-                  onActivate: toggle,
-                  onPressed: () => toggle(currentStarBridgeActivationSource),
-                )
-              : _AccountButton(
-                  projection: projection,
-                  expanded: expanded,
-                  menuOpen: controller.isOpen,
-                  focusNode: focus,
-                  onActivate: toggle,
-                  onPressed: () => toggle(currentStarBridgeActivationSource),
-                ),
+                        : strings.text(projection.accountIssue!.titleKey),
+                    compact: !expanded,
+                    menuOpen: controller.isOpen,
+                    presence: manual,
+                    focusNode: focus,
+                    onActivate: activate,
+                    onPressed: () =>
+                        activate(currentStarBridgeActivationSource),
+                  )
+                : _AccountButton(
+                    projection: projection,
+                    expanded: expanded,
+                    menuOpen: controller.isOpen,
+                    focusNode: focus,
+                    onActivate: activate,
+                    onPressed: () =>
+                        activate(currentStarBridgeActivationSource),
+                  );
+          },
         ),
       ),
     );
@@ -251,10 +297,32 @@ class AccountMenu extends StatelessWidget {
 }
 
 class _AccountMenuHeader extends StatelessWidget {
-  const _AccountMenuHeader({required this.projection, this.offline = false});
+  const _AccountMenuHeader({
+    required this.projection,
+    this.offline = false,
+    this.manual,
+    this.handle,
+    this.wallpaperId,
+    this.wallpaperBuilder,
+  });
 
   final ShellChromeProjection projection;
   final bool offline;
+  final ManualPresenceController? manual;
+  final String? handle;
+  final ValueListenable<String>? wallpaperId;
+  final Widget Function(String? id)? wallpaperBuilder;
+
+  // Includes cold start while the account identity is being confirmed.
+  bool get _recovering =>
+      (projection.accountSignedIn || projection.accountIdentityUnconfirmed) &&
+      (projection.accountIdentityUnconfirmed || projection.accountBusy);
+
+  bool get canSwitchPresence =>
+      projection.accountIssue == null &&
+      (projection.accountSignedIn || offline) &&
+      !_recovering &&
+      (manual?.canChange ?? false);
 
   @override
   Widget build(BuildContext context) {
@@ -268,86 +336,145 @@ class _AccountMenuHeader extends StatelessWidget {
       offline: offline,
     );
     final accountLoading = !offline && _accountIdentityIsLoading(projection);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 276),
-      child: Padding(
-        padding: EdgeInsets.all(tokens.space.sm),
-        child: Row(
-          children: [
-            _AccountAvatar(
-              imageData: projection.accountAvatarImageData,
-              label: accountLabel,
-              signedIn: projection.accountSignedIn,
-              loading: accountLoading,
-              presenceColor: presenceColor(
-                tokens.colors,
-                offline
-                    ? 'presence.manualOffline'
-                    : projection.displayPresenceKey,
+    final signedOut =
+        !projection.accountSignedIn &&
+        !projection.accountIdentityUnconfirmed &&
+        !accountLoading &&
+        !offline;
+    final recovering = _recovering;
+    // An issue still comes first; signed out says what needs sign-in.
+    final status = signedOut && issue == null
+        ? strings.text('account.menu.signedOutStatus')
+        : ownStatusLine(strings, projection, offline: offline);
+    final control = manual;
+    final note = TextStyle(fontSize: 11.5, color: tokens.colors.textSecondary);
+    // D583/D589: the shared header (own wallpaper) heads the top-bar menu;
+    // the menu adds only the presence switch and signed-out/recovering notes.
+    return SizedBox(
+      width: 300,
+      child: ProfileCardHeader(
+        name: accountLabel,
+        banner: wallpaperBuilder == null
+            ? null
+            : wallpaperId == null
+            ? wallpaperBuilder!(null)
+            : ValueListenableBuilder<String>(
+                valueListenable: wallpaperId!,
+                builder: (context, id, _) =>
+                    wallpaperBuilder!(projection.accountSignedIn ? id : null),
               ),
-              issueColor: issueTone?.foreground,
-            ),
-            SizedBox(width: tokens.space.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    accountLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.fade,
-                    softWrap: false,
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  SizedBox(height: tokens.space.xxs),
-                  Text(
-                    offline && issue == null
-                        ? strings.text('presence.offline')
-                        : issue == null
-                        ? '${strings.text(projection.presenceKey)} · '
-                              '${strings.text(projection.syncKey)}'
-                        : strings.text(issue.titleKey),
-                    key: const Key('account-app-presence'),
-                    maxLines: 1,
-                    overflow: TextOverflow.fade,
-                    softWrap: false,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color:
-                          issueTone?.foreground ??
-                          presenceColor(
-                            tokens.colors,
-                            offline
-                                ? 'presence.manualOffline'
-                                : projection.presenceKey,
-                          ),
-                      fontWeight: issue == null ? null : FontWeight.w600,
-                    ),
-                  ),
-                  SizedBox(height: tokens.space.xxs),
-                  Text(
-                    gamePresenceLabel(strings, projection),
-                    key: const Key('account-game-presence'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: presenceColor(
-                        tokens.colors,
-                        projection.gamePresenceKey,
+        handle: signedOut ? '' : handle ?? '',
+        avatarImageData: projection.accountAvatarImageData,
+        signedOut: signedOut,
+        presenceKey: signedOut
+            ? null
+            : ownPresenceKey(projection, control, offline: offline),
+        status: status,
+        statusTone: issueTone?.foreground,
+        below: Padding(
+          padding: EdgeInsets.fromLTRB(
+            tokens.space.sm,
+            tokens.space.sm,
+            tokens.space.sm,
+            0,
+          ),
+          child: Column(
+            key: const Key('account-app-presence'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (issue != null)
+                Text(
+                  strings.text(issue.detailKey),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: note,
+                )
+              else if (signedOut)
+                Text(strings.text('account.menu.signedOutNote'), style: note)
+              else if (recovering && !projection.accountSignedIn)
+                Text(
+                  strings.text('account.menu.recoveringNote'),
+                  style: note.copyWith(color: tokens.colors.warning),
+                )
+              else if (control != null &&
+                  (projection.accountSignedIn || offline)) ...[
+                CallbackShortcuts(
+                  // The themed track handles these keys itself. The native
+                  // segments use directional focus within the header scope.
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                        FocusManager.instance.primaryFocus?.focusInDirection(
+                          TraversalDirection.left,
+                        ),
+                    const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                        FocusManager.instance.primaryFocus?.focusInDirection(
+                          TraversalDirection.right,
+                        ),
+                  },
+                  child: StarBridgeSegmentedControl<PresenceVisibility>(
+                    controlKey: const Key('account-presence-switch'),
+                    segments: [
+                      StarBridgeSegment(
+                        value: PresenceVisibility.online,
+                        label: manualPresenceText(
+                          context,
+                          'presence.selectOnline',
+                        ),
                       ),
+                      StarBridgeSegment(
+                        value: PresenceVisibility.invisible,
+                        label: manualPresenceText(
+                          context,
+                          'presence.invisible',
+                        ),
+                      ),
+                    ],
+                    value:
+                        control.snapshot.confirmedMode ==
+                            PresenceVisibility.invisible
+                        ? PresenceVisibility.invisible
+                        : PresenceVisibility.online,
+                    onChanged: canSwitchPresence
+                        ? (mode) => unawaited(control.select(mode))
+                        : null,
+                  ),
+                ),
+                SizedBox(height: tokens.space.xxs),
+                // A pending, failed or unavailable switch says so (same copy
+                // and key as the former submenu footer); otherwise the note.
+                if (!recovering &&
+                    (control.busy || control.failed || !control.canChange))
+                  Text(
+                    manualPresenceText(
+                      context,
+                      control.busy
+                          ? 'presence.working'
+                          : control.failed
+                          ? 'presence.failed'
+                          : 'presence.unavailable',
+                    ),
+                    key: const Key('manual-presence-feedback'),
+                    style: note.copyWith(
+                      color: control.failed ? tokens.colors.warning : null,
+                    ),
+                  )
+                else
+                  Text(
+                    strings.text(
+                      recovering
+                          ? 'account.menu.recoveringNote'
+                          : control.snapshot.confirmedMode ==
+                                PresenceVisibility.invisible
+                          ? 'account.menu.invisibleNote'
+                          : 'account.menu.onlineNote',
+                    ),
+                    style: note.copyWith(
+                      color: recovering ? tokens.colors.warning : null,
                     ),
                   ),
-                  if (issue != null) ...[
-                    SizedBox(height: tokens.space.xxs),
-                    Text(
-                      strings.text(issue.detailKey),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: tokens.colors.textSecondary),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -385,12 +512,33 @@ class _AccountButton extends StatelessWidget {
     final issueTone = issue == null ? null : _accountIssueTone(tokens, issue);
     final issueTitle = issue == null ? null : strings.text(issue.titleKey);
     final issueDetail = issue == null ? null : strings.text(issue.detailKey);
-    final tooltip = issue == null
+    final presenceTooltip = issue == null
         ? '${strings.text('top.account')} · '
               '${strings.text(projection.presenceKey)} · '
               '${gamePresenceLabel(strings, projection)} · '
               '${strings.text(projection.syncKey)}'
         : '${strings.text('top.account')} · $issueTitle · $issueDetail';
+    final upgrade = projection.accountNeedsAuthorizationUpgrade;
+    final tooltip = upgrade
+        ? '$presenceTooltip · ${strings.text('account.authorizationUpgrade.title')}'
+        : presenceTooltip;
+    final marker = StarBridgeIcon(
+      StarBridgeIconSemantic.warning,
+      key: const Key('account-authorization-upgrade-marker'),
+      size: 12,
+      color: tokens.colors.warning,
+    );
+    final avatar = _AccountAvatar(
+      imageData: projection.accountAvatarImageData,
+      label: accountLabel,
+      signedIn: projection.accountSignedIn,
+      loading: accountLoading,
+      presenceColor: presenceColor(
+        tokens.colors,
+        projection.displayPresenceKey,
+      ),
+      issueColor: issueTone?.foreground,
+    );
     return Semantics(
       container: true,
       liveRegion: issue != null,
@@ -428,9 +576,8 @@ class _AccountButton extends StatelessWidget {
                     )
                   : EdgeInsets.zero,
             ),
-            shape: WidgetStatePropertyAll(
-              RoundedRectangleBorder(borderRadius: tokens.shape.small),
-            ),
+            // 待办 58 定稿：斜切底块；静止时透明，露出账号区的斜切底板。
+            shape: const WidgetStatePropertyAll(SlantedBorder()),
             backgroundColor: WidgetStateProperty.resolveWith((states) {
               if (menuOpen ||
                   states.contains(WidgetState.hovered) ||
@@ -440,7 +587,7 @@ class _AccountButton extends StatelessWidget {
               if (issueTone != null) {
                 return issueTone.background.withValues(alpha: 0.72);
               }
-              return tokens.surfaces.chrome.fill;
+              return Colors.transparent;
             }),
             foregroundColor: WidgetStatePropertyAll(tokens.colors.textPrimary),
             side: WidgetStateProperty.resolveWith((states) {
@@ -460,17 +607,16 @@ class _AccountButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _AccountAvatar(
-                imageData: projection.accountAvatarImageData,
-                label: accountLabel,
-                signedIn: projection.accountSignedIn,
-                loading: accountLoading,
-                presenceColor: presenceColor(
-                  tokens.colors,
-                  projection.displayPresenceKey,
-                ),
-                issueColor: issueTone?.foreground,
-              ),
+              if (upgrade && !expanded)
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    avatar,
+                    PositionedDirectional(top: -2, end: -3, child: marker),
+                  ],
+                )
+              else
+                avatar,
               if (expanded) ...[
                 SizedBox(width: tokens.space.xs),
                 Flexible(
@@ -510,6 +656,7 @@ class _AccountButton extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (upgrade) ...[SizedBox(width: tokens.space.xxs), marker],
                 SizedBox(width: tokens.space.xxs),
                 StarBridgeIcon(
                   StarBridgeIconSemantic.menuDown,
@@ -617,7 +764,7 @@ String _accountDisplayLabel(
     offline
         ? 'account.offlineMode'
         : _accountIdentityIsLoading(projection)
-        ? 'account.loading'
+        ? projection.accountActivityKey ?? 'account.loading'
         : projection.accountIdentityUnconfirmed
         ? 'account.connectionPending'
         : 'account.notSignedIn',
@@ -633,22 +780,14 @@ bool _accountIdentityIsLoading(ShellChromeProjection projection) =>
   StarBridgeTokens tokens,
   ConnectionIssueProjection issue,
 ) {
-  return switch (issue.state) {
-    ConnectionVisualState.normal => (
-      foreground: tokens.colors.textSecondary,
-      background: tokens.surfaces.status.fill,
-    ),
-    ConnectionVisualState.pending => (
-      foreground: tokens.colors.info,
-      background: tokens.colors.infoSoft,
-    ),
-    ConnectionVisualState.limited || ConnectionVisualState.stale => (
-      foreground: tokens.colors.warning,
-      background: tokens.colors.warningSoft,
-    ),
-    ConnectionVisualState.disconnected => (
-      foreground: tokens.colors.danger,
-      background: tokens.colors.dangerSoft,
-    ),
-  };
+  return (
+    foreground: connectionIssueColor(tokens, issue),
+    background: switch (issue.state) {
+      ConnectionVisualState.normal => tokens.surfaces.status.fill,
+      ConnectionVisualState.pending => tokens.colors.infoSoft,
+      ConnectionVisualState.limited ||
+      ConnectionVisualState.stale => tokens.colors.warningSoft,
+      ConnectionVisualState.disconnected => tokens.colors.dangerSoft,
+    },
+  );
 }

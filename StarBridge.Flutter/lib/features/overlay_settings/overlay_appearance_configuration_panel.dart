@@ -17,7 +17,6 @@ class OverlayAppearanceConfigurationPanel extends StatefulWidget {
     required this.options,
     required this.onChanged,
     this.enabled = true,
-    this.collectionTryOn = false,
     this.placementStates = const {},
     super.key,
   });
@@ -25,7 +24,6 @@ class OverlayAppearanceConfigurationPanel extends StatefulWidget {
   final OverlayAppearanceOptions options;
   final ValueChanged<OverlayAppearanceOptions> onChanged;
   final bool enabled;
-  final bool collectionTryOn;
   final Map<String, String> placementStates;
 
   @override
@@ -91,20 +89,6 @@ class _ConfigurationPanelState
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: tokens.colors.textSecondary),
           ),
-          if (widget.collectionTryOn)
-            Padding(
-              padding: EdgeInsets.only(top: tokens.space.sm),
-              child: Text(
-                locale.languageCode != 'zh'
-                    ? 'Try all decorations here. Locked items stay in your arrangement but will not appear in the actual overlay.'
-                    : locale.countryCode == 'TW' || locale.scriptCode == 'Hant'
-                    ? '這裡可試裝全部裝飾。未解鎖物件會保留在佈置中，但不會在實際浮層顯示。'
-                    : '这里可试装全部装饰。未解锁物件会保留在布置中，但不会在实际浮层显示。',
-                key: const Key('appearance-config-collection-try-on'),
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: tokens.colors.textSecondary),
-              ),
-            ),
           if (rows == null || _limitReached)
             Padding(
               padding: EdgeInsets.only(top: tokens.space.md),

@@ -1,4 +1,5 @@
 import 'menu_overlay_locale.dart';
+import '../../design_system/interaction/starbridge_tooltip.dart';
 
 import 'package:flutter/material.dart';
 
@@ -15,6 +16,7 @@ class MenuBridgeHeader extends StatelessWidget {
     this.onHud,
     this.hudEnabled,
     this.hudBusy = false,
+    this.hudGraphicsUnsupported = false,
     this.onToggleWindows,
     this.windowsHidden = false,
     this.display = const MenuDisplayPreferences(),
@@ -30,6 +32,7 @@ class MenuBridgeHeader extends StatelessWidget {
   final bool windowsHidden;
   final bool? hudEnabled;
   final bool hudBusy;
+  final bool hudGraphicsUnsupported;
   final MenuDisplayPreferences display;
   final String presenceKey;
   final bool? system24Hour;
@@ -108,11 +111,19 @@ class MenuBridgeHeader extends StatelessWidget {
               menuText(context, 'navigation.settings'),
             ),
           ),
-          BridgeMenuAction(
-            label: hudLabel,
-            key: const ValueKey('menu-toggle-hud'),
-            onPressed: hudBusy ? null : onHud,
-            child: BridgeLabel(MenuGlyph.overlay, hudLabel),
+          StarBridgeTooltip(
+            message: hudGraphicsUnsupported
+                ? AppStrings.of(context).text('menu.hudQuick.graphicsUnsupported')
+                : hudLabel,
+            child: BridgeMenuAction(
+              label: hudLabel,
+              key: const ValueKey('menu-toggle-hud'),
+              onPressed: hudBusy || hudGraphicsUnsupported ? null : onHud,
+              child: Opacity(
+                opacity: hudGraphicsUnsupported ? .45 : 1,
+                child: BridgeLabel(MenuGlyph.overlay, hudLabel),
+              ),
+            ),
           ),
           BridgeMenuAction(
             key: const ValueKey('menu-return'),

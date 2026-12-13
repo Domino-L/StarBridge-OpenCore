@@ -1,6 +1,7 @@
 namespace StarBridge.Desktop.Tests;
 
 using System.Reflection;
+using System.Windows.Threading;
 using StarBridge.Core.Overlay;
 using StarBridge.Core.Presence;
 using StarBridge.HostRuntime.Overlay;
@@ -18,10 +19,10 @@ internal static class RallyReminderTests
         InformationOverlayReminder Reminder(string text = "集合", int seconds = 61, string preview = "sourceOnly", bool sample = false) =>
             new(Guid.NewGuid(), 0, 0, preview, () => true) { Rally = new(text, now.AddSeconds(seconds), sample) };
         foreach (var (language, title, hint, hidden, sample, label) in new[] {
-            ("zh", "舰队召集", "Ctrl+Alt+Y 马上到 · Ctrl+Alt+N 来不了", "有新的召集，可在客户端回应", "（示例）这是一条示例召集", "召集中"),
-            ("zh-TW", "艦隊召集", "Ctrl+Alt+Y 馬上到 · Ctrl+Alt+N 來不了", "有新的召集，可在客戶端回應", "（範例）這是一則範例召集", "召集中"),
-            ("zh-Hant", "艦隊召集", "Ctrl+Alt+Y 馬上到 · Ctrl+Alt+N 來不了", "有新的召集，可在客戶端回應", "（範例）這是一則範例召集", "召集中"),
-            ("en", "Fleet rally", "Ctrl+Alt+Y on my way · Ctrl+Alt+N can't make it", "New rally. Respond in the client.", "(sample) This is a sample rally", "Rally on") })
+            ("zh", "舰队召集", "Alt+8 马上到 · Alt+0 来不了", "有新的召集，可在客户端回应", "（示例）这是一条示例召集", "召集中"),
+            ("zh-TW", "艦隊召集", "Alt+8 馬上到 · Alt+0 來不了", "有新的召集，可在客戶端回應", "（範例）這是一則範例召集", "召集中"),
+            ("zh-Hant", "艦隊召集", "Alt+8 馬上到 · Alt+0 來不了", "有新的召集，可在客戶端回應", "（範例）這是一則範例召集", "召集中"),
+            ("en", "Fleet rally", "Alt+8 on my way · Alt+0 can't make it", "New rally. Respond in the client.", "(sample) This is a sample rally", "Rally on") })
         {
             var reminder = Reminder();
             var slot = NativeInformationOverlayRuntime.RallySlotFor(reminder, language);
@@ -54,6 +55,7 @@ internal static class RallyReminderTests
             Check(OverlayCompositionHudWindow.RallyRemaining(NativeInformationOverlayRuntime.RallySlotFor(Reminder(seconds: seconds), "en"), now) ==
                 "1 min left", "minute floor: " + seconds);
         NoticeSlotRules(now);
+        RallyClockStopsOnDispose();
         NoticeQueueRules();
         foreach (var duration in new[] { 5, 10 })
         {
@@ -74,6 +76,95 @@ internal static class RallyReminderTests
 
     // The one top slot: a rally holds it, a notice borrows it with a side mark, "+N" for the
     // queue, closed once the countdown ends; nothing ever adds a second panel.
+    /// <summary>
+    /// Todo 85: a window disposed while it holds a rally stops the rally's minute clock at once (on the clock's own thread when
+    /// disposed from another), instead of keeping the window until the next tick. Clearing and showing a rally are unchanged.
+    /// </summary>
+    private static void RallyClockStopsOnDispose()
+    {
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        var settings = OverlayDisplaySettings.Default with { ShowNotice = true, EnableStartupTransition = false };
+        var windowType = typeof(OverlayCompositionHudWindow);
+        var clockField = windowType.GetField("_rallyClock", all)!;
+        var rallyField = windowType.GetField("_rally", all)!;
+        var slot = new OverlayRallySlot(Guid.NewGuid(), "舰队召集", "「集合」", "Ctrl+Alt+Y 马上到", "召集中", DateTimeOffset.UtcNow.AddMinutes(20), true, false);
+
+        WithRenderDispatcher(window =>
+        {
+            Check(window.ShowRally(slot) && clockField.GetValue(window) is DispatcherTimer { IsEnabled: true },
+                "rally clock: runs while the window holds a rally");
+            var clock = (DispatcherTimer)clockField.GetValue(window)!;
+            window.Dispose();
+            Check(!clock.IsEnabled && clockField.GetValue(window) is null && rallyField.GetValue(window) is null,
+                "rally clock: stops at once when the window is disposed holding a rally");
+            Check(!window.ShowRally(slot) && clockField.GetValue(window) is null, "rally clock: a disposed window starts no new clock");
+        });
+
+        WithRenderDispatcher(window =>
+        {
+            Check(window.ShowRally(slot), "rally clock: shows before disposal from another thread");
+            var clock = (DispatcherTimer)clockField.GetValue(window)!;
+            var other = new Thread(window.Dispose);
+            other.Start();
+            other.Join();
+            Check(clock.IsEnabled && ReferenceEquals(clockField.GetValue(window), clock),
+                "rally clock: disposed from another thread, the stop waits for the clock's own thread");
+            // Run the queued clock stop before the render dispatcher begins its background-priority shutdown.
+            clock.Dispatcher.Invoke(() => { }, DispatcherPriority.Normal);
+            Check(!clock.IsEnabled && clockField.GetValue(window) is null, "rally clock: disposed from another thread, it stops on its own thread");
+        });
+
+        WithRenderDispatcher(window =>
+        {
+            Check(window.ShowRally(slot), "rally clock: shows before clearing");
+            var clock = (DispatcherTimer)clockField.GetValue(window)!;
+            window.ClearRally(slot.Id);
+            Check(!clock.IsEnabled && ReferenceEquals(clockField.GetValue(window), clock), "rally clock: clearing the rally still stops it (kept for the next)");
+            Check(window.ShowRally(slot) && clock.IsEnabled && ReferenceEquals(clockField.GetValue(window), clock),
+                "rally clock: showing a rally again restarts the same clock");
+        });
+
+        void WithRenderDispatcher(Action<OverlayCompositionHudWindow> verify)
+        {
+            // Disposal shuts down the render dispatcher, so each scenario owns an STA dispatcher.
+            var completion = new TaskCompletionSource();
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var dispatcher = Dispatcher.CurrentDispatcher;
+                    try
+                    {
+                        using var window = new OverlayCompositionHudWindow(new OverlayAuthorizedRoster([]), [],
+                            OverlayLayoutItem.ParseMany(InformationOverlayDefaults.DefaultLayoutPayload), settings, new OverlayRosterSelectionSettings(), "zh", false,
+                            new OverlayCommandState(null, null, null, null, null, null), PlayerPresenceKind.AppOnline, "", new System.Windows.Rect(0, 0, 1920, 1080),
+                            OverlayStartupTransitionContext.ForLanguage("zh"), OverlaySceneContext.Local(settings.ScenePreference));
+                        var render = windowType.GetMethod("RenderAnimationFrame", all)!.CreateDelegate<Action>(window);
+                        windowType.GetField("_frameScheduler", all)!.SetValue(window, new OverlayFrameScheduler(dispatcher, render));
+                        windowType.GetField("_renderDispatcher", all)!.SetValue(window, dispatcher);
+
+                        verify(window);
+                    }
+                    finally
+                    {
+                        dispatcher.InvokeShutdown();
+                    }
+
+                    completion.SetResult();
+                }
+                catch (Exception error)
+                {
+                    completion.SetException(error);
+                }
+            }) { IsBackground = true };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            if (!thread.Join(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("Rally clock test dispatcher did not finish.");
+            completion.Task.GetAwaiter().GetResult();
+        }
+    }
+
     private static void NoticeSlotRules(DateTimeOffset now)
     {
         const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;

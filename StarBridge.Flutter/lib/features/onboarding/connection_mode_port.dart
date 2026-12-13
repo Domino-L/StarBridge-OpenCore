@@ -20,12 +20,20 @@ final class ConnectionModeSnapshot {
     this.state = ConnectionModeState.unsupported,
     this.canEnterOffline = false,
     this.offlineAccount,
+    this.recoveryReason,
   });
   final Object scope;
   final int? revision;
   final ConnectionModeState state;
   final bool canEnterOffline;
   final OfflineAccountDisplay? offlineAccount;
+  /// Display only (STUCK-PATHS-0742 #5): why [ConnectionModeState.recoveryRequired].
+  final String? recoveryReason;
+  /// The signed-in account's identity was replaced while the app ran; a
+  /// restart recovers it. Grants nothing.
+  bool get accountChangedNeedsRestart =>
+      state == ConnectionModeState.recoveryRequired &&
+      recoveryReason == 'accountChanged';
   bool get isOffline => state == ConnectionModeState.offline;
   // Compatibility recovery for an interrupted online handoff, not permission
   // to select a new offline mode or dispatch account traffic.

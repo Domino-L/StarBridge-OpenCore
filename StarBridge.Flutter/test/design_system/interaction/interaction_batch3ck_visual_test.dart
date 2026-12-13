@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -72,7 +73,7 @@ void main() {
             final avatar = find.byWidgetPredicate(
               (w) => w is MenuAvatarActions && w.name == '白鸦',
             );
-            await t.tap(avatar);
+            await t.tap(avatar, buttons: kSecondaryButton);
             await frames(t);
             expect(find.text('查看个人页面'), findsOneWidget);
             await capture(t, boundary, '$name-avatar-open');

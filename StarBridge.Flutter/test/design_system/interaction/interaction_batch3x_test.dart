@@ -277,7 +277,8 @@ void main() {
                 seenToggles.add(controlKey.toString());
               }
             }
-            expect(seenChoices, hasLength(13));
+            // +1 (D378): the dock's top/bottom position choice.
+            expect(seenChoices, hasLength(14));
             // 37 before the menu showed client pages; +2: the trading hall and
             // main fleet toolbar tools each have a visibility switch.
             expect(seenToggles, hasLength(39));

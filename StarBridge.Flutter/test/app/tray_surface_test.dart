@@ -212,6 +212,49 @@ void main() {
     );
     expect(sample.toMap().keys, isNot(contains('accountContext')));
   });
+  testWidgets('primary tray channel sends and clears the quiet icon state', (
+    tester,
+  ) async {
+    const channel = MethodChannel('starbridge/tray-primary');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final snapshots = <Map<Object?, Object?>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'configure') {
+        snapshots.add(Map<Object?, Object?>.from(call.arguments as Map));
+      }
+      return null;
+    });
+    final value = ValueNotifier(sample);
+    final coordinator = TraySurfaceCoordinator(snapshot: value);
+    await tester.pump();
+    expect(snapshots.last.containsKey('quietActive'), isFalse);
+    expect(snapshots.last.containsKey('quietTooltip'), isFalse);
+
+    value.value = TraySurfaceSnapshot(
+      scope: sample.scope,
+      state: sample.state,
+      quietAvailable: true,
+      quietActive: true,
+      quietTooltip: '免打扰中 · 到 18:30',
+    );
+    await tester.pump();
+    expect(snapshots.last['quietActive'], isTrue);
+    expect(snapshots.last['quietTooltip'], '免打扰中 · 到 18:30');
+
+    value.value = TraySurfaceSnapshot(
+      scope: sample.scope,
+      state: sample.state,
+      quietAvailable: true,
+    );
+    await tester.pump();
+    expect(snapshots.last['quietAvailable'], isTrue);
+    expect(snapshots.last.containsKey('quietActive'), isFalse);
+    expect(snapshots.last.containsKey('quietTooltip'), isFalse);
+    coordinator.dispose();
+    await tester.pump();
+    value.dispose();
+    messenger.setMockMethodCallHandler(channel, null);
+  });
   testWidgets(
     'coordinator rejects stale context and duplicate pending action',
     (tester) async {
@@ -338,7 +381,9 @@ void main() {
         ...sample.toMap(),
         'opening': 1,
         'version': '1.0 test',
-        'scene': 'A scene whose name takes a second line at this width',
+        // 0.7.4 tray B has no scene line; a "now" row adds height instead.
+        'nowTitle': 'Rally: everyone to the hangar',
+        'nowDetail': 'Rally · Silverwing',
       });
       await tester.pumpAndSettle();
       expect(height(), greaterThan(initial));

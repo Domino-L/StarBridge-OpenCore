@@ -1,11 +1,18 @@
+import 'marketplace_context_menus.dart';
+import 'marketplace_copy.dart' show marketText;
+import '../../design_system/interaction/starbridge_menu_anchor.dart';
+import '../../design_system/interaction/starbridge_context_region.dart';
 import '../../shared/guide/guide_empty_state.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import 'marketplace_trade_copy.dart';
 import 'marketplace_trade_details.dart';
 import 'marketplace_trade_feedback.dart';
+import 'marketplace_recovery.dart';
 
 import 'package:flutter/material.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_change_text.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -36,6 +43,7 @@ class MarketplaceTradesPage extends StatefulWidget {
 class _TradesPageState extends State<MarketplaceTradesPage> {
   bool history = false, reviewing = false;
   String role = 'all';
+  int _pendingOpen = 0;
 
   @override
   void initState() {
@@ -51,13 +59,21 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
   }
 
   // A trade reminder (CX-T23) asked for one transaction: read it by its ref,
-  // then show the same sheet a row tap shows. An expired ref stays on the list.
+  // then show the same sheet a row tap shows. A failed lookup selects history.
   Future<void> _openPending() async {
     if (!mounted || widget.c.trades.pendingRef == null) return;
     final ref = widget.c.trades.takePendingRef();
     if (ref == null) return;
+    final open = ++_pendingOpen;
     final row = await widget.c.trades.openRef(ref);
-    if (!mounted || row == null) return;
+    if (!mounted || open != _pendingOpen) return;
+    if (row == null) {
+      setState(() {
+        history = true;
+        reviewing = false;
+      });
+      return;
+    }
     await showTrade(context, widget.c, row);
   }
 
@@ -68,7 +84,7 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
       listenable: t,
       builder: (context, _) {
         final source = !history && !reviewing && t.ongoingLoaded ? t.ongoing : t.rows;
-        final filtered = source
+        final filtered = [?t.provisionalTrade, ...source]
             .where(
               (r) =>
                   (role == 'all' || r['actorRole'] == role) &&
@@ -77,10 +93,18 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
                       : r['transactionStatus'] == 1),
             )
             .toList();
-        final mine = filtered.where((r) => tradeAction(r) != null).toList();
-        final waiting = filtered.where((r) => tradeAction(r) == null).toList();
+        return MarketMotionCollection<MarketRow>(
+          quiet: t.quietLiveBatch,
+          key: ValueKey((history, reviewing, role)),
+          rows: filtered,
+          identity: (row) => row['transactionNumber'] ?? row,
+          replaces: (row) => row['replaces'],
+          pending: (row) => row['pending'] == true || t.pendingNumber == row['transactionNumber'],
+          builder: (context, shown, motion) {
+        final mine = shown.where((r) => tradeAction(r) != null).toList();
+        final waiting = shown.where((r) => tradeAction(r) == null).toList();
         final active = role == 'all' ? t.activeCountLabel
-            : '${(t.ongoingLoaded ? t.ongoing : t.rows).where((r) => r['transactionStatus'] == 1 && r['actorRole'] == role).length}${t.ongoingComplete ? '' : '+'}';
+            : '${(t.ongoingLoaded ? t.ongoing : t.currentRows).where((r) => r['transactionStatus'] == 1 && r['actorRole'] == role).length}${t.ongoingComplete ? '' : '+'}';
         final entries = <(String, List<MarketRow>)>[
           if (mine.isNotEmpty) (tradeText(context, '需要我处理'), mine),
           if (waiting.isNotEmpty)
@@ -131,7 +155,31 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
                 ]),
               ],
             ),
-            if (t.error != null) TradeFailure(widget.c, retry: t.refresh),
+            if (t.error != null)
+              TradeFailure(
+                widget.c,
+                retry: t.refresh,
+                showRetry: !t.listFailed && !t.ongoingFailed,
+                uncertain: false,
+              ),
+            if (t.ongoingFailed && ((!history && !reviewing) || !t.listFailed))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: marketTextAction(
+                  key: const Key('market-ongoing-trades-retry'),
+                  onPressed: t.loading ? null : t.retryOngoing,
+                  child: Text(tradeText(context, 'retryOngoingTrades')),
+                ),
+              ),
+            for (final write in t.pendingCreates)
+              MarketplacePendingActions(
+                label: [
+                  write.before?['itemsName'] ?? write.input['orderNumber'],
+                  write.input['number'], write.quotePrice,
+                ].nonNulls.join(' · '),
+                onCheck: t.inspectingWrite || t.pending ? null : () => t.inspectPendingWrite(write),
+                onAbandon: t.pending ? null : () => t.abandonUncertainWrite(write),
+              ),
             if (t.loading && t.rows.isEmpty) LinearProgressIndicator(),
             // A new user with no trades at all gets the guide's empty state
             // (in the list below); a filter that matches nothing gets this one.
@@ -139,6 +187,7 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
                 t.ended &&
                 !t.loading &&
                 t.error == null &&
+                (history || reviewing || !t.ongoingFailed) &&
                 (role != 'all' || !(t.rows.isEmpty && GuideEmptyState.active(context))))
               MarketActivityEmpty(
                 key: const Key('market-trades-empty'),
@@ -203,7 +252,7 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
                             ? marketTextAction(
                                 key: const Key('market-trades-retry'),
                                 onPressed: t.refresh,
-                                child: Text(tradeText(context, '加载失败 · 重试')),
+                                child: Text(tradeText(context, 'retryTradeList')),
                               )
                             : Text(
                                 t.loading
@@ -267,12 +316,13 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
                             child: Column(
                               children: [
                                 for (final (j, r) in rows.indexed)
-                                  TradeRow(
+                                  motion.wrap(r, TradeRow(
                                     r,
                                     last: j == rows.length - 1,
+                                    menu: marketTradeMenu(context, widget.c, r),
                                     onTap: () =>
                                         showTrade(context, widget.c, r),
-                                  ),
+                                  )),
                               ],
                             ),
                           ),
@@ -285,18 +335,36 @@ class _TradesPageState extends State<MarketplaceTradesPage> {
             ),
           ],
         );
+          },
+        );
       },
     );
   }
 }
 
 class TradeRow extends StatelessWidget {
-  const TradeRow(this.row, {required this.onTap, this.last = false, super.key});
+  const TradeRow(
+    this.row, {
+    required this.onTap,
+    this.last = false,
+    this.menu = const [],
+    super.key,
+  });
   final MarketRow row;
   final VoidCallback onTap;
   final bool last;
+
+  /// The row's right-click menu (context menu step 4); empty = none.
+  final List<StarBridgeMenuEntry> menu;
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => StarBridgeContextMenu(
+      mergeSemantics: false,
+    semanticLabel: marketText(context, 'menuTrade'),
+    entries: menu,
+    child: _row(context),
+  );
+
+  Widget _row(BuildContext context) => Material(
     color: context.tokens.surfaces.panel.fill,
     child: StarBridgeActionRow(
       inheritContentStyle: true,
@@ -331,7 +399,7 @@ class TradeRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  MarketChangeText(
                     tradeItemName(context, row),
                     maxLines: 1,
                     overflow: fadeOverflow(context),
@@ -366,7 +434,7 @@ class TradeRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  MarketChangeText(
                     tradeText(context, tradeStatus(row)),
                     style: TextStyle(
                       fontSize: 12.5,

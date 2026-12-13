@@ -69,7 +69,8 @@ void main() {
     );
     expect(value.previewMode, NotificationPreviewMode.sourceOnly);
     expect(value.playerActivity.enabled, isFalse);
-    expect(value.playerActivity.includeOfficialFleet, isTrue);
+    expect(value.playerActivity.includeOrganization, isTrue);
+    expect(value.playerActivity.includeOfficialFleet, isNull);
     expect(value.playerActivity.notifyOnline, isTrue);
     expect(value.playerActivity.notifyOffline, isFalse);
     expect(value.playerActivity.notifyGameStarted, isTrue);

@@ -22,17 +22,13 @@ class OverlayShortcutSummary extends StatelessWidget {
     final status = !enabled
         ? 'disabled'
         : switch (state) {
-            'registered' || 'gameCompatibleOnly' || 'desktopOnly' => state,
-            'conflictWithInformation' || 'conflict' => 'conflict',
+            'registered' || 'gameCompatibleOnly' => state,
+            'conflictWithInformation' => 'conflict',
             'modifierRequired' || 'reserved' || 'invalid' => 'invalid',
             'failed' => 'failed',
             _ => 'unavailable',
           };
-    final ready = const {
-      'registered',
-      'gameCompatibleOnly',
-      'desktopOnly',
-    }.contains(status);
+    final ready = const {'registered', 'gameCompatibleOnly'}.contains(status);
     final description = strings.text('overlay.runtime.hotkey.$status');
     return StarBridgeTooltip(
       message: description,

@@ -1,3 +1,4 @@
+import 'marketplace_control_label.dart';
 import 'dart:async';
 import 'marketplace_order_full.dart';
 import 'marketplace_order_full_copy.dart';
@@ -8,6 +9,7 @@ import '../../design_system/interaction/starbridge_native_icon_action.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import 'marketplace_trade_feedback.dart';
+import 'marketplace_recovery.dart';
 import 'marketplace_trade_profile.dart';
 import 'marketplace_trade_profile_copy.dart';
 import 'marketplace_trade_copy.dart';
@@ -26,6 +28,7 @@ import 'marketplace_trades_page.dart';
 import 'marketplace_surfaces.dart';
 import 'marketplace_widgets.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 Future<void> confirmMarketTrade(
   BuildContext context,
@@ -59,7 +62,7 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
   Future<void> _readLocations() async {
     setState(() => _locationsLoading = true);
     final rows = await widget.c.tradeLocations.load();
-    if (!mounted || contextRevision != widget.c.contextRevision) return;
+    if (!_acceptRead()) return;
     setState(() {
       _locations = rows;
       _locationsLoading = false;
@@ -84,6 +87,7 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
     super.initState();
     // Bind the dialog to the account it opened under, before any read.
     contextRevision = widget.c.contextRevision;
+    widget.c.addListener(_accountChanged);
     unawaited(_readFull());
     unawaited(_readLocations());
   }
@@ -92,7 +96,7 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
     setState(() => _fullLoading = true);
     final result = await widget.c.fullOrders.fullOrder(widget.row,
         retry: retry, quantity: true);
-    if (!mounted || contextRevision != widget.c.contextRevision) return;
+    if (!_acceptRead()) return;
     setState(() {
       _fullRow = result;
       _fullLoading = false;
@@ -105,8 +109,19 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
   bool submitted = false;
   final fee = TextEditingController(text: '0');
   late final int contextRevision;
+  void _accountChanged() {
+    if (!mounted || contextRevision == widget.c.contextRevision) return;
+    setState(() { _locationsLoading = _fullLoading = false; _locations = null; _fullRow = null; });
+  }
+  bool _acceptRead() {
+    if (!mounted) return false;
+    if (contextRevision == widget.c.contextRevision) return true;
+    _accountChanged();
+    return false;
+  }
   @override
   void dispose() {
+    widget.c.removeListener(_accountChanged);
     fee.dispose();
     super.dispose();
   }
@@ -120,9 +135,19 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
     final buy = r['creatorType'] == 1;
     final checklist = marketIsChecklist(r);
     final contents = marketRows(r['items']);
+    final shippingFee = num.tryParse(fee.text);
+    final invalidFee = shippingFee == null ||
+        !shippingFee.isFinite || shippingFee < 0 || shippingFee > 1000000000000000;
+    final args = <String, Object?>{
+      'orderNumber': r['orderNumber'], 'number': quantity, 'locationId': location,
+      'deliveryMethod': method, 'shippingFee': shippingFee,
+    };
     return ListenableBuilder(
-      listenable: t,
-      builder: (context, _) => PopScope(
+      listenable: Listenable.merge([c, t]),
+      builder: (context, _) {
+        final accountChanged = contextRevision != c.contextRevision;
+        final checking = t.pendingCreate(args, r['unitPrice']);
+        return PopScope(
         canPop: !t.pending,
         child: Dialog(
           backgroundColor: context.tokens.surfaces.floating.fill,
@@ -443,6 +468,7 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                             ),
                           ),
                           onChanged: (_) => setState(() {}),
+                          contextMenuBuilder: starBridgeTextContextMenu,
                         ),
                       ),
                     ),
@@ -463,23 +489,19 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                           tradeText(context, '当前报价缺少交易地点或库存，请刷新报价后再试。'),
                         ),
                       ),
-                    if (t.writeUncertain || submitted && t.writeError != null)
-                      Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: TradeFailure(
-                          c,
-                          writing: true,
-                          retry: () async {
-                            if (!t.writeUncertain) return;
-                            final source = StarBridgeActivationOrigin.sourceOf(context);
-                            if (await t.inspectUncertainWrite() &&
-                                context.mounted) {
-                              dismissStarBridgeDialog<void>(context, source: source);
-                              c.tab(3);
-                            }
-                          },
-                        ),
-                      ),
+                    if (checking != null)
+                      MarketplacePendingActions(
+                        onCheck: t.inspectingWrite || t.pending ? null : () async {
+                          final source = StarBridgeActivationOrigin.sourceOf(context);
+                          if (await t.inspectPendingWrite(checking) && context.mounted) {
+                            dismissStarBridgeDialog<void>(context, source: source);
+                            c.tab(3);
+                          }
+                        },
+                        onAbandon: t.pending ? null : () => t.abandonUncertainWrite(checking),
+                      )
+                    else if (submitted && t.writeError != null)
+                      TradeFailure(c, writing: true, retry: () {}, uncertain: false),
                     if (!c.profileEditedInClient && submitted && (t.writeErrorCode == 'marketplace.trade_time_required' || t.writeErrorCode == 'marketplace.contact_required'))
                       marketButtonAction(TextButton(onPressed: t.pending ? null : () async {
                         final result = await editTradeProfile(context, c, missing: t.writeErrorCode);
@@ -487,6 +509,18 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                           setState(() => submitted = false);
                         }
                       }, child: Text(tradeProfileText(context, 'prepare'))), key: const Key('market-confirm-profile')),
+                    if (checking == null)
+                      Padding(
+                        key: const Key('market-confirm-disabled-reason'),
+                        // Always reserve this feedback row so invalid freight
+                        // and an account change cannot move the action controls.
+                        padding: const EdgeInsets.only(top: 10),
+                        child: MarketControlLabel(
+                          accountChanged ? tradeText(context, 'confirmAccountChanged')
+                            : invalidFee ? tradeText(context, 'confirmInvalidFee') : '',
+                          reserve: [tradeText(context, 'confirmAccountChanged'), tradeText(context, 'confirmInvalidFee')],
+                        ),
+                      ),
                     SizedBox(height: 16),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
@@ -515,24 +549,18 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                           child: Text(tradeText(context, '取消')),
                         ), key: const Key('market-confirm-cancel')),
                         SizedBox(width: 8),
-                        if (!t.writeUncertain)
+                        if (checking == null)
                           marketButtonAction(FilledButton(
                             style: tradePrimaryStyle(context),
                             onPressed:
                                 t.pending ||
-                                    t.writeUncertain ||
                                     location == null ||
                                     _incomplete ||
                                     _fullLoading ||
                                     max == null ||
                                     max < quantity ||
-                                    num.tryParse(fee.text) == null ||
-                                    !(num.tryParse(fee.text) ?? double.nan)
-                                        .isFinite ||
-                                    (num.tryParse(fee.text) ?? 0) >
-                                        1000000000000000 ||
-                                    (num.tryParse(fee.text) ?? -1) < 0 ||
-                                    contextRevision != c.contextRevision
+                                    invalidFee ||
+                                    accountChanged
                                 ? null
                                 : () async {
                                     final source = StarBridgeActivationOrigin.sourceOf(context);
@@ -540,13 +568,27 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                                     final hostContext = Navigator.of(context)
                                         .overlay!
                                         .context;
-                                    final number = await t.submit('create', {
-                                      'orderNumber': r['orderNumber'],
-                                      'number': quantity,
-                                      'locationId': location,
-                                      'deliveryMethod': method,
-                                      'shippingFee': num.parse(fee.text),
+                                    final snapshots = c.quoteReservationSnapshot(r);
+                                    final number = await t.submit('create', args, seed: {
+                                      'itemsName': r['itemName'],
+                                      'itemsNameEn': r['itemNameEn'],
+                                      'itemsNameHant': r['itemNameHant'],
+                                      'itemsId': marketItemId(r),
+                                      'thumbnailUrl': r['thumbnailUrl'],
+                                      'displayType': r['displayType'],
+                                      'creatorType': r['creatorType'],
+                                      'actorRole': buy ? 'seller' : 'buyer',
+                                      'amount': r['unitPrice'],
+                                      'locationName': r['locationName'],
+                                      'requestedLocationName': _locations
+                                          ?.where((row) => marketNumber(row['id']) == location)
+                                          .firstOrNull?['name'],
+                                      'counterpartyName': r['seller'],
+                                      'createTime': DateTime.now().toIso8601String(),
                                     });
+                                    if (number != null && contextRevision == c.contextRevision) {
+                                      c.tradeReserved(r, quantity, snapshots: snapshots);
+                                    }
                                     if (!context.mounted || number == null) {
                                       return;
                                     }
@@ -593,7 +635,8 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
             ),
           ),
         ),
-      ),
+        );
+      },
     );
   }
 }

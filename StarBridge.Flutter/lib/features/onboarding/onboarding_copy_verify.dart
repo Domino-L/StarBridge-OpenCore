@@ -13,8 +13,6 @@ const onboardingVerifyWords = <String, (String, String, String)>{
   'progress.current': ('进行中', '進行中', 'In progress'),
   'progress.done': ('已确认', '已確認', 'Confirmed'),
   'progress.saved': ('已保存', '已儲存', 'Saved'),
-  'progress.local': ('暂不联网', '暫不連網', 'Offline for now'),
-  'progress.online': ('联网', '連網', 'Online'),
   'progress.verifyPassed': ('已通过', '已通過', 'Passed'),
   'progress.verifySkipped': ('已跳过', '已跳過', 'Skipped'),
   'progress.where': (

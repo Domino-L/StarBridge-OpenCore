@@ -24,7 +24,23 @@ internal sealed record NotificationPolicySnapshot(long Revision, string? Operati
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, long>? SuppressionRevisions { get; init; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
-    internal NotificationSourceMode For(string source) => Rules.FirstOrDefault(rule => rule.Source == source)?.Mode ?? NotificationSourceMode.Normal;
+    /// D389: SCM Core group invitations have their own mode. It lives in the snapshot's
+    /// extension data, which 0.7.3 keeps but never reads, so a rollback ignores it.
+    internal const string GroupsSource = "groups";
+    /// D413: SCM Core group and room chat messages, stored the same way (default on).
+    internal const string SpaceMessagesSource = "spaceMessages";
+    internal NotificationSourceMode For(string source) => source == GroupsSource ? GroupMode
+        : source == SpaceMessagesSource ? SpaceMessageMode
+        : Rules.FirstOrDefault(rule => rule.Source == source)?.Mode ?? NotificationSourceMode.Normal;
+    internal NotificationSourceMode GroupMode => ExtraMode("groupMode");
+    internal NotificationSourceMode SpaceMessageMode => ExtraMode("spaceMessageMode");
+    private NotificationSourceMode ExtraMode(string name) =>
+        Extra?.TryGetValue(name, out var value) == true && value.ValueKind == JsonValueKind.String
+            ? value.GetString() switch {
+                "importantOnly" => NotificationSourceMode.ImportantOnly,
+                "doNotDisturb" => NotificationSourceMode.DoNotDisturb,
+                _ => NotificationSourceMode.Normal }
+            : NotificationSourceMode.Normal;
     internal NotificationPolicyRule Rule(string source) => Rules.FirstOrDefault(rule => rule.Source == source) ?? new(source, NotificationSourceMode.Normal);
     internal long SuppressionRevision(string source) => SuppressionRevisions?.GetValueOrDefault(source) ?? 0;
 }
@@ -179,18 +195,106 @@ internal sealed class NotificationPolicyStore(string root)
         return file is null ? null : file with { Snapshot = file.Snapshot with {
             Rules = file.Snapshot.Rules.Select(r => new NotificationPolicyRule(r.Source, r.Mode)).ToArray() } };
     }
+    /// The saved policies, or null when a saved v2 file exists but cannot be
+    /// read and no v1 file stands in: then no source's mode is confirmed
+    /// (待办 59 R1 P1, the sidebar must not publish "not muted" for it).
+    internal NotificationPolicySnapshot? ReadConfirmed(BridgeAccountContext owner)
+    {
+        var hash = Owner(owner);
+        CheckPath(_directory, true);
+        var path = Path.Combine(_directory, hash + ".json"); CheckPath(path);
+        if (!File.Exists(path)) return ReadLegacy(hash)?.Snapshot ?? new(0, null, []);
+        RepairOnce(owner, hash);
+        using var writeLock = Lock(_directory, hash);
+        using var legacyLock = Lock(_legacyDirectory, hash);
+        return ReadCurrent(hash, () => true)?.Snapshot;
+    }
+
     internal NotificationPolicySnapshot Read(BridgeAccountContext owner)
     {
         var hash = Owner(owner);
         CheckPath(_directory, true);
         var path = Path.Combine(_directory, hash + ".json"); CheckPath(path);
         if (!File.Exists(path)) return ReadLegacy(hash)?.Snapshot ?? new(0, null, []);
+        RepairOnce(owner, hash);
         using var writeLock = Lock(_directory, hash);
         using var legacyLock = Lock(_legacyDirectory, hash);
         return ReadCurrent(hash, () => true)?.Snapshot ?? new(0, null, []);
     }
+
+    /// <summary>
+    /// D218 (user chose 甲, 11-25): from 0.7.3 the organization notification page showed
+    /// unconfigured rows as chat=inherit, announcement=disabled, activity=disabled and saved
+    /// exactly that on any save, which switched chat cards on and announcements off. Once per
+    /// account on this computer, a row holding exactly that triple (organization or main fleet)
+    /// goes back to the defaults (chat=disabled, announcement=inherit, activity=disabled); then a
+    /// marker file records that it ran. Any marker, even unreadable, means done: a later choice of
+    /// the same triple is the player's and stays. A failed save leaves no marker. Lock contention permits a retry on the next read.
+    /// </summary>
+    private void RepairOnce(BridgeAccountContext owner, string hash)
+    {
+        lock (_repairAttempted) {
+            if (_repairAttempted.Contains(hash)) return;
+            var judged = false;
+            try {
+                var marker = Path.Combine(_directory, hash + ".d218");
+                CheckPath(marker);
+                if (File.Exists(marker)) return;
+                NotificationPolicySnapshot? snapshot;
+                using (Lock(_directory, hash))
+                using (Lock(_legacyDirectory, hash)) {
+                    if (File.Exists(marker)) return;
+                    snapshot = ReadCurrent(hash, () => true)?.Snapshot;
+                }
+                judged = true;
+                if (snapshot is null) return;
+                var repaired = snapshot.Rules.Select(RepairRule).ToArray();
+                if (!repaired.SequenceEqual(snapshot.Rules)) {
+                    try {
+                        Save(owner, snapshot.Revision, Guid.NewGuid().ToString("N"), repaired, () => true, extended: true);
+                    }
+                    catch (Exception error) when (IsSharingViolation(error) ||
+                        error is NotificationPolicySaveException { InnerException: { } cause } && IsSharingViolation(cause)) {
+                        judged = false;
+                        return;
+                    }
+                }
+                MarkRepaired(hash);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
+                NotificationSettingsConflictException or NotificationPolicySaveException or JsonException) { }
+            finally { if (judged) _repairAttempted.Add(hash); }
+        }
+    }
+
+    private static bool IsSharingViolation(Exception error) =>
+        error is IOException && (error.HResult & 0xffff) is 32 or 33;
+
+    private void MarkRepaired(string hash)
+    {
+        try {
+            var marker = Path.Combine(_directory, hash + ".d218");
+            CheckPath(marker);
+            if (!File.Exists(marker)) File.WriteAllText(marker, "notification repair d218 done");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { }
+    }
+
+    // D218: one attempt per account per store instance, so a repair that cannot finish
+    // does not repeat on every delivery read; the next start tries again.
+    private readonly HashSet<string> _repairAttempted = new(StringComparer.Ordinal);
+
+    internal static NotificationPolicyRule RepairRule(NotificationPolicyRule rule)
+    {
+        if (!(rule.Source.StartsWith("organization:", StringComparison.Ordinal) || IsOfficialFleetKey(rule.Source)) ||
+            rule.TypeRules is not { Length: 3 } types) return rule;
+        string? Mode(string type) => types.SingleOrDefault(t => t.Type == type)?.Mode;
+        if (Mode("chat") != "inherit" || Mode("announcement") != "disabled" || Mode("activity") != "disabled") return rule;
+        return rule with { TypeRules = [new("activity", "disabled"), new("announcement", "inherit"), new("chat", "disabled")] };
+    }
     internal NotificationPolicySnapshot Save(BridgeAccountContext owner, long expected, string operationId,
-        NotificationPolicyRule[] rules, Func<bool> current, bool extended = false)
+        NotificationPolicyRule[] rules, Func<bool> current, bool extended = false, NotificationSourceMode? groupMode = null,
+        NotificationSourceMode? spaceMessageMode = null)
     {
         rules = Validate(rules);
         if (expected < 0 || expected == long.MaxValue || !Guid.TryParseExact(operationId, "N", out _)) throw new InvalidDataException();
@@ -207,12 +311,18 @@ internal sealed class NotificationPolicyStore(string root)
         // Never make room for a new source by discarding an existing extension.
         if (addsSource && rules.Length > 128) throw new InvalidDataException("Source limit reached.");
         if (!current()) throw new OperationCanceledException();
-        if (previous.OperationId == operationId && previous.Revision == expected + 1 &&
+        var group = groupMode ?? previous.GroupMode;
+        var spaceMessages = spaceMessageMode ?? previous.SpaceMessageMode;
+        if (previous.OperationId == operationId && previous.Revision == expected + 1 && previous.GroupMode == group &&
+            previous.SpaceMessageMode == spaceMessages &&
             JsonSerializer.Serialize(previous.Rules, Json) == JsonSerializer.Serialize(rules, Json)) return previous;
         if (previous.Revision != expected || previous.OperationId == operationId) throw new NotificationSettingsConflictException();
         var suppressions = previous.SuppressionRevisions is { } saved ? new Dictionary<string, long>(saved) : new();
         foreach (var rule in rules.Where(rule => rule.Mode != NotificationSourceMode.Normal && rule.Mode != previous.For(rule.Source)))
             suppressions[rule.Source] = expected + 1;
+        if (group != NotificationSourceMode.Normal && group != previous.GroupMode) suppressions[NotificationPolicySnapshot.GroupsSource] = expected + 1;
+        if (spaceMessages != NotificationSourceMode.Normal && spaceMessages != previous.SpaceMessageMode)
+            suppressions[NotificationPolicySnapshot.SpaceMessagesSource] = expected + 1;
         foreach (var rule in rules) {
             var old = previous.Rule(rule.Source);
             foreach (var type in (rule.TypeRules ?? []).Where(t => t.Mode == "disabled" &&
@@ -221,8 +331,16 @@ internal sealed class NotificationPolicyStore(string root)
             if (rule.QuietHours is { Enabled: true } && JsonSerializer.Serialize(rule.QuietHours, Json) != JsonSerializer.Serialize(old.QuietHours, Json))
                 suppressions[rule.Source + "#quiet"] = suppressions[rule.Source] = expected + 1;
         }
+        var extra = previous.Extra is { } kept ? new Dictionary<string, JsonElement>(kept) : new Dictionary<string, JsonElement>();
+        void SetMode(string name, NotificationSourceMode mode)
+        {
+            if (mode == NotificationSourceMode.Normal) extra.Remove(name);
+            else extra[name] = JsonSerializer.SerializeToElement(mode == NotificationSourceMode.DoNotDisturb ? "doNotDisturb" : "importantOnly");
+        }
+        SetMode("groupMode", group);
+        SetMode("spaceMessageMode", spaceMessages);
         var snapshot = new NotificationPolicySnapshot(expected + 1, operationId, rules) {
-            SuppressionRevisions = suppressions.Count == 0 ? null : suppressions, Extra = previous.Extra };
+            SuppressionRevisions = suppressions.Count == 0 ? null : suppressions, Extra = extra.Count == 0 ? null : extra };
         // Reconciled documents above 128 KiB remain editable without growth.
         // The normal budget only prevents a user save from making them larger.
         var maximum = Math.Min(ReconciledByteLimit, Math.Max(SaveByteLimit, previousFile is { SchemaVersion: 2 }
@@ -251,7 +369,13 @@ internal sealed class NotificationPolicyStore(string root)
             CheckPath(_directory, true); CheckPath(path);
             if (!current()) throw new OperationCanceledException();
             if (LegacyFingerprint(hash) != legacyFingerprint) throw new NotificationSettingsConflictException();
-            if (!File.Exists(path)) File.Move(temporary, path); else File.Replace(temporary, path, null);
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else {
+                File.Move(temporary, path);
+                // D218: a v2 file first written by this version can only hold choices made
+                // here, never the 0.7.3 page's triple; mark it so the repair never runs.
+                MarkRepaired(hash);
+            }
         } finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
     private static NotificationPolicyRule[] Merge(NotificationPolicyRule[] previous, NotificationPolicyRule[] incoming, bool extended)

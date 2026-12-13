@@ -148,8 +148,12 @@ internal static class NotificationInboxReadBoundaryTests
         f.Scm.SecondFailure = failure;
         var refs = inbox.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("reference").GetString()).ToArray();
         var result = BridgePayload.From(await f.Host.MarkNotificationInboxReadAsync(f.Host.CurrentContext!,
-            BridgePayload.From(new { schemaVersion = 1, references = refs }), default));
+            BridgePayload.From(new { schemaVersion = 1, references = refs, includeResults = true }), default)); // BUILD128 FIX3
         Check(!result.GetProperty("confirmed").GetBoolean() && f.Scm.Writes == 2, "partial write remains unconfirmed without retries");
+        var receipts = result.GetProperty("results").EnumerateArray().ToArray();
+        Check(receipts.Length == 2 && receipts[0].GetProperty("reference").ValueEquals(refs[0]) &&
+            receipts[0].GetProperty("confirmed").GetBoolean() && receipts[1].GetProperty("reference").ValueEquals(refs[1]) &&
+            !receipts[1].GetProperty("confirmed").GetBoolean(), "BUILD128 FIX3 preserves individual confirmations");
         Check((long)revision.GetValue(f.Host)! == before + 1 &&
             events.Count(x => x.Name == "notificationInbox.changed") == 1 &&
             events.Count(x => x.Name == "marketplace.changed") == 1, "finally merges one cache and marketplace invalidation");

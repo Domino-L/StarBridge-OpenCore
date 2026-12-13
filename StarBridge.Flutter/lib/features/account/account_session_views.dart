@@ -12,14 +12,18 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/embedded_avatar.dart';
+import 'account_header_strip.dart';
 import 'account_models.dart';
 import 'account_module.dart';
+import 'account_login_browser_link.dart';
+import 'account_login_browser_fallback.dart';
 import 'account_login_dialog.dart';
 import 'account_view_components.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import 'account_operation_motion.dart';
 import 'password_recovery_dialog.dart';
 import 'legacy_password_login_dialog.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 enum AccountSignedOutReason {
   noSession,
@@ -27,23 +31,109 @@ enum AccountSignedOutReason {
   reauthorizationRequired,
 }
 
-class AccountLoadingView extends StatelessWidget {
-  const AccountLoadingView({super.key});
+/// Feedback 3 (12-03): a status read that has not settled after [slowAfter]
+/// offers sign-in and retry here too, matching the top-bar account menu.
+class AccountLoadingView extends StatefulWidget {
+  const AccountLoadingView({
+    this.projection,
+    this.module,
+    this.slowAfter = const Duration(seconds: 15),
+    super.key,
+  });
+
+  final AccountProjection? projection;
+  final AccountModule? module;
+  final Duration slowAfter;
+
+  @override
+  State<AccountLoadingView> createState() => _AccountLoadingViewState();
+}
+
+class _AccountLoadingViewState extends State<AccountLoadingView> {
+  Timer? _timer;
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  // Each retry gets its own window before the actions show again.
+  void _watch() {
+    _timer?.cancel();
+    _slow = false;
+    _timer = Timer(widget.slowAfter, () {
+      if (mounted) setState(() => _slow = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
+    final projection = widget.projection, module = widget.module;
+    final slow = _slow && projection != null && module != null;
     return StarBridgeSurface(
       role: SurfaceRole.panel,
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox.square(
-            dimension: tokens.icons.medium,
-            child: const AccountOperationWaiting(),
+          Row(
+            children: [
+              SizedBox.square(
+                dimension: tokens.icons.medium,
+                child: const AccountOperationWaiting(),
+              ),
+              SizedBox(width: tokens.space.md),
+              Expanded(
+                child: Text(
+                  strings.text(
+                    slow
+                        ? 'connection.account.readSlow.detail'
+                        : 'account.loading',
+                  ),
+                ),
+              ),
+            ],
           ),
-          SizedBox(width: tokens.space.md),
-          Expanded(child: Text(strings.text('account.loading'))),
+          if (slow) ...[
+            SizedBox(height: tokens.space.md),
+            Wrap(
+              spacing: tokens.space.sm,
+              runSpacing: tokens.space.sm,
+              children: [
+                StarBridgeActionButton(
+                  kind: StarBridgeActionKind.primary,
+                  controlKey: const Key('account-loading-login'),
+                  onActivate: projection.canLogin
+                      ? (source) => unawaited(
+                          showAccountLoginDialog(
+                            context,
+                            module,
+                            source: source,
+                          ),
+                        )
+                      : null,
+                  child: Text(strings.text('account.login.action')),
+                ),
+                StarBridgeActionButton(
+                  controlKey: const Key('account-loading-retry'),
+                  onActivate: (_) {
+                    setState(_watch);
+                    unawaited(module.refresh());
+                  },
+                  child: Text(strings.text('account.action.retry')),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -55,12 +145,16 @@ class AccountSignedOutView extends StatelessWidget {
     required this.projection,
     required this.module,
     required this.reason,
+    this.headerCells = const [],
     super.key,
   });
 
   final AccountProjection projection;
   final AccountModule module;
   final AccountSignedOutReason reason;
+
+  /// Game log and current game cells for the strip under the header.
+  final List<Widget> headerCells;
 
   @override
   Widget build(BuildContext context) {
@@ -93,9 +187,19 @@ class AccountSignedOutView extends StatelessWidget {
       AccountSignedOutReason.reauthorizationRequired =>
         'account.reauthorization.body',
     };
-    return StarBridgeSurface(
-      role: SurfaceRole.raised,
+    return AccountHeroFrame(
       padding: EdgeInsets.all(tokens.space.xl),
+      strip: AccountHeaderStrip(
+        cells: [
+          AccountHeaderCell(
+            key: const Key('account-header-account'),
+            label: strings.text('account.header.account'),
+            value: strings.text('account.notSignedIn'),
+            color: tokens.colors.warning,
+          ),
+          ...headerCells,
+        ],
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
         child: Column(
@@ -162,6 +266,10 @@ class AccountSignedOutView extends StatelessWidget {
                 ),
               )
             else if (signingIn || cancelling) ...[
+              AccountLoginBrowserFallback(
+                link: module.loginBrowserLink,
+                signingIn: signingIn,
+              ),
               AccountOperationWaiting(module: module),
               SizedBox(height: tokens.space.sm),
               Text(
@@ -355,7 +463,10 @@ class AccountLegacySessionView extends StatelessWidget {
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     if (projection.profile?.maskedAccount case final label?)
-                      SelectableText(label),
+                      SelectableText(
+                        label,
+                        contextMenuBuilder: starBridgeTextContextMenu,
+                      ),
                     if (projection.identity.authoritativeHandle
                         case final handle?)
                       AccountLabelValue(
@@ -384,6 +495,10 @@ class AccountLegacySessionView extends StatelessWidget {
           Text(strings.text('account.legacySession.body')),
           SizedBox(height: tokens.space.md),
           if (signingIn || cancelling) ...[
+            AccountLoginBrowserFallback(
+              link: module.loginBrowserLink,
+              signingIn: signingIn,
+            ),
             AccountOperationWaiting(module: module),
             SizedBox(height: tokens.space.sm),
             Text(

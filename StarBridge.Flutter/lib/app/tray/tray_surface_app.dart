@@ -1,13 +1,15 @@
 import 'dart:async';
-import '../../design_system/scrolling/starbridge_scroll_behavior.dart';
 
+import '../../design_system/scrolling/starbridge_scroll_behavior.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import '../../design_system/appearance/appearance_scope.dart';
 import '../../design_system/style_registry.dart';
+import '../menu_overlay/menu_holiday.dart';
 import '../../design_system/theme/theme_builder.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/tokens/color_tokens.dart';
@@ -16,6 +18,7 @@ import '../presence/manual_presence.dart';
 import '../presence/projected_connection_mode.dart';
 import '../../features/onboarding/connection_mode_port.dart';
 import 'tray_quick_panel.dart';
+import 'tray_quiet_row.dart';
 import 'tray_star_arrival.dart';
 import 'tray_surface_snapshot.dart';
 import '../runtime/frame_governor.dart';
@@ -39,10 +42,7 @@ class _TraySurfaceAppState extends State<TraySurfaceApp> {
   final _modeSource = ValueNotifier(const ConnectionModeSnapshot());
   late final _mode = ProjectedConnectionMode(
     source: _modeSource,
-    write: (scope) async {
-      if (scope is! int) throw StateError('Context changed');
-      await _action('offlineMode', expectedScope: scope);
-    },
+    write: (_) async => throw UnsupportedError('Manual offline is unavailable'),
   );
   late final _presence = ManualPresenceController(
     source: _source,
@@ -53,7 +53,6 @@ class _TraySurfaceAppState extends State<TraySurfaceApp> {
     },
   );
   TraySurfaceSnapshot? _snapshot;
-  VoidCallback? _restoreRelease;
   int _receivedSnapshots = 0;
   GlobalKey _logo = GlobalKey();
   int? _layoutOpening, _layoutHeight;
@@ -99,15 +98,7 @@ class _TraySurfaceAppState extends State<TraySurfaceApp> {
     _modeSource.value = ConnectionModeSnapshot(
       scope: next.scope,
       state: next.connectionMode,
-      canEnterOffline: next.canEnterOffline,
     );
-    _restoreRelease?.call();
-    _restoreRelease = next.canRestoreOnline
-        ? _presence.bindOnlineRestore(() async {
-            await _action('resumeOnline', expectedScope: next.scope);
-            return _modeSource.value.state == ConnectionModeState.online;
-          })
-        : null;
   }
 
   Future<void> _reportLayout(Size size) async {
@@ -139,6 +130,9 @@ class _TraySurfaceAppState extends State<TraySurfaceApp> {
     String action, {
     String? mode,
     int? expectedScope,
+    int? now,
+    Map<String, Object?>? duration,
+    bool? remember,
   }) async {
     if (expectedScope != null && expectedScope != _snapshot?.scope) {
       throw StateError('Context changed');
@@ -148,14 +142,10 @@ class _TraySurfaceAppState extends State<TraySurfaceApp> {
       'action': action,
       'scope': sentScope,
       'mode': ?mode,
+      'now': ?now,
+      'duration': ?duration,
+      'remember': ?remember,
     });
-    if (action == 'resumeOnline') {
-      // Restoring can legitimately replace the primary transport generation.
-      // Never adopt that command's delayed projection as current authority:
-      // reread the primary projection, preserving any newer pushed snapshot.
-      if (mounted) await _ready();
-      return;
-    }
     // A command acknowledgement may omit native presentation metadata. Keep the
     // current opening token so normal updates never replay the entrance.
     if (result is Map) {
@@ -181,7 +171,6 @@ class _TraySurfaceAppState extends State<TraySurfaceApp> {
   @override
   void dispose() {
     _channel.setMethodCallHandler(null);
-    _restoreRelease?.call();
     _presence.dispose();
     _mode.dispose();
     _modeSource.dispose();
@@ -195,57 +184,91 @@ class _TraySurfaceAppState extends State<TraySurfaceApp> {
     if (state == null) return const SizedBox.shrink();
     final parts = state.locale.split('-');
     final locale = Locale(parts.first, parts.length > 1 ? parts[1] : null);
-    final tokens = StyleRegistry()
-        .resolve(
-          state.styleId,
-          state.dark ? AppearanceMode.dark : AppearanceMode.light,
-        )
-        .tokens;
-    return MaterialApp(
-      themeAnimationDuration:
-          state.reduceMotion ||
-              (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
-          ? Duration.zero
-          : kThemeAnimationDuration,
-      builder: (context, child) => StarBridgeInteractionConfiguration(
-        suite: interactionSuiteFromName(state.interactionStyle),
-        reduceMotion: state.reduceMotion,
-        child: child!,
-      ),
-      scrollBehavior: const StarBridgeScrollBehavior(),
-      debugShowCheckedModeBanner: false,
-      locale: locale,
-      supportedLocales: AppStrings.supportedLocales,
-      localizationsDelegates: const [
-        AppStringsDelegate(),
-        ...GlobalMaterialLocalizations.delegates,
-      ],
-      theme: buildStarBridgeTheme(
-        tokens,
-        locale,
-        interactionSuite: interactionSuiteFromName(state.interactionStyle),
-      ),
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: _TrayLayout(
-            key: ValueKey(state.opening),
-            onLayout: (size) => unawaited(_reportLayout(size)),
-            child: TrayStarArrival(
+    // 0.7.4 TODO 24: the holiday look follows the main window through the
+    // same id the menu overlay uses (colours and the star mark).
+    final layers = menuAppearanceLayers(state.holidayId);
+    final tokens = layers.tokensFor(
+      StyleRegistry()
+          .resolve(
+            state.styleId,
+            state.dark ? AppearanceMode.dark : AppearanceMode.light,
+          )
+          .tokens,
+    );
+    return AppearanceScope(
+      layers: layers,
+      child: MaterialApp(
+        themeAnimationDuration:
+            state.reduceMotion ||
+                (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+            ? Duration.zero
+            : kThemeAnimationDuration,
+        builder: (context, child) => StarBridgeInteractionConfiguration(
+          suite: interactionSuiteFromName(state.interactionStyle),
+          reduceMotion: state.reduceMotion,
+          child: child!,
+        ),
+        scrollBehavior: const StarBridgeScrollBehavior(),
+        debugShowCheckedModeBanner: false,
+        locale: locale,
+        supportedLocales: AppStrings.supportedLocales,
+        localizationsDelegates: const [
+          AppStringsDelegate(),
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        theme: buildStarBridgeTheme(
+          tokens,
+          locale,
+          interactionSuite: interactionSuiteFromName(state.interactionStyle),
+        ),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: _TrayLayout(
               key: ValueKey(state.opening),
-              logoKey: _logo,
-              reduceMotion: state.reduceMotion,
-              keyboard: state.keyboard,
-              child: TrayQuickPanel(
-                state: state.state,
+              onLayout: (size) => unawaited(_reportLayout(size)),
+              child: TrayStarArrival(
+                key: ValueKey(state.opening),
                 logoKey: _logo,
-                manualPresence: _presence,
-                onDismiss: _dismiss,
-                onOpen: () => _action('open'),
-                onExit: () => _action('exit'),
-                onOverlaySettings: () => _action('overlaySettings'),
-                onToggleOverlay: state.canToggleOverlay
-                    ? () => _action('toggleOverlay')
-                    : null,
+                reduceMotion: state.reduceMotion,
+                keyboard: state.keyboard,
+                child: TrayQuickPanel(
+                  state: state.state,
+                  logoKey: _logo,
+                  quietRow: state.quietAvailable
+                      ? TrayQuietRow(
+                          key: ValueKey(state.scope),
+                          active: state.quietActive,
+                          until: state.quietUntil,
+                          onStart: (duration, remember) => _action(
+                            'quietOn',
+                            expectedScope: state.scope,
+                            duration: duration?.toWire(),
+                            remember: remember,
+                          ),
+                          onOff: () =>
+                              _action('quietOff', expectedScope: state.scope),
+                          onSettings: () => _action(
+                            'quietSettings',
+                            expectedScope: state.scope,
+                          ),
+                        )
+                      : null,
+                  manualPresence: _presence,
+                  onDismiss: _dismiss,
+                  onOpen: () => _action('open'),
+                  onExit: () => _action('exit'),
+                  onOverlaySettings: () => _action('overlaySettings'),
+                  onToggleOverlay: state.canToggleOverlay
+                      ? () => _action('toggleOverlay')
+                      : null,
+                  onOpenNow: state.state.now == null
+                      ? null
+                      : () => _action(
+                          'openNow',
+                          now: state.nowSerial,
+                          expectedScope: state.scope,
+                        ),
+                ),
               ),
             ),
           ),

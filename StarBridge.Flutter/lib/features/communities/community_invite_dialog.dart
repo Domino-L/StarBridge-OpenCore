@@ -206,6 +206,7 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
                                 () => model.verify(code.text),
                               ),
                             ),
+                            contextMenuBuilder: starBridgeTextContextMenu,
                           ),
                         ),
                         Align(

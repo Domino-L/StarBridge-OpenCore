@@ -3,11 +3,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../design_system/components/coming_soon.dart';
-
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
-
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -15,16 +13,20 @@ import '../../design_system/styles/overlay_appearance_preview.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import '../../platform/window/overlay_editor_window_port.dart';
+import '../points_shop/points_appearance_still.dart';
+import '../points_shop/points_scope.dart';
+import '../points_shop/points_shop_art.dart';
 import 'overlay_workspace_controls.dart';
 import 'overlay_workspace_models.dart';
 import 'overlay_preset_name.dart';
 import 'overlay_workspace_module.dart';
 import 'overlay_workspace_schema.dart';
 import 'overlay_appearance_configuration_panel.dart';
-import 'overlay_appearance_collection_panel.dart';
 import 'overlay_appearance_preview_page.dart';
 import 'overlay_appearance_qualification.dart';
+import 'overlay_appearance_asset_preview.dart';
+import 'overlay_nightfall_settings.dart';
+import 'overlay_workspace_appearance_table.dart';
 import 'overlay_workspace_rules.dart';
 import 'overlay_workspace_global_group.dart';
 
@@ -53,6 +55,11 @@ class _OverlayWorkspaceAppearanceCenterState
     extends State<OverlayWorkspaceAppearanceCenter> {
   String? _selectedId;
 
+  String get _currentId => overlayWorkspaceCurrentAppearanceId(
+    widget.projection.settings!,
+    _publishedAppearances,
+  );
+
   List<OverlayWorkspaceAppearance> get _publishedAppearances => widget
       .projection
       .snapshot!
@@ -64,11 +71,6 @@ class _OverlayWorkspaceAppearanceCenterState
       )
       .where(
         (appearance) =>
-            const {
-              'Default',
-              'NightShadow',
-              'Verdict',
-            }.contains(appearance.id) ||
             appearance.isReleased ||
             appearance.isPreviewAvailable ||
             widget.projection.snapshot!.appearanceConfigurations.any(
@@ -80,7 +82,7 @@ class _OverlayWorkspaceAppearanceCenterState
   OverlayWorkspaceAppearance? get _selectedAppearance {
     final appearances = _publishedAppearances;
     if (appearances.isEmpty) return null;
-    final currentId = overlayWorkspaceShownSkin(widget.projection.settings!);
+    final currentId = _currentId;
     final selectedId = _selectedId ?? currentId;
     return appearances.cast<OverlayWorkspaceAppearance?>().firstWhere(
       (appearance) => appearance?.id == selectedId,
@@ -99,7 +101,7 @@ class _OverlayWorkspaceAppearanceCenterState
         .where((field) => field.group == 'appearance' && field.field != 'skin')
         .toList(growable: false);
     return SingleChildScrollView(
-      key: const Key('overlay-appearance-center'),
+      key: Key('overlay-appearance-center'),
       padding: EdgeInsetsDirectional.fromSTEB(
         tokens.space.xl,
         tokens.space.lg,
@@ -117,24 +119,19 @@ class _OverlayWorkspaceAppearanceCenterState
           LayoutBuilder(
             builder: (context, constraints) {
               final catalog = _AppearanceCatalog(
-                editorWindow: widget.module.editorWindow,
                 appearances: _publishedAppearances,
                 nativePosters: {
                   for (final config in snapshot.appearanceConfigurations)
                     if (config.preview != null)
                       config.appearanceId: config.preview!.bytes,
                 },
-                currentId: overlayWorkspaceShownSkin(
-                  widget.projection.settings!,
-                ),
+                currentId: _currentId,
                 selectedId: _selectedAppearance?.id,
                 onSelected: (id) => setState(() => _selectedId = id),
               );
               final details = _AppearanceDetails(
                 appearance: _selectedAppearance,
-                currentId: overlayWorkspaceShownSkin(
-                  widget.projection.settings!,
-                ),
+                currentId: _currentId,
                 busy: widget.projection.busy,
                 onApply: (appearance) {
                   widget.module.updateSetting('skin', appearance.id);
@@ -142,7 +139,7 @@ class _OverlayWorkspaceAppearanceCenterState
                 },
                 settings: OverlayWorkspaceSettingsGroup(
                   header: OverlayWorkspaceGlobalLink(
-                    key: const Key('overlay-appearance-global-link'),
+                    key: Key('overlay-appearance-global-link'),
                     text: AppStrings.of(context)
                         .text('overlay.workspace.global.fromAppearance'),
                     onOpen: widget.onOpenGlobal,
@@ -155,25 +152,12 @@ class _OverlayWorkspaceAppearanceCenterState
                   settings: widget.projection.settings!,
                   appearances: _publishedAppearances,
                   onChanged: widget.module.updateSetting,
+                  footer: OverlayNightfallSettings.forModule(widget.module),
                 ),
                 configuration: _selectedAppearance == null
                     ? null
                     : Column(
                         children: [
-                          if (snapshot.appearanceProgressIds.contains(
-                                _selectedAppearance!.id,
-                              ) &&
-                              widget.module.appearanceProgressPort != null)
-                            Padding(
-                              padding: EdgeInsets.only(top: tokens.space.md),
-                              child: OverlayAppearanceCollectionPanel(
-                                key: ValueKey(
-                                  'appearance-collection-panel-${_selectedAppearance!.id}',
-                                ),
-                                appearanceId: _selectedAppearance!.id,
-                                port: widget.module.appearanceProgressPort!,
-                              ),
-                            ),
                           if (_selectedAppearance!.isPreviewAvailable &&
                               widget.module.appearanceLivePort != null)
                             Padding(
@@ -200,14 +184,15 @@ class _OverlayWorkspaceAppearanceCenterState
                           for (final config
                               in snapshot.appearanceConfigurations.where(
                                 (c) =>
-                                    c.appearanceId == _selectedAppearance!.id,
+                                    c.appearanceId == _selectedAppearance!.id &&
+                                    (overlayAppearancesById[c.appearanceId]
+                                            ?.hasAppearanceSettings ??
+                                        true),
                               ))
                             Padding(
                               padding: EdgeInsets.only(top: tokens.space.md),
                               child: OverlayAppearanceConfigurationPanel(
                                 configuration: config,
-                                collectionTryOn: snapshot.appearanceProgressIds
-                                    .contains(config.appearanceId),
                                 options: widget.projection.appearanceOptions,
                                 enabled:
                                     !widget.projection.busy &&
@@ -314,7 +299,6 @@ class _AppearanceHeader extends StatelessWidget {
 
 class _AppearanceCatalog extends StatelessWidget {
   const _AppearanceCatalog({
-    required this.editorWindow,
     required this.appearances,
     required this.nativePosters,
     required this.currentId,
@@ -324,7 +308,6 @@ class _AppearanceCatalog extends StatelessWidget {
 
   final List<OverlayWorkspaceAppearance> appearances;
   final Map<String, Uint8List> nativePosters;
-  final OverlayEditorWindowPort editorWindow;
   final String currentId;
   final String? selectedId;
   final ValueChanged<String> onSelected;
@@ -362,7 +345,6 @@ class _AppearanceCatalog extends StatelessWidget {
                       (appearance) => SizedBox(
                         width: cardWidth,
                         child: _AppearanceCard(
-                          editorWindow: editorWindow,
                           appearance: appearance,
                           nativePoster: nativePosters[appearance.id],
                           previewableIds: appearances
@@ -385,9 +367,8 @@ class _AppearanceCatalog extends StatelessWidget {
   }
 }
 
-class _AppearanceCard extends StatelessWidget {
+class _AppearanceCard extends StatefulWidget {
   const _AppearanceCard({
-    required this.editorWindow,
     required this.appearance,
     required this.previewableIds,
     required this.selected,
@@ -399,80 +380,130 @@ class _AppearanceCard extends StatelessWidget {
   final OverlayWorkspaceAppearance appearance;
   final Set<String> previewableIds;
   final Uint8List? nativePoster;
-  final OverlayEditorWindowPort editorWindow;
   final bool selected;
   final bool current;
   final VoidCallback onPressed;
 
   @override
+  State<_AppearanceCard> createState() => _AppearanceCardState();
+}
+
+String? _localizedAppearancePrefix(String id) => switch (id) {
+  'Verdict' => 'overlay.workspace.appearance.verdict',
+  'NightfallSignal' => 'overlay.workspace.appearance.nightfallSignal',
+  _ => null,
+};
+
+class _AppearanceCardState extends State<_AppearanceCard> {
+  bool _hovering = false;
+
+  @override
   Widget build(BuildContext context) {
+    final appearance = widget.appearance;
+    final entry = overlayAppearancesById[appearance.id];
+    final selected = widget.selected;
     final tokens = context.tokens;
-    final locale = Localizations.localeOf(context);
-    final english = locale.languageCode == 'en';
-    final name = english ? appearance.displayNameEn : appearance.displayNameZh;
-    final summary = english ? appearance.summaryEn : appearance.summaryZh;
-    return Material(
-      color: selected
-          ? tokens.colors.accent.withValues(alpha: 0.08)
-          : tokens.surfaces.ground.fill,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(
-          color: selected ? tokens.colors.accent : tokens.surfaces.panel.border,
-          width: selected ? tokens.stroke.strong : tokens.stroke.regular,
+    final english = Localizations.localeOf(context).languageCode == 'en';
+    final copyPrefix = _localizedAppearancePrefix(appearance.id);
+    final name = copyPrefix != null
+        ? _copy(context, '$copyPrefix.name')
+        : english
+        ? appearance.displayNameEn
+        : appearance.displayNameZh;
+    final summary = copyPrefix != null
+        ? _copy(context, '$copyPrefix.summary')
+        : english
+        ? appearance.summaryEn
+        : appearance.summaryZh;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: Material(
+        color: selected
+            ? tokens.colors.accent.withValues(alpha: 0.08)
+            : tokens.surfaces.ground.fill,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(
+            color: selected
+                ? tokens.colors.accent
+                : tokens.surfaces.panel.border,
+            width: selected ? tokens.stroke.strong : tokens.stroke.regular,
+          ),
+          borderRadius: tokens.shape.medium,
         ),
-        borderRadius: tokens.shape.medium,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: StarBridgeActionRow(
-        controlKey: Key('overlay-appearance-card-${appearance.id}'),
-        semanticSelected: selected,
-        onActivate: (_, _) => onPressed(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (!appearance.isPreviewAvailable)
-              _UnavailableAppearanceSpecimen(appearanceId: appearance.id)
-            else
-              OverlayAppearancePreview(
-                editorWindow: editorWindow,
-                key: Key('overlay-appearance-specimen-${appearance.id}'),
-                appearanceId: appearance.id,
-                previewableIds: previewableIds,
-                nativePoster: nativePoster,
-              ),
-            Padding(
-              padding: EdgeInsets.all(tokens.space.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          name,
-                          style: Theme.of(context).textTheme.titleMedium,
+        clipBehavior: Clip.antiAlias,
+        child: StarBridgeActionRow(
+          controlKey: Key('overlay-appearance-card-${appearance.id}'),
+          semanticSelected: selected,
+          onActivate: (_, _) => widget.onPressed(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!appearance.isPreviewAvailable)
+                _UnavailableAppearanceSpecimen(appearanceId: appearance.id)
+              else
+                OverlayAppearanceAssetPreview(
+                  key: Key('overlay-appearance-specimen-${appearance.id}'),
+                  entry: entry,
+                  hovering: _hovering,
+                  promo: entry == null
+                      ? null
+                      : PointsShopArt.resolve('${entry.itemId}.hero'),
+                  fallback:
+                      appearance.id == 'NightShadow' &&
+                          widget.nativePoster == null
+                      ? SizedBox(
+                          key: const Key(
+                            'overlay-appearance-still-NightShadow',
+                          ),
+                          height: 210,
+                          child: PointsNightshadeStill(name: name),
+                        )
+                      : OverlayAppearancePreview(
+                          appearanceId: appearance.id,
+                          previewableIds: widget.previewableIds,
+                          nativePoster: widget.nativePoster,
                         ),
-                      ),
-                      _AvailabilityBadge(
-                        released: appearance.isReleased,
-                        previewAvailable: appearance.isPreviewAvailable,
-                        available: appearance.isAvailable,
-                        current: current,
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: tokens.space.xs),
-                  Text(
-                    summary,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: tokens.colors.textSecondary),
-                  ),
-                ],
+                ),
+              Padding(
+                padding: EdgeInsets.all(tokens.space.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            name,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        PointsShopAvailabilityBuilder(
+                          builder: (context, shopAvailable) =>
+                              _AvailabilityBadge(
+                                released: appearance.isReleased,
+                                previewAvailable: appearance.isPreviewAvailable,
+                                available: appearance.isAvailable,
+                                isShopAppearance: entry?.entitlement != null,
+                                shopAvailable: shopAvailable,
+                                current: widget.current,
+                              ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: tokens.space.xs),
+                    Text(
+                      summary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: tokens.colors.textSecondary),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -523,12 +554,16 @@ class _AvailabilityBadge extends StatelessWidget {
     required this.released,
     required this.previewAvailable,
     required this.available,
+    required this.isShopAppearance,
+    required this.shopAvailable,
     required this.current,
   });
 
   final bool released;
   final bool previewAvailable;
   final bool available;
+  final bool isShopAppearance;
+  final bool shopAvailable;
   final bool current;
 
   @override
@@ -560,8 +595,15 @@ class _AvailabilityBadge extends StatelessWidget {
           )
         : available
         ? _copy(context, 'overlay.workspace.appearance.available')
+        : isShopAppearance
+        ? _copy(
+            context,
+            shopAvailable
+                ? 'overlay.workspace.appearance.availableAfterRedemption'
+                : 'overlay.workspace.appearance.temporarilyUnavailable',
+          )
         : qualificationUnknown
-        ? _copy(context, 'overlay.workspace.appearance.offlineUnavailable')
+        ? _copy(context, 'overlay.workspace.appearance.qualificationUnknown')
         : _copy(context, 'overlay.workspace.appearance.requiresQualification');
     return Container(
       padding: EdgeInsets.symmetric(
@@ -602,11 +644,26 @@ class _AppearanceDetails extends StatelessWidget {
     final tokens = context.tokens;
     final selected = appearance;
     if (selected == null) return const SizedBox.shrink();
-    final locale = Localizations.localeOf(context);
-    final english = locale.languageCode == 'en';
-    final name = english ? selected.displayNameEn : selected.displayNameZh;
-    final traits = english ? selected.traitsEn : selected.traitsZh;
+    final english = Localizations.localeOf(context).languageCode == 'en';
+    final copyPrefix = _localizedAppearancePrefix(selected.id);
+    final name = copyPrefix != null
+        ? _copy(context, '$copyPrefix.name')
+        : english
+        ? selected.displayNameEn
+        : selected.displayNameZh;
+    final accentTrait = selected.id == 'Verdict' ? 'bloom' : 'signal';
+    final traits = copyPrefix != null
+        ? [
+            _copy(context, '$copyPrefix.motion'),
+            _copy(context, '$copyPrefix.$accentTrait'),
+            _copy(context, '$copyPrefix.palette'),
+          ]
+        : english
+        ? selected.traitsEn
+        : selected.traitsZh;
     final current = currentId == selected.id;
+    final entry = overlayAppearancesById[selected.id];
+    final redeemable = entry?.entitlement != null && !selected.isAvailable;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -647,41 +704,62 @@ class _AppearanceDetails extends StatelessWidget {
                 ),
                 value: _copy(
                   context,
-                  'overlay.workspace.option.${selected.startupTransition}',
+                  overlayVisorAppearances.contains(selected.id)
+                      ? 'overlay.workspace.appearance.transition.${selected.id}'
+                      : 'overlay.workspace.option.${selected.startupTransition}',
                 ),
               ),
               SizedBox(height: tokens.space.md),
-              StarBridgeActionButton(
-                key: Key('overlay-appearance-apply-${selected.id}'),
-                kind: StarBridgeActionKind.primary,
-                onActivate:
-                    busy ||
-                        current ||
-                        !selected.isReleased ||
-                        !selected.isAvailable
-                    ? null
-                    : (_) => onApply(selected),
-                child: Text(
-                  current
-                      ? _copy(context, 'overlay.workspace.appearance.inUse')
-                      : !selected.isReleased
-                      ? _copy(
-                          context,
-                          'overlay.workspace.appearance.notReleased',
+              if (redeemable)
+                PointsShopAvailabilityBuilder(
+                  builder: (context, available) => available
+                      ? StarBridgeActionButton(
+                          key: Key('overlay-appearance-redeem-${selected.id}'),
+                          kind: StarBridgeActionKind.primary,
+                          onActivate: (_) {
+                            openPointsShop(context, focusItemId: entry!.itemId);
+                          },
+                          child: Text(
+                            _copy(
+                              context,
+                              'overlay.workspace.appearance.redeem',
+                            ),
+                          ),
                         )
-                      : selected.isAvailable
-                      ? _copy(context, 'overlay.workspace.appearance.apply')
-                      : OverlayAppearanceQualification.unknownOf(context)
-                      ? _copy(
-                          context,
-                          'overlay.workspace.appearance.offlineUnavailable',
-                        )
-                      : _copy(
-                          context,
-                          'overlay.workspace.appearance.normalAccountLocked',
-                        ),
+                      : const SizedBox.shrink(),
+                )
+              else
+                StarBridgeActionButton(
+                  key: Key('overlay-appearance-apply-${selected.id}'),
+                  kind: StarBridgeActionKind.primary,
+                  onActivate:
+                      busy ||
+                          current ||
+                          !selected.isReleased ||
+                          !selected.isAvailable
+                      ? null
+                      : (_) => onApply(selected),
+                  child: Text(
+                    current
+                        ? _copy(context, 'overlay.workspace.appearance.inUse')
+                        : !selected.isReleased
+                        ? _copy(
+                            context,
+                            'overlay.workspace.appearance.notReleased',
+                          )
+                        : selected.isAvailable
+                        ? _copy(context, 'overlay.workspace.appearance.apply')
+                        : OverlayAppearanceQualification.unknownOf(context)
+                        ? _copy(
+                            context,
+                            'overlay.workspace.appearance.qualificationUnknown',
+                          )
+                        : _copy(
+                            context,
+                            'overlay.workspace.appearance.normalAccountLocked',
+                          ),
+                  ),
                 ),
-              ),
             ],
           ),
         ),

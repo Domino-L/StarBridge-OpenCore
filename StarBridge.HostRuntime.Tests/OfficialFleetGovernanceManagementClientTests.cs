@@ -83,8 +83,10 @@ internal static class OfficialFleetGovernanceManagementClientTests
             Check(rejected.Response.Status != "ok" && handler.Calls == before, "strict unknown fields rejected before HTTP for " + name);
         }
         Check(enabled.Contains("officialFleet.wait") && AccountBridgeRuntime.AdvertisedCapabilities.Contains("officialFleet.wait"), "officialFleet.wait is both enabled and advertised");
+        // 0.7.4 #68 FIX1: profile targets carry the fleet navigation epoch they were read under.
+        var navigationEpoch = (long)typeof(ScmAccountBridgeHost).GetField("_fleetNavigationEpoch", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!;
         typeof(ScmAccountBridgeHost).GetMethod("RememberFleetProfileTargets", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(host,
-            [host.CurrentContext, host.Generation, "officialFleet:7", new Dictionary<long, OfficialFleetMemberIdentity>
+            [host.CurrentContext, host.Generation, "officialFleet:7", navigationEpoch, new Dictionary<long, OfficialFleetMemberIdentity>
                 { [42] = new(42, "visible", "scm-v1:" + new string('0', 64), "Synthetic member") }]);
         var reference = (string)typeof(ScmAccountBridgeHost).GetMethod("OfficialFleetMemberReference", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(host, [host.Generation, "officialFleet:7", 42L])!;

@@ -130,7 +130,6 @@ void main() {
               'publicShowTags',
               'publicShowActiveSystems',
               'publicShowActivityTime',
-              'emailNotificationsEnabled',
             ]) {
               final before = owner.fields[name];
               await activate(t, toggle(name), source);
@@ -512,9 +511,11 @@ void main() {
                   label: 'English',
                   selected: true,
                 ),
+                // D584: no checkmark, so selecting never widens the chip.
                 const FilterChip(
                   key: Key('old-filter'),
                   label: Text('English'),
+                  showCheckmark: false,
                   selected: true,
                   onSelected: null,
                 ),

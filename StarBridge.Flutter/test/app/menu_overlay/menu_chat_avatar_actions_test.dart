@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_channel_panel.dart';
@@ -32,17 +33,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final entry in {'北辰': 'om1', '我': 'om2'}.entries) {
-        await tester.tap(
-          find.byWidgetPredicate(
-            (w) => w is BridgeMenuAction && w.label == '${entry.key} · 头像菜单',
-          ),
+      for (final (index, entry) in {'北辰': 'om1', '我': 'om2'}.entries.indexed) {
+        final avatar = find.byWidgetPredicate(
+          (w) => w is BridgeMenuAction && w.label == '${entry.key} · 头像菜单',
         );
+        await tester.tap(avatar, buttons: kSecondaryButton);
         await tester.pumpAndSettle();
-        expect(opened.length, entry.key == '北辰' ? 0 : 1);
+        expect(opened, hasLength(index * 2));
         await tester.tap(find.text('查看个人页面'));
         await tester.pumpAndSettle();
         expect(opened.last, entry.value);
+        await tester.tap(avatar);
+        await tester.pumpAndSettle();
+        expect(opened.skip(index * 2), [entry.value, entry.value]);
+        expect(find.text('查看个人页面'), findsNothing);
       }
       expect(tester.takeException(), isNull);
     },
@@ -76,16 +80,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byWidgetPredicate(
-        (w) => w is BridgeMenuAction && w.label == '我 · 头像菜单',
-      ),
+    final avatar = find.byWidgetPredicate(
+      (w) => w is BridgeMenuAction && w.label == '我 · 头像菜单',
     );
+    await tester.tap(avatar, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     expect(opened, isEmpty);
     await tester.tap(find.text('查看个人页面'));
     await tester.pumpAndSettle();
     expect(opened, ['self']);
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    expect(opened, ['self', 'self']);
+    expect(find.text('查看个人页面'), findsNothing);
   });
 
   testWidgets(

@@ -5,11 +5,13 @@ import 'package:flutter/services.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import 'client_version_copy.dart';
 import 'help_support_waiting.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 typedef ClientVersionRead = Future<String?> Function();
 
@@ -155,10 +157,11 @@ class _ClientVersionDialogState extends State<ClientVersionDialog> {
   @override
   Widget build(BuildContext context) {
     String t(String key) => clientVersionText(context, key);
-    return AlertDialog(
+    return StarBridgeAlertDialog(
       key: const Key('client-version-dialog'),
       scrollable: true,
-      title: Text(t('title')),
+      title: t('title'),
+      maxWidth: 400,
       content: SizedBox(
         width: 400,
         child: Column(
@@ -171,7 +174,7 @@ class _ClientVersionDialogState extends State<ClientVersionDialog> {
                 label: t('loading'),
               )
             else if (_version case final version?)
-              SelectableText(version)
+              SelectableText(version, contextMenuBuilder: starBridgeTextContextMenu)
             else
               Text(t('unavailable')),
             if (_copying)
@@ -186,24 +189,22 @@ class _ClientVersionDialogState extends State<ClientVersionDialog> {
         ),
       ),
       actions: [
-        StarBridgeActionButton(
+        StarBridgeDialogAction(
           kind: StarBridgeActionKind.quiet,
           controlKey: const Key('client-version-retry'),
           onActivate: _busy || _copying ? null : _load,
-          child: Text(t('retry')),
+          label: t('retry'),
         ),
-        StarBridgeActionButton(
+        StarBridgeDialogAction(
           kind: StarBridgeActionKind.quiet,
           controlKey: const Key('client-version-copy'),
           onActivate: _version == null || _busy || _copying ? null : _copy,
-          child: Text(t('copy')),
+          label: t('copy'),
         ),
-        StarBridgeActionButton(
+        StarBridgeDialogAction.close(
           kind: StarBridgeActionKind.quiet,
           controlKey: const Key('client-version-close'),
-          onActivate: (source) =>
-              dismissStarBridgeDialog(context, source: source),
-          child: Text(t('close')),
+          label: t('close'),
         ),
       ],
     );

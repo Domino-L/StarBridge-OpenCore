@@ -32,11 +32,11 @@ internal static class FirstUseRecoveryGuideTests
                 throw new InvalidOperationException("The running-owner fixture requires an actual running PID.");
             await Blocked(running, "recoveryRequired");
         }
-        using (var corrupt = new LocalAccountStopTests.Fixture())
+        using (var locked = new LocalAccountStopTests.Fixture())
         {
-            var directory = Path.Combine(corrupt.Root, "first-use-mode-v1"); Directory.CreateDirectory(directory);
+            var directory = Path.Combine(locked.Root, "first-use-mode-v1"); Directory.CreateDirectory(directory);
             File.WriteAllBytes(Path.Combine(directory, "state.bin"), [42, 43, 44]);
-            await Blocked(corrupt, "unavailable");
+            await Blocked(locked, "unavailable", lockState: true);
         }
     }
 
@@ -84,10 +84,11 @@ internal static class FirstUseRecoveryGuideTests
         Console.WriteLine("PASS original recovery guide: actual exited owner receipt, explicit applyMode, no auth startup and preserved profiles");
     }
 
-    private static async Task Blocked(LocalAccountStopTests.Fixture original, string expectedState)
+    private static async Task Blocked(LocalAccountStopTests.Fixture original, string expectedState, bool lockState = false)
     {
         var path = Path.Combine(original.Root, "first-use-mode-v1", "state.bin");
         var bytes = File.ReadAllBytes(path);
+        using var held = lockState ? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
         var traffic = original.Transport.AllRequests; var loads = original.Vault.Loads; var deletions = original.Vault.Deletions;
         using var cold = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(original.Root,
             _ => throw new InvalidOperationException("Failed recovery constructed an account."), localGameProbe: () => new("notRunning"));
@@ -114,10 +115,12 @@ internal static class FirstUseRecoveryGuideTests
             checkpoint = new { step = "mode", mode = "local", sourceKey = facts.GetProperty("sourceKey").GetString(),
                 evidenceKey = facts.GetProperty("evidenceKey").GetString() }
         }));
-        Check(reply.Response.Status != "ok" && !mode.LocalMode().Active && mode.Current.State == expectedState &&
+        var remainsBlocked = reply.Response.Status != "ok" && !mode.LocalMode().Active && mode.Current.State == expectedState;
+        held?.Dispose();
+        Check(remainsBlocked &&
             bytes.SequenceEqual(File.ReadAllBytes(path)) && original.Transport.AllRequests == traffic &&
             original.Vault.Loads == loads && original.Vault.Deletions == deletions,
-            "Missing proof, running owner or corrupt state must be retained, not reset into local readiness.");
+            "Missing proof, running owner or locked state must be retained, not reset into local readiness.");
         original.RequireLocalStateUnchanged();
         Console.WriteLine("PASS original recovery guide: blocked " + expectedState + ", original records and authorization unchanged");
     }

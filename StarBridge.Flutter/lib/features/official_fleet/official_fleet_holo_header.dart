@@ -10,6 +10,7 @@ import '../../design_system/styles/official_fleet_holo_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/organization_holo_art.dart';
 import '../common/organization_holo_deck.dart';
+import 'official_fleet_holo_counts.dart';
 import 'official_fleet_holo_layers.dart';
 import 'official_fleet_holo_paint.dart';
 import 'official_fleet_holo_readouts.dart';
@@ -167,7 +168,7 @@ class _Deck extends StatelessWidget {
       offset: Offset(0, narrow ? -18 : (facts ? 0 : -30)),
       // Slides only: the slab fades its glass and content itself, because a
       // backdrop blur inside a fading layer shows no blur until it ends.
-      child: _SlideIn(
+      child: OfficialFleetSlideIn(
         animation: timeline.slab,
         dx: timeline.slabOffset,
         fade: false,
@@ -179,7 +180,7 @@ class _Deck extends StatelessWidget {
         ),
       ),
     );
-    final stats = _Stats(
+    final stats = OfficialFleetHoloStats(
       stats: deck.stats,
       readouts: const [],
       readoutsKey: null,
@@ -188,7 +189,7 @@ class _Deck extends StatelessWidget {
     );
     // The facts read like the counters but sit on the left, under the slab.
     final readouts = facts
-        ? _Stats(
+        ? OfficialFleetHoloStats(
             stats: const [],
             readouts: deck.readouts,
             readoutsKey: deck.readoutsKey,
@@ -574,139 +575,6 @@ class _Slab extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Stats extends StatelessWidget {
-  const _Stats({
-    required this.stats,
-    required this.readouts,
-    required this.readoutsKey,
-    required this.timeline,
-    required this.narrow,
-  });
-
-  final List<OrganizationHoloStat> stats;
-  final List<OrganizationHoloReadout> readouts;
-  final Key? readoutsKey;
-  final OfficialFleetHoloTimeline timeline;
-  final bool narrow;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final text = Theme.of(context).textTheme;
-    final line = tokens.colors.textPrimary.withValues(alpha: .22);
-    final label = text.labelMedium?.copyWith(
-      color: tokens.colors.textSecondary,
-    );
-    // Readouts come first, so the counters keep the deck's right edge.
-    final cells = <(Animation<double>, Widget)>[
-      for (final item in readouts)
-        (timeline.stat(0), OfficialFleetHoloReadout(item, label: label)),
-      for (final (index, item) in stats.indexed)
-        (
-          timeline.stat(index),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(item.label, style: label),
-              const SizedBox(height: 5),
-              // The full entry counts each number up to its value.
-              AnimatedBuilder(
-                animation: timeline.stat(index),
-                builder: (context, _) => Text(
-                  item.value == null
-                      ? '—'
-                      : timeline.countUp
-                      ? '${(item.value! * timeline.stat(index).value.clamp(0.0, 1.0)).round()}'
-                      : '${item.value}',
-                  style: text.headlineMedium?.copyWith(
-                    fontFamily: tokens.typography.monoFamily,
-                    fontFamilyFallback: tokens.typography.monoFallbacks,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 30,
-                    height: 1.05,
-                    fontFeatures: const [ui.FontFeature.tabularFigures()],
-                    color: item.accent
-                        ? tokens.colors.stateAccent
-                        : tokens.colors.textPrimary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-    ];
-    final row = Wrap(
-      key: stats.isEmpty ? null : const Key('official-fleet-holo-stats'),
-      alignment: narrow ? WrapAlignment.start : WrapAlignment.end,
-      // Labels share one top line; values and counters hang under them.
-      crossAxisAlignment: WrapCrossAlignment.start,
-      runSpacing: 10,
-      children: [
-        for (final (index, (animation, cell)) in cells.indexed)
-          _SlideIn(
-            animation: animation,
-            dy: 14,
-            child: IntrinsicHeight(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (index > 0)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: OfficialFleetSkewedDivider(color: line),
-                    ),
-                  Padding(
-                    padding: EdgeInsetsDirectional.only(
-                      start: index == 0 ? 0 : 24,
-                      end: index == cells.length - 1 ? 0 : 24,
-                    ),
-                    child: cell,
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-    return readoutsKey == null
-        ? row
-        : KeyedSubtree(key: readoutsKey, child: row);
-  }
-}
-
-/// Opacity + offset entry used by every element of the timeline.
-class _SlideIn extends StatelessWidget {
-  const _SlideIn({
-    required this.animation,
-    required this.child,
-    this.dx = 0,
-    this.dy = 0,
-    this.fade = true,
-  });
-
-  final Animation<double> animation;
-  final double dx, dy;
-  final bool fade;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: animation,
-    child: child,
-    builder: (context, child) {
-      final moved = Transform.translate(
-        offset: Offset(dx, dy) * (1 - animation.value),
-        child: child,
-      );
-      return fade
-          ? Opacity(opacity: animation.value.clamp(0, 1), child: moved)
-          : moved;
-    },
-  );
 }
 
 /// The slab's glass: [frost] 1 is the frosted tint over a [sigma] blur,

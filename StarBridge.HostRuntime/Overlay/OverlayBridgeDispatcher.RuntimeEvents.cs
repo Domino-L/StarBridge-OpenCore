@@ -6,9 +6,11 @@ public sealed partial class OverlayBridgeDispatcher
 {
     public const string RuntimeEventsCapability = "overlay.runtimeEvents";
     public const string RuntimeChangedEvent = "overlay.runtime.changed";
+    public const string AppearancesChangedEvent = "overlay.workspace.appearancesChanged";
 
     private InformationOverlayRuntimeSnapshot? _pendingRuntimeState;
     private int _runtimeStateDrainScheduled;
+    private long _publishedAppearanceRevision;
 
     public event Action<BridgeEnvelope>? EventReady;
 
@@ -43,7 +45,12 @@ public sealed partial class OverlayBridgeDispatcher
         {
             var generation = _generation();
             if (generation < 0) return;
-            publish(BridgeEnvelope.Event(RuntimeChangedEvent, generation, 0, RuntimePayload(snapshot)));
+            var payload = RuntimePayload(snapshot);
+            publish(BridgeEnvelope.Event(RuntimeChangedEvent, generation, 0, payload));
+            if (_publishedAppearanceRevision == snapshot.AppearanceRevision) return;
+            payload["appearanceRevision"] = snapshot.AppearanceRevision;
+            publish(BridgeEnvelope.Event(AppearancesChangedEvent, generation, 0, payload));
+            _publishedAppearanceRevision = snapshot.AppearanceRevision;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

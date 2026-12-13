@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_native_icon_action.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_field_frame.dart';
@@ -45,12 +47,13 @@ class OfficialFleetShipsToolbar extends StatelessWidget {
               padding: EdgeInsets.all(10),
               child: StarBridgeIcon(StarBridgeIconSemantic.hangar),
             ),
-            suffixIcon: IconButton(
-              tooltip: strings.text('officialFleet.ships.search.submit'),
-              onPressed: () => module.search(searchController.text),
+            suffixIcon: StarBridgeNativeIconAction(
+              label: strings.text('officialFleet.ships.search.submit'),
+              onActivate: (_) => module.search(searchController.text),
               icon: const StarBridgeIcon(StarBridgeIconSemantic.forward),
             ),
           ),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
       ),
     );

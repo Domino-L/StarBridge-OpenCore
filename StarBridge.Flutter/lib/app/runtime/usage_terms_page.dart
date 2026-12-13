@@ -7,10 +7,12 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import '../../design_system/brand/starbridge_app_icon.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../features/common/social_read_activity.dart';
 import '../../features/settings/client_license.dart';
 import '../legal/usage_terms_sections.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Presentation only. The existing Host notice owner records acceptance.
 class UsageTermsPage extends StatefulWidget {
@@ -231,61 +233,62 @@ class _UsageTermsPageState extends State<UsageTermsPage> {
                                   _scheduleMeasure();
                                   return false;
                                 },
-                                child: Scrollbar(
+                                child: SingleChildScrollView(
+                                  key: const Key('usage-terms-scroll'),
                                   controller: _scroll,
-                                  thumbVisibility: true,
-                                  child: SingleChildScrollView(
-                                    key: const Key('usage-terms-scroll'),
-                                    controller: _scroll,
-                                    padding: const EdgeInsets.only(
-                                      right: 16,
-                                      bottom: 20,
-                                    ),
-                                    child: UsageTermsSections(
-                                      license: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          if (_loading)
-                                            Text(
-                                              t(
-                                                '正在读取完整许可…',
-                                                '正在讀取完整授權條款…',
-                                                'Loading the full license…',
-                                              ),
-                                            )
-                                          else if (_ready)
-                                            SelectableText(
-                                              _document!.text!,
-                                              key: const Key(
-                                                'usage-terms-license',
-                                              ),
-                                            )
-                                          else ...[
-                                            Text(
-                                              t(
-                                                '未能完整读取许可，暂时无法同意。请重试。',
-                                                '未能完整讀取授權條款，暫時無法同意。請重試。',
-                                                'The full license could not be loaded. Acceptance is unavailable. Try again.',
-                                              ),
+                                  // The scrollbar lane takes part of the
+                                  // end padding (D319/D339).
+                                  padding: EdgeInsetsDirectional.only(
+                                    end:
+                                        16 -
+                                        StarBridgeEdgeScroll.laneOf(context),
+                                    bottom: 20,
+                                  ),
+                                  child: UsageTermsSections(
+                                    license: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (_loading)
+                                          Text(
+                                            t(
+                                              '正在读取完整许可…',
+                                              '正在讀取完整授權條款…',
+                                              'Loading the full license…',
                                             ),
-                                            StarBridgeActionButton(
-                                              kind: StarBridgeActionKind.quiet,
-                                              controlKey: const Key(
-                                                'usage-terms-reread',
-                                              ),
-                                              onActivate:
-                                                  widget.saving ||
-                                                      widget.exiting
-                                                  ? null
-                                                  : (_) => unawaited(_read()),
-                                              child: Text(
-                                                t('重新读取', '重新讀取', 'Read again'),
-                                              ),
+                                          )
+                                        else if (_ready)
+                                          SelectableText(
+                                            _document!.text!,
+                                            key: const Key(
+                                              'usage-terms-license',
                                             ),
-                                          ],
+                                            contextMenuBuilder:
+                                                starBridgeTextContextMenu,
+                                          )
+                                        else ...[
+                                          Text(
+                                            t(
+                                              '未能完整读取许可，暂时无法同意。请重试。',
+                                              '未能完整讀取授權條款，暫時無法同意。請重試。',
+                                              'The full license could not be loaded. Acceptance is unavailable. Try again.',
+                                            ),
+                                          ),
+                                          StarBridgeActionButton(
+                                            kind: StarBridgeActionKind.quiet,
+                                            controlKey: const Key(
+                                              'usage-terms-reread',
+                                            ),
+                                            onActivate:
+                                                widget.saving || widget.exiting
+                                                ? null
+                                                : (_) => unawaited(_read()),
+                                            child: Text(
+                                              t('重新读取', '重新讀取', 'Read again'),
+                                            ),
+                                          ),
                                         ],
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 ),

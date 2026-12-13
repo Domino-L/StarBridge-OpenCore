@@ -83,16 +83,19 @@ final class NativeRemoteImageDiskCache implements RemoteImageDiskCache {
   }) => _bounded(() async {
     if (maxBytes <= 0 || maxBytes > 4 * 1024 * 1024) return null;
     final generation = session.activeGeneration;
+    final wireKind = kind == RemoteImageResourceKind.accountAvatar
+        ? RemoteImageResourceKind.avatar.name
+        : kind.name;
     final key = sha256
         .convert(
           utf8.encode(
-            jsonEncode([source, maxBytes, followRedirects, kind.name]),
+            jsonEncode([source, maxBytes, followRedirects, wireKind]),
           ),
         )
         .toString();
     final body = await _send('open', generation, {
       'key': key,
-      'kind': kind.name,
+      'kind': wireKind,
     });
     final token = body?['cacheToken'];
     if (body == null ||

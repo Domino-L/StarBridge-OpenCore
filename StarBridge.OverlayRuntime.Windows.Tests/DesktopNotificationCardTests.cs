@@ -21,6 +21,9 @@ internal static class DesktopNotificationCardTests
             var card = new TradeNotificationCard(notice, () => { }, () => { });
             card.Measure(new(380, 170)); card.Arrange(new(0, 0, 380, 170)); card.UpdateLayout();
             var summary = System.Windows.Automation.AutomationProperties.GetName(card);
+            foreach (var button in Descendants(card).OfType<Button>())
+                if (DependencyPropertyHelper.GetValueSource(button, Control.BackgroundProperty).BaseValueSource == BaseValueSource.Local)
+                    throw new Exception("Trade card buttons must leave Background to the style so hover can show.");
             var hidden = preview == "hiddenDetails";
             if (summary.Contains("Trade shipped") == hidden || summary.Contains("Aurora") == hidden)
                 throw new Exception("Trade title and item must render through the actual native card with the saved privacy mode.");
@@ -259,6 +262,12 @@ internal static class DesktopNotificationCardTests
                     var hover = close.Template.Triggers.OfType<Trigger>().Single(t => t.Property == UIElement.IsMouseOverProperty);
                     var foreground = (SolidColorBrush)hover.Setters.OfType<Setter>().Single(s => s.Property == Control.ForegroundProperty).Value;
                     if (foreground.Color.R <= foreground.Color.B) throw new Exception("Close hover must use semantic red, not Windows blue");
+                    // 11-22 user: the close button showed no hover. A local Background/Foreground outranks
+                    // template triggers, so the real mouse could never apply them; the setters below are local too.
+                    foreach (var button in Descendants(card).OfType<Button>())
+                    foreach (var property in new[] { Control.BackgroundProperty, Control.ForegroundProperty })
+                        if (DependencyPropertyHelper.GetValueSource(button, property).BaseValueSource == BaseValueSource.Local)
+                            throw new Exception($"Card button {button.Name} {property.Name} must not be a local value, or its hover trigger never shows");
                     // Render the production template's declared hover setters without moving the user's mouse.
                     foreach (var setter in hover.Setters.OfType<Setter>()) close.SetValue(setter.Property, setter.Value);
                     card.UpdateLayout();
@@ -352,10 +361,10 @@ internal static class DesktopNotificationCardTests
         // call completes before returning and needs no dispatcher.
         var show = typeof(NativeDesktopNotificationRuntime).GetMethod("ShowAsync",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
-            [typeof(DesktopNotification), typeof(CancellationToken)])
-            ?? throw new Exception("NativeDesktopNotificationRuntime.ShowAsync(notice, token) was renamed; update this check");
+            [typeof(DesktopNotification), typeof(CancellationToken), typeof(Action)])
+            ?? throw new Exception("NativeDesktopNotificationRuntime.ShowAsync(notice, token, deferIfSuppressed) was renamed; update this check");
         using (var runtime = new NativeDesktopNotificationRuntime(Environment.ProcessId)) {
-            var shown = (Task<bool>)show.Invoke(runtime, [expired, CancellationToken.None])!;
+            var shown = (Task<bool>)show.Invoke(runtime, [expired, CancellationToken.None, null])!;
             if (!shown.IsCompleted || shown.Result || !notices.Contains("expired") || notices.Contains("windowShown"))
                 throw new Exception("A queued hangar card past its presentation deadline must expire before allocating a native window");
         }

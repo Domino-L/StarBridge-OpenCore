@@ -111,8 +111,6 @@ public sealed class FleetState
                 var locationEvidence = fleetEvent.LocationEvidence ?? "Location signal";
                 var isQuantumArrival = IsQuantumArrivalPlaceholder(location);
                 var isLocationInventoryContext = IsLocationInventoryContext(locationEvidence);
-                var retainShipForQuantumArrival = isLocationInventoryContext &&
-                                                  IsWithinPostQuantumArrivalWindow(player, timestamp);
                 if (isQuantumArrival)
                 {
                     var duplicateArrival = player.ArrivalPendingConfirmation &&
@@ -139,13 +137,13 @@ public sealed class FleetState
                         timestamp);
                 }
 
+                // User 11-27 ("确认的地点变化不应该消掉飞船"): a confirmed location
+                // (the game requests the location inventory, e.g. on landing at a
+                // station) is not evidence of leaving the ship. Only exit evidence
+                // clears it: leaving the ship channel, a single-seat control release,
+                // death/respawn, going offline or switching ship.
                 if (!isQuantumArrival && isLocationInventoryContext)
                 {
-                    if (!retainShipForQuantumArrival)
-                    {
-                        ClearShipInference(player, "Location inventory context");
-                    }
-
                     if (player.LastQuantumArrivalAt is not null &&
                         timestamp - player.LastQuantumArrivalAt.Value > PostQuantumArrivalShipRetentionWindow)
                     {

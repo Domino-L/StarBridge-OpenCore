@@ -14,6 +14,7 @@ import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_native_icon_action.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_tooltip.dart';
+import 'package:starbridge_flutter/design_system/surfaces/slanted_border.dart';
 import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -142,9 +143,8 @@ ButtonStyle referenceStyle(BuildContext context, int position, int total) {
     minimumSize: WidgetStatePropertyAll(
       Size.square(tokens.density.controlHeight - tokens.stroke.strong * 2),
     ),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: tokens.shape.small),
-    ),
+    // 待办 58 定稿：顶栏底块改成和字标同角度的斜切。
+    shape: const WidgetStatePropertyAll(SlantedBorder()),
     side: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.focused)
           ? BorderSide(

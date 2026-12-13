@@ -112,7 +112,7 @@ class _AudioPort implements NotificationAudioPort {
   }
 
   @override
-  Future<String> preview() {
+  Future<String> preview([String cueId = 'notify.soft']) {
     previews.add(currentStarBridgeActivationSource);
     final gate = pendingPreview;
     pendingPreview = null;

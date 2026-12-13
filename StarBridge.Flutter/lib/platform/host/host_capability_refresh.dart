@@ -41,6 +41,15 @@ final class HostCapabilityRefresh {
     'officialFleet.runtimeMembers',
     'officialFleet.runtimeActivity',
     'account.gameIdentity.v1',
+    'points.readSummary',
+    'points.readCatalog',
+    'points.readOwned',
+    'points.readEntries',
+    'points.redeem',
+    'points.syncScm',
+    'appearance.readEquipped',
+    'appearance.equip',
+    'appearance.readChatBubbles',
   };
 
   void retire() {

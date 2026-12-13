@@ -38,6 +38,7 @@ internal sealed partial class ScmAccountBridgeHost
     public async Task<RoomCommandView> ExecutePartyRoomAsync(BridgeAccountContext context,
         System.Text.Json.JsonElement payload, CancellationToken token)
     {
+        if (CoreSpacesCutover) throw new AccountBridgeHostException("party_rooms.command_unavailable");
         await _roomSessionGate.WaitAsync(token);
         var generation = Generation;
         try
@@ -62,6 +63,7 @@ internal sealed partial class ScmAccountBridgeHost
             if (payload.TryGetProperty("data", out var data) && data.TryGetProperty("roomId", out var room))
                 _roomOverlay.ApplyChat(room.GetString() ?? "", result.Chat, result.Message,
                     data.TryGetProperty("before", out var before) && before.GetInt64() > 0);
+            RecordRoomCommand(context, generation, payload, result);
             return result;
         }
         catch (AccountBridgeHostException error) when (
@@ -122,6 +124,7 @@ internal sealed partial class ScmAccountBridgeHost
 
     public async Task<RoomDirectoryView> GetPartyRoomsAsync(BridgeAccountContext context, CancellationToken token)
     {
+        if (CoreSpacesCutover) throw new AccountBridgeHostException("party_rooms.read_unavailable");
         await _roomSessionGate.WaitAsync(token);
         var generation = Generation;
         try
@@ -129,6 +132,7 @@ internal sealed partial class ScmAccountBridgeHost
             var result = await GetPartyRoomsCoreAsync(context, token);
             if (generation != Generation) throw new BridgeStaleGenerationException(generation, Generation);
             _roomOverlay.ApplyDirectory(context, generation, ProjectRoomOverlayIdentity(result, context), OverlayLocalHandle());
+            RecordRoomMembership(context, generation, result.CurrentRoomId);
             return ProjectRoomAvatars(result, context, generation);
         }
         catch (AccountBridgeHostException error) when (CanRetainRoomOverlayAfterRead(error, context, generation)) { throw; }

@@ -12,6 +12,21 @@ internal sealed partial class ScmAccountBridgeHost
     private bool IsBusinessStartupDeferred => _businessStartupDeferred &&
         Volatile.Read(ref _firstUseBusinessAdmission)?.IsActive != true;
 
+    // STUCK-PATHS-0742 #5, D811 丙: the live installation's identity was
+    // replaced while the session itself is fine. Display only; it grants nothing.
+    internal bool FirstUseInstalledIdentityChanged =>
+        Volatile.Read(ref _firstUseBusinessAdmission) is { IdentityChanged: true };
+    internal event Action? FirstUseInstalledIdentityLost;
+    private int _identityLossReported;
+    // Called from the participation loop. Reported once per host.
+    private void ReportInstalledIdentityLoss()
+    {
+        if (!FirstUseInstalledIdentityChanged || Interlocked.Exchange(ref _identityLossReported, 1) != 0) return;
+        Support.IdentityGateJournal.Event("installed-identity", "code=changed");
+        try { FirstUseInstalledIdentityLost?.Invoke(); }
+        catch { /* A display notice never stops the loop. */ }
+    }
+
     internal Task RetireFirstUseBusinessAdmissionAsync() =>
         Volatile.Read(ref _firstUseBusinessAdmission)?.RetireAsync() ?? Task.CompletedTask;
 
@@ -46,6 +61,11 @@ internal sealed partial class ScmAccountBridgeHost
             ReferenceEquals(Volatile.Read(ref _owner._firstUseBusinessAdmission), this) && _facts.IsInstalledOwnerCurrent;
         internal bool CanRenewLocalDataOwner => Volatile.Read(ref _state) == 1 && !_work.IsClosed &&
             ReferenceEquals(Volatile.Read(ref _owner._firstUseBusinessAdmission), this) && _facts.IsInstalledIdentityCurrent;
+        internal bool IdentityChanged => Volatile.Read(ref _state) == 1 && !_work.IsClosed &&
+            ReferenceEquals(Volatile.Read(ref _owner._firstUseBusinessAdmission), this) &&
+            !_owner._disposed && !_owner._localModeSessionLoopsStopped && !_owner._reauthorizationRequired &&
+            !_owner._credentialTemporarilyUnavailable && _owner._legacySession is null &&
+            Volatile.Read(ref _owner._session) is not null && !_facts.IsInstalledIdentityCurrent;
         internal bool HasExited => Volatile.Read(ref _exit)?.IsCompletedSuccessfully == true;
 
         internal bool TryActivate()

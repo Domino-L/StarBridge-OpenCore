@@ -36,7 +36,7 @@ internal static partial class AccountSessionRestoreTests
     private static async Task SwitchLogin(string scenario, bool windows)
     {
         var root = Path.Combine(HostDataRoot.CurrentRoot, "l07c-switch-" + Guid.NewGuid().ToString("N"));
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var path = Path.Combine(root, "vault.json");
         ITokenVault vault = windows ? new WindowsTokenVault(path) : scenario == "delete-fail" ? new DeleteFailureVault() : new RaceVault();
         var key = options.AuthorityId + ":subject-1";
@@ -101,7 +101,7 @@ internal static partial class AccountSessionRestoreTests
 
     private static async Task StartupUnselectedCleanup()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var path = Path.Combine(HostDataRoot.CurrentRoot, "l07c-startup-" + Guid.NewGuid().ToString("N"), "vault.json");
         var vault = new WindowsTokenVault(path);
         var old = options.AuthorityId + ":old";
@@ -125,7 +125,7 @@ internal static partial class AccountSessionRestoreTests
     {
         var root = Path.Combine(HostDataRoot.CurrentRoot, "l07c-logout-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "vault.json");
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var key = options.AuthorityId + ":subject-1";
         var vault = new WindowsTokenVault(path);
         vault.SaveRefreshToken(key, "synthetic-original");

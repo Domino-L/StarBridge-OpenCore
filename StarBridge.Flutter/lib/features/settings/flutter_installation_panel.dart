@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import 'help_support_waiting.dart';
-import 'maintenance_action.dart';
 
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import 'flutter_installation_text.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class FlutterInstallationPanel extends StatefulWidget {
   const FlutterInstallationPanel({this.session, super.key});
@@ -85,32 +87,25 @@ class _FlutterInstallationPanelState extends State<FlutterInstallationPanel> {
     try {
       final confirmed = await showStarBridgeDialog<bool>(
         context,
-        builder: (context) => AlertDialog(
-          title: Text(flutterInstallationText(context, action)),
-          content: Text(
-            '${flutterInstallationText(context, '${action}Confirm')}\n\n${plan['directory']}',
-          ),
+        builder: (context) => StarBridgeAlertDialog(
+          title: flutterInstallationText(context, action),
+          message:
+              '${flutterInstallationText(context, '${action}Confirm')}\n\n${plan['directory']}',
           actions: [
-            MaintenanceAction(
-              TextButton(
-                key: const Key('installation-confirm-cancel'),
-                onPressed: () => dismissStarBridgeDialog<bool>(
-                  context,
-                  source: captureStarBridgeActivationSource()(),
-                  result: false,
-                ),
-                child: Text(flutterInstallationText(context, 'cancel')),
-              ),
+            StarBridgeDialogAction.close(
+              label: flutterInstallationText(context, 'cancel'),
+              result: false,
+              kind: StarBridgeActionKind.quiet,
+              controlKey: const Key('installation-confirm-cancel'),
             ),
-            MaintenanceAction(
-              FilledButton(
-                key: const Key('installation-confirm-execute'),
-                onPressed: () => dismissStarBridgeDialog<bool>(
-                  context,
-                  source: captureStarBridgeActivationSource()(),
-                  result: true,
-                ),
-                child: Text(flutterInstallationText(context, action)),
+            StarBridgeDialogAction(
+              label: flutterInstallationText(context, action),
+              kind: StarBridgeActionKind.danger,
+              controlKey: const Key('installation-confirm-execute'),
+              onActivate: (source) => dismissStarBridgeDialog<bool>(
+                context,
+                source: source,
+                result: true,
               ),
             ),
           ],
@@ -216,7 +211,10 @@ class _FlutterInstallationPanelState extends State<FlutterInstallationPanel> {
               ),
             ),
             if ((plan['directory'] as String).isNotEmpty)
-              SelectableText(plan['directory'] as String),
+              SelectableText(
+                plan['directory'] as String,
+                contextMenuBuilder: starBridgeTextContextMenu,
+              ),
             if (plan['mode'] == 'portable') ...[
               SizedBox(height: tokens.space.xs),
               Text(
@@ -230,32 +228,29 @@ class _FlutterInstallationPanelState extends State<FlutterInstallationPanel> {
             spacing: tokens.space.sm,
             runSpacing: tokens.space.sm,
             children: [
-              MaintenanceAction(
-                OutlinedButton(
-                  key: const Key('flutter-installation-scan'),
-                  onPressed: available && !_busy ? _scan : null,
-                  child: Text(t('scan')),
-                ),
+              StarBridgeActionButton(
+                kind: StarBridgeActionKind.secondary,
+                controlKey: const Key('flutter-installation-scan'),
+                onActivate: available && !_busy ? (_) => _scan() : null,
+                child: Text(t('scan')),
               ),
               if (_plan?['canUninstall'] == true)
-                MaintenanceAction(
-                  OutlinedButton(
-                    key: const Key('flutter-installation-uninstall'),
-                    onPressed: !_busy && _plan?['canUninstall'] == true
-                        ? () => _execute('uninstall')
-                        : null,
-                    child: Text(t('uninstall')),
-                  ),
+                StarBridgeActionButton(
+                  kind: StarBridgeActionKind.secondary,
+                  controlKey: const Key('flutter-installation-uninstall'),
+                  onActivate: !_busy && _plan?['canUninstall'] == true
+                      ? (_) => _execute('uninstall')
+                      : null,
+                  child: Text(t('uninstall')),
                 ),
               if (_plan?['canClean'] == true)
-                MaintenanceAction(
-                  OutlinedButton(
-                    key: const Key('flutter-installation-clean'),
-                    onPressed: !_busy && _plan?['canClean'] == true
-                        ? () => _execute('clean')
-                        : null,
-                    child: Text(t('clean')),
-                  ),
+                StarBridgeActionButton(
+                  kind: StarBridgeActionKind.secondary,
+                  controlKey: const Key('flutter-installation-clean'),
+                  onActivate: !_busy && _plan?['canClean'] == true
+                      ? (_) => _execute('clean')
+                      : null,
+                  child: Text(t('clean')),
                 ),
             ],
           ),

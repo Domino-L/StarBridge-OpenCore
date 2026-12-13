@@ -3,14 +3,186 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
+import 'package:starbridge_flutter/features/settings/event_sharing_controller.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
 import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
 import 'package:starbridge_flutter/features/communities/community_logo.dart';
+import 'package:starbridge_flutter/features/settings/sharing_consent_view.dart';
+import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
+import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
+
+import 'community_sharing_test.dart' show SharingFixture;
 
 import 'event_sharing_controller_test.dart' show Harness;
 import 'local_privacy_page_test.dart' show app, viewport;
 
 void main() {
+  for (final (code, text) in [
+    (
+      'privacy_publication.consent_required',
+      'No sharing permission yet. Confirm it in Settings › Privacy and sharing to share.',
+    ),
+    (
+      'privacy_local.sharing_paused',
+      'Sharing is paused. Resume it in Settings › Privacy and sharing to share.',
+    ),
+    ('privacy_local.invisible', "You're invisible. Go back online to share."),
+  ]) {
+    testWidgets(
+      'CONSENT-STATE #39: $code disables expansion but permits refusal',
+      (tester) async {
+        viewport(tester, const Size(1280, 900));
+        final h = Harness();
+        final privacy = LocalPrivacyController(SharingFixture());
+        privacy.publicationView = PrivacyPublicationView(
+          'inactive',
+          errorCode: code,
+        );
+        sharingConsentViews[h.session] = SharingConsentView(privacy);
+        await h.controller.refresh();
+        await h.controller.saveChoices({
+          'A': const EventSharingChoice(enabled: true, selectedTypes: 1),
+        });
+        await tester.pumpWidget(
+          app(EventSharingPage(session: h.session), locale: const Locale('en')),
+        );
+        await tester.pumpAndSettle();
+        final enable = find.byKey(
+          const Key('privacy-scope-event-room-audience-events-enabled'),
+        );
+        final close = find.byKey(
+          const Key('privacy-scope-event-A-audience-events-enabled'),
+        );
+        expect(enable, findsOneWidget);
+        expect(tester.widget<StarBridgeCheckboxTile>(enable).onChanged, isNull);
+        expect(
+          tester.widget<StarBridgeCheckboxTile>(close).onChanged,
+          isNotNull,
+        );
+        expect(find.text(text), findsWidgets);
+        await tester.pumpWidget(const SizedBox.shrink());
+        privacy.dispose();
+        await tester.runAsync(h.close);
+      },
+    );
+  }
+
+  testWidgets(
+    'CONSENT-STATE #42: first organization save preserves fresh room choice',
+    (tester) async {
+      viewport(tester, const Size(1280, 900));
+      final h = Harness();
+      final drafts = PrivacyPageDrafts();
+      eventExplicitSave[h.session] = (_, choices, save) async {
+        h.snapshot = {
+          'schemaVersion': 1,
+          'revision': 1,
+          'operationId': 'a' * 32,
+          'appliedAt': '2026-12-04T00:00:00Z',
+          'publicationEnabled': true,
+          'settings': {
+            'room': const EventSharingChoice(
+              enabled: true,
+              selectedTypes: 4,
+            ).toJson(),
+            'communities': <Object>[],
+          },
+        };
+        return save((_) {}, () => true);
+      };
+      await tester.pumpWidget(
+        app(
+          PrivacyDraftScope(
+            drafts: drafts,
+            child: EventSharingPage(session: h.session),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      tester
+          .widget<StarBridgeCheckboxTile>(
+            find.byKey(
+              const Key('privacy-scope-event-A-audience-events-enabled'),
+            ),
+          )
+          .onChanged!(true);
+      final saving = drafts.save();
+      await tester.pumpAndSettle();
+      await saving;
+      expect((h.writes.last.payload['settings'] as Map)['room'], {
+        'enabled': true,
+        'selectedTypes': 4,
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+      drafts.dispose();
+      await tester.runAsync(h.close);
+    },
+  );
+  testWidgets(
+    'CONSENT-STATE #9: event draft preserves a refusal saved while queued',
+    (tester) async {
+      viewport(tester, const Size(1280, 650));
+      final h = Harness();
+      final drafts = PrivacyPageDrafts();
+      const on = EventSharingChoice(enabled: true, selectedTypes: 47);
+      const off = EventSharingChoice(enabled: false, selectedTypes: 47);
+      try {
+        await h.controller.refresh();
+        expect(await h.controller.saveChoices({'A': on, 'B': on}), isTrue);
+        eventExplicitSave[h.session] = (_, choices, save) async {
+          final settings = h.snapshot['settings'] as Map;
+          h.snapshot = {
+            ...h.snapshot,
+            'revision': 2,
+            'settings': {
+              'room': settings['room'],
+              'communities': [
+                for (final row in (settings['communities'] as List).cast<Map>())
+                  {...row, if (row['code'] == 'B') 'choice': off.toJson()},
+              ],
+            },
+          };
+          return save((_) {}, () => true);
+        };
+        await tester.pumpWidget(
+          app(
+            PrivacyDraftScope(
+              drafts: drafts,
+              child: EventSharingPage(session: h.session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        tester
+            .widget<StarBridgeCheckboxTile>(
+              find.byKey(
+                const Key('privacy-scope-event-A-audience-events-enabled'),
+              ),
+            )
+            .onChanged!(false);
+
+        final saved = drafts.save();
+        await tester.pumpAndSettle();
+        expect(await saved, isTrue);
+        expect(drafts.dirty, isFalse);
+        expect(h.writes, hasLength(2));
+        final payload = h.writes.last.payload;
+        expect(payload['expectedRevision'], 2);
+        final settings = payload['settings'] as Map;
+        expect(settings['communities'], [
+          for (final code in ['A', 'B'])
+            {'code': code, 'joinedAt': Harness.joined, 'choice': off.toJson()},
+        ]);
+        expect(payload['publicationEnabled'], isFalse);
+      } finally {
+        eventExplicitSave[h.session] = null;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(h.close);
+        drafts.dispose();
+      }
+    },
+  );
+
   for (final closeRoom in [true, false]) {
     testWidgets(
       closeRoom
@@ -36,22 +208,30 @@ void main() {
                   const Key('privacy-scope-event-room-audience-events-enabled'),
                 ),
               );
-          if (closeRoom) {
-            roomMaster().onChanged!(true);
-            await tester.pumpAndSettle();
-          }
+          // JOIN-SHARING FIX3: 先打开要编辑的范围，再在同一帧提交子项与总开关草稿。
+          roomMaster().onChanged!(true);
           final scope = closeRoom ? 'A' : 'room';
+          StarBridgeCheckboxTile communityMaster() =>
+              tester.widget<StarBridgeCheckboxTile>(
+                find.byKey(
+                  const Key('privacy-scope-event-A-audience-events-enabled'),
+                ),
+              );
+          if (closeRoom) communityMaster().onChanged!(true);
+          await tester.pumpAndSettle();
           final ship = tester.widget<StarBridgeSwitch>(
             find.byKey(Key('privacy-scope-event-$scope-field-ship')),
           );
           final master = roomMaster();
-          expect(master.value, closeRoom);
+          expect(master.value, isTrue);
           expect(ship.value, isTrue);
 
           if (closeRoom) {
             master.onChanged!(false);
             ship.onChanged!(false);
+            communityMaster().onChanged!(false);
           } else {
+            master.onChanged!(false);
             ship.onChanged!(false);
             master.onChanged!(true);
           }
@@ -172,7 +352,12 @@ void main() {
             'life': 32,
           }.entries) {
             final control = tester.widget<StarBridgeSwitch>(type(scope, id));
-            expect(control.value, mask & bit != 0, reason: '$scope $id');
+            // JOIN-SHARING FIX3: 关闭时只改变显示，保存仍保留所选掩码。
+            expect(
+              control.value,
+              enabled && mask & bit != 0,
+              reason: '$scope $id',
+            );
           }
         }
 
@@ -180,15 +365,12 @@ void main() {
           expectControls(key, false, 47);
         }
         final mask = changeType ? 43 : 47;
+        await toggle(master(scope));
         if (changeType) {
           await toggle(type(scope, 'ship'));
-          expectControls(scope, false, mask);
         }
-        if (enabled || !changeType) {
-          await toggle(master(scope));
-          expectControls(scope, true, mask);
-          if (!enabled) await toggle(master(scope));
-        }
+        expectControls(scope, true, mask);
+        if (!enabled) await toggle(master(scope));
         expectControls(scope, enabled, mask);
         for (final key in ['room', 'A', 'B'].where((key) => key != scope)) {
           expectControls(key, false, 47);

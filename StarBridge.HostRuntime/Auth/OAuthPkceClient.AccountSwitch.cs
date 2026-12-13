@@ -44,7 +44,8 @@ public sealed partial class OAuthPkceClient
     }
 
     // Called only after explicit authorization succeeds, inside _refreshGate.
-    private void SaveSignInCredential(string accountKey, string token, SignInPreviousCredential? previous)
+    private void SaveSignInCredential(string accountKey, string token, SignInPreviousCredential? previous,
+        Action? credentialStored = null)
     {
         // Any remaining conflict belongs to the next startup's sweep, not to
         // a resource retry in this newly signed-in owner.
@@ -52,11 +53,13 @@ public sealed partial class OAuthPkceClient
         if (tokenVault is WindowsTokenVault windows)
         {
             _credentialRetirement = windows.SaveSignInCredential(accountKey, token, previous?.Version, out var outcome);
+            credentialStored?.Invoke();
             SwitchCleanupDiagnostic(outcome);
         }
         else
         {
             tokenVault.SaveRefreshToken(accountKey, token);
+            credentialStored?.Invoke();
             _credentialRetirement = null;
             var oldKey = previous?.AccountKey;
             if (oldKey is not null && oldKey != accountKey)

@@ -1,10 +1,60 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/features/communities/community_invitation_send_controller.dart';
 import 'package:starbridge_flutter/features/communities/community_invitation_send_port.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
 
 import 'bridge_communities_test.dart' show CommunityHarness;
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets('Invitation send timeout before dispatch=$beforeDispatch', (
+      tester,
+    ) async {
+      const command = 'communities.sendInvite';
+      final held = <String>{};
+      final host = CommunityHarness(
+        capabilities: [command],
+        holdNames: held,
+        responses: {
+          'communities.invitationOutbox': {'schemaVersion': 1, 'items': []},
+        },
+      );
+      addTearDown(host.close);
+      final model = CommunityInvitationSendController(
+        host.adapter,
+        createId: () => 'a' * 32,
+      );
+      addTearDown(model.dispose);
+      await model.load();
+      expect(model.canStart, isTrue);
+      host.requests.clear();
+      held.add(beforeDispatch ? 'account.getCurrent' : command);
+      final pending = model.start(
+        organizationRef: 'b' * 32,
+        channel: 'private',
+        destinationRef: 'c' * 32,
+        maxUses: 1,
+      );
+      await tester.pump();
+      expect(host.requestNames, [
+        'account.getCurrent',
+        if (!beforeDispatch) command,
+      ]);
+      await tester.pump(const Duration(seconds: 76));
+      await pending;
+      expect(
+        host.requestNames.where((name) => name == command),
+        hasLength(beforeDispatch ? 0 : 1),
+      );
+      expect(model.progress?.status, beforeDispatch ? 'rejected' : 'unknown');
+      expect(
+        model.progress?.error,
+        beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+      );
+      expect(model.canStart, beforeDispatch);
+      expect(model.activeOperationId, beforeDispatch ? isNull : 'a' * 32);
+    });
+  }
   final id = 'a' * 32;
   test('outbox storage failure keeps its stable local error', () async {
     final host = CommunityHarness(

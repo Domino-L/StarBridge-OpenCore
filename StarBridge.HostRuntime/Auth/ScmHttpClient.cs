@@ -157,6 +157,8 @@ internal sealed class ScmHttpHandler : DelegatingHandler
 {
     internal static readonly HttpRequestOptionsKey<string> AccessTokenOption =
         new("StarBridge.Scm.AccessToken");
+    internal static readonly HttpRequestOptionsKey<Action> ResponseReceivedOption =
+        new("StarBridge.Scm.ResponseReceived");
 
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
@@ -182,6 +184,9 @@ internal sealed class ScmHttpHandler : DelegatingHandler
         }
 
         var response = await base.SendAsync(request, cancellationToken);
+        // Observe headers before HttpClient can fail while buffering the body.
+        if (request.Options.TryGetValue(ResponseReceivedOption, out var responseReceived))
+            responseReceived();
         ScmAuthDiagnostics.Write(
             request.Headers.GetValues(ScmAuthDiagnostics.CorrelationHeader).FirstOrDefault()
                 ?? "missing",
@@ -193,6 +198,9 @@ internal sealed class ScmHttpHandler : DelegatingHandler
 }
 
 public class ScmApiProtocolException(string message) : InvalidOperationException(message);
+
+internal sealed class ScmProfileWriteScopeMissingException()
+    : ScmApiAuthenticationException("The active authorization lacks profile.write.");
 
 public class ScmApiAuthenticationException(string message) : HttpRequestException(message, null, HttpStatusCode.Unauthorized);
 

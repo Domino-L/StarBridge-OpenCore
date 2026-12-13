@@ -6,6 +6,7 @@ import '../../features/friends/friends_module.dart';
 import '../../features/party_rooms/party_rooms_module.dart';
 import '../../features/settings/bridge_notification_settings_adapter.dart';
 import '../../features/settings/notification_settings_module.dart';
+import '../global_quiet/global_quiet_source.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/window/menu_attention.dart';
 import '../localization/app_strings.dart';
@@ -20,6 +21,7 @@ import 'menu_social_notice_source.dart';
 MenuSocialNoticeSource composeMenuNotices({
   required BridgeNotificationSettingsAdapter port,
   required NotificationSettingsModule settings,
+  required GlobalQuietSource quiet,
   required AccountModule account,
   required AppPreferencesPort preferences,
   required BridgeClientSession? session,
@@ -28,6 +30,7 @@ MenuSocialNoticeSource composeMenuNotices({
   return MenuSocialNoticeSource(
     events: port.reminders,
     settings: settings.projection,
+    quiet: quiet,
     authorization: account.projection,
     invalidations: session?.events
         .where(

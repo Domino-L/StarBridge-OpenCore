@@ -72,11 +72,11 @@ internal sealed record ScmEnvironmentSettings(
         // default to the SCM backend rather than silently selecting the domestic proxy.
         var apiBase = ReadRuntimeUri(
             "STARBRIDGE_SCM_API_BASE_URL",
-            isDevelopment ? "http://127.0.0.1:18080/" : "https://scmk.flowcld.com/",
+            isDevelopment ? "http://127.0.0.1:18080/" : "https://scm.flowcld.com/",
             isDevelopment);
         var resourceBase = ReadRuntimeUri(
             "STARBRIDGE_SCM_RESOURCE_BASE_URL",
-            isDevelopment ? "http://127.0.0.1:18081/" : "https://scmk.flowcld.com/",
+            isDevelopment ? "http://127.0.0.1:18081/" : "https://scm.flowcld.com/",
             isDevelopment);
         var relayBase = ReadRuntimeUri(
             "STARBRIDGE_RELAY_BASE_URL",
@@ -93,7 +93,7 @@ internal sealed record ScmEnvironmentSettings(
                 "STARBRIDGE_SCM_TRUSTED_REGION_HOSTS",
                 isDevelopment
                     ? string.Empty
-                    : "scmk.flowcld.com,scms.flowcld.com,origin.flowcld.top,flowcld.xyz,ws.flowcld.xyz")
+                    : "scm.flowcld.com,scmk.flowcld.com,scms.flowcld.com,origin.flowcld.top,flowcld.xyz,ws.flowcld.xyz")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(host => host.ToLowerInvariant())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -274,7 +274,8 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, A
                 else SaveOverseas(settings, UtcNow);
                 var selected = await PreflightAsync(route, settings, cancellationToken);
                 if (selected.Source == "fallback-preflight") return selected;
-                return route with { WebSocketBaseUri = ScmEnvironmentSettings.NormalizeWebSocketBase(route.EffectiveWebSocketBaseUri) };
+                return route with { WebSocketBaseUri = ScmEnvironmentSettings.NormalizeWebSocketBase(route.EffectiveWebSocketBaseUri),
+                    IsCN = payload.IsCN };
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
                 exception is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
@@ -312,10 +313,14 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, A
         SaveCache(new ScmRegionRoute(settings.ApiBaseUri, settings.ResourceBaseUri, "environment",
             resolvedAt, settings.EffectiveWebSocketBaseUri, false));
 
-    private async Task<ScmRegionRoute> PreflightAsync(
+    internal static ScmRegionRoute ForcedDomestic() =>
+        new(new Uri("https://flowcld.xyz/"), new Uri("https://flowcld.xyz/"),
+            "user-domestic", DateTimeOffset.UtcNow, new Uri("https://ws.flowcld.xyz/"), true);
+
+    internal async Task<ScmRegionRoute> PreflightAsync(
         ScmRegionRoute route, ScmEnvironmentSettings settings, CancellationToken cancellationToken)
     {
-        if (route.Source is not ("region-api" or "cache") || route.IsCN != true)
+        if (route.Source is not ("region-api" or "cache" or "user-domestic") || route.IsCN != true)
             return route;
 
         string? failure = null;
@@ -374,6 +379,8 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, A
         cancellationToken.ThrowIfCancellationRequested();
         if (failure is null) return route;
         ScmRegionDiagnostics.Write($"failure={failure}", diagnostic);
+        if (route.Source == "user-domestic")
+            return route with { Source = "user-domestic-unavailable" };
         // Keep the cached discovery result intact; fallback applies only to this process.
         return CreateFallback(settings, "fallback-preflight") with { IsCN = route.IsCN };
     }
@@ -430,7 +437,7 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, A
             }
             else if (expired) return null;
             // Old overseas routes never become authoritative, even when they were trusted.
-            if (cache.IsCN != true) return CreateFallback(settings, "environment");
+            if (cache.IsCN != true) return CreateFallback(settings, "environment") with { IsCN = cache.IsCN };
             if (cache.SchemaVersion != CacheSchemaVersion ||
                 string.IsNullOrWhiteSpace(cache.ApiBaseUri) ||
                 string.IsNullOrWhiteSpace(cache.ResourceBaseUri) ||

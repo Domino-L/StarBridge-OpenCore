@@ -6,7 +6,7 @@ namespace StarBridge.HostRuntime.Onboarding;
 // Raw paths, process IDs, GEIDs and profile IDs never enter this projection.
 internal sealed record LocalGameLogView(string State, string? SourceKey = null, string? Version = null,
     bool? ListeningEnabled = null, DateTimeOffset? ObservedAt = null, string? Handle = null,
-    GameLogSessionSnapshot? Session = null)
+    GameLogSessionSnapshot? Session = null, bool IdentityConfirmed = false)
 {
     internal GameLogSessionSnapshot LocalSession => Session ?? GameLogSessionSnapshot.Empty;
 }
@@ -26,6 +26,8 @@ internal sealed class LocalGameLogRuntime(LocalFirstUseStore store,
     private readonly Func<GameProcessSession> _probe = probe ?? GameLogIdentityReader.Probe;
     private readonly TimeProvider _clock = time ?? TimeProvider.System;
     private readonly GameLogIdentityReader _reader = new(new GameLogSessionTracker(), strictLocalEvidence: true);
+    private readonly GameLogIdentityReader _statusReader = new(new GameLogSessionTracker(), strictLocalEvidence: true);
+    private LocalFirstUseSource? _statusSource;
     private sealed record Owner(long Generation, LocalFirstUseSource Source, LocalDeviceProfile Profile);
     private sealed record Observation(Owner Owner, LocalGameLogView View, DateTimeOffset At);
     private Observation? _published;
@@ -89,6 +91,52 @@ internal sealed class LocalGameLogRuntime(LocalFirstUseStore store,
             if (saved.SelectedSourceKey != sourceKey || Selected(saved)?.ListeningEnabled != enabled || ReadMode() != mode)
                 throw new LocalFirstUseException("firstUse.context_changed");
             return Current;
+        }
+    }
+
+    // Account settings only. This reader never installs a profile, publishes
+    // presence, or drives recording, including when no identity was confirmed.
+    internal LocalGameLogView ReadStatus(CancellationToken token)
+    {
+        using var work = _work.Enter(token);
+        if (work is null) return new("unavailable");
+        lock (_gate)
+        {
+            work.Token.ThrowIfCancellationRequested();
+            var mode = ReadMode();
+            if (mode.Generation < 0) return new("unavailable");
+            var snapshot = store.Read();
+            var source = Selected(snapshot);
+            if (source is null) return new("unselected");
+            // Report the same selected-source/profile gate used by the sampler;
+            // recognizing a Handle in the status reader alone is not confirmation.
+            var identityConfirmed = Resolve(snapshot, mode.Generation) is not null;
+            if (source.ListeningEnabled == false)
+                return View("stopped", source) with { IdentityConfirmed = identityConfirmed };
+            var process = _probe();
+            var now = _clock.GetUtcNow();
+            if (_statusSource != source)
+            {
+                _statusReader.Reset();
+                _statusSource = source;
+            }
+            if (!FreshGameEvidenceReader.Matches(process, source.LogPath, now))
+            {
+                _statusReader.Reset();
+                return View(process.State == "notRunning" ? "notRunning" :
+                    process.State == "unknown" ? "processUnknown" : "otherSource", source, now)
+                    with { IdentityConfirmed = identityConfirmed };
+            }
+            var observation = _statusReader.ReadCurrent(source.LogPath, process, now);
+            work.Token.ThrowIfCancellationRequested();
+            if (_probe() != process || ReadMode() != mode || Selected(store.Read()) != source)
+            {
+                _statusReader.Reset();
+                return new("unavailable");
+            }
+            return View(observation.State == "identified" ? "ready" : observation.State, source, now,
+                observation.Handle, observation.State == "identified" ? _statusReader.SessionSnapshot(now) : null)
+                with { IdentityConfirmed = identityConfirmed };
         }
     }
 

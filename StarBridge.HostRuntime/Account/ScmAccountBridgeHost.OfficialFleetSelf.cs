@@ -16,12 +16,28 @@ internal sealed partial class ScmAccountBridgeHost
     private async Task<long?> FindOfficialFleetSelfAsync(BridgeAccountContext owner, long generation,
         IReadOnlyDictionary<long, OfficialFleetMemberIdentity> identities, FleetNavigationRead use, CancellationToken token)
     {
-        if (!identities.Values.Any(row => row.State == "visible")) return null;
+        if (!identities.Values.Any(row => row.HasBusinessIdentity)) return null;
+        var viewer = await FindOfficialFleetViewerAsync(owner, generation, use, token);
+        return SelectOfficialFleetSelf(identities, viewer);
+    }
+
+    private static long? SelectOfficialFleetSelf(IReadOnlyDictionary<long, OfficialFleetMemberIdentity> identities, string? viewer)
+    {
+        if (viewer is null) return null;
+        var self = identities.Values.Where(row => row.HasBusinessIdentity && row.BusinessSubjectId == viewer).ToArray();
+        return self.Length == 1 ? self[0].MemberId : null;
+    }
+
+    private async Task<string?> FindOfficialFleetViewerAsync(BridgeAccountContext owner, long generation,
+        FleetNavigationRead use, CancellationToken token)
+    {
         try
         {
             RequireFleetNavigationCurrent(owner, generation, use);
             var session = RequireSession(owner);
-            string? viewer = null;
+            var participant = Volatile.Read(ref _participantIdentity);
+            string? viewer = participant is { } verified && verified.Owner == owner && verified.Generation == generation
+                ? verified.SubjectId : null;
             lock (_fleetViewerGate)
                 if (_fleetViewer is { } known && known.Generation == generation && known.Subject == session.Subject)
                     viewer = known.BusinessSubjectId;
@@ -38,13 +54,17 @@ internal sealed partial class ScmAccountBridgeHost
                 viewer = identity.BusinessSubjectId;
                 lock (_fleetViewerGate) _fleetViewer = (generation, session.Subject, viewer);
             }
-            var self = identities.Values.Where(row => row.State == "visible" && row.BusinessSubjectId == viewer).ToArray();
-            return self.Length == 1 ? self[0].MemberId : null;
+            token.ThrowIfCancellationRequested();
+            RequireFleetNavigationCurrent(owner, generation, use);
+            return viewer;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (AccountBridgeHostException) { throw; }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException or
             System.Text.Json.JsonException or OperationCanceledException or TimeoutException)
-        { return null; }
+        {
+            RequireFleetNavigationCurrent(owner, generation, use);
+            return null;
+        }
     }
 }

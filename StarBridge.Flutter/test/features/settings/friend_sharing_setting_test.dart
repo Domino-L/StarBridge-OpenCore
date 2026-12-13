@@ -10,8 +10,52 @@ import 'package:starbridge_flutter/features/settings/friend_sharing_setting.dart
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 
 import 'friend_sharing_controller_test.dart' show Harness;
+import 'local_privacy_page_test.dart' show app;
+import 'community_sharing_test.dart' show SharingFixture;
+
+import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
+import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
+import 'package:starbridge_flutter/features/settings/sharing_consent_view.dart';
 
 void main() {
+  testWidgets(
+    'CONSENT-STATE #40: paused friend fields stay visible and narrowing stays enabled',
+    (tester) async {
+      final h = Harness();
+      await tester.pumpAndSettle();
+      expect(h.controller.canEdit, isTrue);
+      await h.controller.saveFields(8);
+      final privacy = LocalPrivacyController(SharingFixture());
+      privacy.publicationView = const PrivacyPublicationView(
+        'inactive',
+        errorCode: 'privacy_local.sharing_paused',
+      );
+      sharingConsentViews[h.session] = SharingConsentView(privacy);
+      await tester.pumpWidget(
+        app(
+          SingleChildScrollView(
+            child: FriendSharingSetting(session: h.session),
+          ),
+          locale: const Locale('en'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final expand = find.byKey(const Key('friend-sharing-location'));
+      final close = find.byKey(const Key('friend-sharing-ship'));
+      expect(expand, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(expand).onChanged, isNull);
+      expect(tester.widget<SwitchListTile>(close).onChanged, isNotNull);
+      expect(
+        find.text(
+          'Sharing is paused. Resume it in Settings › Privacy and sharing to share.',
+        ),
+        findsWidgets,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      privacy.dispose();
+      await tester.runAsync(h.close);
+    },
+  );
   for (final locale in const [
     Locale('zh', 'CN'),
     Locale('zh', 'TW'),

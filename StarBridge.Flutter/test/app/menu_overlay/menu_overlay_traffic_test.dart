@@ -15,6 +15,8 @@ class _Notices extends ValueNotifier<MenuNotice?> implements MenuNoticeSource {
   _Notices() : super(const MenuNotice('Fixture', 'Visible notice'));
   var clears = 0;
   @override
+  void hold(int sequence) {}
+  @override
   void clear() {
     clears++;
     value = null;

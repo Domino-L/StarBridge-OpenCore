@@ -167,6 +167,9 @@ struct Browser : std::enable_shared_from_this<Browser> {
   HangarScanLock scan;
   std::string profile_key;
   uint64_t generation = 0, navigation = 0;
+  uint64_t log_document = 0;
+  std::string log_scan;
+  std::wstring log_source;
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> webview;
   ComPtr<ICoreWebView2Environment> browser_environment;
@@ -178,14 +181,23 @@ struct Browser : std::enable_shared_from_this<Browser> {
     LPWSTR text = nullptr; if (!webview || FAILED(webview->get_Source(&text))) return {};
     std::wstring value = text ? text : L""; CoTaskMemFree(text); return value;
   }
-  void Close() { closed = true; ready = false; ++generation;
+  void Close() { StopLog(); closed = true; ready = false; ++generation;
     scan.End();
     if (webview) webview->Stop(); if (controller) controller->Close(); webview.Reset(); controller.Reset();
     browser_environment.Reset();
     if (viewport) { DestroyWindow(viewport); viewport = nullptr; } }
+  void StopLog() {
+    if (!log_scan.empty() && ready && webview && generation == log_document && Source() == log_source) {
+      webview->ExecuteScript(L"globalThis.__starBridgeHangarLog?.(true); delete globalThis.__starBridgeHangarLog; null",
+        Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+          [](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
+    }
+  }
   void Unlock() {
+    StopLog();
     if (scan.Active() && !ready && webview) webview->Stop();
     scan.End();
+    log_scan.clear();
     if (viewport) SetHangarInteraction(viewport, parent, false);
   }
   bool Configure() {
@@ -303,6 +315,85 @@ struct Browser : std::enable_shared_from_this<Browser> {
           {Value("documentGeneration"), Value(static_cast<int64_t>(document))}, {Value("json"), Value(body)}})); return S_OK;
       }).Get());
     if (FAILED(hr)) { reading = false; result->Error("read"); }
+  }
+  void ReadLog(const Map& args, const std::string& method, std::shared_ptr<Result> result) {
+    std::wstring script;
+    if (method == "logStart") {
+      const auto page = Integer(args, "page");
+      if (!scan.Valid() || !ready || !HangarPage(Source()) || !log_scan.empty() ||
+          page < 1 || page > 10000) { result->Error("read"); return; }
+      const auto read_field = [&args](const char* name) {
+        auto found = args.find(Value(name));
+        const auto* value = found == args.end() ? nullptr : std::get_if<std::string>(&found->second);
+        return value ? *value : std::string{};
+      };
+      const auto key = read_field("pledgeKey"), action = read_field("action"), day = read_field("occurredOn");
+      const auto from = read_field("fromTitle"), to = read_field("toTitle");
+      const auto digits = [](char c) { return c >= '0' && c <= '9'; };
+      std::wstring marker = L"null";
+      if (!key.empty() || !action.empty() || !day.empty()) {
+        if ((key.size() != 8 && key.size() != 9) || !std::all_of(key.begin(), key.end(), digits) ||
+            (action != "created" && action != "upgraded" && action != "giftClaimed" &&
+             action != "reclaimed" && action != "gifted") ||
+            (action != "upgraded" && (!from.empty() || !to.empty())) ||
+            from.empty() != to.empty() || from.size() > 1024 || to.size() > 1024 ||
+            day.size() != 10 || day[4] != '-' || day[7] != '-' ||
+            !std::all_of(day.begin(), day.end(), [digits](char c) { return digits(c) || c == '-'; })) {
+          result->Error("arguments"); return;
+        }
+        const auto wide = [](const std::string& s) { return std::wstring(s.begin(), s.end()); };
+        // Encode each UTF-16 unit so a title stays a JS string literal.
+        const auto js_title = [](const std::string& value) -> std::wstring {
+          if (value.empty()) return L"null";
+          const auto size = static_cast<int>(value.size());
+          const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), size, nullptr, 0);
+          if (length < 1 || length > 256) return L"null";
+          std::wstring units(length, L'\0');
+          if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), size, units.data(), length))
+            return L"null";
+          constexpr wchar_t hex[] = L"0123456789abcdef";
+          std::wstring literal = L"'";
+          for (wchar_t unit : units) {
+            literal += L"\\u";
+            for (int shift = 12; shift >= 0; shift -= 4) literal += hex[(unit >> shift) & 15];
+          }
+          return literal + L"'";
+        };
+        marker = L"{pledgeKey:'" + wide(key) + L"',action:'" + wide(action) +
+          L"',occurredOn:'" + wide(day) + L"',fromTitle:" + js_title(from) + L",toTitle:" + js_title(to) + L"}";
+      }
+      log_scan = scan.Id();
+      log_document = generation;
+      log_source = Source();
+      script = std::wstring(L"(() => {") + kHangarLogScript + L";return startRsiHangarLog(" +
+        std::to_wstring(page) + L"," + marker + L");})()";
+    } else {
+      if (log_scan.empty() || scan.Id() != log_scan || generation != log_document ||
+          Source() != log_source || !ready) { result->Error("read"); return; }
+      // Disallowed navigation is cancelled by the existing scan lock. The
+      // original document can still return its parsed prefix without a new request.
+      const bool stop = method == "logStop" || !scan.Valid();
+      script = stop ? L"(() => { const result = globalThis.__starBridgeHangarLog?.(true); "
+        L"delete globalThis.__starBridgeHangarLog; return result ?? null; })()" :
+        method == "logSnapshot" ? L"globalThis.__starBridgeHangarLog?.(false, true) ?? null" :
+        L"globalThis.__starBridgeHangarLog?.() ?? null";
+    }
+    const auto weak = weak_from_this();
+    const auto document = log_document;
+    const auto scan_id = log_scan;
+    const auto hr = webview->ExecuteScript(script.c_str(), Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+      [weak, result, document, scan_id](HRESULT status, LPCWSTR json) -> HRESULT {
+        auto self = weak.lock();
+        if (!self || self->closed || self->scan.Id() != scan_id || self->generation != document ||
+            self->Source() != self->log_source || FAILED(status)) {
+          result->Error("read"); return S_OK;
+        }
+        const auto body = Utf8(json);
+        if (body.empty() || body.size() > 600 * 1024) result->Error("read");
+        else result->Success(Value(body));
+        return S_OK;
+      }).Get());
+    if (FAILED(hr)) result->Error("read");
   }
 };
 #endif
@@ -514,6 +605,10 @@ class HangarBrowserBridge::Impl {
       result->Success(); return;
     }
     if (call.method_name() == "capture") { browser_->Capture(std::move(result)); return; }
+    if (call.method_name() == "logStart" || call.method_name() == "logPoll" ||
+        call.method_name() == "logSnapshot" || call.method_name() == "logStop") {
+      browser_->ReadLog(*args, call.method_name(), std::move(result)); return;
+    }
     if (call.method_name() == "focus") {
       if (browser_->scan.Active()) { result->Error("locked"); return; }
       browser_->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); result->Success(); return;

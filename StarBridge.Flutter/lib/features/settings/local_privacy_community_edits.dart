@@ -54,13 +54,13 @@ mixin LocalPrivacyCommunityEdits on ChangeNotifier {
     }
   }
 
-  void editCommunity(CommunitySharingScope value) {
+  bool editCommunity(CommunitySharingScope value) {
     if (!canEdit ||
         draft?.communities == null ||
         communityTargetsFailed ||
         !(communityTargets?.communities.any((t) => t.matches(value)) ??
             false)) {
-      return;
+      return false;
     }
     edit(
       draft!.copyWith(
@@ -74,12 +74,15 @@ mixin LocalPrivacyCommunityEdits on ChangeNotifier {
         ],
       ),
     );
+    return true;
   }
 
   List<CommunitySharingTarget> get unconfirmedCommunities =>
-      draft?.communities == null || communityTargetsFailed
+      draft == null || communityTargetsFailed
       ? const []
       : (communityTargets?.communities ?? const [])
-            .where((target) => !draft!.communities!.any(target.matches))
+            .where(
+              (target) => !(draft!.communities?.any(target.matches) ?? false),
+            )
             .toList();
 }

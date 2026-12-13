@@ -14,7 +14,12 @@ public sealed partial class OAuthPkceClient
     // Flutter: a blocked user is an opaque per-process reference the Host maps back on unblock.
     private readonly object _recordsGate = new();
     private readonly byte[] _blockKey = RandomNumberGenerator.GetBytes(32);
-    private readonly Dictionary<string, long> _blockRefs = new(StringComparer.Ordinal);
+    private const int BlockCacheLimit = 4096;
+    private readonly Dictionary<(string Owner, long Member), (bool Active, long Seq, long Round, long LastBlocked)> _blockStates = new();
+    private readonly Dictionary<string, (long Member, long Round)> _issuedBlockRefs = new(StringComparer.Ordinal);
+    private string? _blockOwner;
+    private long _blockObservation;
+    private long _blockRoundStart;
     private (string Owner, long Id)? _selfMemberId;
 
     private long GetSelfMemberId(string owner)
@@ -33,16 +38,88 @@ public sealed partial class OAuthPkceClient
         return self;
     }
 
-    internal string BlockReference(string owner, long blockedUserId)
+    private string BlockReferenceKey(string owner, long blockedUserId, long round)
     {
-        var mac = HMACSHA256.HashData(_blockKey, Encoding.UTF8.GetBytes(owner + "\n" + blockedUserId));
-        var reference = Convert.ToHexString(mac, 0, 16).ToLowerInvariant();
-        lock (_recordsGate) _blockRefs[owner + "\n" + reference] = blockedUserId;
-        return reference;
+        var input = FormattableString.Invariant($"{owner}\n{blockedUserId}\n{round}");
+        var mac = HMACSHA256.HashData(_blockKey, Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(mac, 0, 16).ToLowerInvariant();
+    }
+
+    private void ClearBlockCache()
+    {
+        lock (_recordsGate)
+        {
+            _blockStates.Clear();
+            _issuedBlockRefs.Clear();
+            _blockOwner = null;
+            // Exclude in-flight observations and keep references distinct if this owner returns.
+            _blockRoundStart = ++_blockObservation;
+        }
+    }
+
+    private long NextBlockObservation(string owner)
+    {
+        lock (_recordsGate)
+        {
+            if (_blockOwner is not null && _blockOwner != owner) ClearBlockCache();
+            _blockOwner = owner;
+            return ++_blockObservation;
+        }
+    }
+
+    internal string BlockReference(string owner, long blockedUserId) =>
+        BlockReference(owner, blockedUserId, active: true, seq: NextBlockObservation(owner));
+
+    internal string BlockReference(string owner, long blockedUserId, bool active, long seq)
+    {
+        lock (_recordsGate)
+        {
+            if (ObserveBlock(owner, blockedUserId, active, seq) && active)
+            {
+                var round = _blockStates[(owner, blockedUserId)].Round;
+                var reference = BlockReferenceKey(owner, blockedUserId, round);
+                if (_issuedBlockRefs.ContainsKey(reference) ||
+                    (_issuedBlockRefs.Count < BlockCacheLimit && _issuedBlockRefs.TryAdd(reference, (blockedUserId, round))))
+                    return reference;
+            }
+            // Keep the projection opaque even when a stale, inactive or uncached row cannot be used.
+            return BlockReferenceKey(owner, blockedUserId, round: -1);
+        }
+    }
+
+    // Called with _recordsGate held.
+    private bool ObserveBlock(string owner, long member, bool active, long seq)
+    {
+        if (_blockOwner != owner || seq <= _blockRoundStart) return false;
+        var key = (owner, member);
+        if (_blockStates.TryGetValue(key, out var block))
+        {
+            if (seq < block.Seq) return false;
+            _blockStates[key] = (active, seq, block.Round, active && !block.Active ? seq : block.LastBlocked);
+            return true;
+        }
+        return _blockStates.Count < BlockCacheLimit &&
+            _blockStates.TryAdd(key, (active, seq, _blockRoundStart, active ? seq : 0));
+    }
+
+    private void ForgetCachedBlock(string owner, long member, long seq)
+    {
+        lock (_recordsGate) ObserveBlock(owner, member, active: false, seq);
+    }
+
+    internal bool IsCachedBlocked(string owner, long member) => CachedBlockStatus(owner, member).Active;
+
+    internal (bool Active, long Version) CachedBlockStatus(string owner, long member)
+    {
+        if (member <= 0) return default;
+        lock (_recordsGate)
+            return _blockStates.TryGetValue((owner, member), out var block)
+                ? (block.Active, block.LastBlocked) : default;
     }
 
     internal async Task<(object Data, ScmOAuthSession ActiveSession)> MarketplaceRecordsAsync(
-        ScmOAuthSession session, JsonElement input, Func<bool> current, CancellationToken token)
+        ScmOAuthSession session, JsonElement input, Func<bool> current, CancellationToken token,
+        Func<Task<Func<long, string?>?>>? prepareReviewerReferences = null)
     {
         if (input.ValueKind != JsonValueKind.Object || input.GetRawText().Length > 2048 ||
             input.EnumerateObject().Any(p => p.Name is not ("schemaVersion" or "operation" or "page" or "id" or "ref")))
@@ -62,7 +139,6 @@ public sealed partial class OAuthPkceClient
         {
             "blocklist" => ["blocklist.read"],
             "unblock" => ["blocklist.write"],
-            "reviews" => ["trade.read", "profile.read"],
             _ => ["trade.read"],
         };
         if (needed.Any(scope => !active.Capabilities.Contains(scope, StringComparer.Ordinal)))
@@ -116,14 +192,19 @@ public sealed partial class OAuthPkceClient
             {
                 // SCM lists the reviews *about* a member by its own id, which only the Host knows.
                 var self = GetSelfMemberId(owner);
+                var canReadProfile = active.Capabilities.Contains("profile.read", StringComparer.Ordinal);
                 if (self <= 0)
                 {
+                    if (!canReadProfile) throw new AccountBridgeHostException("marketplace.reauthorize_required");
                     var me = await Send(HttpMethod.Get, "member/user/get");
                     self = CacheSelfMemberId(owner, me);
                 }
                 var data = await Send(HttpMethod.Get, $"sc/order-reviews/page?reviewerId={self}&pageNo={page}&pageSize=20");
                 var contracts = await Send(HttpMethod.Get, $"trade/contract/review-page?revieweeId={self}&pageNo={page}&pageSize=20");
-                return (MarketplaceRecords.ReviewPage(data, contracts), active);
+                var reviewerReference = canReadProfile && prepareReviewerReferences is not null
+                    ? await prepareReviewerReferences() : null;
+                return (MarketplaceRecords.ReviewPage(data, contracts,
+                    member => IsCachedBlocked(owner, member), reviewerReference), active);
             }
             case "reports":
                 return (Page(await Send(HttpMethod.Get, $"trade/order-report/my-list?pageNo={page}&pageSize=20"), MarketplaceRecords.Report), active);
@@ -135,18 +216,30 @@ public sealed partial class OAuthPkceClient
             }
             case "blocklist":
             {
+                var seq = NextBlockObservation(owner);
                 var data = await Send(HttpMethod.Get, $"member/user-blacklist/my-list?pageNo={page}&pageSize=20");
-                return (Page(data, row => MarketplaceRecords.Block(row, blocked => BlockReference(owner, blocked))), active);
+                return (Page(data, row => MarketplaceRecords.Block(row,
+                    blocked => BlockReference(owner, blocked, MarketplaceTradePolicy.Number(row, "status") == 1, seq))), active);
             }
             default:
             {
                 var reference = MarketplaceTradePolicy.Text(input, "ref") ?? "";
-                long blocked;
+                (long Member, long Round) issued;
                 lock (_recordsGate)
-                    if (!_blockRefs.TryGetValue(owner + "\n" + reference, out blocked))
+                    if (_blockOwner != owner || !_issuedBlockRefs.TryGetValue(reference, out issued) ||
+                        !_blockStates.TryGetValue((owner, issued.Member), out var block) ||
+                        !block.Active || block.Round != issued.Round)
                         throw new AccountBridgeHostException("marketplace.state_changed");
-                await Send(HttpMethod.Delete, "member/user-blacklist/remove", new { blockedUserId = blocked });
-                lock (_recordsGate) _blockRefs.Remove(owner + "\n" + reference);
+                await Send(HttpMethod.Delete, "member/user-blacklist/remove", new { blockedUserId = issued.Member });
+                lock (_recordsGate)
+                {
+                    var key = (owner, issued.Member);
+                    if (_blockStates.TryGetValue(key, out var block) && block.Round == issued.Round)
+                    {
+                        _blockStates[key] = (false, ++_blockObservation, block.Round + 1, block.LastBlocked);
+                        _issuedBlockRefs.Remove(reference);
+                    }
+                }
                 return (new { @ref = reference, confirmed = true }, active);
             }
         }

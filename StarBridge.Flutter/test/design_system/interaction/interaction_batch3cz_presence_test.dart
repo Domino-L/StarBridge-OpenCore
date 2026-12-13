@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/presence/manual_presence.dart';
 import 'package:starbridge_flutter/app/tray/tray_quick_panel.dart';
@@ -56,11 +55,15 @@ Finder menuSurface() => find.byWidgetPredicate(
 );
 void main() {
   setUpAll(loadFonts);
+  // 0.7.4 TODO 24 (tray B): the tray's presence choices are segments in the
+  // panel, built from the same entries as the avatar menu. The confirmation,
+  // pending and failure feedback rules are unchanged; there is no menu
+  // surface to keep open any more.
   for (final suite in InteractionSuite.values) {
     for (final input in ['pointer', 'keyboard', 'reader']) {
       for (final result in ['confirmed', 'rejected', 'unconfirmed']) {
         testWidgets(
-          '$suite $input tray presence $result preserves confirmation and keep-open feedback',
+          '$suite $input tray presence $result preserves confirmation feedback',
           (t) async {
             final sem = t.ensureSemantics();
             final h = TrayPresenceFixture()
@@ -69,21 +72,8 @@ void main() {
             try {
               await t.pumpWidget(scopedApp(h.panel, suite));
               await t.pumpAndSettle();
-              await fire(t, input, 'tray-presence-menu');
-              await t.pump();
-              await t.pump();
-              expect(menuSurface(), findsOneWidget);
-              if (input != 'pointer') {
-                expect(
-                  t
-                      .widget<SuiteSurfaceTransition>(menuSurface())
-                      .animation
-                      .value,
-                  1,
-                );
-              }
-              await t.pumpAndSettle();
-              await fire(t, input, 'manual-presence-invisible');
+              expect(menuSurface(), findsNothing);
+              await fire(t, input, 'tray-manual-presence-invisible');
               await t.pump();
               await t.pump();
               expect(h.writes, [
@@ -101,9 +91,10 @@ void main() {
                 PresenceVisibility.online,
               );
               expect(find.text('正在切换…'), findsOneWidget);
-              expect(menuSurface(), findsOneWidget);
               await t.tapAt(
-                t.getCenter(find.byKey(const Key('manual-presence-invisible'))),
+                t.getCenter(
+                  find.byKey(const Key('tray-manual-presence-invisible')),
+                ),
               );
               await t.pump();
               expect(h.writes, hasLength(1));
@@ -113,7 +104,6 @@ void main() {
                 h.pending!.complete();
               }
               await t.pumpAndSettle();
-              expect(menuSurface(), findsOneWidget);
               expect(
                 h.controller.snapshot.confirmedMode,
                 result == 'confirmed'
@@ -125,7 +115,7 @@ void main() {
                 expect(find.text('状态未更新，请重试。'), findsOneWidget);
                 h.pending = null;
                 h.confirm = true;
-                await fire(t, input, 'manual-presence-invisible');
+                await fire(t, input, 'tray-manual-presence-invisible');
                 await t.pumpAndSettle();
                 expect(h.writes, hasLength(2));
                 expect(
@@ -134,9 +124,6 @@ void main() {
                 );
                 expect(find.text('状态未更新，请重试。'), findsNothing);
               }
-              await t.sendKeyEvent(LogicalKeyboardKey.escape);
-              await t.pump();
-              await t.pump();
               expect(menuSurface(), findsNothing);
               expect(t.takeException(), isNull);
             } finally {
@@ -147,17 +134,15 @@ void main() {
         );
       }
     }
-    for (final leave in ['scope', 'dispose', 'cancel']) {
-      testWidgets('$suite pending presence $leave cannot revive an old menu', (
+    for (final leave in ['scope', 'dispose']) {
+      testWidgets('$suite pending presence $leave cannot revive old state', (
         t,
       ) async {
         final h = TrayPresenceFixture()..pending = Completer<void>();
         try {
           await t.pumpWidget(scopedApp(h.panel, suite));
           await t.pumpAndSettle();
-          await fire(t, 'keyboard', 'tray-presence-menu');
-          await t.pumpAndSettle();
-          await fire(t, 'keyboard', 'manual-presence-invisible');
+          await fire(t, 'keyboard', 'tray-manual-presence-invisible');
           await t.pump();
           if (leave == 'scope') {
             h.source.value = const ManualPresenceSnapshot(
@@ -165,17 +150,13 @@ void main() {
               confirmedMode: PresenceVisibility.online,
               canChange: true,
             );
-          } else if (leave == 'dispose') {
-            await t.pumpWidget(const SizedBox());
           } else {
-            await t.sendKeyEvent(LogicalKeyboardKey.escape);
+            await t.pumpWidget(const SizedBox());
           }
           await t.pump();
           await t.pump();
-          expect(menuSurface(), findsNothing);
           h.pending!.complete();
           await t.pumpAndSettle();
-          expect(menuSurface(), findsNothing);
           if (leave == 'scope') {
             expect(h.controller.snapshot.scope, 2);
             expect(

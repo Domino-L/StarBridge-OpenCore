@@ -17,10 +17,14 @@ internal sealed partial class CommunityClient
             if (!body.TryGetProperty("include", out var include)) return false;
             if (include.ValueKind != JsonValueKind.Array) throw Invalid();
             var values = include.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.String ? v.GetString() : null).ToArray();
-            if (values.Any(v => v is not ("role" or "capabilitiesV2")) || values.Distinct(StringComparer.Ordinal).Count() != values.Length) throw Invalid();
+            if (values.Any(v => v is not ("role" or "capabilitiesV2" or "activitiesV1")) || values.Distinct(StringComparer.Ordinal).Count() != values.Length) throw Invalid();
             return values.Contains(name, StringComparer.Ordinal);
         }
-        var includeRole = Includes("role"); var includeCapabilities = Includes("capabilitiesV2");
+        var includeRole = Includes("role");
+        var includeActivities = Includes("activitiesV1");
+        var includeCapabilities = Includes("capabilitiesV2");
+        var projection = includeActivities ? ActivityGovernanceCapabilities :
+            includeCapabilities ? OrganizationCapabilityCatalog.Version2 : OrganizationCapabilityCatalog.Legacy;
         var sourceRef = Text(body, "sourceRef", 64);
         if (!OfficialAnnouncementSource(sourceRef)) throw Invalid();
         using var request = new HttpRequestMessage(HttpMethod.Get,
@@ -28,6 +32,7 @@ internal sealed partial class CommunityClient
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         request.Headers.Add("X-StarBridge-Governance-Role", "1");
         request.Headers.Add("X-StarBridge-Governance-Capabilities", "2");
+        RequestActivitiesVersion(request);
         current(); token.ThrowIfCancellationRequested();
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         current(); token.ThrowIfCancellationRequested();
@@ -74,14 +79,11 @@ internal sealed partial class CommunityClient
                 ? new { capability = Text(value, key, 64), state, reason }
                 : (object)new { action = Text(value, key, 16), state, reason };
         }
-        var capabilities = Rows(row, "capabilities", OrganizationCapabilityCatalog.Implemented.Count).ToArray();
-        var names = capabilities.Select(v => Text(v, "capability", 64)).ToArray();
-        var expectedNames = capabilities.Length == OrganizationCapabilityCatalog.Legacy.Count ? OrganizationCapabilityCatalog.Legacy : OrganizationCapabilityCatalog.Implemented;
-        if (names.Distinct(StringComparer.Ordinal).Count() != expectedNames.Count ||
-            !names.OrderBy(v => v, StringComparer.Ordinal).SequenceEqual(expectedNames.OrderBy(v => v, StringComparer.Ordinal))) throw Invalid();
-        var allCapabilities = capabilities.Select(v => Decision(v, "capability")).ToArray();
-        var projectedCapabilities = includeCapabilities ? allCapabilities : capabilities.Where(v =>
-            OrganizationCapabilityCatalog.Legacy.Contains(Text(v, "capability", 64), StringComparer.Ordinal)).Select(v => Decision(v, "capability")).ToArray();
+        var capabilities = Rows(row, "capabilities", ActivityGovernanceCapabilities.Count)
+            .Select(value => (Id: Text(value, "capability", 64), Decision: Decision(value, "capability"))).ToArray();
+        RequireGovernanceCapabilitySet(capabilities.Select(value => value.Id));
+        var projectedCapabilities = capabilities.Where(value => projection.Contains(value.Id, StringComparer.Ordinal))
+            .Select(value => value.Decision).ToArray();
         var root = row.GetProperty("rootAuthority");
         RequireOfficialAnnouncementObject(root, "providerState", "controls");
         var providerState = Text(root, "providerState", 16);
@@ -101,13 +103,29 @@ internal sealed partial class CommunityClient
         };
         if (includeRole && hasRole) values["role"] = role;
         if (includeRole && updatedAt is not null) values["membershipUpdatedAt"] = updatedAt;
-        var projection = JsonSerializer.SerializeToElement(values);
+        var result = JsonSerializer.SerializeToElement(values);
         current(); token.ThrowIfCancellationRequested();
         // Relay support is observed independently of Flutter's requested projection.
         // The account owner commits this observation only after its session checks.
         if (hasRole) roleSupportObserved?.Invoke();
-        return (object)projection;
+        return (object)result;
     });
+
+    private static readonly IReadOnlyList<string> ActivityGovernanceCapabilities =
+        [.. OrganizationCapabilityCatalog.Version2, .. OrganizationCapabilityCatalog.Activities];
+
+    private static void RequireGovernanceCapabilitySet(IEnumerable<string> capabilities)
+    {
+        var names = capabilities.ToArray();
+        var expected = names.Length switch
+        {
+            3 => OrganizationCapabilityCatalog.Legacy,
+            4 => OrganizationCapabilityCatalog.Version2,
+            6 => ActivityGovernanceCapabilities,
+            _ => throw Invalid()
+        };
+        if (!expected.ToHashSet(StringComparer.Ordinal).SetEquals(names)) throw Invalid();
+    }
 
     private static string? GovernanceUpdatedAt(JsonElement row)
     {
@@ -116,16 +134,16 @@ internal sealed partial class CommunityClient
         return value.GetString();
     }
 
-    private static bool OfficialFleetProjectionRequested(JsonElement body, string known)
+    private static bool OfficialFleetProjectionRequested(JsonElement body, string known, params string[] otherOptions)
     {
         if (!body.TryGetProperty("include", out var include)) return false;
         if (include.ValueKind != JsonValueKind.Array) throw Invalid();
-        var requested = false;
+        var options = new HashSet<string>(StringComparer.Ordinal);
         foreach (var value in include.EnumerateArray())
         {
-            if (requested || value.ValueKind != JsonValueKind.String || value.GetString() != known) throw Invalid();
-            requested = true;
+            if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } option ||
+                option != known && !otherOptions.Contains(option, StringComparer.Ordinal) || !options.Add(option)) throw Invalid();
         }
-        return requested;
+        return options.Contains(known);
     }
 }

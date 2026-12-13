@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -132,8 +133,8 @@ class MarketplaceMarketOrderRow extends StatelessWidget {
               ],
               SizedBox(
                 width: 44,
-                child: Text(
-                  '${row['remainingQuantity'] ?? row['availableQuantity'] ?? marketText(context, 'unavailable')}',
+                child: MarketChangeText(
+                  '${row['availableQuantity'] ?? row['remainingQuantity'] ?? marketText(context, 'unavailable')}', numeric: true,
                   textAlign: TextAlign.right,
                   style: TextStyle(
                     fontFamily: context.tokens.typography.monoFamily,

@@ -34,7 +34,7 @@ internal sealed partial class CommunityClient
             current();
             var target = Resolve(targetRef, scope, allowWpfS2: true);
             if (!_chatTargets.TryGetValue(messageRef, out var message) || message.Code != target.Code ||
-                message.Scope != scope || message.Expires <= (target.OfficialFleet ? _targetClock.GetUtcNow() : DateTimeOffset.UtcNow))
+                message.Scope != scope || message.Expires <= _targetClock.GetUtcNow())
                 return Result("rejected", "refreshRequired");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(12));

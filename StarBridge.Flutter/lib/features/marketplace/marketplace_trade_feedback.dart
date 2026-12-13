@@ -12,7 +12,9 @@ import 'marketplace_recovery.dart';
 import 'marketplace_states.dart' show marketTextAction;
 import 'marketplace_dialog_scope.dart';
 import 'marketplace_trade_copy.dart';
+import 'marketplace_read_feedback.dart';
 import 'marketplace_trade_style.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 class TradeFailure extends StatelessWidget {
@@ -20,26 +22,33 @@ class TradeFailure extends StatelessWidget {
     this.c, {
     required this.retry,
     this.writing = false,
+    this.uncertain,
+    this.showRetry = true,
     super.key,
   });
   final MarketplaceController c;
   final VoidCallback retry;
   final bool writing;
+  final bool? uncertain;
+  final bool showRetry;
   @override
   Widget build(BuildContext context) {
     final t = c.trades;
-    final code = writing || t.writeUncertain ? t.writeErrorCode : t.errorCode;
-    final message = writing || t.writeUncertain ? t.writeError : t.error;
+    final pendingCheck = uncertain ?? t.writeUncertain;
+    final code = writing || pendingCheck ? t.writeErrorCode : t.errorCode;
+    final message = writing || pendingCheck ? t.writeError : t.error;
     final login = marketplaceNeedsLogin(code);
     final reauthorize = code == 'marketplace.reauthorize_required';
     final forbidden = code == 'marketplace.forbidden';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TradeNoticeBox(marketplaceRecoveryCopy.containsKey(message)
+        TradeNoticeBox(!writing && !pendingCheck && (t.listFailed || t.ongoingFailed)
+            ? marketReadFailureText(context, t.listFailed ? 'trades' : 'ongoing', code)
+            : marketplaceRecoveryCopy.containsKey(message)
             ? recoveryText(context, message!)
             : tradeText(context, message ?? '暂时读不到交易'), danger: true),
-        if (!writing || login || forbidden || t.writeUncertain)
+        if ((!writing && showRetry) || login || forbidden || pendingCheck)
           Align(
             alignment: Alignment.centerLeft,
             child: marketTextAction(
@@ -55,21 +64,22 @@ class TradeFailure extends StatelessWidget {
                         showStarBridgeSnackBar(
                           context,
                           starBridgeTimedSnackBar(
+                            tone: ActionTone.success,
                             content: Text(tradeText(context, '诊断信息已复制')),
                           ),
                         );
                       }
                     }
-                  : retry,
+                  : t.inspectingWrite ? null : retry,
               child: Text(
-                reauthorize ? recoveryText(context, '重新授权') : tradeText(
+                reauthorize ? recoveryText(context, '重新授权')
+                    : pendingCheck && !login && !forbidden ? recoveryText(context, '再查一次')
+                    : tradeText(
                   context,
                   login
                       ? '登录 SCM'
                       : forbidden
                       ? '复制诊断信息'
-                      : writing && t.writeUncertain
-                      ? '刷新交易单'
                       : '重试',
                 ),
               ),

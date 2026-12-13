@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using StarBridge.Core.ShipMedia;
 using StarBridge.HostRuntime.Account;
 using StarBridge.HostRuntime.Hangar;
+using StarBridge.HostRuntime.Privacy;
 
 namespace StarBridge.HostRuntime.Communities;
 
@@ -25,8 +26,9 @@ internal sealed partial class CommunityClient
         ReadOfficialHangarSharingAsync(bearer, body, scope, current, local, token, negotiateImages: true);
 
     internal Task<CommunityCommand> SaveOfficialHangarImageDraftAsync(string bearer, JsonElement body, string scope, Action current,
-        Func<LocalHangarSnapshot> local, Func<CancellationToken, Task<string>> owner, Func<long, string, string?> readImage, CancellationToken token) =>
-        SaveOfficialHangarSharingCore(bearer, body, scope, current, local, token, new(false, owner, readImage));
+        Func<LocalHangarSnapshot> local, Func<CancellationToken, Task<string>> owner, Func<long, string, string?> readImage, CancellationToken token,
+        Func<Action, PositivePublicationSend>? guard = null) =>
+        SaveOfficialHangarSharingCore(bearer, body, scope, current, local, token, new(false, owner, readImage), guard);
 
     internal Task<CommunityCommand> ClearOfficialHangarImagesAsync(string bearer, JsonElement body, string scope, Action current,
         CancellationToken token) => SaveOfficialHangarSharingCore(bearer, body, scope, current,
@@ -53,14 +55,13 @@ internal sealed partial class CommunityClient
     }
 
     private async Task<OfficialHangarImageReceipt> UploadOfficialImage(string bearer, OfficialHangarEdit edit,
-        ShipMediaUploadRequestContract image, Action current, Action sent, CancellationToken token)
+        ShipMediaUploadRequestContract image, Action current, Action sent, CancellationToken token, PositivePublicationSend? sendPositive)
     {
         current(); token.ThrowIfCancellationRequested();
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_origin, OfficialHangarPath + "/images"))
         { Content = JsonContent.Create(new { schemaVersion = 1, target = edit.Target, version = edit.Version, image }) };
         request.Headers.Authorization = new("Bearer", bearer); request.Headers.Add(OfficialImageHeader, "2");
-        sent();
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await SendOfficialImageWrite(request, sent, token, sendPositive);
         if (response.StatusCode != HttpStatusCode.OK) throw new AccountBridgeHostException("hangar.image_outcome_unknown");
         var root = await ReadOfficialHangarJson(response, token, 32 * 1024);
         current(); token.ThrowIfCancellationRequested();
@@ -73,7 +74,7 @@ internal sealed partial class CommunityClient
 
     private async Task<CommunityCommand> PublishOfficialImages(string bearer, OfficialHangarEdit edit, string strategy,
         string[] selected, CommunityPublishedShip[] inventory, OfficialHangarImageGrant[] images, string owner,
-        Action current, Action sent, CancellationToken token)
+        Action current, Action sent, CancellationToken token, PositivePublicationSend? sendPositive)
     {
         current(); token.ThrowIfCancellationRequested();
         using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(_origin, OfficialHangarPath + "/publish"))
@@ -90,8 +91,7 @@ internal sealed partial class CommunityClient
             })
         };
         request.Headers.Authorization = new("Bearer", bearer); request.Headers.Add(OfficialImageHeader, "2");
-        sent();
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await SendOfficialImageWrite(request, sent, token, sendPositive);
         current(); token.ThrowIfCancellationRequested();
         if (response.StatusCode != HttpStatusCode.OK) return OfficialImageFailure(response.StatusCode);
         var root = await ReadOfficialHangarJson(response, token);
@@ -105,6 +105,17 @@ internal sealed partial class CommunityClient
             Rows(sharing, "instanceRefs", 10000).Select(row => row.GetString()).Order(StringComparer.Ordinal).SequenceEqual(selected) &&
             ReadOfficialImageConsent(root).SequenceEqual(expected, StringComparer.Ordinal);
         return acknowledged ? new("accepted") : new("unknown", "outcomeUnknown");
+    }
+
+    private Task<HttpResponseMessage> SendOfficialImageWrite(HttpRequestMessage request, Action sent,
+        CancellationToken token, PositivePublicationSend? sendPositive)
+    {
+        Task<HttpResponseMessage> Send()
+        {
+            sent();
+            return _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        }
+        return sendPositive is null ? Send() : sendPositive(Send, token);
     }
 
     private async Task<CommunityCommand> ClearOfficialImages(string bearer, string reference, OfficialHangarEdit edit,

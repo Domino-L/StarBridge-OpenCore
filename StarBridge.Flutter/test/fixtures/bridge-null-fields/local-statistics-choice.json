@@ -1,0 +1,18 @@
+{
+  "empty": {
+    "schemaVersion": 1,
+    "state": "inactive",
+    "choiceKey": null,
+    "consent": "unknown",
+    "savedSeconds": null,
+    "recording": false
+  },
+  "filled": {
+    "schemaVersion": 1,
+    "state": "choiceRequired",
+    "choiceKey": "00000000000000000000000000000001",
+    "consent": "unknown",
+    "savedSeconds": 0,
+    "recording": false
+  }
+}

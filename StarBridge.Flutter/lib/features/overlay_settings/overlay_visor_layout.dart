@@ -31,7 +31,7 @@ abstract final class OverlayVisorLayout {
 
   // A hidden appearance is shown as the visor (0.7.3 overlay v2).
   static bool active(OverlayWorkspaceSettings settings) =>
-      overlayWorkspaceShownSkin(settings) == 'Visor';
+      overlayWorkspaceDrawsVisor(settings);
 
   /// Blocks the visor sizes itself (the S/M/L setting): only their position
   /// is free (11-06 "先只自由位置尝试一下").

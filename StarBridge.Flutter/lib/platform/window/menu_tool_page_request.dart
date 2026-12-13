@@ -15,7 +15,9 @@ final class MenuToolPageRequests {
     'openHudSettings',
     'openFleetPage',
     'openCommunitiesPage',
+    'openChatWindow',
   };
+  final chatWindow = ValueNotifier<int>(0);
   final hudSettings = ValueNotifier<int>(0);
 
   /// The last page asked for, with a serial so asking twice navigates twice.
@@ -34,6 +36,10 @@ final class MenuToolPageRequests {
         arguments.length != 1 ||
         arguments['opening'] != opening) {
       throw PlatformException(code: 'menuToolPage.session_unavailable');
+    }
+    if (call.method == 'openChatWindow') {
+      chatWindow.value++;
+      return true;
     }
     if (call.method == 'openHudSettings') hudSettings.value++;
     requested.value = (routes[call.method]!, ++_serial);

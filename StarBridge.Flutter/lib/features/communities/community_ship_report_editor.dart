@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 
 import 'community_ship_report_controller.dart';
 import 'community_ship_report_port.dart';
 import 'community_ships_copy.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class CommunityShipReportEditor extends StatelessWidget {
   const CommunityShipReportEditor({
@@ -63,6 +65,7 @@ class CommunityShipReportEditor extends StatelessWidget {
             maxLength: 1000,
             decoration: InputDecoration(labelText: t('reportDetails')),
             onChanged: (value) => model.edit(model.reason, value),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
           if (model.outcome != null)
             Padding(
@@ -99,14 +102,16 @@ class CommunityShipReportEditor extends StatelessWidget {
               spacing: 10,
               runSpacing: 8,
               children: [
-                OutlinedButton(
-                  onPressed: onKeepEditing,
+                StarBridgeActionButton(
+                  kind: StarBridgeActionKind.secondary,
+                  onActivate: (_) => onKeepEditing(),
                   child: Text(
                     t(model.unknown ? 'reportKeepQuery' : 'reportKeepEditing'),
                   ),
                 ),
-                TextButton(
-                  onPressed: onDiscard,
+                StarBridgeActionButton(
+                  kind: StarBridgeActionKind.quiet,
+                  onActivate: (_) => onDiscard(),
                   child: Text(t(model.unknown ? 'close' : 'reportDiscard')),
                 ),
               ],
@@ -114,14 +119,15 @@ class CommunityShipReportEditor extends StatelessWidget {
           ] else if (!model.accepted)
             Align(
               alignment: Alignment.centerRight,
-              child: FilledButton(
-                key: const ValueKey('ship-report-submit'),
-                onPressed: model.unknown
+              child: StarBridgeActionButton(
+                kind: StarBridgeActionKind.primary,
+                controlKey: const ValueKey('ship-report-submit'),
+                onActivate: model.unknown
                     ? model.canCheck
-                          ? model.check
+                          ? (_) => model.check()
                           : null
                     : model.editable && model.reason != null
-                    ? model.submit
+                    ? (_) => model.submit()
                     : null,
                 child: Text(
                   t(

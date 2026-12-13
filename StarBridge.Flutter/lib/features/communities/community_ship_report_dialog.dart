@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import 'community_ship_report_controller.dart';
 import 'community_ship_report_editor.dart';
@@ -108,9 +109,10 @@ class _ReportDialogState extends State<CommunityShipReportDialog> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _close();
         },
-        child: AlertDialog(
+        child: StarBridgeAlertDialog(
           key: const Key('community-ship-report-dialog'),
-          title: Text(t('reportTitle')),
+          title: t('reportTitle'),
+          maxWidth: 620,
           content: SizedBox(
             width: 620,
             height: 520,
@@ -138,10 +140,11 @@ class _ReportDialogState extends State<CommunityShipReportDialog> {
             ),
           ),
           actions: [
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: t('close'),
+              kind: StarBridgeActionKind.secondary,
               controlKey: const Key('ship-report-close'),
               onActivate: model.busy ? null : (_) => _close(),
-              child: Text(t('close')),
             ),
           ],
         ),

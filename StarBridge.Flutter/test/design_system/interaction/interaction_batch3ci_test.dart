@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,13 +85,23 @@ Future<HarnessState> mount(WidgetTester t, InteractionSuite suite) async {
 Finder row(Object id) => find.byKey(ValueKey<Object>(id));
 
 Future<void> openAvatar(WidgetTester t, String input) async {
-  if (input == 'reader') {
-    reader(t, '同名用户 · 头像菜单');
+  final avatar = find.byKey(avatarKey);
+  await t.ensureVisible(avatar);
+  if (input == 'keyboard') {
+    final trigger = t.widget<BridgeMenuAction>(
+      find.descendant(of: avatar, matching: find.byType(BridgeMenuAction)),
+    );
+    trigger.focusNode!.requestFocus();
     await t.pump();
-    await t.pump();
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.f10);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
   } else {
-    await fire(t, input, find.byKey(avatarKey));
+    await t.tap(avatar, buttons: kSecondaryButton);
   }
+  await t.pump();
+  await t.pump();
+  expect(nativeViewportMenus.value, 1);
 }
 
 Future<void> choose(
@@ -145,6 +156,34 @@ MenuFriendsView friends({
 );
 
 void main() {
+  testWidgets(
+    'D565 avatar Enter closes right-click menu and opens profile exactly once',
+    (t) async {
+      final h = await mount(t, InteractionSuite.rail);
+      final trigger = t.widget<BridgeMenuAction>(
+        find.descendant(
+          of: find.byKey(avatarKey),
+          matching: find.byType(BridgeMenuAction),
+        ),
+      );
+      trigger.focusNode!.requestFocus();
+      await t.pump();
+      await openAvatar(t, 'pointer');
+      await t.pumpAndSettle();
+      expect(row('avatar-profile'), findsOneWidget);
+      expect(trigger.focusNode!.hasPrimaryFocus, true);
+      expect(h.calls, isEmpty);
+
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+
+      expect(h.calls, [('a', InteractionSource.keyboard)]);
+      expect(row('avatar-profile'), findsNothing);
+      expect(nativeViewportMenus.value, 0);
+      await t.pumpWidget(const SizedBox());
+      await frames(t);
+    },
+  );
   for (final suite in InteractionSuite.values) {
     for (final placement in [
       'short-below',
@@ -329,10 +368,15 @@ void main() {
           final semantics = t.ensureSemantics();
           try {
             final h = await mount(t, suite);
-            await openAvatar(t, input);
+            if (input == 'reader') {
+              // Reader primary activation follows the avatar's profile action.
+              reader(t, '同名用户 · 头像菜单');
+            } else {
+              await fire(t, input, find.byKey(avatarKey));
+            }
             await frames(t);
-            expect(nativeViewportMenus.value, 1);
-            await choose(t, input, '查看个人页面', row('avatar-profile'));
+            expect(find.text('查看个人页面'), findsNothing);
+            expect(nativeViewportMenus.value, 0);
             expect(h.calls, [
               (
                 'a',
@@ -399,9 +443,7 @@ void main() {
           ),
           true,
         );
-        await t.sendKeyEvent(LogicalKeyboardKey.enter);
-        await t.pump();
-        await t.pump();
+        await openAvatar(t, 'keyboard');
         expect(row('avatar-profile'), findsOneWidget);
         expect(nativeViewportMenus.value, 1);
         await t.pumpWidget(const SizedBox());
@@ -517,7 +559,10 @@ void main() {
             ),
           );
           await frames(t);
-          await t.tap(find.byKey(const ValueKey('f1')));
+          await t.tap(
+            find.byKey(const ValueKey('f1')),
+            buttons: kSecondaryButton,
+          );
           await frames(t);
           expect(row('avatar-profile'), findsOneWidget);
           final menu = t
@@ -701,7 +746,7 @@ void main() {
       );
       final avatar = menus.singleWhere((m) => m.semanticLabel == '北辰 · 头像菜单');
       expect(avatar.entries.map((e) => e.id), contains('friend-remove-f1'));
-      await t.tap(find.byKey(const ValueKey('f1')));
+      await t.tap(find.byKey(const ValueKey('f1')), buttons: kSecondaryButton);
       await frames(t);
       expect(nativeViewportMenus.value, 1);
       expect(find.byKey(const ValueKey('friend-remove-f1')), findsOneWidget);

@@ -10,7 +10,7 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
 {
     public static IReadOnlyList<string> Capabilities { get; } =
         ["helpSupport.history", "helpSupport.stats", "helpSupport.feedback", "helpSupport.openScm", "helpSupport.openRsiOrganization",
-         "helpSupport.openRsiProfileSettings", "helpSupport.openGitHub", "helpSupport.openWebsite"];
+         "helpSupport.openRsiProfileSettings", "helpSupport.openRsiCitizen", "helpSupport.openGitHub", "helpSupport.openWebsite"];
     // Our own public pages (user 11-16). Fixed addresses; nothing caller-supplied.
     internal const string GitHubUrl = "https://github.com/Domino-L/StarBridge-OpenCore";
     internal const string WebsiteUrl = "https://scstarbridge.com/";
@@ -21,7 +21,8 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
     private readonly Action _openScm;
     private readonly Action<Uri> _openRsiOrganization;
     private readonly Action<Uri> _openPublicPage;
-    private readonly Uri? _origin;
+    private readonly Action<Uri> _openRsiCitizen;
+    private readonly Func<Uri?> _readOrigin;
     private readonly Func<long> _generation;
     private readonly HttpClient _client;
     private readonly SemaphoreSlim _sending = new(1, 1);
@@ -31,9 +32,10 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
 
     public HelpSupportBridgeDispatcher(Uri? origin, Func<long> generation, HttpMessageHandler? handler = null,
         Action? openScm = null, Lifecycle.DeviceNetworkAdmission? network = null, Action<Uri>? openRsiOrganization = null,
-        AppStatsHeartbeatRuntime.RelayCapability? appStatsCapability = null, Action<Uri>? openPublicPage = null)
+        AppStatsHeartbeatRuntime.RelayCapability? appStatsCapability = null, Action<Uri>? openPublicPage = null,
+        Action<Uri>? openRsiCitizen = null, Func<Uri?>? readOrigin = null)
     {
-        _origin = origin;
+        _readOrigin = readOrigin ?? (() => origin);
         _appStatsCapability = appStatsCapability;
         _network = network;
         _generation = generation;
@@ -41,6 +43,7 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
         _openRsiOrganization = openRsiOrganization ?? (uri => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         { FileName = uri.AbsoluteUri, UseShellExecute = true }));
         _openPublicPage = openPublicPage ?? OpenBrowser;
+        _openRsiCitizen = openRsiCitizen ?? OpenBrowser;
         _client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         _client.Timeout = TimeSpan.FromSeconds(15);
         RelayClientVersion.Apply(_client);
@@ -61,11 +64,13 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
             if (_disposed || request.SessionGeneration != _generation()) return Error(request, "unavailable");
             var feedback = request.Name == "helpSupport.feedback";
             var rsi = request.Name == "helpSupport.openRsiOrganization";
+            var citizen = request.Name == "helpSupport.openRsiCitizen";
             var p = request.Payload;
             if (!Capabilities.Contains(request.Name) || request.MessageType != BridgeMessageTypes.Request ||
                 request.AccountContext is not null || p.ValueKind != JsonValueKind.Object ||
-                p.EnumerateObject().Count() != (feedback ? 3 : rsi ? 2 : 1) ||
-                !p.TryGetProperty("schemaVersion", out var schema) || !schema.TryGetInt32(out var version) || version != 1)
+                p.EnumerateObject().Count() != (feedback ? 3 : rsi || citizen ? 2 : 1) ||
+                !p.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number ||
+                !schema.TryGetInt32(out var version) || version != 1)
                 return Error(request, "invalid");
             if (rsi)
             {
@@ -81,6 +86,20 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
                 linkWork?.RequireCurrent();
                 if (_disposed || request.SessionGeneration != _generation()) return Error(request, "unavailable");
                 _openRsiOrganization(new Uri("https://robertsspaceindustries.com/orgs/" + sid));
+                return Reply(request, new { schemaVersion = 1, opened = true });
+            }
+            if (citizen)
+            {
+                if (!p.TryGetProperty("handle", out var value) || value.ValueKind != JsonValueKind.String ||
+                    value.GetString() is not { Length: >= 1 and <= 60 } handle ||
+                    handle.Any(c => c is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_' or '-')))
+                    return Error(request, "invalid");
+                using var linkWork = _network?.Enter(cancellationToken);
+                if (_network is not null && linkWork is null) return Error(request, "offline");
+                cancellationToken.ThrowIfCancellationRequested();
+                linkWork?.RequireCurrent();
+                if (_disposed || request.SessionGeneration != _generation()) return Error(request, "unavailable");
+                _openRsiCitizen(new Uri("https://robertsspaceindustries.com/citizens/" + handle));
                 return Reply(request, new { schemaVersion = 1, opened = true });
             }
             if (request.Name == "helpSupport.openRsiProfileSettings")
@@ -120,13 +139,15 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
                 if (_disposed || request.SessionGeneration != _generation()) return Error(request, "unavailable");
                 return Reply(request, new { schemaVersion = 1, edition = "starbridge", entries = history.RootElement.GetProperty("entries").Clone() });
             }
-            if (_origin is null) return Error(request, "unavailable");
             using var networkWork = _network?.Enter(cancellationToken);
             if (_network is not null && networkWork is null) return Error(request, "offline");
             using var networkDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, networkWork?.Token ?? CancellationToken.None);
             cancellationToken = networkDeadline.Token;
+            networkWork?.RequireCurrent();
+            var origin = _readOrigin();
+            if (origin is null || request.SessionGeneration != _generation()) return Error(request, "unavailable");
             using var message = new HttpRequestMessage(feedback ? HttpMethod.Post : HttpMethod.Get,
-                new Uri(_origin, feedback ? "api/feedback" : "api/app-stats"));
+                new Uri(origin, feedback ? "api/feedback" : "api/app-stats"));
             if (feedback)
             {
                 if (!p.TryGetProperty("contact", out var contact) || contact.ValueKind != JsonValueKind.String ||

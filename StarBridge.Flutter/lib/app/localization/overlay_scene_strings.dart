@@ -1,3 +1,10 @@
+const _automaticSourceZhCn =
+    '自动：先用所在房间，再用你最近打开的主舰队或组织；没有时用你的主舰队，只有一个组织就用它；都没有时只显示你自己。';
+const _automaticSourceZhTw =
+    '自動：先用所在房間，再用你最近打開的主艦隊或組織；沒有時用你的主艦隊，只有一個組織就用它；都沒有時只顯示你自己。';
+const _automaticSourceEn =
+    'Automatic: Uses your current room first, then the main fleet or organization you last opened. Next it uses your main fleet, then your organization if you belong to only one. Otherwise only you are shown.';
+
 const overlayScenesZhCn = <String, String>{
   'overlay.shareCard.kind': '浮层方案 · 布局示意',
   'overlay.shareCard.appearance': '外观',
@@ -27,15 +34,16 @@ const overlayScenesZhCn = <String, String>{
   'overlay.source.moduleOwnHelp': '只影响这个模块；其他模块仍跟随上方。',
   'overlay.source.nowShowing': '现在显示',
   'overlay.source.autoNow': '自动（现在是 {source}）',
-  'overlay.source.why.autoRoom': '自动：你在房间里，所以显示房间。离开房间后回到最近查看的组织。',
-  'overlay.source.why.autoOrg': '自动：你不在房间里，所以显示你在客户端最近查看的组织。进入房间后会自动切到房间。',
-  'overlay.source.why.autoLocal': '自动：没有可用的房间或组织，只显示你自己的信息。',
+  'overlay.source.why.autoRoom': '自动：你在房间里，所以显示房间。离开房间后回到你最近打开的主舰队或组织。',
+  'overlay.source.why.autoOrg':
+      '自动：你不在房间里，所以显示你最近打开的主舰队或组织；没打开过时用你的主舰队，只有一个组织就用它。进入房间后会自动切到房间。',
+  'overlay.source.why.autoLocal': '自动：没有房间，也没有可用的主舰队或组织，只显示你自己的信息。',
   'overlay.source.why.fixed': '固定显示这个来源，直到你改选。',
   'overlay.source.overrides': '{count} 个模块改了来源：',
   'overlay.source.overridesNone': '所有模块都显示这里选的来源。每个模块的设置里也有一行“来源”，默认跟随这里。',
   'overlay.source.clearOverrides': '全部改回跟随',
   'overlay.source.inGameHint': '在游戏里按 Alt+M › 信息浮层 也能切换，两边是同一个选择。',
-  'overlay.source.localName': '本地模式',
+  'overlay.source.localName': '仅自己',
   'overlay.source.presetSettings': '方案设置',
   'overlay.source.autoSwitchRequiresBinding':
       '当前关闭。先选择一个固定来源（当前房间或具体组织），才能开启自动使用。',
@@ -56,7 +64,7 @@ const overlayScenesZhCn = <String, String>{
       '同时最多使用 8 个不同来源。请减少聊天来源、将部分模块设为同一来源，或关闭不需要的模块。调整先应用于当前预览，保存后才会记住。',
   'overlay.source.done': '返回编辑器',
   'overlay.source.standby': '已记住信息来源，开启浮层时加载资料。',
-  'overlay.source.title': '信息来源',
+  'overlay.source.title': '浮层信息来源',
   'overlay.source.auto': '自动',
   'overlay.source.room': '当前房间',
   'overlay.source.fleet': '主舰队',
@@ -65,7 +73,10 @@ const overlayScenesZhCn = <String, String>{
   'overlay.source.ready': '已连接',
   'overlay.source.loading': '正在获取所选来源的资料…',
   'overlay.source.unavailable': '信息来源暂不可用，会自动检查恢复。',
-  'overlay.source.local': '没有可用房间或组织，使用本地模式。',
+  'overlay.source.timedOut': '读取信息来源超时（10 秒没有回应），会自动重试。',
+  'overlay.source.readFailed': '读取信息来源失败，会自动重试。',
+  'overlay.source.selectFailed': '没能保存这次选择，请再选一次。',
+  'overlay.source.local': _automaticSourceZhCn,
   'overlay.source.signedOut': '登录后可选择组织作为信息来源。',
   'overlay.source.saving': '正在记住选择…',
 };
@@ -98,15 +109,16 @@ const overlayScenesZhTw = <String, String>{
   'overlay.source.moduleOwnHelp': '只影響這個模組；其他模組仍跟隨上方。',
   'overlay.source.nowShowing': '目前顯示',
   'overlay.source.autoNow': '自動（目前是 {source}）',
-  'overlay.source.why.autoRoom': '自動：你在房間裡，所以顯示房間。離開房間後回到最近查看的組織。',
-  'overlay.source.why.autoOrg': '自動：你不在房間裡，所以顯示你在用戶端最近查看的組織。進入房間後會自動切到房間。',
-  'overlay.source.why.autoLocal': '自動：沒有可用的房間或組織，只顯示你自己的資訊。',
+  'overlay.source.why.autoRoom': '自動：你在房間裡，所以顯示房間。離開房間後回到你最近開啟的主艦隊或組織。',
+  'overlay.source.why.autoOrg':
+      '自動：你不在房間裡，所以顯示你最近開啟的主艦隊或組織。若未曾開啟，會使用你的主艦隊，只有一個組織時就使用該組織。進入房間後會自動切換到房間。',
+  'overlay.source.why.autoLocal': '自動：沒有房間，也沒有可用的主艦隊或組織，本機只顯示你自己的資訊。',
   'overlay.source.why.fixed': '固定顯示這個來源，直到你改選。',
   'overlay.source.overrides': '{count} 個模組改了來源：',
   'overlay.source.overridesNone': '所有模組都顯示這裡選的來源。每個模組的設定裡也有一行「來源」，預設跟隨這裡。',
   'overlay.source.clearOverrides': '全部改回跟隨',
   'overlay.source.inGameHint': '在遊戲裡按 Alt+M › 資訊浮層 也能切換，兩邊是同一個選擇。',
-  'overlay.source.localName': '本機模式',
+  'overlay.source.localName': '僅自己',
   'overlay.source.presetSettings': '方案設定',
   'overlay.source.autoSwitchRequiresBinding':
       '目前關閉。先選擇一個固定來源（目前房間或指定組織），才能開啟自動使用。',
@@ -127,7 +139,7 @@ const overlayScenesZhTw = <String, String>{
       '同時最多使用 8 個不同來源。請減少聊天來源、將部分模組設為同一來源，或關閉不需要的模組。調整先套用於目前預覽，儲存後才會記住。',
   'overlay.source.done': '返回編輯器',
   'overlay.source.standby': '已記住資訊來源，開啟浮層時載入資料。',
-  'overlay.source.title': '資訊來源',
+  'overlay.source.title': '浮層資訊來源',
   'overlay.source.auto': '自動',
   'overlay.source.room': '目前房間',
   'overlay.source.fleet': '主艦隊',
@@ -136,7 +148,10 @@ const overlayScenesZhTw = <String, String>{
   'overlay.source.ready': '已連接',
   'overlay.source.loading': '正在取得所選來源的資料…',
   'overlay.source.unavailable': '資訊來源暫不可用，會自動檢查恢復。',
-  'overlay.source.local': '沒有可用房間或組織，使用本地模式。',
+  'overlay.source.timedOut': '讀取資訊來源逾時（10 秒沒有回應），會自動重試。',
+  'overlay.source.readFailed': '讀取資訊來源失敗，會自動重試。',
+  'overlay.source.selectFailed': '沒能儲存這次選擇，請再選一次。',
+  'overlay.source.local': _automaticSourceZhTw,
   'overlay.source.signedOut': '登入後可選擇組織作為資訊來源。',
   'overlay.source.saving': '正在記住選擇…',
 };
@@ -171,16 +186,16 @@ const overlayScenesEn = <String, String>{
       'Only this module; the others still follow the choice above.',
   'overlay.source.nowShowing': 'Now showing',
   'overlay.source.autoNow': 'Automatic (now {source})',
-  'overlay.source.why.autoRoom': 'Automatic: you are in a room, so the room is shown. After you leave, the organization you viewed last is shown.',
-  'overlay.source.why.autoOrg': 'Automatic: you are not in a room, so the organization you viewed last in the app is shown. Joining a room switches to it.',
-  'overlay.source.why.autoLocal': 'Automatic: no room or organization is available, so only your own information is shown.',
+  'overlay.source.why.autoRoom': 'Automatic: shows your room while you are in it. When you leave, it returns to the main fleet or organization you last opened.',
+  'overlay.source.why.autoOrg': 'Automatic: outside a room, it shows the main fleet or organization you last opened. With no recent page, it uses your main fleet or your only organization. Joining a room switches to it.',
+  'overlay.source.why.autoLocal': 'Automatic: no room, main fleet, or organization is available. Only your own information is shown.',
   'overlay.source.why.fixed':
       'Always shows this source until you choose another.',
   'overlay.source.overrides': '{count} modules use their own source:',
   'overlay.source.overridesNone': 'Every module shows the source chosen here. Each module also has a Source row that follows this choice by default.',
   'overlay.source.clearOverrides': 'Follow this choice everywhere',
   'overlay.source.inGameHint': 'In game, press Alt+M › Information overlay to switch. Both places change the same choice.',
-  'overlay.source.localName': 'Local mode',
+  'overlay.source.localName': 'Only you',
   'overlay.source.presetSettings': 'Profile settings',
   'overlay.source.autoSwitchRequiresBinding': 'Off. Choose a fixed source (the current room or a specific organization) to use this profile automatically.',
   'overlay.source.autoSwitch':
@@ -201,7 +216,7 @@ const overlayScenesEn = <String, String>{
   'overlay.source.done': 'Back to editor',
   'overlay.source.standby':
       'Info source saved. Data loads when the overlay opens.',
-  'overlay.source.title': 'Info source',
+  'overlay.source.title': 'Overlay info source',
   'overlay.source.auto': 'Automatic',
   'overlay.source.room': 'Current room',
   'overlay.source.fleet': 'Main fleet',
@@ -211,8 +226,11 @@ const overlayScenesEn = <String, String>{
   'overlay.source.loading': 'Loading data from the selected source…',
   'overlay.source.unavailable':
       'Info source unavailable. Recovery is checked automatically.',
-  'overlay.source.local':
-      'No available room or organization. Using local mode.',
+  'overlay.source.timedOut': 'Reading the info source timed out (no answer in 10 s). Retrying automatically.',
+  'overlay.source.readFailed':
+      'Could not read the info source. Retrying automatically.',
+  'overlay.source.selectFailed': 'Your choice was not saved. Please choose again.',
+  'overlay.source.local': _automaticSourceEn,
   'overlay.source.signedOut':
       'Sign in to use an organization as the info source.',
   'overlay.source.saving': 'Saving selection…',

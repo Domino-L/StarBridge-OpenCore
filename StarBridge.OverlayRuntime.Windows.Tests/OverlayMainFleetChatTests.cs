@@ -1,5 +1,7 @@
+using System.IO;
 using System.Reflection;
 using StarBridge.Core.Presence;
+using StarBridge.HostRuntime.Notifications;
 using StarBridge.HostRuntime.Overlay;
 
 namespace StarBridge.Desktop.Tests;
@@ -24,6 +26,7 @@ internal static class OverlayMainFleetChatTests
         tests.Add(("list author expires on tick", () => SlidOutVisibleAuthor(true)));
         tests.Add(("expired before first display", ExpiredBeforeDisplay));
         tests.Add(("Host renews author deadline", RenewedAuthor));
+        tests.Add(("global quiet consumes live chat once", GlobalQuietConsumesChat));
         var failed = 0;
         foreach (var test in tests)
         {
@@ -40,7 +43,7 @@ internal static class OverlayMainFleetChatTests
         internal readonly OverlayDisplaySettings Settings;
         internal readonly OverlayViewModel Model;
         internal readonly InformationOverlayCommunityContent Fleet = new("fleet", "Fixture fleet", []) { SharedFieldsOnly = true };
-        internal Fixture(bool list = false)
+        internal Fixture(bool list = false, GlobalQuietRuntime? quiet = null)
         {
             Settings = OverlayDisplaySettings.Default with
             {
@@ -50,7 +53,7 @@ internal static class OverlayMainFleetChatTests
             };
             var source = Project(Fleet);
             Model = new(new([]), Settings, OverlayRosterSelectionSettings.Default, "en", true,
-                source.Command, PlayerPresenceKind.AppOnline, "", source.Scene.Context, source.Chat);
+                source.Command, PlayerPresenceKind.AppOnline, "", source.Scene.Context, source.Chat, quiet: quiet);
         }
         internal InformationOverlayRoomMessage Message(long sequence) => new(sequence, "Projected author", "ProjectedGame",
             "Message " + sequence, At, false) { AuthorValidUntil = At.AddSeconds(5) };
@@ -69,6 +72,40 @@ internal static class OverlayMainFleetChatTests
             _ => message with { SenderCallsign = "", SenderGameId = "" }
         };
         public void Dispose() => Model.ClearAuthorizedContent();
+    }
+
+    private static void GlobalQuietConsumesChat()
+    {
+        var root = Directory.CreateTempSubdirectory("starbridge-quiet-chat-").FullName;
+        try
+        {
+            using var quiet = new GlobalQuietRuntime(new(root));
+            using var f = new Fixture(quiet: quiet);
+            f.Refresh();
+            var suppressed = f.Message(1);
+            quiet.TurnOn(new("untilOff"));
+            f.Refresh(suppressed);
+            Check(f.Model.ChatMessages.Count == 0, "Quiet chat must stay out of the barrage.");
+
+            quiet.TurnOff();
+            f.Refresh(suppressed);
+            Check(f.Model.ChatMessages.Count == 0, "An already observed message must not replay after quiet.");
+            var fresh = f.Message(2);
+            f.Refresh(suppressed, fresh);
+            Check(f.Model.ChatMessages.Single().Detail == fresh.Text, "A fresh message still uses the normal barrage.");
+
+            var last = OverlayDisplaySettings.ResolveChatBarrageCapacity(f.Settings.ChatBarrageDensity) + 3;
+            var messages = Enumerable.Range(2, last - 1).Select(sequence => f.Message(sequence)).ToArray();
+            f.Refresh(messages);
+            var queued = messages[^1];
+            Check(f.Model.ChatMessages.All(row => row.Detail != queued.Text), "The full barrage must queue its last message.");
+            quiet.TurnOn(new("untilOff"));
+            Tick(f, DateTimeOffset.Now.AddSeconds(31));
+            quiet.TurnOff();
+            Tick(f, DateTimeOffset.Now.AddSeconds(32));
+            Check(f.Model.ChatMessages.All(row => row.Detail != queued.Text), "A queued message due during quiet must be discarded.");
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     private static void Transition(string state, bool queued)
@@ -139,7 +176,7 @@ internal static class OverlayMainFleetChatTests
         var context = NativeInformationOverlayRuntime.ProjectSource(null, f.Fleet, OverlayScenePreference.Auto, "en", true).Scene.Context;
         void Refresh(params OverlayChatMessage[] messages) => typeof(OverlayViewModel)
             .GetMethod("RefreshChatMessages", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(f.Model, [messages, f.Settings, false, context, new[] { "fleet", "organization" }]);
+            .Invoke(f.Model, [messages, f.Settings, false, context, new[] { "fleet", "organization" }, null]);
         OverlayChatMessage Message(string source, string author) => new(1, context.ChatChannelId!, author, "",
             source + " text", f.At, false, false, "#FFFFFF", SourceKey: source);
         Refresh(); // Admit both sources before their first live message.

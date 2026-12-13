@@ -16,7 +16,7 @@ public sealed partial class AccountBridgeRuntime
     {
         var at = (item.UnlockedAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         _achievementCelebration?.ScmEarned(generation, item.Id, at, ScmAchievementPresentation.DisplayName(item),
-            ScmAchievementPresentation.Artwork(item), receipt, item.Rarity);
+            ScmAchievementPresentation.Artwork(item), receipt, item.Rarity, scmType: item.Type);
         if (_scmPublishedReceipts.Add((generation, receipt)))
             _dispatcher.PublishDomainEvent("achievements.earned", generation,
                 new { schemaVersion = 1, achievementId = item.Id, earnedAt = at, receiptId = receipt });

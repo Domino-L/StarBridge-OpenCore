@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:starbridge_flutter/platform/window/menu_toolbar_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_dock.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_exec_hangar_widget.dart';
@@ -18,12 +19,22 @@ import '../../app/menu_overlay/menu_overlay_workspace_test.dart' show Fixture;
 import 'interaction_batch3ct_test.dart' show host, detach;
 import 'interaction_batch3cw_lifecycle_test.dart' show hover;
 
+/// D378: the toolbar shows what fits the screen; at 320 px only the first
+/// pinned tool does, so these hint fixtures pin 好友 first.
+final friendsFirstToolbar = MenuToolbarPreferences(
+  order: [
+    'friends',
+    ...const MenuToolbarPreferences().order.where((id) => id != 'friends'),
+  ],
+);
+
 Widget fixture(String id, {void Function(String)? record}) => switch (id) {
   'dock' => BridgePreviewDock(
-    selected: BridgePreviewPanel.friends,
-    openPanels: const {BridgePreviewPanel.friends},
+    preferences: friendsFirstToolbar,
+    selected: 'friends',
+    openPanels: const {'friends'},
     featuresEnabled: true,
-    onToggle: (panel) => record?.call(panel.name),
+    onToggle: (panel) => record?.call(panel),
   ),
   'friends' => SizedBox(
     width: 600,

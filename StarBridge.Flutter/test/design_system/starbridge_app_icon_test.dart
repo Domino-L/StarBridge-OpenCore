@@ -6,6 +6,9 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/appearance/appearance_layers.dart';
+import 'package:starbridge_flutter/design_system/appearance/appearance_scope.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/brand/starbridge_app_icon.dart';
 
 const frames = [16, 20, 24, 30, 32, 36, 40, 48, 64, 72, 96, 128, 256];
@@ -282,7 +285,7 @@ void main() {
       );
       expect(runner, contains('WM_SETICON, ICON_SMALL'));
       expect(tray, contains('RefreshTrayIcon()'));
-      expect(tray, contains('data.uFlags = NIF_ICON;'));
+      expect(tray, contains('data.uFlags = NIF_ICON | NIF_TIP;'));
       expect(rc, contains('app_icon_light_surface.ico'));
       expect(rc, contains('app_icon_dark_surface.ico'));
       // 节日图标变体：窗口、任务栏、托盘走同一条刷新路径；默认资源不变。
@@ -292,6 +295,24 @@ void main() {
       expect(rc, contains('app_icon_xmas_light_surface.ico'));
       expect(helper, contains('IDI_APP_ICON_HALLOWEEN_DARK_SURFACE'));
       expect(helper, contains('"halloween"'));
+      expect(helper, contains('IDI_APP_ICON_NEWYEAR_DARK_SURFACE'));
+      expect(helper, contains('IDI_APP_ICON_NEWYEAR_LIGHT_SURFACE'));
+      expect(helper, contains('"newyear"'));
+      expect(helper, contains('kNewYear = 3'));
+      expect(cache, contains('SmallIconVariant::kNewYear'));
+      expect(cache, contains('&newyear_'));
+      expect(
+        File('windows/runner/resources/app_icon_newyear_dark_surface.ico')
+            .existsSync(),
+        isTrue,
+      );
+      expect(
+        File('windows/runner/resources/app_icon_newyear_light_surface.ico')
+            .existsSync(),
+        isTrue,
+      );
+      expect(rc, contains('app_icon_newyear_dark_surface.ico'));
+      expect(rc, contains('app_icon_newyear_light_surface.ico'));
       expect(rc, contains('app_icon_halloween_dark_surface.ico'));
       expect(rc, contains('app_icon_halloween_light_surface.ico'));
       expect(
@@ -300,4 +321,58 @@ void main() {
       );
     },
   );
+
+  testWidgets('holiday swaps the app icon for the holiday star mark', (
+    tester,
+  ) async {
+    Future<String> assetFor(AppearanceLayers layers, double size) async {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: AppearanceScope(
+            layers: layers,
+            child: StarBridgeAppIcon(
+              size: size,
+              surface: StarBridgeAppIconSurface.darkSurface,
+            ),
+          ),
+        ),
+      );
+      return (tester.widget<Image>(find.byType(Image)).image as AssetImage)
+          .assetName;
+    }
+
+    final holiday = AppearanceLayers(holiday: xmasHolidayTheme);
+    for (final size in [24.0, 58.0, 96.0]) {
+      expect(
+        await assetFor(holiday, size),
+        xmasHolidayTheme.mark.darkSurface,
+        reason: 'holiday icon at $size',
+      );
+      expect(
+        await assetFor(AppearanceLayers.standard, size),
+        isNot(xmasHolidayTheme.mark.darkSurface),
+        reason: 'plain icon at $size',
+      );
+    }
+    // 节日开关关掉（也没有预览）：回到平时的素材。
+    expect(
+      await assetFor(
+        AppearanceLayers(holiday: xmasHolidayTheme, holidayEnabled: false),
+        96,
+      ),
+      StarBridgeAppIconAssets.darkSurface,
+    );
+  });
+
+  test('holiday startup mark has the same size as the plain one', () async {
+    final plain = await decodeImageFromList(
+      File('assets/brand/starbridge_mark_transparent.png').readAsBytesSync(),
+    );
+    final holidayAsset = xmasHolidayTheme.mark.startupTransparent!;
+    final holiday = await decodeImageFromList(
+      File(holidayAsset).readAsBytesSync(),
+    );
+    expect((holiday.width, holiday.height), (plain.width, plain.height));
+  });
 }

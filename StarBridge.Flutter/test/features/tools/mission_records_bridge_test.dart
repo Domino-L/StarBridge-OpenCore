@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
 import 'package:starbridge_flutter/features/tools/mission_records_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -25,7 +26,8 @@ void main() {
       'missionRecords.read',
       'missionRecords.import',
     ]);
-    final mode = Mode(), port = BridgeMissionRecordsPort(session, mode);
+    final mode = Mode(away: ConnectionModeState.offline),
+        port = BridgeMissionRecordsPort(session, mode);
     final requests = <BridgeEnvelope>[];
     String? failure;
     final listener = pair.host.incoming.listen((r) {
@@ -118,7 +120,8 @@ void main() {
       connection: pair.client,
       sessionGeneration: 1,
     );
-    final mode = Mode(), port = BridgeMissionRecordsPort(session, mode);
+    final mode = Mode(away: ConnectionModeState.offline),
+        port = BridgeMissionRecordsPort(session, mode);
     final requests = <BridgeEnvelope>[];
     final listener = pair.host.incoming.listen(requests.add);
     try {
@@ -144,7 +147,8 @@ void main() {
       sessionGeneration: 1,
     );
     session.acceptHostCapabilities(['missionRecords.read']);
-    final mode = Mode(), port = BridgeMissionRecordsPort(session, mode);
+    final mode = Mode(away: ConnectionModeState.offline),
+        port = BridgeMissionRecordsPort(session, mode);
     try {
       expect(port.readable, isTrue);
       expect(port.importSupported, isFalse);
@@ -171,7 +175,8 @@ void main() {
         'missionRecords.read',
         'missionRecords.import',
       ]);
-      final mode = Mode(), port = BridgeMissionRecordsPort(session, mode);
+      final mode = Mode(away: ConnectionModeState.offline),
+          port = BridgeMissionRecordsPort(session, mode);
       final pending = Completer<BridgeEnvelope>(),
           requests = <BridgeEnvelope>[];
       final listener = pair.host.incoming.listen((r) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
+import 'personal_profile_showcase_copy.dart';
 import 'personal_profile_showcase_frame.dart';
 
 /// What the profile's trade strip shows, already converted to the viewer's
@@ -88,6 +89,7 @@ class ProfileTradeStrip extends StatelessWidget {
     required this.data,
     required this.isSelf,
     this.onEdit,
+    this.showReputation = true,
     super.key,
   });
 
@@ -95,6 +97,7 @@ class ProfileTradeStrip extends StatelessWidget {
   final ProfileTradeStripData? data;
   final bool isSelf;
   final VoidCallback? onEdit;
+  final bool showReputation;
 
   @override
   Widget build(BuildContext context) {
@@ -125,6 +128,17 @@ class ProfileTradeStrip extends StatelessWidget {
               style: TextStyle(color: t.colors.textSecondary, fontSize: 12.5),
             )
           else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: ProfileCaption(
+                    profileShowcaseCopy(context, 'tradeDaysAndHours'),
+                  ),
+                ),
+                ProfileCaption(profileShowcaseCopy(context, 'alwaysPublic')),
+              ],
+            ),
+            const SizedBox(height: 4),
             _Days(data.localDays, copy.weekdays),
             const SizedBox(height: 7),
             _Window(data, copy),
@@ -133,9 +147,9 @@ class ProfileTradeStrip extends StatelessWidget {
                 '${copy.contact} $contact',
                 style: TextStyle(fontSize: 12, color: t.colors.textSecondary),
               ),
-            if (data.reputation case final String reputation)
+            if (showReputation && data.reputation != null)
               Text(
-                '${copy.reputation} $reputation',
+                '${copy.reputation} ${data.reputation}',
                 style: TextStyle(fontSize: 12, color: t.colors.textSecondary),
               ),
           ],
@@ -195,8 +209,12 @@ class ProfileTradeStrip extends StatelessWidget {
         ),
         if (data.contact case final String contact)
           _Field(label: copy.contact, copy: copy, child: _Value(contact)),
-        if (data.reputation case final String reputation)
-          _Field(label: copy.reputation, copy: copy, child: _Value(reputation)),
+        if (showReputation && data.reputation != null)
+          _Field(
+            label: copy.reputation,
+            copy: copy,
+            child: _Value(data.reputation!),
+          ),
       ],
     ];
     return Column(

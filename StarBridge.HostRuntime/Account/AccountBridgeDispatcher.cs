@@ -1,6 +1,7 @@
 namespace StarBridge.HostRuntime.Account;
 
 using StarBridge.Core.Profiles;
+using StarBridge.HostRuntime.Auth;
 using StarBridge.NativeBridge;
 using System.Text.Json;
 
@@ -21,6 +22,8 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
     private readonly object _eventGate = new();
     private readonly List<BridgeEnvelope> _pendingEvents = [];
     private long _eventSequence;
+    private long _profileUnlockAchievementRevision;
+    internal long ProfileUnlockAchievementRevision => Interlocked.Read(ref _profileUnlockAchievementRevision);
     private int _activeDispatches;
     private bool _disposed;
     private readonly object _activityGate = new();
@@ -34,7 +37,12 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             AccountBridgeRequestNames.PatchPreferences, AccountBridgeRequestNames.ClearProfileCache
         }.Where(name => enabledRequests?.Contains(name) == true).ToArray();
         _host.AccountChanged += OnAccountChanged;
-        if (_host is ScmAccountBridgeHost scm) scm.GameIdentityChanged += OnGameIdentityChanged;
+        if (_host is ScmAccountBridgeHost scm)
+        {
+            scm.GameIdentityChanged += OnGameIdentityChanged;
+            scm.AuthorizationUpgradeChanged += OnAuthorizationUpgradeChanged;
+            scm.LoginBrowserFallbackChanged += OnLoginBrowserFallbackChanged;
+        }
     }
 
     /// <summary>
@@ -44,6 +52,10 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
     /// written first.
     /// </summary>
     internal event Action<BridgeEnvelope>? EventReady;
+
+    private void OnLoginBrowserFallbackChanged(long generation, string attemptId, string? url) =>
+        PublishLiveEvent("account.loginBrowserFallback", generation,
+            new { schemaVersion = 1, attemptId, authorizationUrl = url });
 
     internal BridgeEnvelope DomainInvalidation(string name, long generation)
     {
@@ -69,7 +81,15 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             if (_pendingEvents.Count != 0) _pendingEvents.Add(frame);
             else publish = EventReady;
         }
-        publish?.Invoke(frame);
+        if (name == "account.loginBrowserFallback" && publish is not null)
+        {
+            var failed = false;
+            foreach (Action<BridgeEnvelope> subscriber in publish.GetInvocationList())
+                try { subscriber(frame); } catch { failed = true; }
+            if (failed)
+                ScmAuthDiagnostics.Write("browser-fallback", "browser-fallback-notify", "subscriber-failed");
+        }
+        else publish?.Invoke(frame);
     }
 
     internal void PublishRestoreDisplayProgress(long generation, object payload, Func<bool> current)
@@ -101,6 +121,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         {
             if (_disposed || generation != _host.Generation) return;
             envelope = BridgeEnvelope.Event(name, generation, ++_eventSequence, payload);
+            if (name == "achievements.earned") Interlocked.Increment(ref _profileUnlockAchievementRevision);
             if (_activeDispatches > 0) _pendingEvents.Add(envelope);
             else publish = EventReady;
         }
@@ -124,6 +145,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         }
         if (GameIdentityBridge.IsRequest(request.Name))
             return await DispatchGameIdentityAsync(request, cancellationToken).ConfigureAwait(false);
+        if (TryDispatchActivities(request, cancellationToken) is { } activities) return await activities.ConfigureAwait(false);
         if ((request.Name == AccountBridgeRequestNames.GetOfficialFleetPublicProfile &&
             _host is IAccountBridgeOfficialFleetProfileReader) ||
             (request.Name is AccountBridgeRequestNames.ReadProfileDisplayCache or AccountBridgeRequestNames.GetProfileTimeZoneDirectory &&
@@ -170,46 +192,87 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             }
 #endif
         }
-        await using var lease = admission;
+        IAsyncDisposable? lease = admission;
+        var collectingEvents = false;
+        void BeginEvents()
+        {
+            if (collectingEvents) return;
+            BeginDispatchEventCollection();
+            collectingEvents = true;
+        }
+        AccountBridgeDispatchResult Finish(BridgeEnvelope response) => Result(response, collectingEvents);
+
+        async Task WaitOutsideDispatch(Task restore)
+        {
+            await lease!.DisposeAsync();
+            lease = null;
+            // Wait for completion here. The host classifies the result only
+            // after readmission and after checking that the flight is current.
+            await Task.WhenAny(restore);
+            cancellationToken.ThrowIfCancellationRequested();
+            currentDiagnostic?.Waiting();
+            lock (_eventGate) drainEvents = _pendingEvents.Count > 0;
+            lease = await _dispatchGate.EnterAsync(Access(request.Name, _host.SupportsConcurrentReads, drainEvents), cancellationToken);
+            currentDiagnostic?.Working();
+            var generation = _host.Generation;
+            if (request.SessionGeneration != generation && _host.CurrentContext is null)
+                throw new BridgeStaleGenerationException(request.SessionGeneration, generation);
+        }
+
         using var working = AccountReadTiming.Measure(AccountReadPhase.DispatchWork);
         try
         {
-            BeginDispatchEventCollection();
-            var response = await DispatchCoreAsync(request, cancellationToken);
+            BridgeEnvelope response;
+            if (request.Name == AccountBridgeRequestNames.GetCurrent && _host is ScmAccountBridgeHost scm)
+            {
+                ValidateDispatchRequest(request);
+                response = ToSessionResponse(request, await scm.GetCurrentAsync(cancellationToken, WaitOutsideDispatch, BeginEvents));
+            }
+            else
+            {
+                BeginEvents();
+                response = await DispatchCoreAsync(request, cancellationToken);
+            }
             // A read may have been invalidated by another reader's credential
             // failure or an external account transition while it awaited I/O.
             // GetCurrent itself can restore the session and owns that transition.
             if (concurrentRead && request.Name != AccountBridgeRequestNames.GetCurrent &&
                 request.SessionGeneration != _host.Generation)
                 throw new BridgeStaleGenerationException(request.SessionGeneration, _host.Generation);
-            var result = Result(response);
+            var result = Finish(response);
             working?.Returned();
             return result;
         }
         catch (AccountBridgeHostException exception)
         {
             Friends.FriendsReadProbeDiagnostics.DispatchFailure(request.Name, exception);
-            return Result(
+            return Finish(
                 BridgeEnvelope.ErrorResponse(
                     request,
                     new BridgeError(exception.Code, "Account operation failed.", exception.Retryable)) with
                 {
                     Payload = exception.Code == "membershipEvidenceStale" && exception.MembershipUpdatedAt is { } updated
                         ? JsonSerializer.SerializeToElement(new { schemaVersion = 1, reason = exception.Code, membershipUpdatedAt = updated })
-                        : BridgePayload.Empty
+                        : exception.PersonalProfileField is { } field
+                            ? JsonSerializer.SerializeToElement(new { schemaVersion = 1, field })
+                            // D434: a rate-limited lobby call says how long to wait.
+                            : exception.Code.StartsWith("roomLobby.", StringComparison.Ordinal) &&
+                              ActivityBridgeErrors.ReadDetails(exception)?.RetryAfterSeconds is { } retryAfterSeconds
+                                ? JsonSerializer.SerializeToElement(new { schemaVersion = 1, retryAfterSeconds })
+                                : BridgePayload.Empty
                 });
         }
         catch (BridgeProtocolException exception)
         {
             Friends.FriendsReadProbeDiagnostics.DispatchFailure(request.Name, exception);
-            return Result(
+            return Finish(
                 BridgeEnvelope.ErrorResponse(
                     request,
                     new BridgeError(exception.Code, "Bridge request was rejected.")));
         }
         catch (OperationCanceledException) when (request.Name == AccountBridgeRequestNames.Login)
         {
-            return Result(
+            return Finish(
                 BridgeEnvelope.ErrorResponse(
                     request,
                     new BridgeError(AccountBridgeStableErrors.LoginCancelled, "Sign-in was cancelled.")));
@@ -217,20 +280,24 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         catch (OperationCanceledException exception)
         {
             Friends.FriendsReadProbeDiagnostics.DispatchFailure(request.Name, exception);
-            return Result(BridgeEnvelope.CancelledResponse(request));
+            return Finish(BridgeEnvelope.CancelledResponse(request));
         }
         catch (Auth.ScmRefreshTemporarilyUnavailableException)
         {
-            return Result(BridgeEnvelope.ErrorResponse(request, new BridgeError(
+            return Finish(BridgeEnvelope.ErrorResponse(request, new BridgeError(
                 AccountBridgeStableErrors.CredentialTemporarilyUnavailable, "Session is temporarily unavailable.", true)));
         }
         catch (Exception exception)
         {
             Friends.FriendsReadProbeDiagnostics.DispatchFailure(request.Name, exception);
-            return Result(
+            return Finish(
                 BridgeEnvelope.ErrorResponse(
                     request,
                     new BridgeError(BridgeErrorCodes.HostError, "Account operation failed.")));
+        }
+        finally
+        {
+            if (lease is not null) await lease.DisposeAsync();
         }
     }
 
@@ -282,6 +349,10 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
     // Explicitly audited read-only surfaces, not a suffix/prefix heuristic.
     // Authentication and writes, and unaudited reads, remain exclusive.
     private static bool IsIndependentRead(string name) => name is
+        AccountBridgeRuntime.ProfileUnlocksCapability or
+        AccountBridgeRuntime.AppearanceReadEquipped or AccountBridgeRuntime.AppearanceReadChatBubbles or
+        AccountBridgeRuntime.PointsReadSummary or AccountBridgeRuntime.PointsReadCatalog or
+        AccountBridgeRuntime.PointsReadOwned or AccountBridgeRuntime.PointsReadEntries or
         AccountBridgeRequestNames.GetCurrent or
         // A synchronous current-session projection, with no credential refresh
         // or mutation. The opt-in host and generation/event fences still apply.
@@ -294,6 +365,10 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
     // DL-129 option 3: the subset an SCM session may overlap. Current and the
     // identity policy project shared session state and stay exclusive there.
     private static bool IsResourceRead(string name) => name is
+        AccountBridgeRuntime.ProfileUnlocksCapability or
+        AccountBridgeRuntime.AppearanceReadEquipped or AccountBridgeRuntime.AppearanceReadChatBubbles or
+        AccountBridgeRuntime.PointsReadSummary or AccountBridgeRuntime.PointsReadCatalog or
+        AccountBridgeRuntime.PointsReadOwned or AccountBridgeRuntime.PointsReadEntries or
         AccountBridgeRequestNames.ReadFriends or
         AccountBridgeRequestNames.ReadCommunities or
         AccountBridgeRequestNames.ReadCommunityWorkspace or
@@ -329,6 +404,11 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
 
     private static AccountDispatchPriority? ReadPriority(string name) => name switch
     {
+        AccountBridgeRuntime.AppearanceEquip or AccountBridgeRuntime.PointsRedeem => AccountDispatchPriority.Foreground,
+        AccountBridgeRuntime.AppearanceReadEquipped or AccountBridgeRuntime.AppearanceReadChatBubbles => AccountDispatchPriority.Normal,
+        AccountBridgeRuntime.PointsReadSummary or AccountBridgeRuntime.PointsReadOwned => AccountDispatchPriority.Normal,
+        AccountBridgeRuntime.PointsReadCatalog or AccountBridgeRuntime.PointsReadEntries or
+        AccountBridgeRuntime.PointsSyncScm => AccountDispatchPriority.Background,
         // What the visible page or shell is waiting for right now.
         AccountBridgeRequestNames.GetCurrent or AccountBridgeRequestNames.GetGameIdentityPolicy or
         AccountBridgeRequestNames.ReadFriends or AccountBridgeRequestNames.ReadCommunities or
@@ -351,7 +431,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         AccountBridgeRequestNames.ReadFriendRequestPrivacy or
         AccountBridgeRequestNames.ReadRecentlyPlayedPrivacy => AccountDispatchPriority.Normal,
         // Optional logos and avatars: text is already shown without them (DL-117).
-        AccountBridgeRequestNames.ReadCommunityMedia => AccountDispatchPriority.Background,
+        AccountBridgeRequestNames.ReadCommunityMedia or AccountBridgeRuntime.ProfileUnlocksCapability => AccountDispatchPriority.Background,
         _ => null
     };
 
@@ -415,9 +495,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         }
     }
 
-    private async Task<BridgeEnvelope> DispatchCoreAsync(
-        BridgeEnvelope request,
-        CancellationToken cancellationToken)
+    private void ValidateDispatchRequest(BridgeEnvelope request)
     {
         BridgeEnvelopeValidator.ValidateWireShape(request);
         BridgeEnvelopeValidator.RequireCurrentVersion(request);
@@ -433,12 +511,21 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         if (request.Name == AccountBridgeRequestNames.GetCurrent) ValidateRestoreDisplayOption(request);
         if (request.SessionGeneration != _host.Generation)
         {
+            if (request.Name == AccountBridgeRequestNames.WriteCoreSpaces && Auth.OAuthPkceClient.IsCoreSpaceTargetWrite(request.Payload))
+                throw new AccountBridgeHostException(ScmAccountBridgeHost.CoreSpaceTargetChangedCode);
             throw new BridgeStaleGenerationException(
                 request.SessionGeneration,
                 _host.Generation);
         }
 
         BridgeEnvelopeValidator.RequireAccountContext(request.Name, request.AccountContext);
+    }
+
+    private async Task<BridgeEnvelope> DispatchCoreAsync(
+        BridgeEnvelope request,
+        CancellationToken cancellationToken)
+    {
+        ValidateDispatchRequest(request);
         return request.Name switch
         {
             GameIdentityBridge.RequestCode or GameIdentityBridge.Verify or GameIdentityBridge.OpenProfile =>
@@ -476,7 +563,9 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             AccountBridgeRequestNames.ReadAvatar =>
                 BridgeEnvelope.Response(request, await _host.ReadAvatarAsync(RequireCurrentContext(request), cancellationToken)),
             AccountBridgeRequestNames.Login =>
-                ToSessionResponse(request, await _host.LoginAsync(cancellationToken)),
+                ToSessionResponse(request, await (_host is ScmAccountBridgeHost scm
+                    ? scm.LoginAsync(request.CorrelationId!, cancellationToken)
+                    : _host.LoginAsync(cancellationToken))),
             AccountBridgeRequestNames.CancelLogin =>
                 await CancelLoginAsync(request),
             AccountBridgeRequestNames.Logout =>
@@ -496,6 +585,14 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                     await _host.GetPersonalProfileAsync(
                         RequireCurrentContext(request),
                         cancellationToken)),
+            AccountBridgeRuntime.ProfileUnlocksCapability =>
+                await ReadProfileUnlocksAsync(request, cancellationToken).ConfigureAwait(false),
+            AccountBridgeRuntime.AppearanceReadEquipped or AccountBridgeRuntime.AppearanceReadChatBubbles or AccountBridgeRuntime.AppearanceEquip =>
+                await DispatchAppearanceAsync(request, cancellationToken).ConfigureAwait(false),
+            AccountBridgeRuntime.PointsReadSummary or AccountBridgeRuntime.PointsReadCatalog or
+            AccountBridgeRuntime.PointsReadOwned or AccountBridgeRuntime.PointsReadEntries or
+            AccountBridgeRuntime.PointsRedeem or AccountBridgeRuntime.PointsSyncScm =>
+                await DispatchPointsAsync(request, cancellationToken).ConfigureAwait(false),
             "personalProfile.readAccountFacts" =>
                 BridgeEnvelope.Response(request, await _host.ReadAccountFactsAsync(
                     RequireCurrentContext(request), request.Payload, cancellationToken)),
@@ -599,6 +696,16 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             AccountBridgeRequestNames.GetPartyRooms =>
                 BridgeEnvelope.Response(request, await _host.GetPartyRoomsAsync(
                     RequireCurrentContext(request), cancellationToken)),
+            AccountBridgeRequestNames.ReadCoreSpaces =>
+                BridgeEnvelope.Response(request, await _host.ReadCoreSpacesAsync(
+                    RequireCurrentContext(request), request.Payload, cancellationToken)),
+            AccountBridgeRequestNames.WriteCoreSpaces =>
+                BridgeEnvelope.Response(request, await _host.WriteCoreSpacesAsync(
+                    RequireCoreSpaceWriteContext(request), request.Payload, cancellationToken)),
+            AccountBridgeRequestNames.DiscoverRoomLobby or AccountBridgeRequestNames.JoinRoomLobby or
+                AccountBridgeRequestNames.ReadRoomLobbyListing or AccountBridgeRequestNames.WriteRoomLobbyListing =>
+                BridgeEnvelope.Response(request, await _host.RoomLobbyAsync(
+                    RequireCurrentContext(request), request.Name, request.Payload, cancellationToken)),
             AccountBridgeRequestNames.ExecuteFriend =>
                 BridgeEnvelope.Response(request, await _host.ExecuteFriendAsync(
                     RequireCurrentContext(request), request.Payload, cancellationToken)),
@@ -709,6 +816,9 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                     RequireCurrentContext(request), request.Payload, cancellationToken)),
             AccountBridgeRequestNames.SendCommunityChat =>
                 BridgeEnvelope.Response(request, await _host.SendCommunityChatAsync(
+                    RequireCurrentContext(request), request.Payload, cancellationToken)),
+            AccountBridgeRequestNames.ReadChatFeatures =>
+                BridgeEnvelope.Response(request, await _host.ReadChatFeaturesAsync(
                     RequireCurrentContext(request), request.Payload, cancellationToken)),
             AccountBridgeRequestNames.DisbandCommunity =>
                 BridgeEnvelope.Response(request, await _host.DisbandCommunityAsync(
@@ -890,10 +1000,17 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         return BridgeEnvelope.Response(request, result);
     }
 
+    private void OnAuthorizationUpgradeChanged(long generation) =>
+        PublishDomainInvalidation("account.authorizationUpgradeChanged", generation);
+
     private static BridgeEnvelope ToSessionResponse(
         BridgeEnvelope request,
-        AccountBridgeSessionProjection projection) =>
-        BridgeEnvelope.Response(
+        AccountBridgeSessionProjection projection)
+    {
+        var authorizationUpgrade = projection.MissingAuthorizationScopes is { Count: > 0 } missing
+            ? new { required = true, missing }
+            : null;
+        return BridgeEnvelope.Response(
             request,
             new
             {
@@ -902,10 +1019,12 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                 displayName = projection.DisplayName,
                 avatarUrl = projection.AvatarUrl,
                 avatarImageData = projection.AvatarImageData,
-                maskedAccount = projection.MaskedAccount
+                maskedAccount = projection.MaskedAccount,
+                authorizationUpgrade
             },
             projection.Context,
             preserveRequestAccountContext: false);
+    }
 
     private BridgeEnvelope ToProfileResponse(
         BridgeEnvelope request,
@@ -1116,6 +1235,13 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                 legacyFeaturesAvailable = projection.LegacyFeaturesAvailable,
                 availableActions = projection.AvailableActions
             });
+
+    private BridgeAccountContext RequireCoreSpaceWriteContext(BridgeEnvelope request)
+    {
+        try { return RequireCurrentContext(request); }
+        catch (BridgeProtocolException) when (Auth.OAuthPkceClient.IsCoreSpaceTargetWrite(request.Payload))
+        { throw new AccountBridgeHostException(ScmAccountBridgeHost.CoreSpaceTargetChangedCode); }
+    }
 
     private BridgeAccountContext RequireCurrentContext(BridgeEnvelope request)
     {
@@ -1428,9 +1554,10 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         schema.ValueKind == JsonValueKind.Number && schema.TryGetInt32(out var version) && version is 1 or 2 ? version : 0;
 #endif
 
-    private AccountBridgeDispatchResult Result(BridgeEnvelope response)
+    private AccountBridgeDispatchResult Result(BridgeEnvelope response, bool collectingEvents = true)
     {
         AccountReadTiming.Response(response.Name, response.Status, response.Error?.Code);
+        if (!collectingEvents) return new AccountBridgeDispatchResult(response, []);
         lock (_eventGate)
         {
             // No reader may clear another reader's buffered invalidations.
@@ -1454,7 +1581,12 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         lock (_activityGate)
             foreach (var active in _activityCancellations.Values) active.Source.Cancel();
         _host.AccountChanged -= OnAccountChanged;
-        if (_host is ScmAccountBridgeHost scm) scm.GameIdentityChanged -= OnGameIdentityChanged;
+        if (_host is ScmAccountBridgeHost scm)
+        {
+            scm.GameIdentityChanged -= OnGameIdentityChanged;
+            scm.AuthorizationUpgradeChanged -= OnAuthorizationUpgradeChanged;
+            scm.LoginBrowserFallbackChanged -= OnLoginBrowserFallbackChanged;
+        }
         _dispatchGate.Dispose();
     }
 }

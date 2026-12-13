@@ -188,6 +188,7 @@ void main() {
         final binding = FriendsWindowBinding(
           create: (publish) => MenuFriendsSession(port, publish),
           openChat: (_, _) async {},
+          onOpeningFailed: () {},
           openMessages: (_) async {},
           openProfile: (_) async {},
         );
@@ -339,10 +340,19 @@ void main() {
         try {
           await t.pumpWidget(const FriendsWindowApp());
           await t.pumpAndSettle();
-          await fire(t, source, find.byKey(const ValueKey('friends-refresh-')));
+          // Opening the row menu sends no command; selecting chat carries origin.
+          await fire(t, source, find.byKey(const ValueKey('friend-open-f1')));
+          await t.pumpAndSettle();
+          expect(calls.where((c) => c.method == 'action'), isEmpty);
+          await fire(t, source, find.byKey(const ValueKey('friend-chat-f1')));
+          await t.pumpAndSettle();
           final args =
               calls.singleWhere((c) => c.method == 'action').arguments as Map;
-          expect(args['action'], 'refresh');
+          expect(args['action'], 'chat');
+          expect(args['key'], 'f1');
+          expect(args['value'], '');
+          expect(args['opening'], 1);
+          expect(args['revision'], 1);
           expect(
             args['motionSource'],
             source == 'pointer' ? 'pointer' : 'keyboard',

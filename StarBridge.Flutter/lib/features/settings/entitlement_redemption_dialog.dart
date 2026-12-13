@@ -3,12 +3,12 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../account/account_models.dart';
-import 'help_support_action.dart';
 import 'help_support_waiting.dart';
 
 Future<void> showLegacyEntitlementRedemptionDialog(
@@ -38,22 +38,29 @@ Future<void> showLegacyEntitlementRedemptionDialog(
                 session.activeGeneration != owner.generation) {
               return 'sessionChanged';
             }
-            final current = await session.request(
-              'account.getCurrent',
-              payload: const {'schemaVersion': 1},
-            );
-            if (current.accountContext == null ||
-                current.payload['state'] != 'legacySignedIn' ||
-                current.sessionGeneration != owner.generation ||
-                account.value.generation != owner.generation) {
-              return 'sessionChanged';
+            final BridgeRequestOperation redemption;
+            try {
+              final current = await session.request(
+                'account.getCurrent',
+                payload: const {'schemaVersion': 1},
+              );
+              if (current.accountContext == null ||
+                  current.payload['state'] != 'legacySignedIn' ||
+                  current.sessionGeneration != owner.generation ||
+                  session.activeGeneration != owner.generation ||
+                  account.value.generation != owner.generation) {
+                return 'sessionChanged';
+              }
+              redemption = session.beginRequest(
+                'account.redeemLegacyEntitlements',
+                accountContext: current.accountContext,
+                payload: {'schemaVersion': 1, 'code': code},
+                timeout: const Duration(seconds: 50),
+              );
+            } on Object {
+              return 'unavailable';
             }
-            final result = await session.request(
-              'account.redeemLegacyEntitlements',
-              accountContext: current.accountContext,
-              payload: {'schemaVersion': 1, 'code': code},
-              timeout: const Duration(seconds: 50),
-            );
+            final result = await redemption.future;
             if (session.activeGeneration != owner.generation ||
                 account.value.generation != owner.generation) {
               return 'sessionChanged';
@@ -154,6 +161,11 @@ class _EntitlementRedemptionDialogState
         '帳號狀態已變化，請重新開啟此頁面。',
         'Account state changed. Reopen this page.',
       ),
+      'unavailable' => copy(
+        '暂时无法兑换，请稍后重试。',
+        '暫時無法兌換，請稍後重試。',
+        'Redemption is temporarily unavailable. Try again later.',
+      ),
       null => null,
       _ => copy(
         '暂时无法确认兑换结果，已尝试核对权益。请勿重复兑换。',
@@ -161,8 +173,9 @@ class _EntitlementRedemptionDialogState
         'The result is unconfirmed. An entitlement check was attempted. Do not redeem again.',
       ),
     };
-    return AlertDialog(
-      title: Text(copy('兑换', '兌換', 'Redeem')),
+    return StarBridgeAlertDialog(
+      title: copy('兑换', '兌換', 'Redeem'),
+      maxWidth: 420,
       content: SizedBox(
         width: 420,
         child: Column(
@@ -198,6 +211,7 @@ class _EntitlementRedemptionDialogState
                     counterText: '',
                   ),
                   onChanged: (_) => setState(() {}),
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
             ],
@@ -218,15 +232,14 @@ class _EntitlementRedemptionDialogState
         ),
       ),
       actions: [
-        HelpSupportAction(
+        StarBridgeDialogAction.close(
           controlKey: const Key('redemption-close'),
-          onActivate: (source) =>
-              dismissStarBridgeDialog(context, source: source),
-          child: Text(copy('关闭', '關閉', 'Close')),
+          label: copy('关闭', '關閉', 'Close'),
         ),
         if (widget.supported)
-          HelpSupportAction(
+          StarBridgeDialogAction(
             controlKey: const Key('redemption-submit'),
+            label: copy('兑换', '兌換', 'Redeem'),
             kind: StarBridgeActionKind.primary,
             onActivate:
                 _busy || _code.text.trim().isEmpty || _outcome == 'uncertain'
@@ -235,7 +248,6 @@ class _EntitlementRedemptionDialogState
                     _source = source;
                     _submit();
                   },
-            child: Text(copy('兑换', '兌換', 'Redeem')),
           ),
       ],
     );

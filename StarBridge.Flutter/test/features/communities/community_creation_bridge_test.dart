@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/features/communities/community_creation_controller.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
 import 'package:starbridge_flutter/features/communities/community_creation_port.dart';
 
@@ -45,6 +46,50 @@ Map<String, Object?> createdCard({String relationship = 'owner'}) => {
 };
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets(
+      'Organization creation timeout before dispatch=$beforeDispatch',
+      (tester) async {
+        const command = 'communities.create';
+        final held = <String>{};
+        final host = CommunityHarness(
+          capabilities: [command],
+          holdNames: held,
+          responses: {'communities.creationOptions': optionsPayload()},
+        );
+        addTearDown(host.close);
+        final model = CommunityCreationController(
+          host.adapter,
+          host.adapter.invalidations,
+        );
+        addTearDown(model.dispose);
+        await model.load();
+        expect(model.update('name', 'Draft organization'), isTrue);
+        host.requests.clear();
+        held.add(beforeDispatch ? 'account.getCurrent' : command);
+        final pending = model.submit();
+        await tester.pump();
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        await tester.pump(const Duration(seconds: 16));
+        await pending;
+        final outcome = model.outcome;
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        expect(outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+        expect(
+          outcome?.error,
+          beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+        );
+        expect(model.locked, !beforeDispatch);
+        expect(model.draft?['name'], 'Draft organization');
+      },
+    );
+  }
   test(
     'Host preflight validation preserves an editable rejected draft',
     () async {

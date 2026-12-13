@@ -10,6 +10,80 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  test('CONSENT-STATE #39: consent rejection reads back the narrowed event snapshot', () async {
+    final h = Harness();
+    addTearDown(h.close);
+    await h.ready();
+    const on = EventSharingChoice(enabled: true, selectedTypes: 1);
+    const off = EventSharingChoice(enabled: false, selectedTypes: 1);
+    await h.controller.saveChoices({null: on});
+    h.failSave = true;
+    h.failCode = 'privacy_local.sharing_paused';
+    h.beforeSave = () async {
+      final settings = h.snapshot['settings'] as Map;
+      h.snapshot = {
+        ...h.snapshot,
+        'revision': 2,
+        'publicationEnabled': false,
+        'settings': {...settings, 'room': off.toJson()},
+      };
+    };
+    expect(await h.controller.saveChoices({null: off, 'A': on}), isFalse);
+    expect(h.controller.choice(null), off);
+    expect(h.controller.choice('A').effectiveTypes, 0);
+    expect(h.controller.error, 'privacy_local.sharing_paused');
+    expect(h.controller.canEdit, isTrue);
+    expect(h.writes, hasLength(2));
+  });
+  test(
+    'CONSENT-STATE #39: mixed event receipt accepts two revisions',
+    () async {
+      final h = Harness()..revisionStep = 2;
+      addTearDown(h.close);
+      await h.ready();
+      expect(
+        await h.controller.saveChoices({
+          'A': const EventSharingChoice(enabled: true, selectedTypes: 1),
+        }),
+        isTrue,
+      );
+      expect(h.controller.snapshot!['revision'], 2);
+      expect(h.controller.error, isNull);
+    },
+  );
+  test('CONSENT-STATE #28: explicit event save cannot reuse an in-flight directory', () async {
+    final h = Harness();
+    addTearDown(h.close);
+    await h.ready();
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    eventExplicitSave[h.session] = (_, choices, save) async {
+      h.beforeTargetsReply = () {
+        h.beforeTargetsReply = null;
+        entered.complete();
+        return release.future;
+      };
+      unawaited(h.controller.refresh());
+      await entered.future;
+      h.joinedAt = '2026-10-01T00:00:00Z';
+      final result = save((_) {}, () => true);
+      release.complete();
+      return result;
+    };
+
+    expect(
+      await h.controller.saveChoices({
+        'B': const EventSharingChoice(enabled: true, selectedTypes: 1),
+      }),
+      isFalse,
+    );
+    expect(h.writes, isEmpty);
+    expect(h.controller.targets!.communities.last.joinedAt, h.joinedAt);
+  });
+
   test('joined event choice is independent, membership-bound and skips an already-confirmed retry', () async {
     final h = Harness();
     addTearDown(h.close);
@@ -128,7 +202,8 @@ final class Harness {
       if (onFriendRequest != null) 'friendSharing.settings',
     ]);
     subscription = connection.incoming.listen((request) {
-      if (onFriendRequest != null && request.name.startsWith('friendSharing.')) {
+      if (onFriendRequest != null &&
+          request.name.startsWith('friendSharing.')) {
         unawaited(onFriendRequest(request, connection));
       } else {
         unawaited(reply(request));
@@ -141,7 +216,12 @@ final class Harness {
   final codes = ['A', 'B'];
   String subject = 'synthetic-owner';
   String publicationState = 'inactive';
+  String widening = 'available';
   bool failSave = false;
+  String failCode = 'events.write_unconfirmed';
+  int revisionStep = 1;
+  Future<void> Function()? beforeSave;
+  Future<void> Function()? beforeTargetsReply;
   late final BridgeConnection connection;
   late final BridgeClientSession session;
   late final StreamSubscription<BridgeEnvelope> subscription;
@@ -158,10 +238,12 @@ final class Harness {
   Future<void> reply(BridgeEnvelope request) async {
     if (request.name == 'eventSharing.save') {
       writes.add(request);
+      await beforeSave?.call();
       if (!failSave) {
         snapshot = {
           'schemaVersion': 1,
-          'revision': (request.payload['expectedRevision'] as int) + 1,
+          'revision':
+              (request.payload['expectedRevision'] as int) + revisionStep,
           'operationId': request.payload['operationId'],
           'appliedAt': DateTime.now().toUtc().toIso8601String(),
           'publicationEnabled': request.payload['publicationEnabled'],
@@ -170,40 +252,46 @@ final class Harness {
       }
     }
     final failed = request.name == 'eventSharing.save' && failSave;
-    await connection.send(
-      BridgeEnvelope(
-        protocolVersion: 1,
-        messageType: 'response',
-        name: request.name,
-        correlationId: request.correlationId,
-        sessionGeneration: request.sessionGeneration,
-        accountContext: BridgeAccountContext(
-          environment: 'test',
-          authority: 'scm',
-          subject: subject,
-        ),
-        status: failed ? 'error' : 'ok',
-        error: failed
-            ? const BridgeErrorBody(
-                code: 'events.write_unconfirmed',
-                message: 'fixture',
-                retryable: false,
-              )
-            : null,
-        payload: request.name == 'account.getCurrent'
-            ? {'schemaVersion': 1, 'state': 'signedIn'}
-            : request.name == 'privacy.communityTargets'
-            ? {
-                'schemaVersion': 2,
-                'primaryFleetCode': null,
-                'communities': [
-                  for (final code in codes)
-                    {'code': code, 'name': code, 'joinedAt': joinedAt},
-                ],
-              }
-            : {'snapshot': snapshot, 'state': publicationState},
+    final response = BridgeEnvelope(
+      protocolVersion: 1,
+      messageType: 'response',
+      name: request.name,
+      correlationId: request.correlationId,
+      sessionGeneration: request.sessionGeneration,
+      accountContext: BridgeAccountContext(
+        environment: 'test',
+        authority: 'scm',
+        subject: subject,
       ),
+      status: failed ? 'error' : 'ok',
+      error: failed
+          ? BridgeErrorBody(
+              code: failCode,
+              message: 'fixture',
+              retryable: false,
+            )
+          : null,
+      payload: request.name == 'account.getCurrent'
+          ? {'schemaVersion': 1, 'state': 'signedIn'}
+          : request.name == 'privacy.communityTargets'
+          ? {
+              'schemaVersion': 2,
+              'primaryFleetCode': null,
+              'communities': [
+                for (final code in codes)
+                  {'code': code, 'name': code, 'joinedAt': joinedAt},
+              ],
+            }
+          : {
+              'snapshot': snapshot,
+              'state': publicationState,
+              'widening': widening,
+            },
     );
+    if (request.name == 'privacy.communityTargets') {
+      await beforeTargetsReply?.call();
+    }
+    await connection.send(response);
   }
 
   Future<void> ready() async {

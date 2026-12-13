@@ -16,6 +16,65 @@ void main() {
   final b = projectProfileShip(
     const LocalHangarShip(id: 'b', title: 'Carrack', cn: '克拉克', priceUsd: 600),
   ).withFormerOwnership(true);
+  testWidgets('profile favorite picker excludes log-only former ships', (
+    tester,
+  ) async {
+    viewport(tester, const Size(800, 900));
+    final snapshot = projectLocalProfile(
+      const PersonalProfileSnapshot.signedOut(),
+      {'favoriteShipIds': ['log-only', 'ordinary']},
+      const LocalHangarSnapshot(
+        revision: 1,
+        ships: [],
+        formerShips: [
+          LocalHangarShip(
+            id: 'log-only',
+            title: 'Example Log Ship',
+            fromLog: true,
+          ),
+          LocalHangarShip(id: 'ordinary', title: 'Example Former Ship'),
+        ],
+      ),
+      null,
+    );
+    expect(snapshot.favoriteShips.map((ship) => ship.identity.runtimeId), [
+      'ordinary',
+    ]);
+    final local = snapshot.local!;
+    expect(local.retainedChoices.map((ship) => ship.identity.runtimeId), [
+      'ordinary',
+    ]);
+
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: ProfileFavoriteDialog(
+            local: local,
+            selected: const [],
+            capacity: 3,
+            reserved: const {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('profile-favorite-log-only')), findsNothing);
+    expect(find.textContaining('Example Log Ship'), findsNothing);
+    final ordinary = find.byKey(const Key('profile-favorite-ordinary'));
+    expect(ordinary, findsOneWidget);
+    expect(find.text('Example Former Ship · 曾拥有'), findsOneWidget);
+    await tester.tap(ordinary);
+    await tester.pumpAndSettle();
+    final tile = tester.widget<StarBridgeCheckboxTile>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is StarBridgeCheckboxTile &&
+            widget.controlKey == const Key('profile-favorite-ordinary'),
+      ),
+    );
+    expect(tile.value, isTrue);
+  });
+
   testWidgets('favorite card and details identify formerly owned model', (
     tester,
   ) async {

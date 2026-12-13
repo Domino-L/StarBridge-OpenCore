@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -141,6 +142,7 @@ void main() {
           find.byWidgetPredicate(
             (w) => w is MenuAvatarActions && w.name == '我',
           ),
+          buttons: kSecondaryButton,
         );
         await frames(t);
         // Do not scroll the menu to make an initially clipped row pass.
@@ -202,7 +204,7 @@ void main() {
 
           await t.ensureVisible(avatar());
           await frames(t);
-          await t.tap(avatar());
+          await t.tap(avatar(), buttons: kSecondaryButton);
           await frames(t);
           expect(row('avatar-profile'), findsOneWidget);
           expect(opened, isEmpty);
@@ -215,7 +217,7 @@ void main() {
           await frames(t);
           await t.ensureVisible(avatar());
           await frames(t);
-          await t.tap(avatar());
+          await t.tap(avatar(), buttons: kSecondaryButton);
           await frames(t);
           await choose(t, 'pointer', '查看个人页面', row('avatar-profile'));
           await frames(t);
@@ -235,7 +237,7 @@ void main() {
     }
     for (final outcome in ['accepted', 'rejected', 'unknown', 'invalidated']) {
       testWidgets(
-        '$suite actual friend owner $outcome keeps prepare/confirm/result authority',
+        '$suite actual friend owner $outcome keeps confirm/run/result authority',
         (t) async {
           size(t, const Size(900, 1000));
           final port = CommandPort(),
@@ -272,31 +274,33 @@ void main() {
               ),
             );
             await frames(t);
-            await t.tap(find.byKey(ValueKey<String>(oldKey)));
+            await t.tap(
+              find.byKey(ValueKey<String>(oldKey)),
+              buttons: kSecondaryButton,
+            );
             await frames(t);
             await t.tap(find.byKey(ValueKey('friend-remove-$oldKey')));
             await frames(t);
+            // Removing asks first in the renderer; nothing is written yet.
             expect(port.writes, isEmpty);
-            expect(view.value.confirmation?.action, 'remove');
-            final token = view.value.confirmation!.token;
+            final confirm = find.byKey(
+              const ValueKey('starbridge-danger-confirm-action'),
+            );
+            expect(confirm, findsOneWidget);
             if (outcome == 'invalidated') {
               port.events.add(null);
               await t.pump();
               await t.pump();
-              session.act('confirm', token, '');
-              session.act('prepare', oldKey, 'remove');
+              await fire(t, 'pointer', confirm);
+              await frames(t);
+              session.act('confirm', oldKey, 'remove');
               expect(session.profileTarget(oldKey), isNull);
               expect(port.writes, isEmpty);
-              expect(view.value.confirmation, isNull);
               expect(nativeViewportMenus.value, 0);
               answer(port, directory('friend', ref: 'different-private-ref'));
               await frames(t);
             } else {
-              await fire(
-                t,
-                'pointer',
-                find.byKey(ValueKey('friends-confirm-$token')),
-              );
+              await fire(t, 'pointer', confirm);
               await frames(t);
               expect(port.writes, hasLength(1));
               expect(port.writes.single.action, 'remove');
@@ -318,10 +322,7 @@ void main() {
                 outcome == 'accepted' ? 'success.remove' : outcome,
               );
               expect(view.value.requiresRefresh, outcome != 'accepted');
-              expect(sources, [
-                InteractionSource.pointer,
-                InteractionSource.pointer,
-              ]);
+              expect(sources, [InteractionSource.pointer]);
             }
             expect(t.takeException(), isNull);
           } finally {

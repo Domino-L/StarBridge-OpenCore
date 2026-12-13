@@ -8,7 +8,7 @@ import 'achievement_collection_controller.dart';
 import 'achievement_collection_port.dart';
 import 'achievement_read_scope.dart';
 
-/// Owns one bounded collection and numeric viewport state for a feature session.
+/// Owns one bounded collection and presentation revision for a feature session.
 /// Constructing the feature starts no reads. Pages borrow, and never own, it.
 final class AchievementCollectionSession {
   AchievementCollectionSession({
@@ -23,7 +23,9 @@ final class AchievementCollectionSession {
     account.addListener(_scopeChanged);
     mode?.addListener(_scopeChanged);
     if (port case AchievementCollectionInvalidations source) {
-      _invalidations = source.invalidations.listen((_) => _resetViewport());
+      _invalidations = source.invalidations.listen(
+        (_) => _invalidatePresentation(),
+      );
     }
   }
   final ValueListenable<AccountProjection> account;
@@ -36,9 +38,7 @@ final class AchievementCollectionSession {
   StreamSubscription<void>? _invalidations;
   late Object _scope;
   bool _disposed = false;
-  double _scrollOffset = 0;
   int _viewEpoch = 0;
-  double get scrollOffset => _scrollOffset;
   int get viewEpoch => _viewEpoch;
 
   AchievementCollectionController get collection {
@@ -57,27 +57,17 @@ final class AchievementCollectionSession {
   Future<void> activate() =>
       _disposed ? Future.value() : collection.ensureLoaded();
 
-  void rememberScroll(double offset, {required int expectedEpoch}) {
-    if (!_disposed &&
-        expectedEpoch == _viewEpoch &&
-        offset.isFinite &&
-        offset >= 0) {
-      _scrollOffset = offset;
-    }
-  }
-
   void _scopeChanged() {
     final next = achievementReadScope(account.value, mode);
     if (next == _scope) return;
     _scope = next;
     if (_collection?.preservesScopePresentation == true) return;
-    _resetViewport();
+    _invalidatePresentation();
   }
 
-  void _resetViewport() {
+  void _invalidatePresentation() {
     if (_disposed) return;
     _viewEpoch++;
-    _scrollOffset = 0;
   }
 
   void dispose() {

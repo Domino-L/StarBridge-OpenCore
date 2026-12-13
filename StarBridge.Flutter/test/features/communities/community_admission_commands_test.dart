@@ -1,8 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/communities/community_admissions_port.dart';
+import 'package:starbridge_flutter/features/communities/community_management_controller.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 
 import 'bridge_communities_test.dart' show CommunityHarness;
+import 'community_admissions_test.dart' show admissionsPayload;
 
 CommunityAdmissionIntent intent(
   CommunityAdmissionAction action, {
@@ -18,6 +20,55 @@ CommunityAdmissionIntent intent(
 );
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets('Admission approval timeout before dispatch=$beforeDispatch', (
+      tester,
+    ) async {
+      const command = 'communities.manageAdmissions';
+      final held = <String>{};
+      const readCommand = 'communities.admissions';
+      final page = admissionsPayload();
+      (page['access'] as Map)['canDecideApplications'] = true;
+      ((page['items'] as List).single as Map)['hasAvatar'] = false;
+      final host = CommunityHarness(
+        capabilities: [readCommand, command],
+        holdNames: held,
+        responses: {readCommand: page},
+      );
+      addTearDown(host.close);
+      final model = CommunityManagementController(host.adapter, 'a' * 32);
+      addTearDown(model.dispose);
+      await model.load();
+      expect(model.page, isNotNull);
+      host.requests.clear();
+      held.add(beforeDispatch ? 'account.getCurrent' : command);
+      final pending = model.execute(
+        CommunityAdmissionAction.approve,
+        entryRef: 'b' * 32,
+      );
+      await tester.pump();
+      expect(host.requestNames, [
+        'account.getCurrent',
+        if (!beforeDispatch) command,
+      ]);
+      held.clear();
+      await tester.pump(const Duration(seconds: 16));
+      await pending;
+      expect(host.requestNames, [
+        'account.getCurrent',
+        if (!beforeDispatch) command,
+        'account.getCurrent',
+        readCommand,
+      ]);
+      expect(model.outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+      expect(
+        model.outcome?.error,
+        beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+      );
+      expect(model.locked, isFalse);
+      expect(model.page?.items, hasLength(1));
+    });
+  }
   for (final action in CommunityAdmissionAction.values) {
     test(
       '$action sends one scoped intent through dedicated write capability',

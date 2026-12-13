@@ -160,7 +160,7 @@ internal static partial class AccountSessionRestoreTests
                 local.ConfirmIdentity(source.Revision, Guid.NewGuid().ToString("N"), new(source.SelectedSourceKey!, Guid.NewGuid().ToString("N"),
                     "Pilot-Example", DateTimeOffset.UtcNow, "history", true, false), () => true);
             }
-            var settings = CreateEnvironmentSettings(); Options = ScmOAuthOptions.Create(settings);
+            var settings = CreateEnvironmentSettings(); Options = RelayTestOptions.From(settings);
             VaultPath = Path.Combine(Root, "scm-token-vault.json"); Vault = new(VaultPath);
             Vault.SaveRefreshToken(Options.AuthorityId + ":synthetic-cold-owner", "synthetic-cold-refresh");
             Owner = new(settings.EnvironmentName, Options.AuthorityId, "synthetic-cold-owner");

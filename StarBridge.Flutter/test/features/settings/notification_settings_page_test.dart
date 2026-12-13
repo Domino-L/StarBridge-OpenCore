@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/localization/notification_settings_strings.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
@@ -15,7 +16,41 @@ import 'package:starbridge_flutter/features/settings/notification_settings_page.
 import 'package:starbridge_flutter/features/settings/notification_settings_channels.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_comparison.dart';
 
+import 'package:starbridge_flutter/platform/bridge/activity_protocol.dart';
+
+import '../../_support/organization_activity_wire.dart';
+
 void main() {
+  for (final enabled in [false, true]) {
+    testWidgets(
+      'schedule reminder master is only shown with the event capability: $enabled',
+      (tester) async {
+        final wire = ActivityWire(eventCapability: enabled);
+        final module = createNotificationSettingsModule(
+          InMemoryNotificationSettingsAdapter.forReview(),
+        );
+        await module.initialize();
+        addTearDown(() async {
+          module.dispose();
+          await wire.session.close();
+        });
+        await tester.pumpWidget(
+          _app(NotificationSettingsPage(module: module, session: wire.session)),
+        );
+        await tester.pumpAndSettle();
+        final control = find.byKey(const Key('notification-event-reminders'));
+        expect(control, enabled ? findsOneWidget : findsNothing);
+        if (enabled) {
+          expect(tester.widget<Switch>(control).value, isTrue);
+          ActivityProtocol.of(wire.session)
+              .rememberBlock('activities.upgradeRequired');
+          await tester.pumpAndSettle();
+          expect(control, findsNothing);
+        }
+      },
+    );
+  }
+
   for (final width in [390.0, 1200.0]) {
     testWidgets(
       'desktop child retains its preference when master is off at $width',
@@ -61,11 +96,11 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(master);
+        await _tapChannelRow(tester, master);
         await tester.pumpAndSettle();
         expect(tester.widget<Switch>(child).onChanged, isNull);
         expect(tester.widget<Switch>(child).value, isTrue);
-        await tester.tap(master);
+        await _tapChannelRow(tester, master);
         await tester.pumpAndSettle();
         expect(tester.widget<Switch>(child).onChanged, isNotNull);
         expect(tester.widget<Switch>(child).value, isTrue);
@@ -125,12 +160,12 @@ void main() {
       ),
     );
     expect(tester.widget<Switch>(trade).value, isTrue);
-    await tester.tap(trade);
+    await _tapChannelRow(tester, trade);
     await tester.pumpAndSettle();
     expect(value.channels.tradeWindowsEnabled, isFalse);
-    await tester.tap(trade);
+    await _tapChannelRow(tester, trade);
     await tester.pumpAndSettle();
-    await tester.tap(master);
+    await _tapChannelRow(tester, master);
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(trade).onChanged, isNull);
     expect(tester.widget<Switch>(trade).value, isTrue);
@@ -217,7 +252,7 @@ void main() {
     await tester.pumpAndSettle();
     final master = find.byKey(const Key('notification-channel-windows'));
     final trade = find.byKey(const Key('notification-channel-trade'));
-    await tester.tap(trade);
+    await _tapChannelRow(tester, trade);
     await tester.pumpAndSettle();
     expect(
       sameNotificationSettings(
@@ -229,10 +264,10 @@ void main() {
       isTrue,
       reason: 'only the trade field changes',
     );
-    await tester.tap(master);
+    await _tapChannelRow(tester, master);
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(trade).value, isFalse);
-    await tester.tap(master);
+    await _tapChannelRow(tester, master);
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(trade).onChanged, isNotNull);
     expect(tester.widget<Switch>(trade).value, isFalse);
@@ -271,7 +306,10 @@ void main() {
     final badge = find.byKey(const Key('notification-recommended'));
     expect(badge, findsOneWidget);
     expect(find.text('推荐开启'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('notification-channel-windows')));
+    await _tapChannelRow(
+      tester,
+      find.byKey(const Key('notification-channel-windows')),
+    );
     await tester.pumpAndSettle();
     expect(value.channels.windowsDesktopEnabled, isTrue);
     expect(badge, findsNothing);
@@ -301,7 +339,9 @@ void main() {
       find.byKey(const Key('notification-source-rules-panel')),
       findsOneWidget,
     );
-    expect(find.textContaining('单独设置免打扰'), findsOneWidget);
+    expect(find.textContaining('单独设置免打扰'), findsNothing);
+    expect(find.byKey(const Key('global-quiet-settings')), findsNothing);
+    expect(find.byKey(const Key('quiet-toggle')), findsNothing);
     expect(
       tester
           .widget<Switch>(find.byKey(const Key('notification-channel-windows')))
@@ -480,6 +520,20 @@ void main() {
       expect(visibleCopy, isNot(contains('simulated controls')));
     }
   });
+}
+
+Future<void> _tapChannelRow(WidgetTester tester, Finder control) async {
+  final row = find.ancestor(
+    of: control,
+    matching: find.byType(StarBridgeSwitch),
+  );
+  final label = find.descendant(
+    of: row,
+    matching: find.text(tester.widget<StarBridgeSwitch>(row).label),
+  );
+  await tester.ensureVisible(label);
+  expect(label.hitTestable(), findsOneWidget);
+  await tester.tap(label.hitTestable());
 }
 
 Widget _app(Widget home) {

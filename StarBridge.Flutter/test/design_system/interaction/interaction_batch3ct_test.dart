@@ -371,9 +371,12 @@ void main() {
           update(() => current = MenuNotice(notice.title, notice.message));
           await t.pump();
           expect(find.text(notice.title), findsOneWidget);
+          // The payload carries only redacted text and the delivery counter
+          // (c6189608c); a local dismissal adds no acknowledgement field.
           expect(current.toMap(), {
             'title': notice.title,
             'message': notice.message,
+            'sequence': 0,
           });
         } finally {
           await detach(t);

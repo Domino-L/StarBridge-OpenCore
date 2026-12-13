@@ -7,6 +7,7 @@ environment:
   sdk: ^3.13.2
 
 dependencies:
+  clock: ^1.1.2
   crypto: ^3.0.7
   flutter:
     sdk: flutter
@@ -18,6 +19,7 @@ dependencies:
   video_player_win: ^3.2.2
 
 dev_dependencies:
+  fake_async: ^1.3.3
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
@@ -26,6 +28,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/points-shop/
     # Includes the approved startup mark and its separately animated center star.
     - assets/brand/
     - assets/brand/small_icons/dark_surface/
@@ -39,10 +42,12 @@ flutter:
     - assets/font-licenses/
     - assets/legal/
     - assets/profile-wallpapers/
+    - assets/profile-wallpapers/thumbs/
     - assets/ships/
     # Optional local WPF system media; the UI also supports a neutral fallback.
     - assets/systems/
     - assets/home-scenes/
+    - assets/daily-sign/
 
   fonts:
     - family: Source Sans 3

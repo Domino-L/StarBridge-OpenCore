@@ -18,6 +18,7 @@ import 'notification_settings_common.dart';
 import 'notification_settings_models.dart';
 import '../../platform/host/desktop_notification_port.dart';
 import 'desktop_notification_test_button.dart';
+import '../tools/key_bindings_port.dart';
 
 class NotificationChannelPanel extends StatelessWidget {
   const NotificationChannelPanel({
@@ -27,6 +28,7 @@ class NotificationChannelPanel extends StatelessWidget {
     this.showSound = true,
     this.desktop,
     this.onPreviewRally,
+    this.keyBindings,
     super.key,
   });
 
@@ -35,6 +37,7 @@ class NotificationChannelPanel extends StatelessWidget {
   final DesktopNotificationPort? desktop;
   // Shows a sample rally alert; null when the Host cannot.
   final Future<void> Function()? onPreviewRally;
+  final KeyBindingsPort? keyBindings;
   final bool enabled;
   final Future<bool> Function(NotificationSettingsValue settings) onSave;
 
@@ -230,7 +233,8 @@ class NotificationChannelPanel extends StatelessWidget {
                   'settings.notification.channels.rally.description',
               value: channels.rallyAlertsEnabled,
               // The preview button below belongs to this row.
-              showDivider: onPreviewRally == null,
+              showDivider:
+                  onPreviewRally == null && settings.rallyHotkeys == null,
               enabled: enabled,
               onChanged: (value) => onSave(
                 settings.copyWith(
@@ -244,6 +248,21 @@ class NotificationChannelPanel extends StatelessWidget {
               ),
               badgeKey: 'settings.notification.scope.device',
             ),
+            if (settings.rallyHotkeys case final bindings?)
+              Padding(
+                padding: EdgeInsetsDirectional.only(
+                  start: tokens.icons.medium + tokens.space.sm,
+                  bottom: tokens.space.sm,
+                ),
+                child: RallyHotkeySettingsCard(
+                  bindings: bindings,
+                  inUse: settings.rallyHotkeysInUse,
+                  enabled: enabled,
+                  keyBindings: keyBindings,
+                  onChanged: (keys) =>
+                      onSave(settings.copyWith(rallyHotkeys: keys)),
+                ),
+              ),
             if (onPreviewRally != null)
               Container(
                 alignment: AlignmentDirectional.centerStart,

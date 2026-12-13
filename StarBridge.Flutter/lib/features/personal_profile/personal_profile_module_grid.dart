@@ -19,12 +19,14 @@ import 'personal_profile_achievement_showcase.dart';
 import 'personal_profile_showcase_items.dart';
 import 'personal_profile_showcases.dart';
 import '../gameplay_time/gameplay_time_controller.dart';
+import '../points_shop/points_scope.dart';
+import '../points_shop/points_shop_models.dart' show favoriteShowcaseSlotItemId;
 import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_module_controls.dart';
-import 'personal_profile_showcase_bodies.dart';
 import 'personal_profile_showcase_frame.dart';
 import 'personal_profile_module_surface.dart';
+import 'profile_showcase_limit_notice.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
@@ -35,7 +37,6 @@ class PersonalProfileModuleGrid extends StatefulWidget {
     required this.editing,
     required this.layout,
     required this.onLayoutChanged,
-    this.onEditPositions,
     this.isVisitor = false,
     this.includeLocalTime = false,
     this.gameplayTime,
@@ -58,7 +59,6 @@ class PersonalProfileModuleGrid extends StatefulWidget {
   final bool editing;
   final List<PersonalProfileModuleLayoutItem> layout;
   final ValueChanged<List<PersonalProfileModuleLayoutItem>> onLayoutChanged;
-  final VoidCallback? onEditPositions;
 
   @override
   State<PersonalProfileModuleGrid> createState() =>
@@ -67,7 +67,6 @@ class PersonalProfileModuleGrid extends StatefulWidget {
 
 class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
   StarBridgeDialogRoute<List<String>>? _selectionRoute;
-  NavigatorState? _selectionNavigator;
   StarBridgeDialogRoute<void>? _detailsRoute;
   String? _detailsModuleId;
   PersonalProfileShipSummary? _detailsShip;
@@ -185,16 +184,13 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
     }
   }
 
+  /// Retires the ship selection through its own navigator (a panel keeps
+  /// its dialogs in the panel's navigator, not the root), after the frame
+  /// when called during build or dispose.
   void _closeSelection() {
     final route = _selectionRoute;
-    final navigator = _selectionNavigator;
     _selectionRoute = null;
-    _selectionNavigator = null;
-    if (route != null && navigator != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (navigator.mounted && route.isActive) navigator.removeRoute(route);
-      });
-    }
+    retireStarBridgeDialog(route);
   }
 
   @override
@@ -207,29 +203,29 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
   @override
   Widget build(BuildContext context) {
     final normalized = PersonalProfileLayout.singleColumn(widget.layout);
-    final visible = normalized.where((item) => item.isVisible).toList()
-      ..sort((first, second) => first.position.compareTo(second.position));
+    final visible =
+        normalized
+            .where(
+              (item) =>
+                  item.isVisible &&
+                  !PersonalProfileShowcaseIds.belongsInSideRail(item.moduleId),
+            )
+            .toList()
+          ..sort((first, second) => first.position.compareTo(second.position));
     final hidden = normalized
-        .where((item) => !item.isVisible)
+        .where(
+          (item) =>
+              !item.isVisible &&
+              !PersonalProfileShowcaseIds.belongsInSideRail(item.moduleId),
+        )
         .map((item) => item.moduleId)
         .toList();
-    if (widget.projection.local != null) {
-      if (ProfileFavoriteModules.canAdd(normalized) ||
-          hidden.any(PersonalProfileModuleIds.isFavorite)) {
-        hidden.insert(0, ProfileFavoriteModules.addAction);
-      } else if (ProfileFavoriteModules.count(normalized) >=
-          ProfileFavoriteModules.maxModules) {
-        hidden.insert(0, ProfileFavoriteModules.limitNotice);
-      }
-    }
     final tokens = context.tokens;
     // A showcase with nothing for this viewer is skipped by the column; with
     // playtime gone to the rail (user 11-11) a page may have nothing else, and
     // then the empty-page text must still show.
     bool showsNothing(PersonalProfileModuleLayoutItem item) =>
         switch (item.moduleId) {
-          PersonalProfileShowcaseIds.tradeCard =>
-            widget.projection.publicFacts == null,
           // A visitor's list comes from the server; the owner's needs the
           // local achievements scope, which an offline page does not have.
           PersonalProfileShowcaseIds.achievements =>
@@ -253,23 +249,100 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
         ),
       );
     }
-    void add(String moduleId) => _apply(
-      context,
-      moduleId == ProfileFavoriteModules.addAction
-          ? PersonalProfileLayoutMutation(
-              layout: ProfileFavoriteModules.add(normalized),
-            )
-          : PersonalProfileLayout.show(
-              normalized,
-              moduleId,
-              requestedPosition:
-                  visible.length * PersonalProfileLayout.columnCount,
-            ),
-    );
+    void add(String moduleId, int allowed) {
+      if (PersonalProfileModuleIds.isFavorite(moduleId) &&
+          !ProfileFavoriteModules.canAdd(normalized, allowed: allowed)) {
+        return;
+      }
+      _apply(
+        context,
+        moduleId == ProfileFavoriteModules.addAction
+            ? PersonalProfileLayoutMutation(
+                layout: ProfileFavoriteModules.add(
+                  normalized,
+                  allowed: allowed,
+                ),
+              )
+            : PersonalProfileLayout.show(
+                normalized,
+                moduleId,
+                // R1 P2-4: after every occupied row, including the hidden
+                // side-rail entries that still hold a place in the layout.
+                requestedPosition: normalized
+                    .where((item) => item.isVisible && item.position >= 0)
+                    .fold<int>(
+                      0,
+                      (end, item) =>
+                          (item.position ~/ PersonalProfileLayout.columnCount +
+                                      1) *
+                                  PersonalProfileLayout.columnCount >
+                              end
+                          ? (item.position ~/
+                                        PersonalProfileLayout.columnCount +
+                                    1) *
+                                PersonalProfileLayout.columnCount
+                          : end,
+                    ),
+              ),
+      );
+    }
+
     final gap = tokens.space.md;
     // The grid is always the single column, also when built on its own.
     return ProfileShowcaseScope(
-      child: _column(context, normalized, visible, hidden, add, gap),
+      child: _column(
+        context,
+        normalized,
+        visible,
+        widget.editing ? _editToolbar(normalized, hidden, add) : null,
+        gap,
+      ),
+    );
+  }
+
+  Widget _editToolbar(
+    List<PersonalProfileModuleLayoutItem> layout,
+    List<String> hidden,
+    void Function(String, int) add,
+  ) {
+    final saved =
+        widget.projection.local?.confirmedModuleLayout ??
+        widget.projection.moduleLayout;
+    final hasHiddenFavorite = hidden.any(PersonalProfileModuleIds.isFavorite);
+    final slots = PointsScope.maybeOf(context)?.slots;
+    int allowed() => ProfileFavoriteModules.allowed(
+      slots?.totalOf(favoriteShowcaseSlotItemId),
+      saved,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListenableBuilder(
+          listenable: slots?.changes ?? const AlwaysStoppedAnimation(null),
+          builder: (context, _) {
+            final limit = allowed();
+            return PersonalProfileLayoutToolbar(
+              hiddenModuleIds: [
+                if (widget.projection.local != null &&
+                    ProfileFavoriteModules.canAdd(layout, allowed: limit))
+                  ProfileFavoriteModules.addAction
+                else if ((widget.projection.local != null ||
+                        hasHiddenFavorite) &&
+                    ProfileFavoriteModules.visibleCount(layout) >= limit)
+                  ProfileFavoriteModules.limitNotice,
+                ...hidden,
+              ],
+              favoriteLimit: limit,
+              onAdd: (id) => add(id, allowed()),
+            );
+          },
+        ),
+        ProfileShowcaseLimitNotice(
+          layout: layout,
+          saved: saved,
+          onLayoutChanged: _emit,
+        ),
+      ],
     );
   }
 
@@ -277,26 +350,24 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
     BuildContext context,
     List<PersonalProfileModuleLayoutItem> normalized,
     List<PersonalProfileModuleLayoutItem> visible,
-    List<String> hidden,
-    ValueChanged<String> add,
+    Widget? toolbar,
     double gap,
   ) {
     return Column(
       key: const Key('profile-module-grid'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.editing) ...[
-          PersonalProfileLayoutToolbar(hiddenModuleIds: hidden, onAdd: add),
-          SizedBox(height: gap),
-        ],
+        if (toolbar != null) ...[toolbar, SizedBox(height: gap)],
         for (final (index, child) in [
           for (var index = 0; index < visible.length; index++)
             if (_buildModule(
                   context,
                   normalized,
                   visible[index],
-                  first: index == 0,
-                  last: index == visible.length - 1,
+                  above: index == 0 ? null : visible[index - 1],
+                  below: index == visible.length - 1
+                      ? null
+                      : visible[index + 1],
                 )
                 case final child?)
               KeyedSubtree(
@@ -312,17 +383,12 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
     BuildContext context,
     List<PersonalProfileModuleLayoutItem> normalized,
     PersonalProfileModuleLayoutItem item, {
-    bool first = false,
-    bool last = false,
+    PersonalProfileModuleLayoutItem? above,
+    PersonalProfileModuleLayoutItem? below,
   }) {
     final controls = widget.editing
         ? PersonalProfileModuleControls(
             item: item,
-            onEditPositions:
-                !widget.visitorView &&
-                    item.moduleId == PersonalProfileModuleIds.skilledRoles
-                ? widget.onEditPositions
-                : null,
             onEditShips:
                 PersonalProfileModuleIds.isFavorite(item.moduleId) &&
                     widget.projection.local != null
@@ -331,18 +397,12 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
                       widget.onAchievementPicksChanged != null
                 ? _pickAchievements
                 : null,
-            onMoveUp: first
+            onMoveUp: above == null
                 ? null
-                : () => _apply(
-                    context,
-                    PersonalProfileLayout.step(normalized, item.moduleId, -1),
-                  ),
-            onMoveDown: last
+                : () => _swap(normalized, item, above),
+            onMoveDown: below == null
                 ? null
-                : () => _apply(
-                    context,
-                    PersonalProfileLayout.step(normalized, item.moduleId, 1),
-                  ),
+                : () => _swap(normalized, item, below),
             onRemove: () => _apply(
               context,
               PersonalProfileLayout.hide(normalized, item.moduleId),
@@ -382,12 +442,6 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
         summary: widget.projection.hangarSummary,
         span: PersonalProfileModuleSize.three.span,
         headerTrailing: controls,
-      ),
-      PersonalProfileModuleIds.skilledRoles => PersonalProfileModuleSurface(
-        icon: StarBridgeIconSemantic.operation,
-        titleKey: 'profile.position.title',
-        headerTrailing: controls,
-        child: ProfileRolesShowcase(projection: widget.projection),
       ),
       _ when PersonalProfileShowcaseIds.isShowcaseOnly(item.moduleId) =>
         buildProfileShowcaseItem(
@@ -449,6 +503,22 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
     }
   }
 
+  void _swap(
+    List<PersonalProfileModuleLayoutItem> layout,
+    PersonalProfileModuleLayoutItem item,
+    PersonalProfileModuleLayoutItem neighbor,
+  ) {
+    _emit([
+      for (final entry in layout)
+        if (entry.moduleId == item.moduleId)
+          entry.copyWith(position: neighbor.position)
+        else if (entry.moduleId == neighbor.moduleId)
+          entry.copyWith(position: item.position)
+        else
+          entry,
+    ]);
+  }
+
   /// Every layout edit leaves here, so the 4th-ship slot always sits where
   /// the current layout puts it, not where the read put it.
   void _emit(List<PersonalProfileModuleLayoutItem> layout) =>
@@ -465,14 +535,12 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
   ) async {
     if (_selectionRoute?.isActive == true) return;
     final originalProjection = widget.projection;
-    final navigator = Navigator.of(context, rootNavigator: true);
     late StarBridgeDialogRoute<List<String>> route;
     final result = await showStarBridgeDialog<List<String>>(
       context,
       onRouteCreated: (created) {
         route = created;
         _selectionRoute = created;
-        _selectionNavigator = navigator;
       },
       builder: (_) => ProfileFavoriteDialog(
         local: originalProjection.local!,
@@ -487,10 +555,7 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
         ),
       ),
     );
-    if (identical(_selectionRoute, route)) {
-      _selectionRoute = null;
-      _selectionNavigator = null;
-    }
+    if (identical(_selectionRoute, route)) _selectionRoute = null;
     if (!mounted ||
         !widget.editing ||
         result == null ||

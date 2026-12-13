@@ -6,6 +6,7 @@ import 'community_invite_port.dart';
 import 'community_invitation_send_port.dart';
 import 'community_chat_port.dart';
 import 'community_chat_send_port.dart';
+import 'community_chat_features.dart';
 import 'community_preset_port.dart';
 import 'community_announcements_port.dart';
 import 'community_announcement_write_port.dart';
@@ -24,7 +25,8 @@ mixin CommunityBridgeCommunication on CommunityBridgeTransport
         CommunityAnnouncementWritePort,
         CommunityChatPort,
         CommunityChatPreviewPort,
-        CommunityChatSendPort {
+        CommunityChatSendPort,
+        CommunityChatFeaturesPort {
   @override
   bool get communityPresetsAvailable =>
       !isClosed && session.hostCapabilities.contains('overlay.presetSharing');
@@ -146,31 +148,25 @@ mixin CommunityBridgeCommunication on CommunityBridgeTransport
     Map<String, Object?> data,
   ) async {
     if (!invitationSendingAvailable) {
-      return CommunityInvitationProgress(
-        operationId,
-        'rejected',
-        'unavailable',
-      );
+      return CommunityInvitationProgress.notDispatched(operationId);
     }
     try {
       return CommunityInvitationProgress.parse(
         await sendRequest(name, data),
         operationId,
       );
-    } on BridgeClientException catch (failure) {
+    } catch (failure) {
+      if (name == 'communities.sendInvite' &&
+          isCommunityPreDispatchFailure(failure)) {
+        return CommunityInvitationProgress.notDispatched(operationId);
+      }
       return CommunityInvitationProgress(
         operationId,
         'unknown',
-        failure.code == 'communities.localRecoveryUnavailable'
+        failure is BridgeClientException &&
+                failure.code == 'communities.localRecoveryUnavailable'
             ? 'localRecoveryUnavailable'
             : 'outcomeUnknown',
-      );
-    } catch (_) {
-      // Never generate a replacement ID or assume a lost response means failure.
-      return CommunityInvitationProgress(
-        operationId,
-        'unknown',
-        'outcomeUnknown',
       );
     }
   }
@@ -187,13 +183,10 @@ mixin CommunityBridgeCommunication on CommunityBridgeTransport
           'previewRef': previewRef,
         }),
       );
-    } on CommunityFailure catch (failure) {
-      return failure.code == 'unavailable'
+    } catch (failure) {
+      return isCommunityPreDispatchFailure(failure)
           ? const CommunityInviteOutcome('rejected', error: 'unavailable')
           : const CommunityInviteOutcome('unknown', error: 'outcomeUnknown');
-    } catch (_) {
-      // A timeout or lost Bridge reply is not evidence that admission failed.
-      return const CommunityInviteOutcome('unknown', error: 'outcomeUnknown');
     }
   }
 
@@ -296,6 +289,62 @@ mixin CommunityBridgeCommunication on CommunityBridgeTransport
   @override
   bool get chatSendAvailable =>
       !isClosed && session.hostCapabilities.contains('communities.sendChat');
+  (int, int)? _featuresScope;
+  CommunityChatFeatures _features = CommunityChatFeatures.off;
+  // One read in flight per account scope and bridge generation.
+  ((int, int), Future<CommunityChatFeatures>)? _featuresRead;
+  int _featuresRefusals = 0;
+  @override
+  CommunityChatFeatures get chatFeatures =>
+      _featuresScope == (session.activeGeneration, requestEpoch)
+      ? _features
+      : CommunityChatFeatures.off;
+
+  /// Asked again on every chat open; only concurrent reads share one request.
+  /// The Host owns how long an answer stays valid. Any failure is "off".
+  @override
+  Future<CommunityChatFeatures> readChatFeatures() {
+    if (isClosed ||
+        !session.hostCapabilities.contains('communities.chatFeatures')) {
+      return Future.value(CommunityChatFeatures.off);
+    }
+    final scope = (session.activeGeneration, requestEpoch);
+    final running = _featuresRead;
+    if (running != null && running.$1 == scope) return running.$2;
+    final refusals = _featuresRefusals;
+    late final Future<CommunityChatFeatures> read;
+    read = () async {
+      try {
+        final row = await sendRequest('communities.chatFeatures', const {});
+        final value = CommunityChatFeatures.parse(row);
+        if (refusals != _featuresRefusals) return CommunityChatFeatures.off;
+        if (scope == (session.activeGeneration, requestEpoch)) {
+          _featuresScope = scope;
+          _features = value;
+          return value;
+        }
+      } on Object {
+        // Older Host, relay off, changed account: the features are off.
+        if (scope == (session.activeGeneration, requestEpoch)) {
+          _featuresScope = scope;
+          _features = CommunityChatFeatures.off;
+        }
+      } finally {
+        if (identical(_featuresRead?.$2, read)) _featuresRead = null;
+      }
+      return CommunityChatFeatures.off;
+    }();
+    _featuresRead = (scope, read);
+    return read;
+  }
+
+  @override
+  void forgetChatFeatures() {
+    _featuresRefusals++;
+    _featuresRead = null;
+    _features = CommunityChatFeatures.off;
+  }
+
   @override
   Future<CommunityChatSendOutcome> sendChat(
     CommunityChatSendIntent intent,

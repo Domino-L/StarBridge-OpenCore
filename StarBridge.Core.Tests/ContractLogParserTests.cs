@@ -67,6 +67,16 @@ internal static class ContractLogParserTests
         Require(parser.TryParse(Stamp + $"<EndMission> Couldn't find active mission for player. MissionId[{M}]") is null, "error variant"); cases++;
         foreach (var text in new[] { "新的任务：前往 QV 采矿站", "New Objective: Go to QV Mining Station", "任务完成：前往 QV 采矿站", "Objective Complete: Go to QV Mining Station" })
             Require(parser.TryParse(Hud(text, O))?.Type == FleetEventType.ContractObjective, "HUD phase stays a phase");
+        foreach (var text in new[] { "任务完成：前往 玛瑙设施 SxCy", "Objective Complete: Go to Onyx Facility SxCy" })
+        {
+            var e = parser.TryParse(Hud(text));
+            Require(e?.Type == FleetEventType.ContractObjective && e.Contract?.MissionId == M &&
+                e.Contract.ObjectiveId is null && e.Contract.State == "COMPLETED" && !e.Contract.Created,
+                "Onyx arrival preserves the HUD completion and mission ID even without an objective ID");
+        }
+        Require(parser.TryParse(Hud("新的任务：前往 玛瑙设施 SxCy")) is null &&
+            parser.TryParse(Hud("任务完成：击败敌人")) is null, "other HUD objectives still require an objective ID");
+        cases++;
         Require(parser.TryParse(Hud("合约完成：需要战术打击群")) is null, "localized whole-mission HUD alone cannot complete"); cases++;
         Require(parser.TryParse(Hud("已接受合约：需要战术打击群").Replace(M, Guid.Empty.ToString())) is null &&
             parser.TryParse(Hud("已接受合约：需要战术打击群").Replace("Added notification", "Next notification")) is null &&

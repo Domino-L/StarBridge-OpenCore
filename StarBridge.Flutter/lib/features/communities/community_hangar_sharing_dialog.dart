@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -14,6 +15,8 @@ import 'community_organization_sharing_adapter.dart';
 import '../../design_system/interaction/starbridge_compact_select.dart';
 import 'communities_module.dart';
 import 'community_ships_copy.dart';
+import '../settings/sharing_consent_view.dart';
+import '../../app/localization/app_strings.dart';
 
 class CommunityHangarSharingDialog extends StatefulWidget {
   const CommunityHangarSharingDialog({required this.port, super.key})
@@ -38,9 +41,22 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
   String? _strategy;
   final _selected = <String>{};
   late final StreamSubscription<void> _subscription;
+  StreamSubscription<void>? _inventorySubscription;
+  String _serverInventory = 'unknown';
+  int _inventoryCheck = 0;
   bool _busy = false, _invalidated = false;
   bool _includeImages = false;
   String? _error;
+  String? _blockedKey;
+  Object? _blockedObservation;
+  SharingConsentView? get _consent =>
+      sharingConsentViews[widget.port ?? widget.editor!];
+  String? get _sharingBlockedKey =>
+      _consent?.blockedKey ??
+      (_consent == null ||
+              identical(_consent!.privacy.publicationView, _blockedObservation)
+          ? _blockedKey
+          : null);
   int _generation = 0;
   String t(String key) => communityShipsText(context, key);
 
@@ -61,6 +77,12 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
         _error = 'sharingChanged';
       });
     });
+    final editor = _editor;
+    if (editor is OfficialHangarInventoryStatusPort) {
+      _inventorySubscription = (editor as OfficialHangarInventoryStatusPort)
+          .localInventoryChanges
+          .listen((_) => unawaited(_recheckInventory()));
+    }
     unawaited(_load());
   }
 
@@ -68,10 +90,11 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
   void dispose() {
     _generation++;
     unawaited(_subscription.cancel());
+    unawaited(_inventorySubscription?.cancel());
     super.dispose();
   }
 
-  Future<void> _load({String? scopeRef}) async {
+  Future<void> _load({String? scopeRef, bool refresh = false}) async {
     if (_busy || _invalidated) return;
     final generation = ++_generation;
     setState(() {
@@ -82,10 +105,15 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
       _includeImages = false;
     });
     try {
-      final draft = await _editor.read(widget.sourceRef, scopeRef: scopeRef);
+      final editor = _editor;
+      final draft = refresh && editor is OfficialHangarInventoryStatusPort
+          ? await (editor as OfficialHangarInventoryStatusPort)
+                .refreshInventory(widget.sourceRef, scopeRef: scopeRef)
+          : await editor.read(widget.sourceRef, scopeRef: scopeRef);
       if (!mounted || generation != _generation) return;
       setState(() {
         _draft = draft;
+        _serverInventory = draft.serverInventory;
         _page = draft.page;
         _strategy = draft.strategy;
         _selected.addAll(draft.selectedRefs);
@@ -102,6 +130,20 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);
     }
+  }
+
+  // Refresh with an open draft re-reads only the hangar snapshot: the user's
+  // unsaved choices stay and the sharing read is not repeated.
+  Future<void> _recheckInventory({bool refresh = false}) async {
+    final draft = _draft, editor = _editor;
+    if (draft == null || editor is! OfficialHangarInventoryStatusPort) return;
+    final check = ++_inventoryCheck;
+    final status = await (editor as OfficialHangarInventoryStatusPort)
+        .recheckInventory(draft.editRef, refresh: refresh);
+    if (!mounted || !identical(_draft, draft) || check != _inventoryCheck) {
+      return;
+    }
+    setState(() => _serverInventory = status);
   }
 
   Future<void> _save() async {
@@ -171,8 +213,24 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
       );
       return;
     }
+    final blocked = sharingBlockedKey(result.error);
+    if (blocked != null) {
+      _blockedObservation = _consent?.privacy.publicationView;
+    }
+    if (blocked != null && _draft != null && _official(_draft!)) {
+      setState(() {
+        _busy = true;
+        _blockedKey = blocked;
+      });
+      unawaited(_readAfterRefusal(generation));
+      return;
+    }
     setState(() {
       _busy = false;
+      if (sharingBlockedKey(result.error) case final key?) {
+        _blockedKey = key;
+        return;
+      }
       // Every failed/uncertain write requires a fresh authorized read.
       _draft = null;
       _selected.clear();
@@ -186,6 +244,36 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
     });
   }
 
+  Future<void> _readAfterRefusal(int generation) async {
+    try {
+      // Official edit references are single-use even on rejection. Obtain a
+      // fresh editor without replaying the unsaved expansion or uploading.
+      final fresh = await _editor.read(
+        widget.sourceRef,
+        scopeRef: _draft?.scopeRef,
+      );
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _draft = fresh;
+        _page = fresh.page;
+        _strategy = fresh.strategy;
+        _serverInventory = fresh.serverInventory;
+        _selected
+          ..clear()
+          ..addAll(fresh.selectedRefs);
+        _includeImages = false;
+        _busy = false;
+      });
+    } on Object {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _draft = null;
+        _busy = false;
+        _error = 'sharingUnavailable';
+      });
+    }
+  }
+
   bool _official(OrganizationSharingDraft draft) =>
       draft.mode == OrganizationSharingMode.instances;
   bool _alreadyUnshared(OrganizationSharingDraft draft) =>
@@ -194,6 +282,7 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
       draft.selectedRefs.isEmpty &&
       _selected.isEmpty;
   bool _canSave(OrganizationSharingDraft draft) {
+    if (_sharingBlockedKey != null && _expands(draft)) return false;
     if (!_official(draft)) return !_alreadyUnshared(draft);
     if (_strategy == null) return false;
     if (_strategy == 'notShared') return draft.canReduce || draft.canGrant;
@@ -206,6 +295,20 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
         _selected.length < previous.length &&
         _selected.every(previous.contains);
     return pureReduction ? draft.canReduce : draft.canPublish;
+  }
+
+  bool _expands(OrganizationSharingDraft draft) {
+    if (_includeImages) return true;
+    if (_official(draft)) {
+      if (_strategy == 'notShared') return false;
+      if (_strategy == 'operationOnly') return true;
+      if (_strategy != draft.strategy) return true;
+      if (!draft.selectionKnown) return true;
+    }
+    if (_selected.isEmpty) return false;
+    return !draft.selectionKnown ||
+        _selected.length >= draft.selectedRefs.length ||
+        _selected.any((ref) => !draft.selectedRefs.contains(ref));
   }
 
   Future<void> _loadPage(int offset) async {
@@ -233,7 +336,12 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _consent?.changes ?? Listenable.merge([]),
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final draft = _draft;
     final official = draft != null ? _official(draft) : widget.editor != null;
     final rows = _page?.options ?? const <OrganizationSharingOption>[];
@@ -305,9 +413,11 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                 enabled: value == 'notShared'
                     ? draft.canGrant || draft.canReduce
                     : value == 'organizationPool'
-                    ? draft.canPublish ||
-                          draft.canReduce && draft.selectionKnown
-                    : draft.canGrant,
+                    ? (_sharingBlockedKey == null && draft.canPublish) ||
+                          draft.canReduce &&
+                              draft.selectionKnown &&
+                              draft.strategy == 'organizationPool'
+                    : draft.canGrant && _sharingBlockedKey == null,
               ),
           ],
           value: _strategy,
@@ -328,16 +438,25 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
             _ => 'ownSharingCurrent',
           }),
         ),
+        if (_serverInventory == 'notSynced') Text(t('ownSharingNotSynced')),
         if (draft.canGrant && !draft.canPublish) Text(t('sharingScanRequired')),
         if (!draft.selectionKnown && draft.selectedCount > 0)
           Text('${t('ownSharingPreviousSelected')} ${draft.selectedCount}'),
         if (_strategy == 'operationOnly') Text(t('ownSharingOperationHint')),
       ],
     ];
+    final saveLabel = official
+        ? (_strategy == 'notShared' ? 'ownSharingRevoke' : 'ownSharingSave')
+        : _selected.isNotEmpty || (draft != null && _alreadyUnshared(draft))
+        ? 'sharingSave'
+        : draft?.explicit == true
+        ? 'sharingRevoke'
+        : 'sharingSetNone';
     return PopScope(
       canPop: !_busy,
-      child: AlertDialog(
-        title: Text(t(official ? 'ownSharingTitle' : 'sharingTitle')),
+      child: StarBridgeAlertDialog(
+        title: t(official ? 'ownSharingTitle' : 'sharingTitle'),
+        maxWidth: 560,
         content: SizedBox(
           width: 560,
           height: math.min(
@@ -397,6 +516,12 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                                   'hangar-share-target-${row.reference}',
                                 ),
                                 label: name,
+                                subtitle:
+                                    !_selected.contains(row.reference) &&
+                                        _sharingBlockedKey != null
+                                    ? AppStrings.of(context)
+                                          .text(_sharingBlockedKey!)
+                                    : null,
                                 titleWidget: Text(
                                   name,
                                   style: Theme.of(context).textTheme.bodyMedium,
@@ -409,7 +534,8 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                                 onChanged:
                                     _busy ||
                                         (!_selected.contains(row.reference) &&
-                                            (_selected.length >=
+                                            (_sharingBlockedKey != null ||
+                                                _selected.length >=
                                                     draft.maximumSelected ||
                                                 official &&
                                                     (!draft.canPublish ||
@@ -439,10 +565,19 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                   label: t('sharingImages'),
                   subtitle: t('sharingImagesHint'),
                   value: _includeImages,
-                  onChanged: _busy
+                  onChanged:
+                      _busy || !_includeImages && _sharingBlockedKey != null
                       ? null
                       : (value) =>
                             setState(() => _includeImages = value == true),
+                ),
+              if (draft != null &&
+                  draft.allowImages &&
+                  _selected.isNotEmpty &&
+                  _sharingBlockedKey != null)
+                Text(
+                  AppStrings.of(context).text(_sharingBlockedKey!),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               if (draft != null && official && draft.imageCount > 0)
                 Padding(
@@ -478,7 +613,7 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                       child: Text(t('previous')),
                     ),
                     Text(
-                      '${_page!.offset + 1}Ã¢â‚¬â€œ${_page!.offset + rows.length} / ${_page!.totalOptions}',
+                      '${_page!.offset + 1}–${_page!.offset + rows.length} / ${_page!.totalOptions}',
                     ),
                     StarBridgeActionButton(
                       controlKey: const ValueKey('hangar-sharing-next'),
@@ -490,6 +625,16 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                     ),
                   ],
                 ),
+              // CONSENT-STATE: the save action carries no reason line; say why here.
+              if (_sharingBlockedKey case final key?
+                  when !(draft != null &&
+                      draft.allowImages &&
+                      _selected.isNotEmpty))
+                Text(
+                  AppStrings.of(context).text(key),
+                  key: const Key('hangar-sharing-blocked-reason'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               if (draft != null &&
                   (!official || _strategy == 'organizationPool') &&
                   draft.selectionKnown)
@@ -500,42 +645,41 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
           ),
         ),
         actions: [
-          StarBridgeActionButton(
-            controlKey: const Key('hangar-sharing-close'),
-            kind: StarBridgeActionKind.quiet,
-            onActivate: _busy
-                ? null
-                : (source) => dismissStarBridgeDialog(
-                    context,
-                    source: source,
-                    result: false,
-                  ),
-            child: Text(t('close')),
-          ),
-          if (draft == null && !_invalidated && _error != 'sharingUpgrade')
-            StarBridgeActionButton(
-              controlKey: const Key('hangar-sharing-refresh'),
-              onActivate: _busy ? null : (_) => _load(),
-              child: Text(t('refresh')),
+          if (_busy)
+            StarBridgeDialogAction(
+              label: t('close'),
+              controlKey: const Key('hangar-sharing-close'),
+              onActivate: null,
+            )
+          else
+            StarBridgeDialogAction.close(
+              label: t('close'),
+              controlKey: const Key('hangar-sharing-close'),
+              result: false,
             ),
-          if (draft != null)
-            StarBridgeActionButton(
+          if (!_invalidated &&
+              _error != 'sharingUpgrade' &&
+              (draft == null || official))
+            StarBridgeDialogAction(
+              label: t('refresh'),
+              controlKey: const Key('hangar-sharing-refresh'),
+              kind: StarBridgeActionKind.secondary,
+              onActivate: _busy
+                  ? null
+                  : (_) => draft != null
+                        ? _recheckInventory(refresh: true)
+                        : _load(refresh: true),
+            ),
+          if (draft != null || _blockedKey != null)
+            StarBridgeDialogAction(
+              label: t(saveLabel),
               controlKey: const Key('hangar-sharing-save'),
-              kind: StarBridgeActionKind.primary,
-              onActivate: _busy || !_canSave(draft) ? null : (_) => _save(),
-              child: Text(
-                t(
-                  official
-                      ? (_strategy == 'notShared'
-                            ? 'ownSharingRevoke'
-                            : 'ownSharingSave')
-                      : _selected.isNotEmpty || _alreadyUnshared(draft)
-                      ? 'sharingSave'
-                      : draft.explicit
-                      ? 'sharingRevoke'
-                      : 'sharingSetNone',
-                ),
-              ),
+              kind: saveLabel == 'sharingSave' || saveLabel == 'ownSharingSave'
+                  ? StarBridgeActionKind.primary
+                  : StarBridgeActionKind.danger,
+              onActivate: _busy || draft == null || !_canSave(draft)
+                  ? null
+                  : (_) => _save(),
             ),
         ],
       ),

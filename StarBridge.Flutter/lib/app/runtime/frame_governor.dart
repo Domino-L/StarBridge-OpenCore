@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../platform/storage/starbridge_data_root.dart';
+
 /// Which Flutter engine of the client this isolate draws.
 enum FrameSurface { main, menu, tray, friends, messages, notifications }
 
@@ -72,11 +74,17 @@ bool decorativeMotionAllowedFor(FramePressure? pressure) =>
 /// The current engine's decoration switch; always on outside the client
 /// binding (tests, review shells).
 ValueListenable<bool> decorativeMotion() {
+  final override = debugDecorativeMotionOverride;
+  if (override != null) return override;
   final binding = WidgetsBinding.instance;
   return binding is StarBridgeBinding
       ? binding.governor.decorativeMotion
       : const _Fixed(true);
 }
+
+/// Widget tests use the same decoration permission as the governed binding.
+@visibleForTesting
+ValueListenable<bool>? debugDecorativeMotionOverride;
 
 /// Lab only (C-lite experiment): draw the light visuals all the time, so the
 /// cost can be compared on this computer without the game.
@@ -311,7 +319,8 @@ final class FrameGovernor {
   // Probe only while something is held back (a limit or paused decoration);
   // an unlimited client with decoration running reads nothing when idle.
   void _updateProbe() {
-    final held = _read != null && (interval != null || !_decorativeMotion.value);
+    final held =
+        _read != null && (interval != null || !_decorativeMotion.value);
     if (!held) {
       _probe?.cancel();
       _probe = null;
@@ -363,27 +372,35 @@ class StarBridgeBinding extends WidgetsFlutterBinding {
 /// Counts only; nothing about the game or other programs is written.
 final class FrameGovernorLog {
   @visibleForTesting
-  FrameGovernorLog(this._governor, this._file, this._marker);
+  FrameGovernorLog(
+    this._governor,
+    File file,
+    File marker, {
+    StarBridgeDataRoot? dataRoot,
+  }) : _sourceFile = file,
+       _sourceMarker = marker,
+       _dataRoot = dataRoot ?? StarBridgeDataRoot.device;
 
   final FrameGovernor _governor;
-  final File _file;
-  final File _marker;
+  final File _sourceFile;
+  final File _sourceMarker;
+  final StarBridgeDataRoot _dataRoot;
+  File get _file => _dataRoot.resolveFile(_sourceFile);
+  File get _marker => _dataRoot.resolveFile(_sourceMarker);
 
   static void start(FrameGovernor governor) {
     try {
-      final local = Platform.environment['LOCALAPPDATA'];
+      final local = StarBridgeDataRoot.device.bootstrap;
       if (local == null ||
           local.isEmpty ||
           Platform.environment.containsKey('FLUTTER_TEST')) {
         return;
       }
       final sep = Platform.pathSeparator;
-      final directory = '$local${sep}StarBridge${sep}Diagnostics';
+      final directory = '$local${sep}Diagnostics';
       final log = FrameGovernorLog(
         governor,
-        File(
-          '$directory${sep}frame-governor-${governor.surface.name}.jsonl',
-        ),
+        File('$directory${sep}frame-governor-${governor.surface.name}.jsonl'),
         File('$directory${sep}frame-pace.on'),
       );
       Timer.periodic(const Duration(minutes: 1), (_) {
@@ -396,13 +413,15 @@ final class FrameGovernorLog {
   /// always reset, so turning the switch on later starts from a fresh minute.
   @visibleForTesting
   Future<void> tick() async {
+    final marker = _marker;
+    final file = _file;
     final frames = Map.of(_governor.frames);
     final deferrals = _governor.deferrals;
     _governor.frames.clear();
     _governor.deferrals = 0;
     bool on;
     try {
-      on = await _marker.exists();
+      on = await marker.exists();
     } catch (_) {
       on = false;
     }
@@ -416,10 +435,10 @@ final class FrameGovernorLog {
       'deferrals': deferrals,
     });
     try {
-      if (await _file.exists() && await _file.length() > 1024 * 1024) {
-        await _file.writeAsString('$line\n', flush: true);
+      if (await file.exists() && await file.length() > 1024 * 1024) {
+        await file.writeAsString('$line\n', flush: true);
       } else {
-        await _file.writeAsString('$line\n', mode: FileMode.append, flush: true);
+        await file.writeAsString('$line\n', mode: FileMode.append, flush: true);
       }
     } catch (_) {}
   }

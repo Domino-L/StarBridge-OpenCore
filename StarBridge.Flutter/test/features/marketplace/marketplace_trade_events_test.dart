@@ -32,8 +32,14 @@ void main() {
       expect(p.reads, 2);
       await tester.pump(const Duration(seconds: 28));
       expect(p.reads, 2);
-      await tester.pump(const Duration(seconds: 90));
+      await tester.pump(const Duration(seconds: 29));
+      expect(p.reads, 2);
+      await tester.pump(const Duration(seconds: 1));
       expect(p.reads, 3);
+      expect(p.revisionReads, 1);
+      await tester.pump(MarketplaceTradesController.reconciliationInterval);
+      expect(p.reads, 4);
+      expect(p.revisionReads, 2);
       expect(
         p.detailReads,
         2,

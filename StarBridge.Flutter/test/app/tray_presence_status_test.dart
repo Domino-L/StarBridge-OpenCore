@@ -23,8 +23,10 @@ void main() {
         ),
       ),
     );
-    expect(find.text('后台运行中'), findsOneWidget);
-    expect(find.text('连接待确认'), findsOneWidget);
+    // 0.7.4 tray B: no runtime line, and an unknown status shows nothing
+    // (10-22 rule: "连接待确认" must never appear).
+    expect(find.text('后台运行中'), findsNothing);
+    expect(find.text('连接待确认'), findsNothing);
     expect(find.text('在线'), findsNothing);
   });
 

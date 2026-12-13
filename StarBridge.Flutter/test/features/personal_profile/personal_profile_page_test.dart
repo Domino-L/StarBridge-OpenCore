@@ -3,10 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/shell/widgets/navigation_item.dart';
+import 'package:starbridge_flutter/app/shell/widgets/navigation_pane.dart';
 
 import '../../support/standard_interaction.dart';
 
-import 'package:starbridge_flutter/shared/ships/ship_art_ratio.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/shell/chrome/in_memory_shell_chrome.dart';
@@ -121,8 +122,11 @@ void main() {
     await _pumpSignedInShell(tester, shellChrome: source);
     await tester.tap(find.byKey(const Key('account-command')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('account-game-presence')), findsOneWidget);
-    expect(find.text('游戏状态未知'), findsOneWidget);
+    final menuStatus = tester
+        .widget<Text>(find.byKey(const Key('profile-card-status')))
+        .data;
+    expect(menuStatus, contains('应用在线'));
+    expect(menuStatus, contains('游戏状态未知'));
     await tester.tap(find.byKey(const Key('account-menu-personal-profile')));
     await tester.pumpAndSettle();
     final header = find.byKey(const Key('profile-identity-header'));
@@ -223,9 +227,7 @@ void main() {
         : false,
   );
 
-  testWidgets('avatar opens the personal menu without duplicating hangar', (
-    tester,
-  ) async {
+  testWidgets('avatar menu holds the only hangar entry', (tester) async {
     await _pumpSignedInShell(tester);
 
     await tester.tap(find.byKey(const Key('account-command')));
@@ -239,7 +241,17 @@ void main() {
       find.byKey(const Key('account-menu-account-and-identity')),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('account-menu-hangar')), findsNothing);
+    // 12-06 用户定：个人机库只在头像菜单里，侧栏不再有。
+    expect(find.byKey(const Key('account-menu-hangar')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(StarBridgeNavigationPane),
+        matching: find.byWidgetPredicate(
+          (w) => w is ShellNavigationItem && w.descriptor.route == '/hangar',
+        ),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('profile visibility offers all approved audience scopes', (
@@ -340,8 +352,8 @@ void main() {
     expect(find.text(r'$3,175'), findsOneWidget);
     expect(find.text('舰种构成'), findsOneWidget);
     expect(find.textContaining('RSI 机库同步'), findsOneWidget);
-    expect(find.text('游戏定位'), findsOneWidget);
-    expect(find.text('擅长岗位'), findsOneWidget);
+    expect(find.text('游戏偏好'), findsOneWidget);
+    expect(find.text('擅长'), findsOneWidget);
     expect(find.text('想参与'), findsOneWidget);
     expect(find.text("Aster's Wing"), findsOneWidget);
     expect(find.text('Northwind 联合社区'), findsOneWidget);
@@ -394,19 +406,22 @@ void main() {
     );
     expect(shipDialog.width, greaterThanOrEqualTo(620));
     expect(hero.width, greaterThan(550));
-    expect(hero.width / hero.height, closeTo(shipArtCardAspectRatio, 0.01));
+    expect(hero.width / hero.height, closeTo(2.4, 0.01));
     expect(hero.center.dx, closeTo(shipDialog.center.dx, 1));
     expect(
-      tester.getRect(find.byKey(const Key('profile-ship-data-facts'))).top,
-      greaterThan(hero.bottom),
+      tester.getRect(find.byKey(const Key('ship-info-footer'))).top,
+      greaterThanOrEqualTo(hero.bottom),
     );
     expect(find.text('克拉克'), findsWidgets);
     expect(find.text('Carrack'), findsWidgets);
     expect(
-      find.descendant(of: find.byType(Dialog), matching: find.text('制造商')),
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text('Anvil Aerospace'),
+      ),
       findsOneWidget,
     );
-    expect(find.text(r'$1,900'), findsWidgets);
+    expect(find.text(r'$1,900 USD'), findsWidgets);
     final originalSize = tester.view.physicalSize;
     tester.view.physicalSize = const Size(800, 500);
     await tester.pumpAndSettle();
@@ -414,8 +429,8 @@ void main() {
     final compactHero = tester.getRect(
       find.byKey(const Key('profile-ship-data-hero')),
     );
-    expect(compactHero.left, greaterThanOrEqualTo(24));
-    expect(compactHero.right, lessThanOrEqualTo(776));
+    expect(compactHero.left, greaterThanOrEqualTo(16));
+    expect(compactHero.right, lessThanOrEqualTo(784));
     expect(
       tester.getRect(find.byKey(const Key('profile-ship-data-close'))).bottom,
       lessThan(500),
@@ -433,15 +448,17 @@ void main() {
       find.byKey(const Key('profile-module-hangar-summary')),
     );
     final positions = tester.getRect(
-      find.byKey(const Key('profile-module-skilled-roles')),
+      find.byKey(const Key('profile-rail-play-style')),
     );
+    final rail = tester.getRect(find.byKey(const Key('profile-side-rail')));
+    expect(find.byKey(const Key('profile-module-skilled-roles')), findsNothing);
     expect(favoriteShips.width, closeTo(grid.width, 0.1));
     expect(hangar.top, greaterThan(favoriteShips.bottom));
-    expect(positions.top, greaterThan(hangar.bottom));
-    expect(positions.width, closeTo(grid.width, 0.1));
+    expect(positions.top, greaterThanOrEqualTo(rail.top));
+    expect(positions.width, closeTo(rail.width, 0.1));
     expect(
       tester
-          .widget<Text>(find.byKey(const Key('profile-showcase-main-role')))
+          .widget<Text>(find.byKey(const Key('profile-play-style-main-role')))
           .data,
       isNotEmpty,
     );
@@ -557,7 +574,7 @@ void main() {
     await tester.tap(find.byKey(const Key('account-menu-personal-profile')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('profile-positions-edit')), findsNothing);
+    expect(find.byKey(const Key('profile-play-style-visible')), findsNothing);
 
     await tester.ensureVisible(find.byKey(const Key('profile-preview')));
     await tester.tap(find.byKey(const Key('profile-preview')));
@@ -565,7 +582,7 @@ void main() {
 
     expect(find.text('正在预览访客视角'), findsOneWidget);
     expect(find.byKey(const Key('profile-edit')), findsNothing);
-    expect(find.byKey(const Key('profile-positions-edit')), findsNothing);
+    expect(find.byKey(const Key('profile-play-style-visible')), findsNothing);
 
     await tester.ensureVisible(find.byKey(const Key('profile-preview-exit')));
     await tester.tap(find.byKey(const Key('profile-preview-exit')));
@@ -665,14 +682,16 @@ void main() {
       find.byKey(const Key('profile-module-favorite-ships')),
       findsNothing,
     );
-    // No wallpaper of the owner's: the page default (a Fan Kit picture) shows.
+    // No wallpaper of the owner's: the page default sc-4k-exterior-3 shows;
+    // it is a Fan Kit picture (D60), so that notice is offered.
     expect(find.byKey(const Key('profile-cig-fankit-notice')), findsOneWidget);
+    expect(find.byKey(const Key('profile-cig-official-notice')), findsNothing);
   });
 
   // build 65: in a window about half a 2560 screen wide the floating
   // notice sat on the side rail's 组织 block.
   for (final width in [1280.0, 2560.0]) {
-    testWidgets('the Fan Kit notice never covers the page column at $width', (
+    testWidgets('the image notice never covers the page column at $width', (
       tester,
     ) async {
       await _pumpSignedInShell(tester, size: Size(width, 1000));
@@ -680,6 +699,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('account-menu-personal-profile')));
       await tester.pumpAndSettle();
+      // The default sc-4k-exterior-3 carries the Fan Kit notice (D60).
       final notice = find.byKey(const Key('profile-cig-fankit-notice'));
       expect(notice, findsOneWidget);
       final column = tester.getRect(
@@ -718,30 +738,39 @@ void main() {
     await tester.tap(find.byKey(const Key('profile-edit')));
     await tester.pumpAndSettle();
 
-    final roles = find.byKey(const Key('profile-module-skilled-roles'));
+    final favorites = find.byKey(const Key('profile-module-favorite-ships'));
     final hangar = find.byKey(const Key('profile-module-hangar-summary'));
     expect(
-      tester.getTopLeft(roles).dy,
-      greaterThan(tester.getTopLeft(hangar).dy),
+      tester.getTopLeft(hangar).dy,
+      greaterThan(tester.getTopLeft(favorites).dy),
     );
-    // The last showcase (the trading card, shown last by default) cannot
-    // move further down.
+    expect(
+      find.byKey(const Key('profile-module-down-trade-card')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const Key('profile-module-up-skilled-roles')),
+      findsNothing,
+    );
     expect(
       tester
           .widget<IconButton>(
-            find.byKey(const Key('profile-module-down-trade-card')),
+            find.byKey(const Key('profile-module-down-hangar-summary')),
           )
           .onPressed,
       isNull,
     );
-    final up = find.byKey(const Key('profile-module-up-skilled-roles'));
+    final up = find.byKey(const Key('profile-module-up-hangar-summary'));
     await tester.ensureVisible(up);
     await tester.tap(up);
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(roles).dy, lessThan(tester.getTopLeft(hangar).dy));
     expect(
-      tester.getTopLeft(roles).dx,
-      closeTo(tester.getTopLeft(hangar).dx, 0.1),
+      tester.getTopLeft(hangar).dy,
+      lessThan(tester.getTopLeft(favorites).dy),
+    );
+    expect(
+      tester.getTopLeft(hangar).dx,
+      closeTo(tester.getTopLeft(favorites).dx, 0.1),
     );
     expect(tester.takeException(), isNull);
   });
@@ -774,10 +803,7 @@ void main() {
     expect(find.text('Fleet member · ASTER'), findsOneWidget);
     expect(find.text('Operation host · NORTH'), findsOneWidget);
     expect(find.text('远征指挥'), findsNothing);
-    expect(
-      find.byKey(const Key('profile-module-skilled-roles')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('profile-rail-play-style')), findsOneWidget);
     expect(
       tester.getRect(find.byKey(const Key('profile-module-grid'))).height,
       greaterThanOrEqualTo(140),

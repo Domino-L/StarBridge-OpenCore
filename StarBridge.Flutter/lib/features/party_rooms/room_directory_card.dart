@@ -261,6 +261,10 @@ class RoomMemberPreview extends StatelessWidget {
           else
             RoomIdentityAvatar(
               name: member.callsign,
+              listPresenceKey:
+                  member.isHost && member.presenceKey != 'presence.unknown'
+                  ? member.presenceKey
+                  : null,
               avatarData: member.avatarData,
               userRef: member.userRef,
               size: 40,

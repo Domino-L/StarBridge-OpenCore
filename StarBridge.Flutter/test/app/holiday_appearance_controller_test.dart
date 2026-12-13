@@ -1,9 +1,12 @@
+import 'holiday_test_timer.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/appearance/holiday_appearance_controller.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
 import 'package:starbridge_flutter/design_system/appearance/appearance_layers.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/user_background.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
@@ -23,6 +26,7 @@ final class _Rig {
       schedule: (delay, wake) {
         scheduled.add(delay);
         pendingWake = wake;
+        return HolidayTestTimer(wake);
       },
     );
   }
@@ -49,33 +53,44 @@ final class _Rig {
 }
 
 void main() {
-  test('节前是平时，到 12-18 零点自动换上，到 01-03 零点自动改回', () async {
-    final rig = _Rig(DateTime(2026, 12, 17, 9));
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('节前是平时，到本地时间 12-11 零点自动换上，到 01-01 零点换元旦，01-04 零点改回', () async {
+    final rig = _Rig(DateTime(2026, 12, 10, 9));
     addTearDown(rig.dispose);
     expect(rig.layers.holidayActive, isFalse);
     expect(rig.icons, isEmpty, reason: '启动就是默认图标，不用再发');
-    expect(rig.controller.nextCheck, DateTime(2026, 12, 18));
-    // 定时器多等一秒，免得零点前一瞬醒来。
-    expect(
-      rig.scheduled.single,
-      DateTime(2026, 12, 18).difference(rig.now) + const Duration(seconds: 1),
-    );
+    expect(rig.controller.nextCheck, DateTime(2026, 12, 11, 0));
+    // 零点准确触发。
+    expect(rig.scheduled.single, DateTime(2026, 12, 11, 0).difference(rig.now));
 
-    rig.advanceTo(DateTime(2026, 12, 18, 0, 0, 1));
+    rig.advanceTo(DateTime(2026, 12, 11, 0, 0, 1));
     await Future<void>.delayed(Duration.zero);
     expect(rig.layers.holidayActive, isTrue);
     expect(rig.layers.holiday, xmasHolidayTheme);
     expect(rig.icons.last, 'setIconVariant:xmas');
-    expect(rig.controller.nextCheck, DateTime(2027, 1, 3));
+    expect(rig.controller.nextCheck, DateTime(2027, 1, 1, 0));
+    expect(rig.scheduled.last, DateTime(2027, 1, 1, 0).difference(rig.now));
 
-    rig.advanceTo(DateTime(2027, 1, 3, 0, 0, 1));
+    rig.advanceTo(DateTime(2027, 1, 1, 0, 0, 1));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holidayActive, isTrue);
+    expect(rig.layers.holiday, newyearHolidayTheme);
+    expect(rig.icons.last, 'setIconVariant:newyear');
+    expect(rig.controller.nextCheck, DateTime(2027, 1, 4, 0));
+    rig.advanceTo(DateTime(2027, 1, 2, 12));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holiday, newyearHolidayTheme);
+    expect(rig.layers.holidayActive, isTrue);
+    rig.advanceTo(DateTime(2027, 1, 4, 0, 0, 1));
     await Future<void>.delayed(Duration.zero);
     expect(rig.layers.holidayActive, isFalse);
-    expect(rig.icons.last, 'setIconVariant:default');
-    // 圣诞过完，下一个变化点是明年的万圣节。
+    expect(rig.layers.holiday, isNull);
     expect(rig.controller.nextCheck, DateTime(2027, 10, 24));
-    // 图标只在变化时发一次，不会反复发。
-    expect(rig.icons, ['setIconVariant:xmas', 'setIconVariant:default']);
+    expect(rig.icons, [
+      'setIconVariant:xmas',
+      'setIconVariant:newyear',
+      'setIconVariant:default',
+    ]);
   });
 
   test('节日期间关掉开关：立刻改回平时；再打开：立刻换上', () async {
@@ -97,14 +112,14 @@ void main() {
   });
 
   test('一开始就关着：节日期间也是平时，图标是默认', () {
-    final rig = _Rig(DateTime(2026, 12, 25), enabled: false);
+    final rig = _Rig(DateTime(2026, 12, 25, 0), enabled: false);
     addTearDown(rig.dispose);
     expect(rig.layers.holidayActive, isFalse);
     expect(rig.icons, isEmpty);
   });
 
   test('用户背景图进来：节日照常，只是页面底色不印花', () {
-    final rig = _Rig(DateTime(2026, 12, 25));
+    final rig = _Rig(DateTime(2026, 12, 25, 0));
     addTearDown(rig.dispose);
     rig.controller.setUserBackground(const UserBackgroundImage(path: 'a.jpg'));
     expect(rig.layers.userBackground, isNotNull);
@@ -114,17 +129,17 @@ void main() {
   });
 
   test('睡眠唤醒后 wake 会重新判断', () {
-    final rig = _Rig(DateTime(2026, 12, 17));
+    final rig = _Rig(DateTime(2026, 12, 10, 0));
     addTearDown(rig.dispose);
-    rig.now = DateTime(2026, 12, 20);
+    rig.now = DateTime(2026, 12, 20, 0);
     rig.controller.wake();
     expect(rig.layers.holidayActive, isTrue);
   });
 
   test('销毁后不再响应', () async {
-    final rig = _Rig(DateTime(2026, 12, 17));
+    final rig = _Rig(DateTime(2026, 12, 10, 0));
     rig.controller.dispose();
-    rig.advanceTo(DateTime(2026, 12, 20));
+    rig.advanceTo(DateTime(2026, 12, 20, 0));
     await rig.preferences.setHolidayAppearance(false);
     expect(rig.icons, isEmpty);
     rig.preferences.dispose();

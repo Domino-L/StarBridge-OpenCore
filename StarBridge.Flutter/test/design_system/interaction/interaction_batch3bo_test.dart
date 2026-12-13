@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_row.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
+import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_models.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_scope_sections.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
@@ -277,6 +279,25 @@ class HeldSave extends SharingFixture {
       held?.future ?? super.save(value);
 }
 
+class _ActivePresetSecondPort extends presets.Port {
+  @override
+  OverlayWorkspaceSnapshot get snapshot {
+    final base = super.snapshot;
+    return OverlayWorkspaceSnapshot.available(
+      revision: base.revision!,
+      storageState: base.storageState!,
+      activePresetId: base.activePresetId!,
+      renderMode: base.renderMode!,
+      appearances: base.appearances,
+      hotkey: base.hotkey!,
+      settings: base.settings!,
+      layout: base.layout,
+      presets: base.presets.reversed.toList(),
+      sourcePresetsEnabled: base.sourcePresetsEnabled,
+    );
+  }
+}
+
 void adjacent(InteractionSuite suite) {
   testWidgets('$suite preset caret remains inside the actual menu hit target', (
     t,
@@ -315,6 +336,49 @@ void adjacent(InteractionSuite suite) {
         find.byKey(const ValueKey<Object>('overlay-preset-select-two')),
         findsNothing,
       );
+    } finally {
+      await t.pumpWidget(const SizedBox());
+      await t.pump();
+    }
+  });
+  testWidgets('$suite keyboard preset menu focuses the active second item', (
+    t,
+  ) async {
+    final port = _ActivePresetSecondPort();
+    final (module, _) = await presets.mount(t, port, suite);
+    try {
+      final snapshot = module.projection.value.snapshot!;
+      expect(snapshot.presets.map((preset) => preset.id), ['two', 'one']);
+      expect(snapshot.activePresetId, 'one');
+
+      final selector = find.byKey(
+        const ValueKey('overlay-preset-selector-one'),
+      );
+      final triggerFocus = t.widget<StarBridgeActionRow>(selector).focusNode!;
+      triggerFocus.requestFocus();
+      await t.pump();
+      expect(triggerFocus.hasPrimaryFocus, isTrue);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+
+      FocusNode itemFocus(String id) {
+        final item = find.byKey(ValueKey<Object>('overlay-preset-select-$id'));
+        return suite == InteractionSuite.standard
+            ? t.widget<MenuItemButton>(item).focusNode!
+            : t.widget<SuitePressable>(item).focusNode!;
+      }
+
+      expect(itemFocus('one').hasPrimaryFocus, isTrue);
+      expect(itemFocus('two').hasFocus, isFalse);
+
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<Object>('overlay-preset-select-one')),
+        findsNothing,
+      );
+      expect(port.writes, isEmpty);
+      expect(module.projection.value.snapshot!.activePresetId, 'one');
     } finally {
       await t.pumpWidget(const SizedBox());
       await t.pump();
@@ -438,8 +502,7 @@ void adjacent(InteractionSuite suite) {
           final life = find.byKey(
             const Key('privacy-scope-event-room-field-life'),
           );
-          expect(t.widget<StarBridgeSwitch>(life).value, isTrue);
-          await toggle(t, 'privacy-scope-event-room-field-life', source);
+          // JOIN-SHARING FIX3: 子项在总开关开启后才显示所选值并可编辑。
           expect(t.widget<StarBridgeSwitch>(life).value, isFalse);
           await toggle(
             t,
@@ -447,6 +510,9 @@ void adjacent(InteractionSuite suite) {
             source,
             checkbox: true,
           );
+          expect(t.widget<StarBridgeSwitch>(life).value, isTrue);
+          await toggle(t, 'privacy-scope-event-room-field-life', source);
+          expect(t.widget<StarBridgeSwitch>(life).value, isFalse);
           await toggle(
             t,
             'privacy-scope-event-room-audience-events-enabled',

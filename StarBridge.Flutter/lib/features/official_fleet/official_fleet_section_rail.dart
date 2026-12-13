@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_tooltip.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +14,7 @@ import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'official_fleet_holo_paint.dart';
 import 'official_fleet_models.dart';
+import '../../design_system/components/starbridge_truncated_text.dart';
 
 /// One entry of the top-screen section rail.
 @immutable
@@ -473,11 +476,12 @@ class _RailCellState extends State<_RailCell>
                 ] else if ((item.enabled ? item.note : item.hint)
                     .isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  Text(
+                  StarBridgeTruncatedText(
                     // A disabled section explains why instead.
                     item.enabled ? item.note : item.hint,
                     maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    // A disabled card's own tooltip already says the hint.
+                    hintedByAncestor: !item.enabled,
                     style: text.bodySmall?.copyWith(
                       color: tokens.colors.textDisabled,
                     ),
@@ -531,7 +535,7 @@ class _RailCellState extends State<_RailCell>
           onTap: _activate,
           child: item.hint.isEmpty || item.enabled
               ? cell
-              : Tooltip(message: item.hint, child: cell),
+              : StarBridgeTooltip(message: item.hint, child: cell),
         ),
       ),
     );

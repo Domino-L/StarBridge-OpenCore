@@ -68,12 +68,12 @@ class SaveMotionPort implements LocalHangarPort, LocalHangarReconciliationPort {
   }
 
   @override
-  Future<List<LocalHangarRemovalGroup>> previewRemovals(
+  Future<LocalHangarRemovalPreview> previewRemovals(
     String operationId,
     int expectedRevision,
   ) async {
     previews.add((operationId, expectedRevision));
-    return groups;
+    return (groups: groups, movesToFormer: groups.isNotEmpty);
   }
 
   @override
@@ -266,7 +266,6 @@ Future<void> readySave(WidgetTester t, SaveProbe p) async {
   );
   await visibilityFrames(t);
   expect(p.port.previews, [(saveOperation, 7)]);
-  expect(saveAction('confirm'), findsOneWidget);
 }
 
 InteractionSource saveSource(String input) =>
@@ -393,11 +392,8 @@ void main() {
             final p = await mountSave(t, suite);
             expectSaveWaiting(t, suite, 'pointer');
             await readySave(t, p);
-            expect(saveTile(t, saveAction('confirm')).value, isFalse);
-            expect(saveButton(t, saveAction('save')).onActivate, isNull);
-            await saveActivate(t, saveAction('confirm'), input);
-            expect(p.port.writes, isEmpty);
-            expect(saveTile(t, saveAction('confirm')).value, isTrue);
+            expect(saveAction('confirm'), findsNothing);
+            expect(saveButton(t, saveAction('save')).onActivate, isNotNull);
             await saveActivate(t, saveAction('save'), input);
             expect(p.port.writes, hasLength(1));
             final first = p.port.writes.single;
@@ -425,9 +421,7 @@ void main() {
               const LocalHangarSnapshot(revision: 9, ships: []),
             );
             await visibilityFrames(t);
-            expect(saveTile(t, saveAction('confirm')).value, isFalse);
-            expect(saveButton(t, saveAction('save')).onActivate, isNull);
-            await saveActivate(t, saveAction('confirm'), input);
+            expect(saveAction('confirm'), findsNothing);
             await saveActivate(t, saveAction('save'), input);
             expect(p.port.writes, hasLength(2));
             final second = p.port.writes.last;
@@ -479,15 +473,15 @@ void main() {
                 partial: partial,
               );
               await readySave(t, p);
-              expect(
-                find.text(partial ? '确认保留已有舰船并保存' : '确认清空本机机库'),
-                findsOneWidget,
-              );
               if (partial) {
+                expect(saveAction('confirm'), findsNothing);
                 expect(find.textContaining('暂不同步到组织'), findsOneWidget);
+                expect(saveButton(t, saveAction('save')).onActivate, isNotNull);
+              } else {
+                expect(find.text('确认清空本机机库'), findsOneWidget);
+                expect(saveButton(t, saveAction('save')).onActivate, isNull);
+                await saveActivate(t, saveAction('confirm'), input);
               }
-              expect(saveButton(t, saveAction('save')).onActivate, isNull);
-              await saveActivate(t, saveAction('confirm'), input);
               expect(p.port.writes, isEmpty);
               await saveActivate(t, saveAction('save'), input);
               expect(p.port.writes, hasLength(1));
@@ -623,7 +617,6 @@ void main() {
         expectSaveWaiting(t, suite, 'keyboard');
         final first = t.state(find.byType(HangarReaderWaiting));
         await readySave(t, p);
-        await saveActivate(t, saveAction('confirm'), 'pointer');
         await saveActivate(t, saveAction('save'), 'pointer');
         expectSaveWaiting(t, suite, 'pointer');
         expect(t.state(find.byType(HangarReaderWaiting)), isNot(same(first)));
@@ -648,7 +641,7 @@ void main() {
         await visibilityFrames(t);
         expect(p.port.writes, hasLength(1));
         expect(p.saved, 0);
-        expect(saveTile(t, saveAction('confirm')).value, isFalse);
+        expect(saveAction('confirm'), findsNothing);
         expect(t.takeException(), isNull);
       },
     );
@@ -747,7 +740,6 @@ void main() {
         expect(p.port.reads, hasLength(2));
         p.port.reads.last.complete(saveBaseline);
         await visibilityFrames(t);
-        await saveActivate(t, saveAction('confirm'), 'pointer');
         await saveActivate(t, saveAction('save'), 'pointer');
         p.update(() => p.shown = false);
         await visibilityFrames(t);

@@ -1,4 +1,4 @@
-using StarBridge.Core.Identity;
+﻿using StarBridge.Core.Identity;
 using StarBridge.Core.Profiles;
 using System.Diagnostics;
 using System.Net.Http;
@@ -26,6 +26,8 @@ public sealed record ScmOAuthSession(
 {
     // New for every token rotation; preserved by record metadata copies.
     public Guid CredentialVersion { get; internal init; } = Guid.NewGuid();
+
+    internal IReadOnlyList<string> MissingAuthorizationScopes { get; init; } = [];
 
     public ScmGameIdentitySnapshot AuthoritativeGameIdentity => new(
         GameIdentityStatus != ScmGameIdentityStatus.Unknown
@@ -257,6 +259,7 @@ public sealed partial class OAuthPkceClient(
     }
 
     public event Action<OAuthPkceClient, ScmOAuthSession>? SessionInvalidated;
+    internal event Action<ScmOAuthSession>? AuthorizationScopesChanged;
 
     public ScmSessionRestoreOutcome LastSessionRestoreOutcome { get; private set; }
 
@@ -265,11 +268,31 @@ public sealed partial class OAuthPkceClient(
         Action<string>? reportProgress = null)
         => await SignInCoreAsync(cancellationToken, reportProgress).ConfigureAwait(false);
 
+    internal Task<ScmOAuthSession> SignInWithRouteClassificationAsync(
+        CancellationToken cancellationToken, Action onRouteFailure, Action<Uri?>? browserFallback = null,
+        Action? credentialStored = null) =>
+        SignInCoreAsync(cancellationToken, null, onRouteFailure: onRouteFailure, browserFallback: browserFallback,
+            credentialStored: credentialStored);
+
+    internal static bool IsPostAuthorizationRouteFailure(Exception exception, bool awaitingResponse,
+        CancellationToken callerToken) =>
+        awaitingResponse && !callerToken.IsCancellationRequested && exception switch
+        {
+            ScmApiRateLimitException => false,
+            HttpRequestException http => http.StatusCode is null,
+            HttpIOException or OperationCanceledException or TimeoutException or System.Net.Sockets.SocketException or
+                System.Security.Authentication.AuthenticationException => true,
+            _ => false
+        };
+
     // Normal sign-in retires the original previous account at commit. Only a Native
     // retained-session owner supplies the narrower same-owner commit callbacks.
+    internal TimeSpan SignInTimeout { get; init; } = TimeSpan.FromMinutes(3);
+
     private async Task<ScmOAuthSession> SignInCoreAsync(CancellationToken cancellationToken,
         Action<string>? reportProgress, Func<ScmOAuthSession, bool>? acceptable = null,
-        Func<ScmOAuthSession, string, bool>? commit = null, Func<bool>? active = null)
+        Func<ScmOAuthSession, string, bool>? commit = null, Func<bool>? active = null,
+        Action? onRouteFailure = null, Action<Uri?>? browserFallback = null, Action? credentialStored = null)
     {
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var signInStopwatch = ScmAuthDiagnostics.Start(
@@ -279,7 +302,9 @@ public sealed partial class OAuthPkceClient(
             $"token={ScmAuthDiagnostics.Endpoint(options.TokenEndpoint)} " +
             $"me={ScmAuthDiagnostics.Endpoint(options.MeEndpoint)} clientId={options.ClientId}");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(3));
+        timeout.CancelAfter(SignInTimeout);
+        var awaitingResponse = false;
+        Action? responseReceived = onRouteFailure is null ? null : () => awaitingResponse = false;
         try
         {
             var previousCredential = commit is null ? CaptureSignInPreviousVersion() : null;
@@ -290,29 +315,57 @@ public sealed partial class OAuthPkceClient(
                 "callback-listener",
                 "ready",
                 $"redirect={ScmAuthDiagnostics.Endpoint(callback.RedirectUri)} pkceMethod=S256");
-            var authorizeUri = BuildAuthorizeUri(callback.RedirectUri, pkce, options.Scope);
+            var authorizeUri = BuildAuthorizeUri(callback.RedirectUri, pkce, options.SignInScope);
 
             timeout.Token.ThrowIfCancellationRequested();
             if (active is not null && !active())
                 throw new ScmApiAuthenticationException("Original authorization owner changed.");
-            OpenAuthorizationBrowser(authorizeUri);
-            ScmAuthDiagnostics.Write(correlationId, "authorize-browser", "opened");
+            try
+            {
+                OpenAuthorizationBrowser(authorizeUri);
+                ScmAuthDiagnostics.Write(correlationId, "authorize-browser", "opened");
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // Only a missing shell association falls back to a manual link;
+                // other launch failures keep their original sign-in result.
+                // Shell associations can be missing. Keep the original listener
+                // and deadline; this URL belongs only to this login attempt.
+                ScmAuthDiagnostics.Write(correlationId, "authorize-browser", "manual-open-required");
+                timeout.Token.ThrowIfCancellationRequested();
+                NotifyBrowserFallback(browserFallback, authorizeUri, correlationId);
+            }
             var callbackStopwatch = ScmAuthDiagnostics.Start(correlationId, "callback-wait");
-            var authorization = await callback.WaitForCallbackAsync(pkce.State, timeout.Token);
+            OAuthCallback authorization;
+            try
+            {
+                authorization = await callback.WaitForCallbackAsync(pkce.State, timeout.Token, correlationId);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested &&
+                !cancellationToken.IsCancellationRequested && callback.SawIncompleteCallback)
+            {
+                throw new OAuthCallbackIncompleteException();
+            }
             ScmAuthDiagnostics.Completed(correlationId, "callback-wait", callbackStopwatch, "codePresent=true stateValidated=true");
             reportProgress?.Invoke("已收到 SCM 授权，正在交换安全令牌...");
-            var tokenResponse = await ExchangeCodeAsync(
+            awaitingResponse = true;
+            var tokenResponse = await ExchangeCodeCoreAsync(
                 correlationId,
                 authorization.Code,
                 callback.RedirectUri,
                 pkce.CodeVerifier,
-                timeout.Token);
+                timeout.Token,
+                requireRefreshToken: true,
+                responseReceived: responseReceived);
+            awaitingResponse = false;
             var tokenReceivedAt = SessionNow;
             timeout.Token.ThrowIfCancellationRequested();
             if (commit is not null && tokenResponse.ExpiresIn <= 0)
                 throw new ScmApiAuthenticationException("Authorization lifetime cannot be verified.");
             reportProgress?.Invoke("令牌交换完成，正在验证账号身份...");
-            var identity = await LoadIdentityAsync(correlationId, tokenResponse.AccessToken, timeout.Token);
+            awaitingResponse = true;
+            var identity = await LoadIdentityCoreAsync(correlationId, tokenResponse.AccessToken, timeout.Token, responseReceived);
+            awaitingResponse = false;
             if (string.IsNullOrWhiteSpace(identity.Subject))
             {
                 ScmAuthDiagnostics.Write(correlationId, "identity-validation", "failed", "subjectPresent=false");
@@ -327,17 +380,22 @@ public sealed partial class OAuthPkceClient(
             if (deviceIdProvider is not null)
             {
                 reportProgress?.Invoke("账号身份验证完成，正在登记可信设备...");
-                var deviceStatus = await RegisterDesktopDeviceAsync(
+                var deviceId = deviceIdProvider();
+                awaitingResponse = true;
+                var deviceStatus = await RegisterDesktopDeviceCoreAsync(
                     session,
-                    deviceIdProvider(),
-                    timeout.Token);
+                    deviceId,
+                    timeout.Token,
+                    responseReceived);
+                awaitingResponse = false;
                 if (!deviceStatus.Trusted)
                 {
                     throw new ScmApiProtocolException("SCM 未确认当前 Desktop 可信设备。");
                 }
             }
 
-            await _refreshGate.WaitAsync(timeout.Token);
+            if (commit is null) await EnterSignInCommitAsync(timeout.Token);
+            else await _refreshGate.WaitAsync(timeout.Token);
             try
             {
                 timeout.Token.ThrowIfCancellationRequested();
@@ -345,7 +403,7 @@ public sealed partial class OAuthPkceClient(
                 var vaultStopwatch = ScmAuthDiagnostics.Start(correlationId, "refresh-token-vault-save");
                 if (commit is null)
                 {
-                    SaveSignInCredential(accountKey, tokenResponse.RefreshToken, previousCredential);
+                    SaveSignInCredential(accountKey, tokenResponse.RefreshToken, previousCredential, credentialStored);
                 }
                 else if (!commit(session, tokenResponse.RefreshToken))
                     throw new ScmApiAuthenticationException("Original authorization version changed.");
@@ -371,8 +429,23 @@ public sealed partial class OAuthPkceClient(
         }
         catch (Exception exception)
         {
+            if (onRouteFailure is not null && IsPostAuthorizationRouteFailure(exception, awaitingResponse, cancellationToken))
+                onRouteFailure();
             ScmAuthDiagnostics.Failed(correlationId, "sign-in", signInStopwatch, exception);
             throw;
+        }
+        finally
+        {
+            NotifyBrowserFallback(browserFallback, null, correlationId);
+        }
+    }
+
+    private static void NotifyBrowserFallback(Action<Uri?>? notify, Uri? uri, string correlationId)
+    {
+        try { notify?.Invoke(uri); }
+        catch
+        {
+            ScmAuthDiagnostics.Write(correlationId, "browser-fallback-notify", "subscriber-failed");
         }
     }
 
@@ -415,7 +488,7 @@ public sealed partial class OAuthPkceClient(
                 throw new InvalidOperationException("关联授权账号与当前 SCM 登录账号不一致。");
             }
 
-            var linkSession = CreateSession(identity, tokenResponse, correlationId) with
+            var linkSession = CreateSession(identity, tokenResponse, correlationId, checkAuthorizationUpgrade: false) with
             {
                 Capabilities = ["identity.link"]
             };
@@ -440,35 +513,47 @@ public sealed partial class OAuthPkceClient(
     {
         ArgumentNullException.ThrowIfNull(currentSession);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!currentSession.Capabilities.Contains("profile.write", StringComparer.Ordinal))
-            throw new ScmApiAuthenticationException("account.reauthorization_required");
         // Writes use the ordinary refreshable login, never a temporary browser grant.
         if (_currentSession is { } owner && !SameOwner(owner, currentSession))
             throw new ScmApiAuthenticationException("Original profile write owner changed.");
+        RequireProfileWriteScope(currentSession);
         var active = await EnsureActiveSessionAsync(currentSession, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (!string.Equals(active.AuthorityId, currentSession.AuthorityId, StringComparison.Ordinal) ||
             !string.Equals(active.Subject, currentSession.Subject, StringComparison.Ordinal))
             throw new ScmApiAuthenticationException("资料保存账号与当前 SCM 登录账号不一致。");
-        if (!active.Capabilities.Contains("profile.write", StringComparer.Ordinal))
-            throw new ScmApiAuthenticationException("当前登录未获资料修改权限，请重新登录 SCM 并授权。");
+        RequireProfileWriteScope(active);
         return active;
+    }
+
+    internal static void RequireProfileWriteScope(ScmOAuthSession session)
+    {
+        if (session.Capabilities.Contains("profile.write", StringComparer.Ordinal)) return;
+        ScmAuthDiagnostics.Write(ScmAuthDiagnostics.NewCorrelationId(), "profile-write", "scope-missing");
+        throw new ScmProfileWriteScopeMissingException();
     }
 
     public Task<ScmOAuthSession?> TryRestoreSessionAsync(CancellationToken cancellationToken) =>
         RestoreSessionAsync(cancellationToken, null);
 
+    internal Task<ScmOAuthSession?> TryRestoreSessionAsync(
+        CancellationToken cancellationToken, Action<ScmRestoreDisplayRead>? observeDisplay) =>
+        RestoreSessionAsync(cancellationToken, null, observeDisplay);
+
     private async Task<ScmOAuthSession?> RestoreSessionCoreAsync(
-        CancellationToken cancellationToken, ScmOAuthSession? rejectedSession, Task drained, CancellationToken displayOwnerCancellation)
+        RestoreFlight flight, ScmOAuthSession? rejectedSession,
+        CancellationToken displayOwnerCancellation, Action<ScmRestoreDisplayRead>? observeDisplay)
     {
-        LastSessionRestoreOutcome = ScmSessionRestoreOutcome.NotAttempted;
-        _offlineDisplayReady = false;
-        Volatile.Write(ref _offlineDisplayOwner, null);
+        var cancellationToken = flight.Token;
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var restoreStopwatch = ScmAuthDiagnostics.Start(correlationId, "session-restore");
         await _refreshGate.WaitAsync(cancellationToken);
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            LastSessionRestoreOutcome = ScmSessionRestoreOutcome.NotAttempted;
+            _offlineDisplayReady = false;
+            Volatile.Write(ref _offlineDisplayOwner, null);
             CleanupStartupCredentials();
             // Invalidate only the rejected access token while holding the same
             // gate as refresh. A late 401 must not invalidate a newer session.
@@ -546,14 +631,30 @@ public sealed partial class OAuthPkceClient(
                 "activeAccountPresent=true refreshTokenPresent=true");
 
             LastSessionRestoreOutcome = ScmSessionRestoreOutcome.CredentialTemporarilyUnavailable;
-            CaptureOfflineDisplayOwner(restoreCredential, cancellationToken, drained, displayOwnerCancellation);
+            cancellationToken.ThrowIfCancellationRequested();
+            CaptureOfflineDisplayOwner(restoreCredential, cancellationToken, displayOwnerCancellation, observeDisplay);
             ThrowIfRestoreBackoff(correlationId);
             // Only a failed server/network call starts or extends the backoff
             // window. Local credential races keep their immediate retry.
             var remoteFailure = false;
-            async Task<T> Remote<T>(Task<T> call)
+            Task<ScmTokenResponse>? pendingRotation = null;
+            RefreshRotation? rotation = null;
+            async Task<T> Remote<T>(Func<Task<T>> start, bool rotation = false)
             {
-                try { return await call; }
+                cancellationToken.ThrowIfCancellationRequested();
+                var call = start();
+                try
+                {
+                    var result = await call.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return result;
+                }
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
+                {
+                    if (!rotation) ObserveDetachedRestoreIo(call);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    throw;
+                }
                 catch (Exception error) when (error is HttpRequestException or OperationCanceledException or TimeoutException)
                 {
                     remoteFailure = true;
@@ -576,22 +677,39 @@ public sealed partial class OAuthPkceClient(
                 }
                 else
                 {
-                    tokenResponse = await Remote(RefreshTokenAsync(correlationId, refreshToken, cancellationToken));
+                    // Sending a refresh can consume the old credential. Let the
+                    // token hop settle within its own reservation, even when
+                    // sign-in or the restore deadline stops the wait.
+                    tokenResponse = await Remote(() =>
+                    {
+                        var exchange = StartRefreshRotation(correlationId, refreshToken, restoreCredential,
+                            CancellationToken.None, cancellationToken, out var reservation);
+                        rotation = reservation;
+                        pendingRotation = exchange;
+                        return AwaitRefreshExchangeAsync(reservation, exchange, cancellationToken);
+                    }, rotation: true);
                     var receivedAt = SessionNow;
                     cancellationToken.ThrowIfCancellationRequested();
+                    var activeRotation = rotation!;
+                    activeRotation.ThrowIfAbandoned();
                     var vaultSaveStopwatch = ScmAuthDiagnostics.Start(correlationId, "refresh-token-vault-rotate");
                     if (tokenVault is WindowsTokenVault rotatingVault)
                     {
                         lock (_installedLineageGate)
                         {
                             bool OwnsRefreshInput() => !cancellationToken.IsCancellationRequested &&
+                                !activeRotation.IsAbandoned &&
                                 _credentialRetirement == originalVersion &&
                                 (previousSession is null ? _currentSession is null : _currentSession is { } actual &&
                                     SameCredential(actual, previousSession) && actual.AccessToken == previousSession.AccessToken) &&
                                 (previousSession is null || restoreCredential?.Version == originalVersion);
                             var version = restoreCredential is null ? null : rotatingVault.RotateResumeCredential(
                                 restoreCredential, tokenResponse.RefreshToken, OwnsRefreshInput);
-                            if (version is null) throw new HttpRequestException("Stored session changed during restoration.");
+                            if (version is null)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                throw new HttpRequestException("Stored session changed during restoration.");
+                            }
                             // RotateResumeCredential compared this exact input under
                             // its storage writer fence before producing the output.
                             if (previousSession is not null && originalVersion is not null)
@@ -607,15 +725,19 @@ public sealed partial class OAuthPkceClient(
                         }
                     }
                     else SaveSessionRefreshToken(accountKey, tokenResponse.RefreshToken);
+                    pendingRotation = null;
+                    rotation?.Dispose();
+                    rotation = null;
+                    cancellationToken.ThrowIfCancellationRequested();
                     RotateOfflineDisplayOwner(accountKey);
                     ScmAuthDiagnostics.Completed(correlationId, "refresh-token-vault-rotate", vaultSaveStopwatch);
                     RetainRefresh(accountKey, tokenResponse, receivedAt, restoreCredential?.Version, lineage);
                 }
-                var identity = await Remote(LoadIdentityAsync(correlationId, tokenResponse.AccessToken, cancellationToken));
+                var identity = await Remote(() => LoadIdentityAsync(correlationId, tokenResponse.AccessToken, flight.TransportToken));
                 if (string.IsNullOrWhiteSpace(identity.Subject) || !AccountKey(identity.Subject).Equals(accountKey, StringComparison.Ordinal))
                 {
-                    _retainedRefresh = null;
                     ClearRestoreCredential(accountKey, restoreCredential, cancellationToken);
+                    _retainedRefresh = null;
                     _sessionWasInstalled = true;
                     _rejectedSession = _currentSession;
                     _currentSession = null;
@@ -634,12 +756,12 @@ public sealed partial class OAuthPkceClient(
                 { CredentialVersion = _retainedRefresh!.CredentialVersion };
                 if (deviceIdProvider is not null)
                 {
-                    var deviceStatus = await Remote(GetDesktopDeviceStatusAsync(
-                        restoredSession, deviceIdProvider(), cancellationToken));
+                    var deviceStatus = await Remote(() => GetDesktopDeviceStatusAsync(
+                        restoredSession, deviceIdProvider(), flight.TransportToken));
                     if (!deviceStatus.Trusted)
                     {
-                        _retainedRefresh = null;
                         ClearRestoreCredential(accountKey, restoreCredential, cancellationToken);
+                        _retainedRefresh = null;
                         MarkSessionExpired();
                         LastSessionRestoreOutcome = ScmSessionRestoreOutcome.ReauthorizationRequired;
                         _sessionWasInstalled = true;
@@ -654,18 +776,20 @@ public sealed partial class OAuthPkceClient(
                     }
                 }
 
-                restoredSession = await Remote(RefreshOverlayQualificationAsync(
-                    restoredSession, previousSession, cancellationToken));
+                restoredSession = await Remote(() => RefreshOverlayQualificationAsync(
+                    restoredSession, previousSession, flight.TransportToken));
                 if (tokenVault is WindowsTokenVault currentVault &&
                     (restoreCredential is null || !currentVault.IsRetirementCurrent(restoreCredential.Version)))
                     throw new HttpRequestException("Stored session changed during restoration.");
                 cancellationToken.ThrowIfCancellationRequested();
                 lock (_installedLineageGate)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     void Commit()
                     {
                         RecordCommittedRefresh(lineage, restoreCredential?.Version, restoredSession);
                         _currentSession = restoredSession;
+                        Interlocked.Increment(ref _profileUnlockRefreshRevision);
                     }
                     if (tokenVault is WindowsTokenVault publishingVault)
                     {
@@ -681,6 +805,7 @@ public sealed partial class OAuthPkceClient(
                 _retainedRefresh = null;
                 ClearSessionExpired();
                 LastSessionRestoreOutcome = ScmSessionRestoreOutcome.Restored;
+                NotifyAuthorizationScopesChanged(previousSession, restoredSession);
                 ScmAuthDiagnostics.Completed(
                     correlationId,
                     "session-restore",
@@ -688,8 +813,16 @@ public sealed partial class OAuthPkceClient(
                     $"outcome=success capabilityCount={restoredSession.Capabilities.Length}");
                 return restoredSession;
             }
+            catch (Exception error) when (rotation is { IsAbandoned: true } &&
+                error is HttpRequestException or ScmRefreshTokenRejectedException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                LastSessionRestoreOutcome = ScmSessionRestoreOutcome.CredentialTemporarilyUnavailable;
+                throw new ScmRefreshTemporarilyUnavailableException(RotationSettlementFailure);
+            }
             catch (ScmApiAuthenticationException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 RecordRestoreFailure();
                 // /me, bootstrap and device-status are resources too. Their 401
                 // cannot reject the newly committed refresh credential.
@@ -699,10 +832,12 @@ public sealed partial class OAuthPkceClient(
             }
             catch (ScmRefreshTokenRejectedException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                rotation!.BeginRejection();
+                ClearRestoreCredential(accountKey, restoreCredential, cancellationToken);
                 _sessionWasInstalled = true;
                 _rejectedSession = _currentSession;
                 _retainedRefresh = null;
-                ClearRestoreCredential(accountKey, restoreCredential, cancellationToken);
                 MarkSessionExpired();
                 LastSessionRestoreOutcome = ScmSessionRestoreOutcome.ReauthorizationRequired;
                 _currentSession = null;
@@ -715,13 +850,25 @@ public sealed partial class OAuthPkceClient(
             }
             catch (Exception error) when (remoteFailure && error is HttpRequestException or OperationCanceledException or TimeoutException)
             {
-                // Keep the original exception: callers classify HttpRequestException,
-                // cancellation and timeouts differently (offline display, retry).
+                cancellationToken.ThrowIfCancellationRequested();
                 RecordRestoreFailure();
+                // An I/O cancellation while the flight is still active is a remote failure.
+                if (error is OperationCanceledException)
+                    throw new ScmRefreshTemporarilyUnavailableException("Session recovery transport was interrupted.");
                 throw;
             }
+            finally
+            {
+                if (rotation is not null && cancellationToken.IsCancellationRequested && pendingRotation is { } operation)
+                {
+                    var detached = FinishDetachedRotationAsync(rotation, operation, restoreCredential, originalVersion,
+                        previousSession, accountKey, refreshToken);
+                    ObserveDetachedRestoreIo(detached);
+                }
+                else rotation?.Dispose();
+            }
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not RetryRefreshCapture)
         {
             ScmAuthDiagnostics.Failed(correlationId, "session-restore", restoreStopwatch, exception);
             _offlineDisplayReady = !cancellationToken.IsCancellationRequested && !displayOwnerCancellation.IsCancellationRequested &&
@@ -863,6 +1010,7 @@ public sealed partial class OAuthPkceClient(
         }
 
         var refreshed = PublishResourceSession(RefreshedIdentity(activeSession, identity, correlationId));
+        NotifyAuthorizationScopesChanged(activeSession, refreshed);
         sessionReady?.Invoke(refreshed);
         return refreshed;
     }
@@ -886,11 +1034,12 @@ public sealed partial class OAuthPkceClient(
         finally { _refreshGate.Release(); }
     }
 
-    private static ScmOAuthSession RefreshedIdentity(ScmOAuthSession activeSession, ScmIdentityResponse identity, string correlationId) =>
+    private ScmOAuthSession RefreshedIdentity(ScmOAuthSession activeSession, ScmIdentityResponse identity, string correlationId) =>
         activeSession with
         {
             DisplayName = string.IsNullOrWhiteSpace(identity.DisplayName) ? activeSession.DisplayName : identity.DisplayName,
             Capabilities = identity.Capabilities ?? [],
+            MissingAuthorizationScopes = CheckAuthorizationScopes(identity.Capabilities ?? [], correlationId),
             GameIdentityVerified = identity.GameIdentitySnapshot.Status == ScmGameIdentityStatus.Verified,
             CorrelationId = correlationId,
             GameIdentityHandle = identity.GameIdentitySnapshot.Status == ScmGameIdentityStatus.Verified
@@ -953,11 +1102,19 @@ public sealed partial class OAuthPkceClient(
     public Task<ScmDesktopDeviceStatus> RegisterDesktopDeviceAsync(
         ScmOAuthSession session,
         string deviceId,
-        CancellationToken cancellationToken) => SendDesktopDeviceRequestAsync(
+        CancellationToken cancellationToken) =>
+        RegisterDesktopDeviceCoreAsync(session, deviceId, cancellationToken, responseReceived: null);
+
+    private Task<ScmDesktopDeviceStatus> RegisterDesktopDeviceCoreAsync(
+        ScmOAuthSession session,
+        string deviceId,
+        CancellationToken cancellationToken,
+        Action? responseReceived) => SendDesktopDeviceRequestAsync(
             options.DeviceRegisterEndpoint,
             session,
             new { deviceId },
-            cancellationToken);
+            cancellationToken,
+            responseReceived);
 
     public Task<ScmDesktopDeviceStatus> GetDesktopDeviceStatusAsync(
         ScmOAuthSession session,
@@ -1194,6 +1351,7 @@ public sealed partial class OAuthPkceClient(
             Content = JsonContent.Create(new { expectedRevision, wallpaperId })
         };
         using var response = await scmHttpClient.SendAsync(request, writeSession.AccessToken, token);
+        await RequireUnlockedWallpaperAsync(response, token);
         var result = await scmHttpClient.ReadJsonAsync<PersonalProfileBackgroundResult>(response, "个人页面背景修改", token);
         if (result.SchemaVersion != 1 || expectedRevision < 0 || expectedRevision == long.MaxValue ||
             result.Revision != expectedRevision + 1 || result.WallpaperId != wallpaperId)
@@ -1236,6 +1394,8 @@ public sealed partial class OAuthPkceClient(
             request,
             profileWriteSession.AccessToken,
             cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            await ThrowFullPageBadRequestAsync(response, "个人页面修改", cancellationToken);
         var profile = await scmHttpClient.ReadJsonAsync<PersonalProfileDocumentContract>(
             response,
             "个人页面修改",
@@ -1346,14 +1506,15 @@ public sealed partial class OAuthPkceClient(
         Action<long, int> statusUpdated, Action<long, string?> forcedLogout,
         Func<CancellationToken, Task<ScmWebSocketTicketResult>> issueTicket,
         Action<long> disconnected, Action<long>? marketplaceInvalidated = null,
-        Action<long, JsonElement>? tradeNotice = null, Action<long>? inboxInvalidated = null)
+        Action<long, JsonElement>? tradeNotice = null, Action<long>? inboxInvalidated = null,
+        Action<long>? directInvalidated = null)
     {
         // Device registration and realtime must use the same Host-owned ID.
         // OAuth-only harnesses without a device provider do not start sockets.
         var deviceId = deviceIdProvider?.Invoke();
         return string.IsNullOrWhiteSpace(deviceId) ? null : new(this, options, deviceId,
             (_, _) => { }, statusUpdated, forcedLogout, (_, _, _, _) => { }, issueTicket, disconnected, marketplaceInvalidated, tradeNotice,
-            inboxInvalidated: inboxInvalidated);
+            inboxInvalidated: inboxInvalidated, directInvalidated: directInvalidated);
     }
 
     public async Task<ScmWebSocketTicketResult> IssueWebSocketTicketAsync(
@@ -1450,13 +1611,24 @@ public sealed partial class OAuthPkceClient(
         }.Uri;
     }
 
-    private async Task<ScmTokenResponse> ExchangeCodeAsync(
+    private Task<ScmTokenResponse> ExchangeCodeAsync(
         string correlationId,
         string code,
         Uri redirectUri,
         string codeVerifier,
         CancellationToken cancellationToken,
-        bool requireRefreshToken = true)
+        bool requireRefreshToken = true) =>
+        ExchangeCodeCoreAsync(correlationId, code, redirectUri, codeVerifier,
+            cancellationToken, requireRefreshToken, responseReceived: null);
+
+    private async Task<ScmTokenResponse> ExchangeCodeCoreAsync(
+        string correlationId,
+        string code,
+        Uri redirectUri,
+        string codeVerifier,
+        CancellationToken cancellationToken,
+        bool requireRefreshToken,
+        Action? responseReceived)
     {
         var callerToken = cancellationToken;
         using var tokenDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1478,6 +1650,8 @@ public sealed partial class OAuthPkceClient(
             })
         };
         request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
+        if (responseReceived is not null)
+            request.Options.Set(ScmHttpHandler.ResponseReceivedOption, responseReceived);
         using var response = await SendRouteTokenRequestAsync(request, cancellationToken, callerToken);
         if (!response.IsSuccessStatusCode)
         {
@@ -1487,6 +1661,8 @@ public sealed partial class OAuthPkceClient(
                 "token-exchange",
                 "http-error",
                 $"status={(int)response.StatusCode} code={businessCode} error=http-error");
+            if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+                throw new OAuthAuthorizationExpiredException();
             throw new HttpRequestException(
                 "SCM 无法完成令牌交换，请重新授权。",
                 null,
@@ -1517,9 +1693,10 @@ public sealed partial class OAuthPkceClient(
     private async Task<ScmTokenResponse> RefreshTokenAsync(
         string correlationId,
         string refreshToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CancellationToken? restoreLifetime = null)
     {
-        var callerToken = cancellationToken;
+        var callerToken = restoreLifetime ?? cancellationToken;
         using var tokenDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         tokenDeadline.CancelAfter(TokenRequestTimeout);
         cancellationToken = tokenDeadline.Token;
@@ -1537,6 +1714,7 @@ public sealed partial class OAuthPkceClient(
             })
         };
         request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
+        callerToken.ThrowIfCancellationRequested();
         using var response = await SendRouteTokenRequestAsync(request, cancellationToken, callerToken);
         if (!response.IsSuccessStatusCode)
         {
@@ -1609,10 +1787,17 @@ public sealed partial class OAuthPkceClient(
         return payload.Data ?? payload.AsTokenResponse();
     }
 
-    private async Task<ScmIdentityResponse> LoadIdentityAsync(
+    private Task<ScmIdentityResponse> LoadIdentityAsync(
         string correlationId,
         string accessToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        LoadIdentityCoreAsync(correlationId, accessToken, cancellationToken, responseReceived: null);
+
+    private async Task<ScmIdentityResponse> LoadIdentityCoreAsync(
+        string correlationId,
+        string accessToken,
+        CancellationToken cancellationToken,
+        Action? responseReceived)
     {
         var stopwatch = ScmAuthDiagnostics.Start(
             correlationId,
@@ -1620,6 +1805,8 @@ public sealed partial class OAuthPkceClient(
             $"endpoint={ScmAuthDiagnostics.Endpoint(options.MeEndpoint)}");
         using var request = new HttpRequestMessage(HttpMethod.Get, options.MeEndpoint);
         request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
+        if (responseReceived is not null)
+            request.Options.Set(ScmHttpHandler.ResponseReceivedOption, responseReceived);
         using var response = await scmHttpClient.SendAsync(request, accessToken, cancellationToken,
             requestTimeout: ResourceRequestTimeout);
         try
@@ -1700,7 +1887,8 @@ public sealed partial class OAuthPkceClient(
         Uri endpoint,
         ScmOAuthSession session,
         object body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action? responseReceived = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
@@ -1709,6 +1897,8 @@ public sealed partial class OAuthPkceClient(
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var step = endpoint == options.DeviceRegisterEndpoint ? "device-register" : "device-status";
         request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
+        if (responseReceived is not null)
+            request.Options.Set(ScmHttpHandler.ResponseReceivedOption, responseReceived);
         var stopwatch = ScmAuthDiagnostics.Start(correlationId, step);
         try
         {
@@ -1733,7 +1923,8 @@ public sealed partial class OAuthPkceClient(
         string correlationId,
         string step,
         CancellationToken cancellationToken,
-        int? maximumResponseBytes = null, Action<ScmOAuthSession>? sessionReady = null, Action? current = null)
+        int? maximumResponseBytes = null, Action<ScmOAuthSession>? sessionReady = null, Action? current = null,
+        bool requireCompleteResponse = false)
     {
         // One finite budget covers session recovery, HTTP and decoding together.
         // Only these GETs use this policy; writes keep their existing deadlines.
@@ -1754,6 +1945,9 @@ public sealed partial class OAuthPkceClient(
                         requestTimeout: ResourceRequestTimeout,
                         completionOption: maximumResponseBytes is null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead);
                     current?.Invoke();
+                    // A partial 2xx (for example 206) must never stand in for a complete collection.
+                    if (requireCompleteResponse && response.IsSuccessStatusCode && response.StatusCode != System.Net.HttpStatusCode.OK)
+                        throw new ScmApiProtocolException("SCM returned an incomplete collection.");
                     if (maximumResponseBytes is { } maximum)
                     {
                         await ScmHttpClient.EnsureSuccessAsync(response, step, token);
@@ -1828,32 +2022,33 @@ public sealed partial class OAuthPkceClient(
     internal Task<(T Result, ScmOAuthSession ActiveSession)> SendResourceRequestAsync<T>(
         ScmOAuthSession session,
         Func<ScmOAuthSession, CancellationToken, Task<T>> sendAsync,
-        CancellationToken cancellationToken, Action<ScmOAuthSession>? sessionReady = null) =>
-        SendResourceRequestWithRefreshAndSessionAsync(session, sendAsync, cancellationToken, sessionReady);
+        CancellationToken cancellationToken, Action<ScmOAuthSession>? sessionReady = null, bool optionalResource = false) =>
+        SendResourceRequestWithRefreshAndSessionAsync(session, sendAsync, cancellationToken, sessionReady, optionalResource);
 
     private async Task<(T Result, ScmOAuthSession ActiveSession)> SendResourceRequestWithRefreshAndSessionAsync<T>(
         ScmOAuthSession session,
         Func<ScmOAuthSession, CancellationToken, Task<T>> sendAsync,
-        CancellationToken cancellationToken, Action<ScmOAuthSession>? sessionReady = null)
+        CancellationToken cancellationToken, Action<ScmOAuthSession>? sessionReady = null, bool optionalResource = false)
     {
         var installed = Volatile.Read(ref _currentSession);
         var activeSession = installed is not null && SameOwner(installed, session) ? installed : session;
         try
         {
+            // Expiry refresh before sending stays as for every other read; only an optional 401 skips recovery.
             activeSession = await EnsureActiveSessionAsync(activeSession, cancellationToken);
             sessionReady?.Invoke(activeSession);
             try
             {
                 return (await sendAsync(activeSession, cancellationToken), activeSession);
             }
-            catch (ScmApiAuthenticationException)
+            catch (ScmApiAuthenticationException) when (!optionalResource)
             {
                 activeSession = await RefreshSessionAfterUnauthorizedAsync(activeSession, cancellationToken);
                 sessionReady?.Invoke(activeSession);
                 return (await sendAsync(activeSession, cancellationToken), activeSession);
             }
         }
-        catch (ScmApiAuthenticationException)
+        catch (ScmApiAuthenticationException) when (!optionalResource)
         {
             cancellationToken.ThrowIfCancellationRequested();
             // A shared restore may have rejected a newer expired version.
@@ -1957,23 +2152,58 @@ public sealed partial class OAuthPkceClient(
         ScmIdentityResponse identity,
         ScmTokenResponse tokenResponse,
         string correlationId,
-        DateTimeOffset? fixedExpiresAt = null)
+        DateTimeOffset? fixedExpiresAt = null,
+        bool checkAuthorizationUpgrade = true)
     {
         var gameIdentity = identity.GameIdentitySnapshot;
+        var capabilities = identity.Capabilities ?? [];
         return new ScmOAuthSession(
             options.AuthorityId,
             identity.Subject,
             string.IsNullOrWhiteSpace(identity.DisplayName) ? "SCM 用户" : identity.DisplayName,
             tokenResponse.AccessToken,
             fixedExpiresAt ?? SessionNow.AddSeconds(Math.Max(1, tokenResponse.ExpiresIn)),
-            identity.Capabilities ?? [],
+            capabilities,
             gameIdentity.Status == ScmGameIdentityStatus.Verified,
             correlationId,
             gameIdentity.Status == ScmGameIdentityStatus.Verified ? gameIdentity.Handle : null,
             gameIdentity.Status,
             gameIdentity.Status == ScmGameIdentityStatus.Verified ? gameIdentity.CanonicalHandle : null,
             identity.GameIdentity?.VerificationMethod,
-            identity.GameIdentity?.VerifiedAt);
+            identity.GameIdentity?.VerifiedAt)
+        {
+            MissingAuthorizationScopes = checkAuthorizationUpgrade
+                ? CheckAuthorizationScopes(capabilities, correlationId)
+                : []
+        };
+    }
+
+    // Resource refresh can install new identity metadata before a Host read adopts the
+    // new session. Consult it for the same owner without replacing the Host's session.
+    internal ScmOAuthSession CurrentAuthorizationFor(ScmOAuthSession owner)
+    {
+        var current = Volatile.Read(ref _currentSession);
+        return current is not null && SameOwner(owner, current) &&
+            current.ExpiresAt != DateTimeOffset.MinValue ? current : owner;
+    }
+
+    private void NotifyAuthorizationScopesChanged(ScmOAuthSession? previous, ScmOAuthSession current)
+    {
+        if (previous is not null && SameOwner(previous, current) &&
+            !previous.MissingAuthorizationScopes.SequenceEqual(current.MissingAuthorizationScopes, StringComparer.Ordinal))
+            AuthorizationScopesChanged?.Invoke(current);
+    }
+
+    private IReadOnlyList<string> CheckAuthorizationScopes(string[] capabilities, string correlationId)
+    {
+        var missing = options.SignInScope.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(scope => scope is not ("openid" or "offline_access" or "identity.link") &&
+                !capabilities.Contains(scope, StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        ScmAuthDiagnostics.Write(correlationId, "scope-check", missing.Length == 0 ? "complete" : "missing",
+            $"missingCount={missing.Length}");
+        return Array.AsReadOnly(missing);
     }
 
     private static ScmGameIdentitySnapshot ResolveBootstrapGameIdentity(

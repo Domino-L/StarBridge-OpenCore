@@ -268,6 +268,7 @@ class _CallsignRowState extends State<_CallsignRow> {
                 counterText: '',
               ),
               onChanged: (_) => setState(() {}),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
         ),

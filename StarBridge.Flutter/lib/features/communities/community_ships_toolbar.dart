@@ -141,6 +141,7 @@ class CommunityShipsToolbar extends StatelessWidget {
         decoration: holo
             ? organizationHoloField(context, decoration, slantEnd: true)
             : decoration,
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     );
     // The same pair as the member boards: the button's slanted start sits

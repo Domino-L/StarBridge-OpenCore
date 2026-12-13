@@ -3,9 +3,8 @@ namespace StarBridge.HostRuntime.Auth;
 // One original restore's presentation receipt. It contains no refresh/access
 // secret. Only that restore's completed vault rotation may renew its version.
 internal sealed class ScmRestoreDisplayRead(WindowsTokenVault vault, ScmOfflineDisplayOwner selected,
-    CancellationToken token, Task? drained = null, CancellationToken displayOwnerCancellation = default) : IDisposable
+    CancellationToken token, CancellationToken displayOwnerCancellation) : IDisposable
 {
-    internal Task DrainAsync() => drained ?? Task.CompletedTask;
     private ScmOfflineDisplayOwner _selected = selected;
     private int _closed;
     internal ScmOfflineDisplayOwner? ReadCurrent()

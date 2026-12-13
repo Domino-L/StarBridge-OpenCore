@@ -9,6 +9,7 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../features/direct_messages/communication_time_formatter.dart';
+import 'menu_comms_restricted.dart';
 import 'menu_comms_view.dart';
 import 'menu_inline_avatar.dart';
 import 'menu_avatar_actions.dart';
@@ -71,7 +72,7 @@ class MenuCommsDirectory extends StatelessWidget {
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
-            if (view.name == null)
+            if (view.name == null && !menuRestrictedFinal(view))
               StarBridgeActionButton(
                 kind: StarBridgeActionKind.quiet,
                 semanticLabel: menuText(context, 'friends.refresh'),

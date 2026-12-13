@@ -82,6 +82,8 @@ class _StarBridgeSwitchState extends State<StarBridgeSwitch> {
   @override
   void initState() {
     super.initState();
+    KeyboardModality.retain();
+    KeyboardModality.listenable.addListener(_modalityChanged);
     _focus.addListener(_focusChanged);
   }
 
@@ -113,8 +115,14 @@ class _StarBridgeSwitchState extends State<StarBridgeSwitch> {
     }
   }
 
+  void _modalityChanged() {
+    if (mounted && _focus.hasFocus) setState(() {});
+  }
+
   @override
   void dispose() {
+    KeyboardModality.listenable.removeListener(_modalityChanged);
+    KeyboardModality.release();
     _focus.dispose();
     super.dispose();
   }
@@ -168,8 +176,9 @@ class _StarBridgeSwitchState extends State<StarBridgeSwitch> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(24),
           border:
-              _focus.hasFocus &&
-                  (_source == InteractionSource.keyboard || data.reduceMotion)
+              // Keyboard focus only (also under reduced motion); the source
+              // only shapes activation motion (review P1-4).
+              _focus.hasFocus && KeyboardModality.showsFocus
               ? Border.all(color: data.palette.focusRing, width: 2)
               : null,
         ),
@@ -282,9 +291,12 @@ class _StarBridgeSwitchState extends State<StarBridgeSwitch> {
                       (_source == InteractionSource.keyboard ||
                           _keepStaticPointer),
             ),
-            child: enabled
-                ? row
-                : IgnorePointer(child: ExcludeFocus(child: row)),
+            // Same tree shape enabled or not: flipping it remounted the
+            // switch on every save (反馈 8 page jump).
+            child: IgnorePointer(
+              ignoring: !enabled,
+              child: ExcludeFocus(excluding: !enabled, child: row),
+            ),
           ),
         ),
       );
@@ -333,9 +345,10 @@ class _StarBridgeSwitchState extends State<StarBridgeSwitch> {
             _source = InteractionSource.pointer;
             if (enabled) _focus.requestFocus();
           },
-          child: enabled
-              ? target
-              : IgnorePointer(child: ExcludeFocus(child: target)),
+          child: IgnorePointer(
+            ignoring: !enabled,
+            child: ExcludeFocus(excluding: !enabled, child: target),
+          ),
         ),
       ),
     );

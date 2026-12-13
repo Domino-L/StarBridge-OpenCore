@@ -11,16 +11,21 @@ import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../shared/ships/scm_ship_thumbnail.dart';
+import '../../shared/ships/ship_catalog_display.dart';
+import '../ships/ship_info_card.dart';
+import '../ships/ship_info_card_parts.dart';
+import '../ships/ship_info_copy.dart';
+import '../ships/ship_info_view.dart';
 import 'personal_profile_favorite_maker.dart';
+import 'personal_profile_former_badge.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_module_surface.dart';
 import 'personal_profile_ship_names.dart';
 import 'personal_profile_showcase_frame.dart';
 import 'personal_profile_visitor_favorites.dart';
-import '../hangar/local_hangar_copy.dart';
 import '../../platform/window/native_viewport_visibility.dart';
 
 class PersonalProfileFavoriteShips extends StatelessWidget {
@@ -429,22 +434,7 @@ class _ShipCardState extends State<_ShipCard> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       if (ship.formerlyOwned)
-                        Container(
-                          key: Key('profile-former-${ship.identity.runtimeId}'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.colors.warning.withValues(alpha: .12),
-                            borderRadius: tokens.shape.small,
-                          ),
-                          child: Text(
-                            LocalHangarCopy(context).formerlyOwned,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(color: tokens.colors.warning),
-                          ),
-                        ),
+                        ProfileFormerBadge(runtimeId: ship.identity.runtimeId),
                       if (ship.valueLabel.isNotEmpty)
                         Text(
                           ship.valueLabel,
@@ -474,7 +464,7 @@ extension on _ShipCardState {
     final asset = ship.imageAsset.isNotEmpty
         ? ship.imageAsset
         : ship.thumbnailAsset ?? '';
-    final picture = AspectRatio(
+    final art = AspectRatio(
       // Every ship card, the leading favourite included, is 2:1 and centre-cropped.
       aspectRatio: shipArtCardAspectRatio,
       child: ColoredBox(
@@ -493,6 +483,19 @@ extension on _ShipCardState {
               ),
       ),
     );
+    // D36 (user 11-22): picture cards carry the same mark as the list row.
+    final picture = ship.formerlyOwned
+        ? Stack(
+            children: [
+              art,
+              PositionedDirectional(
+                top: tokens.space.sm,
+                start: tokens.space.sm,
+                child: ProfileFormerBadge(runtimeId: ship.identity.runtimeId),
+              ),
+            ],
+          )
+        : art;
     final Widget body;
     if (hero) {
       body = Stack(
@@ -637,159 +640,48 @@ class _ShipDataDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    final primaryName = PersonalProfileShipNames.primary(
-      context,
-      ship.identity,
-    );
-    final secondaryName = PersonalProfileShipNames.secondary(
-      context,
-      ship.identity,
-    );
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: StarBridgeSurface(
-        role: SurfaceRole.floating,
-        child: SizedBox(
-          width: 720,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            strings.text('profile.shipData.title'),
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(color: tokens.colors.textSecondary),
-                          ),
-                          Text(
-                            primaryName,
-                            key: const Key('profile-ship-data-name'),
-                            style: Theme.of(context).textTheme.headlineSmall,
-                          ),
-                          if (ship.formerlyOwned)
-                            Text(LocalHangarCopy(context).formerlyOwned),
-                          if (secondaryName != null)
-                            Text(
-                              secondaryName,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: tokens.colors.textSecondary,
-                                  ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    StarBridgeIconAction(
-                      controlKey: const Key('profile-ship-data-close'),
-                      label: strings.text('profile.shipData.close'),
-                      onActivate: (source) =>
-                          dismissStarBridgeDialog(context, source: source),
-                      icon: const StarBridgeIcon(
-                        StarBridgeIconSemantic.windowClose,
-                      ),
-                    ),
-                  ],
+    final primaryName = PersonalProfileShipNames.primary(context, ship.identity);
+    final model = ship.identity.englishName;
+    final category = ship.roleKey.split('.').last;
+    final rawSpecs = ShipThumbnailScope.of(context)?.specificationsFor(model);
+    return ShipInfoDialog(
+      child: ShipInfoCard(
+        view: ShipInfoView(
+          name: primaryName,
+          model: model,
+          subtitle: PersonalProfileShipNames.secondary(context, ship.identity),
+          manufacturer: ship.manufacturer,
+          category: category,
+          role: ship.roleKey.isEmpty || category == 'unknown'
+              ? null
+              : strings.text(ship.roleKey),
+          size: ship.sizeKey.isEmpty || ship.sizeKey == 'profile.local.unknown'
+              ? null
+              : strings.text(ship.sizeKey),
+          status: ship.deliveryStatus,
+          formerlyOwned: ship.formerlyOwned,
+          priceCents: ShipCatalogDisplay.usdCents(ship.valueLabel),
+          hero: ship.imageAsset.isEmpty
+              ? null
+              : Image.asset(
+                  ship.imageAsset,
+                  fit: BoxFit.cover,
+                  alignment: shipInfoImageAlignment,
+                  errorBuilder: (_, _, _) => ShipInfoPlaceholder(model: model),
                 ),
-                SizedBox(height: tokens.space.md),
-                AspectRatio(
-                  key: const Key('profile-ship-data-hero'),
-                  aspectRatio: shipArtCardAspectRatio,
-                  child: Container(
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: tokens.surfaces.ground.fill,
-                      borderRadius: tokens.shape.medium,
-                    ),
-                    child: ship.imageAsset.isEmpty
-                        ? const _ShipImageFallback()
-                        : Image.asset(
-                            ship.imageAsset,
-                            fit: BoxFit.contain,
-                            alignment: Alignment.center,
-                            errorBuilder: (context, error, stackTrace) =>
-                                const _ShipImageFallback(),
-                          ),
-                  ),
-                ),
-                SizedBox(height: tokens.space.lg),
-                Wrap(
-                  key: const Key('profile-ship-data-facts'),
-                  spacing: tokens.space.xl,
-                  runSpacing: tokens.space.md,
-                  children: [
-                    if (ship.manufacturer.isNotEmpty)
-                      _ShipDataFact(
-                        labelKey: 'profile.ship.manufacturer',
-                        value: ship.manufacturer,
-                      ),
-                    if (ship.roleKey.isNotEmpty)
-                      _ShipDataFact(
-                        labelKey: 'profile.shipData.role',
-                        value: strings.text(ship.roleKey),
-                      ),
-                    if (ship.sizeKey.isNotEmpty)
-                      _ShipDataFact(
-                        labelKey: 'profile.ship.size',
-                        value: strings.text(ship.sizeKey),
-                      ),
-                    if (ship.valueLabel.isNotEmpty)
-                      _ShipDataFact(
-                        labelKey: ship.valueLabelKey,
-                        value: ship.valueLabel,
-                        valueColor: tokens.colors.info,
-                      ),
-                  ],
-                ),
-              ],
-            ),
+          specifications: ShipInfoSpecifications.parse(rawSpecs),
+          mine: ship.mine,
+          nameKey: const Key('profile-ship-data-name'),
+          heroKey: const Key('profile-ship-data-hero'),
+          close: StarBridgeIconAction(
+            controlKey: const Key('profile-ship-data-close'),
+            label: strings.text('profile.shipData.close'),
+            onActivate: (source) =>
+                dismissStarBridgeDialog(context, source: source),
+            icon: const StarBridgeIcon(StarBridgeIconSemantic.windowClose),
           ),
+          actions: [ShipInfoCopyNameAction(primaryName)],
         ),
-      ),
-    );
-  }
-}
-
-class _ShipDataFact extends StatelessWidget {
-  const _ShipDataFact({
-    required this.labelKey,
-    required this.value,
-    this.valueColor,
-  });
-
-  final String labelKey;
-  final String value;
-  final Color? valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Padding(
-      padding: EdgeInsets.only(bottom: tokens.space.xs),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            AppStrings.of(context).text(labelKey),
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: tokens.colors.textSecondary),
-          ),
-          SizedBox(height: tokens.space.xs),
-          Text(
-            value,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: valueColor,
-              fontWeight: valueColor == null ? null : FontWeight.w600,
-            ),
-          ),
-        ],
       ),
     );
   }

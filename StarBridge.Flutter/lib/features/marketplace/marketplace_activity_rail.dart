@@ -2,6 +2,7 @@
 // a left rail for the sections, the trading profile as a card under it, one
 // filter row per section and an empty state that says what to do next.
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -133,8 +134,8 @@ class _RailEntry extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(8),
                               )
                             : null,
-                        child: Text(
-                          count,
+                        child: MarketChangeText(
+                          count, numeric: true,
                           style: TextStyle(
                             fontFamily: t.typography.monoFamily,
                             fontSize: 11,

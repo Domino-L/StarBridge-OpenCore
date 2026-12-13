@@ -6,7 +6,7 @@ import 'marketplace_trade_events_test.dart' show EventPort;
 
 void main() {
   testWidgets(
-    '120s remote probe reuses first page and unchanged skips other reads',
+    '60s remote probe reuses first page and unchanged skips other reads',
     (tester) async {
       final p = EventPort();
       final c = MarketplaceTradesController(p)..setVisible(true);
@@ -20,7 +20,7 @@ void main() {
       await c.refresh(more: true);
       await c.open('T1');
       final reads = p.reads;
-      await tester.pump(const Duration(seconds: 119));
+      await tester.pump(const Duration(seconds: 59));
       expect(p.reads, reads);
       await tester.pump(const Duration(seconds: 1));
       expect(
@@ -33,7 +33,7 @@ void main() {
       p.pages[1] = [
         {...p.row, 'deliveryStatus': 2},
       ];
-      await tester.pump(const Duration(seconds: 120));
+      await tester.pump(MarketplaceTradesController.reconciliationInterval);
       expect(
         p.reads,
         reads + 3,
@@ -82,7 +82,7 @@ void main() {
     await tester.pump(const Duration(minutes: 8));
     expect(p.reads, 1);
     c.setVisible(true);
-    await tester.pump(const Duration(seconds: 120));
+    await tester.pump(MarketplaceTradesController.reconciliationInterval);
     expect(p.reads, 2);
     c.setVisible(false);
     await tester.pump(const Duration(minutes: 8));

@@ -226,9 +226,9 @@ internal static class OverlayCommunityModuleRefreshTests
 
     internal static async Task SlowPeerDoesNotBlockRenewal()
     {
-        var now = Start;
+        var clock = new CelebrationTestClock();
         var reader = new Reader { Pending = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-        using var source = new OverlayCommunitySource(() => (Owner, 1), reader, false, () => now);
+        using var source = new OverlayCommunitySource(() => (Owner, 1), reader, false, clock.GetUtcNow, clock: clock);
         var batch = source.RefreshModuleSourcesAsync(Owner, 1, ["A", "B"], default);
         try
         {
@@ -236,7 +236,8 @@ internal static class OverlayCommunityModuleRefreshTests
             var first = source.ReadModuleSource(Owner, 1, "A")!;
             Check(first.Community?.AnnouncementText == "A-1", "A first frame arrives while B is pending.");
             reader.Sequence = 2;
-            now = Start.AddSeconds(17); // Past A's refresh time, within B's 20-second deadline.
+            await CelebrationTestClock.Until(() => clock.Waiting(TimeSpan.FromSeconds(15)));
+            clock.Advance(TimeSpan.FromSeconds(17)); // Past A's refresh time, within B's 20-second deadline.
             var until = DateTime.UtcNow.AddSeconds(2);
             while (DateTime.UtcNow < until && reader.Reads["A"] < 2) await Task.Delay(20);
             Check(reader.Reads["A"] == 2 && source.ReadModuleSource(Owner, 1, "A")?.Community?.AnnouncementText == "A-2",

@@ -6,6 +6,7 @@ import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../tools/key_bindings_port.dart';
 import 'notification_settings_activity.dart';
 import 'notification_settings_channels.dart';
 import 'notification_settings_common.dart';
@@ -13,7 +14,11 @@ import 'notification_settings_models.dart';
 import 'notification_settings_module.dart';
 import 'notification_settings_play_reminders.dart';
 import 'notification_settings_sources.dart';
+import '../../app/global_quiet/global_quiet_ui.dart';
+import 'global_quiet_settings_section.dart';
 import 'notification_audio_controller.dart';
+import '../../app/preferences/chat_flash_preference.dart';
+import 'chat_flash_setting_panel.dart';
 import 'notification_audio_panel.dart';
 import 'settings_capability_overview.dart';
 import 'settings_models.dart';
@@ -21,7 +26,9 @@ import 'notification_editor_frame.dart';
 import 'notification_connected_panels.dart';
 import 'notification_settings_comparison.dart';
 import 'help_support_waiting.dart';
+import '../../platform/bridge/activity_protocol.dart';
 import '../../platform/bridge/bridge_client_session.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
 import '../../platform/host/desktop_notification_port.dart';
 
 class NotificationSettingsPage extends StatelessWidget {
@@ -30,6 +37,7 @@ class NotificationSettingsPage extends StatelessWidget {
     this.audio,
     this.desktop,
     this.session,
+    this.chatFlash,
     super.key,
   });
 
@@ -37,6 +45,9 @@ class NotificationSettingsPage extends StatelessWidget {
   final NotificationAudioController? audio;
   final DesktopNotificationPort? desktop;
   final BridgeClientSession? session;
+
+  /// "来私信时任务栏闪烁" (ChatFlash074); the row shows only when given.
+  final ChatFlashPreference? chatFlash;
 
   @override
   Widget build(BuildContext context) => NotificationEditorFrame(
@@ -47,6 +58,7 @@ class NotificationSettingsPage extends StatelessWidget {
       audio: audio,
       desktop: desktop,
       session: session,
+      chatFlash: chatFlash,
     ),
   );
 }
@@ -57,11 +69,13 @@ class _NotificationSettingsBody extends StatefulWidget {
     this.audio,
     this.desktop,
     this.session,
+    this.chatFlash,
   });
   final NotificationSettingsModule module;
   final NotificationAudioController? audio;
   final DesktopNotificationPort? desktop;
   final BridgeClientSession? session;
+  final ChatFlashPreference? chatFlash;
 
   @override
   State<_NotificationSettingsBody> createState() =>
@@ -159,6 +173,7 @@ class _NotificationSettingsBodyState extends State<_NotificationSettingsBody> {
               audio: audio,
               desktop: desktop,
               session: session,
+              chatFlash: widget.chatFlash,
             ),
         };
         if ((audio == null && session == null) ||
@@ -168,6 +183,13 @@ class _NotificationSettingsBodyState extends State<_NotificationSettingsBody> {
         }
         return ListView(
           children: [
+            if (GlobalQuietUiScope.maybeOf(context) case final quiet?)
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: context.tokens.space.xl,
+                ),
+                child: GlobalQuietSettingsSection(source: quiet),
+              ),
             if (audio != null)
               Padding(
                 padding: EdgeInsets.all(context.tokens.space.lg),
@@ -201,6 +223,16 @@ String _failureKey(NotificationSettingsFailure? failure) => switch (failure) {
     'settings.notification.error.writeFailed',
   NotificationSettingsFailure.writeConflict =>
     'settings.notification.error.writeConflict',
+  NotificationSettingsFailure.rallyHotkeyInvalid =>
+    'overlay.workspace.hotkeyCaptureInvalid',
+  NotificationSettingsFailure.rallyHotkeyReserved =>
+    'settings.notification.rallyHotkey.reserved',
+  NotificationSettingsFailure.rallyHotkeyDuplicate =>
+    'settings.notification.rallyHotkey.duplicate',
+  NotificationSettingsFailure.rallyHotkeyMenu =>
+    'settings.notification.rallyHotkey.menu',
+  NotificationSettingsFailure.rallyHotkeyInformation =>
+    'settings.notification.rallyHotkey.information',
   NotificationSettingsFailure.invalidResponse =>
     'settings.notification.error.invalidResponse',
   null => 'settings.notification.error.unavailable',
@@ -237,10 +269,12 @@ class _NotificationSettingsContent extends StatelessWidget {
     this.audio,
     this.desktop,
     this.session,
+    this.chatFlash,
   });
 
   final NotificationSettingsModule module;
   final NotificationSettingsProjection projection;
+  final ChatFlashPreference? chatFlash;
   final InteractionSource waitSource;
   final int waitPhase;
   final Key audioPanelKey;
@@ -295,8 +329,14 @@ class _NotificationSettingsContent extends StatelessWidget {
               ] else
                 _PageHeader(strings: strings),
               SizedBox(height: tokens.space.lg),
+              if (GlobalQuietUiScope.maybeOf(context) case final quiet?)
+                GlobalQuietSettingsSection(source: quiet),
               if (audio != null) ...[
                 NotificationAudioPanel(key: audioPanelKey, controller: audio!),
+                SizedBox(height: tokens.space.md),
+              ],
+              if (chatFlash != null && !settings.localInAppOnly) ...[
+                ChatFlashSettingPanel(preference: chatFlash!),
                 SizedBox(height: tokens.space.md),
               ],
               _ResponsivePair(
@@ -305,6 +345,10 @@ class _NotificationSettingsContent extends StatelessWidget {
                 primary: NotificationChannelPanel(
                   key: ValueKey(('notification-channels', drafts?.epoch)),
                   desktop: desktop,
+                  keyBindings: session != null &&
+                          session!.hostCapabilities.contains('keyBindings.read')
+                      ? BridgeKeyBindings(session!)
+                      : null,
                   onPreviewRally:
                       session?.hostCapabilities.contains(
                             'notificationSettings.previewRally',
@@ -324,6 +368,27 @@ class _NotificationSettingsContent extends StatelessWidget {
                 ),
               ),
               SizedBox(height: tokens.space.md),
+              if (session case final host?)
+                ListenableBuilder(
+                  listenable: ActivityProtocol.of(host),
+                  builder: (context, _) =>
+                      ActivityProtocol.of(host).eventsForwarded
+                      ? StarBridgeSwitch.tile(
+                          label: '活动日程开始前提醒',
+                          controlKey: const Key('notification-event-reminders'),
+                          value: settings.channels.eventRemindersEnabled,
+                          onChanged: enabled
+                              ? (value) => stage(
+                                  settings.copyWith(
+                                    channels: settings.channels.copyWith(
+                                      eventRemindersEnabled: value,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        )
+                      : const SizedBox.shrink(),
+                ),
               if (!settings.localInAppOnly) ...[
                 NotificationSourceRulesPanel(
                   settings: settings,

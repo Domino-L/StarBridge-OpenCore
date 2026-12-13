@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../platform/bridge/activity_protocol.dart';
+
 import '../common/organization_governance_port.dart';
 import '../communities/communities_module.dart';
 import '../communities/community_bridge_transport.dart';
@@ -128,7 +130,8 @@ final class BridgeOfficialFleetGovernance
         if (transport.session.hostCapabilities.contains(roleCapability) ||
             transport.session.hostCapabilities.contains(
               'officialFleet.governanceCapabilitiesV2',
-            ))
+            ) ||
+            ActivityProtocol.of(transport.session).visible)
           'include': [
             if (transport.session.hostCapabilities.contains(roleCapability))
               'role',
@@ -136,6 +139,7 @@ final class BridgeOfficialFleetGovernance
               'officialFleet.governanceCapabilitiesV2',
             ))
               'capabilitiesV2',
+            if (ActivityProtocol.of(transport.session).visible) 'activitiesV1',
           ],
       }, timeout: const Duration(seconds: 15)),
     );

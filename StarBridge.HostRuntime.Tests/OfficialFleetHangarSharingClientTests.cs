@@ -21,6 +21,7 @@ internal static class OfficialFleetHangarSharingClientTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); JsonElement outgoing = default; string? route = null;
         using var handler = new Handler(async request => {
             Check(request.Headers.Authorization?.Parameter == "fixture", "current bearer only");
+            if (request.RequestUri!.AbsolutePath == "/api/profile/me/hangar-snapshot") return new(HttpStatusCode.NotFound);
             if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/intents")) return Reply(new { schemaVersion = 1,
                 intents = new { state = "available", totalCount = 1, offset = 0, limit = 20, hasMore = false,
                     items = new[] { new { target = rawTarget, revision, strategy = "organizationPool", selectedCount = selected.Length, instanceRefs = Array.Empty<string>() } } } });
@@ -43,6 +44,7 @@ internal static class OfficialFleetHangarSharingClientTests
             editRef = editor.GetProperty("editRef").GetString(), sourceRef = editor.GetProperty("sourceRef").GetString(), strategy, selectedRefs = refs.ToArray() });
         string[] Refs(JsonElement e) => e.GetProperty("selectedRefs").EnumerateArray().Select(x => x.GetString()!).ToArray();
         var read = await Open();
+        Check(read.GetProperty("serverInventory").GetString() == "unknown", "optional snapshot failure preserves the bounded editor");
         var bytes = Encoding.UTF8.GetByteCount(read.GetRawText());
         Check(bytes < 768 * 1024 && Refs(read).Length == 10000 && read.GetProperty("page").GetProperty("options").GetArrayLength() == 100,
             "10000 selected private refs fit Bridge payload and option page remains100");
@@ -98,6 +100,14 @@ internal static class OfficialFleetHangarSharingClientTests
         read = await Open(); wrongAck=true;
         saved = await client.SaveOfficialHangarSharingAsync("fixture", Command(read, "operationOnly", []), "account:g1", () => {}, Local, default);
         Check(saved.Status == "unknown", "matching selection without fresh durable acknowledgement is not accepted"); wrongAck=false;
+        // A complete local hangar again (the cases above emptied it): every selected ref resolves to its local ID.
+        inventory = new LocalHangarSnapshot(inventory.Revision + 1, DateTimeOffset.UtcNow, "private-operation", selected.Select(id =>
+            new LocalHangarShip(id, "private-pledge", "Arrow", "private-liner", "private-purchase", DateTimeOffset.UtcNow, null)).ToArray());
+        read = await Open();
+        saved = await client.SaveOfficialHangarSharingAsync("fixture", Command(read, "organizationPool", Refs(read)),
+            "account:g1", () => {}, Local, default);
+        Check(saved.Status == "accepted" && outgoing.GetProperty("instanceRefs").Deserialize<string[]>()!.SequenceEqual(selected),
+            "Official publishing resolves the editor's private refs to local instance IDs.");
         read = await Open(); hold=true; var pending=client.SaveOfficialHangarSharingAsync("fixture", Command(read,"notShared",[]), "account:g1", () => {}, Local, default);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(3)); var concurrent=await client.SaveOfficialHangarSharingAsync("fixture", Command(read,"notShared",[]), "account:g1", () => {}, Local, default);
         Check(concurrent.Status=="rejected" && concurrent.Error=="busy", "same existing write lane rejects concurrent command without replay");

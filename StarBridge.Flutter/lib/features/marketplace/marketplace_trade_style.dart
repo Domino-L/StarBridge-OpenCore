@@ -135,16 +135,6 @@ void showTradeSuccess(
     starBridgeSnackBarFromContext(
       context,
       starBridgeTimedSnackBar(
-        behavior: SnackBarBehavior.floating,
-        width: MediaQuery.sizeOf(context).width < 592
-            ? MediaQuery.sizeOf(context).width - 32
-            : 560,
-        backgroundColor: context.tokens.surfaces.floating.fill,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: colors.textSecondary.withValues(alpha: .2)),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         content: Row(
           children: [
             const MarketplaceIcon(
@@ -153,19 +143,20 @@ void showTradeSuccess(
               size: 20,
             ),
             const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(color: colors.textPrimary, fontSize: 13),
-              ),
-            ),
+            Expanded(child: Text(message)),
             marketTextAction(
               key: const Key('market-success-view'),
               onPressed: () {
                 messenger.hideCurrentSnackBar();
                 open();
               },
-              child: Text(tradeText(context, '查看交易单')),
+              child: Text(
+                tradeText(context, '查看交易单'),
+                style: TextStyle(
+                  color: colors.success,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
             StarBridgeIconAction(
               key: const Key('market-success-close'),

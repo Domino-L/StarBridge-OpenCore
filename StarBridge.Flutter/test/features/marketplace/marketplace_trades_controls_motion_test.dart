@@ -21,6 +21,25 @@ import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
 import '../friends/social_layout_test.dart' show size;
 
+class _OngoingFailurePort extends TradesPort {
+  bool failOngoing = true;
+  final ongoingPages = <int>[];
+
+  @override
+  Future<MarketRow> trade(String op, [MarketRow input = const {}]) async {
+    if (op == 'list' && input['status'] == 1) {
+      final page = input['page'] as int;
+      ongoingPages.add(page);
+      if (page == 2 && failOngoing) throw StateError('fixture');
+      return {
+        'rows': [if (page == 1) row else {...row, 'transactionNumber': 'T2'}],
+        'total': 2,
+      };
+    }
+    return super.trade(op, input);
+  }
+}
+
 Future<void> _failRead(MarketplaceController c, TradesPort port) async {
   final gate = Completer<MarketRow>();
   port.tradeReadGate = gate;
@@ -54,6 +73,58 @@ Future<void> _tabTo(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  testWidgets('history and reviewing each offer one retry for failed backfill', (
+    tester,
+  ) async {
+    size(tester, const Size(1280, 900));
+    final port = _OngoingFailurePort();
+    final c = MarketplaceController(port);
+    addTearDown(c.dispose);
+    await c.trades.refresh();
+    await tester.pumpWidget(scopedApp(MarketplaceTradesPage(c), InteractionSuite.standard));
+    await tester.pumpAndSettle();
+    final retry = find.text('重试进行中交易');
+    for (final tab in ['已结束', '待评价']) {
+      await tester.tap(find.descendant(
+        of: find.byKey(const Key('market-trades-history')),
+        matching: find.textContaining(tab),
+      ));
+      await tester.pumpAndSettle();
+      expect(retry, findsOneWidget);
+      expect(find.byKey(const Key('market-trade-failure-action')), findsNothing);
+      expect(find.byKey(const Key('market-trades-retry')), findsNothing);
+    }
+    port.failOngoing = false;
+    final listReads = port.reads;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(port.reads, listReads);
+    expect(port.ongoingPages, [1, 2, 1, 2]);
+    expect(c.trades.ongoingFailed, isFalse);
+    expect(retry, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('ongoing trades retry reloads only the failed backfill', (tester) async {
+    size(tester, const Size(1280, 900));
+    final port = _OngoingFailurePort();
+    final c = MarketplaceController(port);
+    addTearDown(c.dispose);
+    await c.trades.refresh();
+    await tester.pumpWidget(scopedApp(MarketplaceTradesPage(c), InteractionSuite.standard));
+    await tester.pumpAndSettle();
+    port.failOngoing = false;
+    final listReads = port.reads;
+    final partialCount = c.trades.ongoing.length;
+    await tester.tap(find.text('重试进行中交易'));
+    await tester.pumpAndSettle();
+    expect(
+      [partialCount, port.reads - listReads, port.ongoingPages, c.trades.ongoingFailed],
+      [1, 0, [1, 2, 1, 2], false],
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('standard suite keeps the measured native geometry', (
     tester,
   ) async {
@@ -180,7 +251,7 @@ void main() {
         await _failRead(c, port);
         await tester.pumpAndSettle();
         final before = port.reads;
-        activate(tester, namedButton(tester, '加载失败 · 重试'));
+        activate(tester, namedButton(tester, '重试交易列表'));
         await tester.pumpAndSettle();
         expect(port.reads, before + 1);
         expect(c.trades.error, isNull);

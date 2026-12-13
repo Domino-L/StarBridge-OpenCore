@@ -15,6 +15,7 @@ import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_dock.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_workspace.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_settings_help.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_settings_scroll.dart';
+import 'package:starbridge_flutter/design_system/scrolling/starbridge_scroll_behavior.dart';
 import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/platform/window/menu_window_preferences.dart';
 import 'package:starbridge_flutter/platform/window/menu_display_preferences.dart';
@@ -515,12 +516,23 @@ void main() {
     (tester) async {
       size(tester, const Size(1600, 900));
       final draft = MenuSettingsDraft(Port());
-      await tester.pumpWidget(app(MenuSettingsWorkspace(draft: draft)));
+      // D319: the global behavior draws the scrollbar in its own end lane.
+      await tester.pumpWidget(
+        app(
+          ScrollConfiguration(
+            behavior: const StarBridgeScrollBehavior(),
+            child: MenuSettingsWorkspace(draft: draft),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
       final panel = find.byKey(const Key('menu-settings-right'));
       final scroll = find.byType(MenuSettingsScroll);
-      final bar = find.descendant(of: scroll, matching: find.byType(Scrollbar));
+      final bar = find
+          .descendant(of: scroll, matching: find.byType(Scrollbar))
+          .first;
       expect(tester.getRect(bar).right, tester.getRect(panel).right);
+      expect(tester.widget<Scrollbar>(bar).thumbVisibility, isNot(true));
       final field = find.byKey(const ValueKey('menu-display-interfaceScale'));
       expect(tester.getRect(panel).right - tester.getRect(field).right, 24);
       expect(find.text('菜单显示与交互'), findsNothing);
@@ -544,6 +556,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       draft.dispose();
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
   for (final width in [1600.0, 1056.0, 1216.0, 320.0]) {
     testWidgets('workspace layout at content width $width', (tester) async {

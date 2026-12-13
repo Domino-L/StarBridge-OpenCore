@@ -235,7 +235,7 @@ internal static class MigrationEntry073Tests
         var legacy = new LegacyPasswordLoginClient(new Uri("https://relay.example.invalid/"), new NoCredentials(), new Offline());
         var reader = new S2CompatibilityReader(new Coordinator(), session);
         return new(
-            new OAuthPkceClient(new ScmHttpClient(new Offline()), new Vault(), ScmOAuthOptions.CreateDefault()),
+            new OAuthPkceClient(new ScmHttpClient(new Offline()), new Vault(), RelayTestOptions.Create()),
             new ScmProfileCacheStore(), "development", () => null,
             initialSession: new("fixture-scm", "fixture-subject", "Fixture", "synthetic-token",
                 DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: "FixturePilot",

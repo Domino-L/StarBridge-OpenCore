@@ -77,8 +77,9 @@ public sealed class LocalStatisticsChoiceBridgeDispatcher : IBridgeRequestDispat
                 : confirm ? runtime!.ConfirmConsent(request.Payload.GetProperty("choiceKey").GetString()!,
                     request.Payload.GetProperty("allowed").GetBoolean(), Current, token) : runtime!.ReadConsent(Current, token);
             token.ThrowIfCancellationRequested();
-            result = Current() ? new(BridgeEnvelope.Response(request, new { schemaVersion = 1, state = value.State,
-                choiceKey = value.ChoiceKey, consent = value.Consent, savedSeconds = value.SavedSeconds, recording = value.Recording },
+            // Flutter requires all six keys; nulls stay on the wire (null-field audit 11-23).
+            result = Current() ? new(BridgeEnvelope.Response(request, BridgePayload.KeepNulls(new { schemaVersion = 1, state = value.State,
+                choiceKey = value.ChoiceKey, consent = value.Consent, savedSeconds = value.SavedSeconds, recording = value.Recording }),
                 preserveRequestAccountContext: false), []) : Error(request, "firstUse.context_changed");
         }
         catch (LocalFirstUseException error) { result = Error(request, error.Code); }
@@ -114,13 +115,14 @@ public sealed class LocalStatisticsChoiceBridgeDispatcher : IBridgeRequestDispat
         };
         token.ThrowIfCancellationRequested();
         if (!current()) return Error(request, "firstUse.context_changed");
-        return new(BridgeEnvelope.Response(request, new {
+        // Flutter requires all fifteen keys; nulls stay on the wire (null-field audit 11-23).
+        return new(BridgeEnvelope.Response(request, BridgePayload.KeepNulls(new {
             schemaVersion = 1, state = result.State, scanId = result.ScanId, phase = result.Phase,
             processedFiles = result.ProcessedFiles, totalFiles = result.TotalFiles, readBytes = result.ReadBytes,
             totalBytes = result.TotalBytes, previewId = result.PreviewId, seconds = result.Seconds,
             sessions = result.Sessions, incompleteSessions = result.IncompleteSessions, skippedFiles = result.SkippedFiles,
             importedSeconds = result.ImportedSeconds, importedAt = result.ImportedAt
-        }, preserveRequestAccountContext: false), []);
+        }), preserveRequestAccountContext: false), []);
     }
     private static BridgeDispatchBatch DispatchReset(BridgeEnvelope request, LocalGameplayTimeRuntime? runtime, bool installed,
         Func<bool> current, CancellationToken token)
@@ -138,10 +140,11 @@ public sealed class LocalStatisticsChoiceBridgeDispatcher : IBridgeRequestDispat
             : runtime.PreviewReset(current, token);
         token.ThrowIfCancellationRequested();
         if (!current()) return Error(request, "firstUse.context_changed");
-        return new(BridgeEnvelope.Response(request, new {
+        // Flutter requires all five keys; nulls stay on the wire (null-field audit 11-23).
+        return new(BridgeEnvelope.Response(request, BridgePayload.KeepNulls(new {
             schemaVersion = 1, state = result.State, resetId = result.ResetId,
             seconds = result.Seconds, historicalSeconds = result.HistoricalSeconds
-        }, preserveRequestAccountContext: false), []);
+        }), preserveRequestAccountContext: false), []);
     }
     private static BridgeDispatchBatch DispatchRecognition(BridgeEnvelope request, LocalGameplayTimeRuntime? runtime,
         bool installed, Func<bool> current, CancellationToken token)

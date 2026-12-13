@@ -62,7 +62,10 @@ OrganizationHoloDeck officialFleetHoloDeck(
               : members.visibleInGameCount,
         ),
       ])
-        if (value != null || key != 'members' && members?.presenceHeld == true)
+        if (value != null ||
+            key != 'members' &&
+                (members?.presenceHeld == true ||
+                    members?.hasExpiredPresence == true))
           OrganizationHoloStat(
             strings.text('officialFleet.overview.metric.$key'),
             value,

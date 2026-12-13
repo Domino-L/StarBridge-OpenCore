@@ -30,6 +30,8 @@ import '../../platform/window/method_channel_overlay_editor_window.dart';
 import '../../platform/window/method_channel_menu_preview_window.dart';
 import 'overlay_preview_identity_adapter.dart';
 import '../../features/friends/bridge_friends_adapter.dart';
+import '../menu_overlay/menu_chat_bubble_feed.dart';
+import '../menu_overlay/menu_core_rooms_notice.dart';
 import '../menu_overlay/menu_friends_session.dart';
 import '../menu_overlay/menu_holiday.dart';
 import '../menu_overlay/menu_comms_session.dart';
@@ -56,6 +58,7 @@ import '../../platform/window/menu_recovery.dart';
 import '../../platform/window/menu_browser_resume.dart';
 import '../../platform/window/menu_screenshot_directory.dart';
 import '../../features/tools/exec_hangar_port.dart';
+import '../../features/social_spaces/bridge_social_spaces.dart';
 
 OverlaySettingsModule composeOverlaySettings(
   OverlaySettingsPort port, {
@@ -74,20 +77,36 @@ OverlaySettingsModule composeOverlaySettings(
   MenuNoticeSource Function()? menuNotices,
   RemoteImageLoader Function()? createRemoteImages,
 }) {
-  int? settingsGeneration;
+  final coreSpaces =
+      session?.hostCapabilities.contains(BridgeSocialSpaces.capability) == true;
+  MenuChatBubbleFeed? menuBubbles;
+  Object? settingsScope;
+  Object? menuScope() =>
+      (session?.activeGeneration, account.projection.value.sessionState);
   BridgeMenuBrowserResume? resumeSettings;
   BridgeMenuScreenshotDirectory? directorySettings;
   void bindSettingsGeneration() {
-    if (session == null || settingsGeneration == session.activeGeneration) {
+    final scope = menuScope();
+    if (session == null || settingsScope == scope) {
       return;
     }
     // Composition exists before account restoration. Acquire these ports only
     // when consumed, retaining identity within a generation while invalidating
     // old account scopes and any old pending directory picker.
     directorySettings?.dispose();
-    settingsGeneration = session.activeGeneration;
-    resumeSettings = BridgeMenuBrowserResume(session);
+    settingsScope = scope;
+    resumeSettings = BridgeMenuBrowserResume(
+      session,
+      isCurrent: () => menuScope() == scope,
+    );
     directorySettings = BridgeMenuScreenshotDirectory(session);
+  }
+
+  bool menuAccountAvailable() {
+    final current = account.projection.value;
+    return current.generation == session?.activeGeneration &&
+        (current.isSignedIn ||
+            current.sessionState == AccountSessionState.legacySignedIn);
   }
 
   String? ownAvatar() {
@@ -142,10 +161,10 @@ OverlaySettingsModule composeOverlaySettings(
                       return MenuInteractionPresentation(
                         language: value.locale.toLanguageTag(),
                         performanceMode: value.performanceMode,
-                        // 0.7.3: no holiday mark on the overlay for now
-                        // (user, 11-07: "浮层先不做节日"); the client keeps its own.
+                        // D658: only the menu star follows the holiday; the
+                        // in-game visor keeps its holiday gold off (11-07).
                         holiday: menuHolidayId(
-                          enabled: false,
+                          enabled: value.holidayAppearance,
                           now: DateTime.now(),
                         ),
                         style: MenuInteractionStyle.values.byName(
@@ -200,12 +219,10 @@ OverlaySettingsModule composeOverlaySettings(
                 ? BridgeMenuHotkeys(
                     session!,
                     activation: account.projection,
+                    scopeIdentity: () => account.projection.value.sessionState,
                     isActive: () {
                       final current = account.projection.value;
-                      return current.generation == session.activeGeneration &&
-                          (current.isSignedIn ||
-                              current.sessionState ==
-                                  AccountSessionState.legacySignedIn);
+                      return current.generation == session.activeGeneration;
                     },
                   )
                 : null,
@@ -290,21 +307,35 @@ OverlaySettingsModule composeOverlaySettings(
                               .effective
                               .locale ??
                           const Locale('zh', 'CN'),
+                      accountAvailable: menuAccountAvailable,
                       overview: menuCommunities == null
                           ? null
                           : CommunityOverviewReader(menuCommunities()),
                     ),
-                    'rooms': (publish) => MenuRoomsSession(
-                      BridgePartyRoomsAdapter(session),
-                      publish,
-                      locale: () =>
-                          applicationPreferences
-                              ?.projection
-                              .value
-                              .effective
-                              .locale ??
-                          const Locale('zh', 'CN'),
-                    ),
+                    if (coreSpaces)
+                      'rooms': (publish) => MenuCoreRoomsNotice(
+                        publish,
+                        locale: () =>
+                            applicationPreferences
+                                ?.projection
+                                .value
+                                .effective
+                                .locale ??
+                            const Locale('zh', 'CN'),
+                      )
+                    else
+                      'rooms': (publish) => MenuRoomsSession(
+                        BridgePartyRoomsAdapter(session),
+                        publish,
+                        accountAvailable: menuAccountAvailable,
+                        locale: () =>
+                            applicationPreferences
+                                ?.projection
+                                .value
+                                .effective
+                                .locale ??
+                            const Locale('zh', 'CN'),
+                      ),
                     if (workspacePort != null)
                       'hud': (publish) => MenuHudSession(
                         module.workspace!,
@@ -341,10 +372,12 @@ OverlaySettingsModule composeOverlaySettings(
                 ? null
                 : (publish) => MenuCommsSession(
                     BridgeDirectMessages(session),
-                    publish,
+                    // D394: private messages carry the equipped bubble item.
+                    (menuBubbles ??= MenuChatBubbleFeed(session)).wrap(publish),
                     archive: BridgeMenuChatArchive(session),
                     ownAvatar: ownAvatar,
                     identityChanges: account.projection,
+                    account: () => account.projection.value,
                     invitations: (publish) => MenuCommsInvitations(
                       BridgeCommunities(session, scmOnly: scmOnly),
                       publish,
@@ -379,6 +412,8 @@ OverlaySettingsModule composeOverlaySettings(
         : OverlaySceneController(BridgeOverlayScenes(session)),
     roster: session == null ? null : BridgeOverlayRoster(session),
     // Runtime facts are pushed; these still warrant one read while watched.
+    menuScopeChanges: account.projection,
+    menuScope: menuScope,
     languageChanges: applicationPreferences?.projection,
     language: applicationPreferences == null
         ? null

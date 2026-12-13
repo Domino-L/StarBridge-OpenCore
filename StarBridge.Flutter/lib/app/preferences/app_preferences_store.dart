@@ -27,6 +27,7 @@ final class StoredAppPreferences {
     this.applicationBehavior = ApplicationBehaviorPreferences.defaults,
     this.holidayAppearance = true,
     this.performanceMode = false,
+    this.showOrganizationPresence = true,
     this.readOwnHealth = false,
     this.readOwnHealthInBackground = false,
   });
@@ -38,6 +39,7 @@ final class StoredAppPreferences {
   final ApplicationBehaviorPreferences applicationBehavior;
   final bool holidayAppearance;
   final bool performanceMode;
+  final bool showOrganizationPresence;
   final bool readOwnHealth;
   final bool readOwnHealthInBackground;
 
@@ -52,6 +54,8 @@ final class StoredAppPreferences {
       applicationBehavior: patch.applicationBehavior ?? applicationBehavior,
       holidayAppearance: patch.holidayAppearance ?? holidayAppearance,
       performanceMode: patch.performanceMode ?? performanceMode,
+      showOrganizationPresence:
+          patch.showOrganizationPresence ?? showOrganizationPresence,
       readOwnHealth: patch.readOwnHealth ?? readOwnHealth,
       readOwnHealthInBackground:
           patch.readOwnHealthInBackground ?? readOwnHealthInBackground,
@@ -69,6 +73,7 @@ final class AppPreferencesPatch {
     this.applicationBehavior,
     this.holidayAppearance,
     this.performanceMode,
+    this.showOrganizationPresence,
     this.readOwnHealth,
     this.readOwnHealthInBackground,
   });
@@ -82,6 +87,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = null,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = null;
 
@@ -94,6 +100,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = null,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = null;
 
@@ -106,6 +113,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = null,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = null;
 
@@ -119,6 +127,7 @@ final class AppPreferencesPatch {
       applicationBehavior = behavior,
       holidayAppearance = null,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = null;
 
@@ -131,6 +140,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = null,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = null;
 
@@ -143,6 +153,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = enabled,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = null;
 
@@ -155,6 +166,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = null,
       performanceMode = enabled,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = null;
 
@@ -167,6 +179,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = null,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = enabled,
       readOwnHealthInBackground = null;
 
@@ -179,6 +192,7 @@ final class AppPreferencesPatch {
       applicationBehavior = null,
       holidayAppearance = null,
       performanceMode = null,
+      showOrganizationPresence = null,
       readOwnHealth = null,
       readOwnHealthInBackground = enabled;
 
@@ -190,6 +204,7 @@ final class AppPreferencesPatch {
   final ApplicationBehaviorPreferences? applicationBehavior;
   final bool? holidayAppearance;
   final bool? performanceMode;
+  final bool? showOrganizationPresence;
   final bool? readOwnHealth;
   final bool? readOwnHealthInBackground;
 
@@ -201,6 +216,7 @@ final class AppPreferencesPatch {
       applicationBehavior == null &&
       holidayAppearance == null &&
       performanceMode == null &&
+      showOrganizationPresence == null &&
       readOwnHealth == null &&
       readOwnHealthInBackground == null;
 }
@@ -233,9 +249,11 @@ final class AppPreferencesStoreException implements Exception {
     this.failure, {
     this.retryable = false,
     this.outcomeUncertain = false,
+    this.readCause,
   });
 
   final AppPreferencesFailure failure;
   final bool retryable;
   final bool outcomeUncertain;
+  final Object? readCause;
 }

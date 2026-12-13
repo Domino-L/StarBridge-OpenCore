@@ -1,15 +1,21 @@
+import '../../app/routing/chat_window_entry.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../friends/friends_module.dart';
+import 'own_profile_card.dart';
 import 'user_interaction.dart';
 import 'user_profile_page.dart';
 import 'social_read_activity.dart';
+import '../../shared/profile_card_header.dart';
+import '../personal_profile/personal_profile_wallpaper_backdrop.dart';
+import '../personal_profile/personal_profile_wallpaper_catalog.dart';
+import '../personal_profile/personal_profile_models.dart';
 
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -18,19 +24,83 @@ export 'user_interaction.dart' show UserTarget;
 import '../../app/localization/app_strings.dart';
 import '../../app/routing/open_destination_intent.dart';
 import '../../design_system/interaction/starbridge_menu_anchor.dart';
+import '../../design_system/interaction/starbridge_context_region.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_tooltip.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../platform/window/native_viewport_visibility.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
+
+/// Error codes that have their own `friends.<code>` sentence in all three
+/// languages. Any other code reads as `friends.rejected`.
+const friendCommandErrorKeys = {
+  'busy',
+  'cooldown',
+  'forbidden',
+  'identityUnavailable',
+  'outcomeUnknown',
+  'rateLimited',
+  'refreshRequired',
+  'rejected',
+  'targetChanged',
+  'tooManyPending',
+  'unavailable',
+};
+
+/// The sentence for a friend command result: success per action, a known
+/// error code as `friends.<code>`, an unconfirmed outcome without a code as
+/// `friends.outcomeUnknown`, anything else as `friends.rejected` — never a raw
+/// key (there are no `friends.error.*` keys).
+String friendCommandMessageKey(FriendCommandResult result, String action) {
+  if (result.status == 'accepted') return 'friends.success.$action';
+  final code = result.error;
+  if (code != null && friendCommandErrorKeys.contains(code)) {
+    return 'friends.$code';
+  }
+  if (code == null && result.status == 'unknown') {
+    return 'friends.outcomeUnknown';
+  }
+  return 'friends.rejected';
+}
+
+/// The timed bar after a friend command run from a menu (avatar menu, chat
+/// list right-click): the sentence from [friendCommandMessageKey], green on
+/// success, red only for an explicit rejection, blue otherwise.
+void showFriendCommandOutcome(
+  BuildContext context,
+  FriendCommandResult result,
+  String action,
+) {
+  final strings = AppStrings.of(context);
+  ScaffoldMessenger.of(context).showSnackBar(
+    starBridgeTimedSnackBar(
+      tone: switch (result.status) {
+        'accepted' when action != 'cancel' => ActionTone.success,
+        // Only an explicit rejection is an error; cancelled, unknown or
+        // unrecognised outcomes stay info blue (user: 判不准按提示).
+        'rejected' => ActionTone.danger,
+        _ => ActionTone.info,
+      },
+      content: Text(strings.text(friendCommandMessageKey(result, action))),
+    ),
+  );
+}
 
 /// Callers supply only actions backed by their current account-scoped targets.
 /// Display names and avatar URLs are never used as user identifiers.
 class AvatarMenuAction {
-  const AvatarMenuAction(this.label, this.onPressed, {this.color});
+  const AvatarMenuAction(
+    this.label,
+    this.onPressed, {
+    this.color,
+    this.disabledReason,
+  });
   final String label;
   final VoidCallback? onPressed;
   final Color? color;
+  final String? disabledReason;
 }
 
 class UserAvatarMenu extends StatefulWidget {
@@ -39,8 +109,10 @@ class UserAvatarMenu extends StatefulWidget {
     required this.child,
     this.isSelf = false,
     this.onViewProfile,
+    this.profileDisabledReason,
     this.target,
     this.includeSocialActions = true,
+    this.listPresenceKey,
     this.includeNameInHint = false,
     this.avatarImageData,
     this.avatarBytes,
@@ -51,8 +123,13 @@ class UserAvatarMenu extends StatefulWidget {
   final Widget child;
   final bool isSelf;
   final VoidCallback? onViewProfile;
+  final String? profileDisabledReason;
   final UserTarget? target;
   final bool includeSocialActions;
+
+  /// The existing list projection, never a reason to fetch presence.
+  /// Null means unknown, expired or not shared.
+  final String? listPresenceKey;
 
   /// For compact identity-only anchors: one bubble conveys both the person's
   /// name and the menu action, rather than two nested hints at one position.
@@ -67,7 +144,15 @@ class UserAvatarMenu extends StatefulWidget {
 
 class _UserAvatarMenuState extends State<UserAvatarMenu> {
   FriendRow? social;
+  String? wallpaperId, profileHandle;
+  // Only a readable, unmasked visitor page lets an ID the list does not show
+  // onto the card.
+  bool profileNameShown = false;
+  // The visitor page's own verdict (Host-decided): grey 查看个人页面.
+  bool notVisible = false;
+  int _wallpaperEpoch = 0;
   bool loading = false, busy = false;
+  bool failed = false;
   InteractionSource _readSource = InteractionSource.programmatic;
   int epoch = 0;
   int _menuRevision = 0;
@@ -86,6 +171,11 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
     epoch++;
     _menuRevision++;
     social = null;
+    wallpaperId = null;
+    profileHandle = null;
+    profileNameShown = false;
+    notVisible = false;
+    failed = false;
     loading = false;
     busy = false;
     subscription?.cancel();
@@ -96,6 +186,11 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
       if (mounted) {
         setState(() {
           social = null;
+          wallpaperId = null;
+          profileHandle = null;
+          profileNameShown = false;
+          notVisible = false;
+          failed = false;
           loading = false;
           busy = false;
         });
@@ -109,11 +204,18 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
     if (oldWidget.target?.reference != widget.target?.reference ||
         oldWidget.target?.source != widget.target?.source ||
         oldWidget.target?.contextRef != widget.target?.contextRef ||
+        oldWidget.target?.query != widget.target?.query ||
+        oldWidget.profileDisabledReason != widget.profileDisabledReason ||
         oldWidget.isSelf != widget.isSelf ||
         oldWidget.includeSocialActions != widget.includeSocialActions) {
       epoch++;
       _menuRevision++;
       social = null;
+      wallpaperId = null;
+      profileHandle = null;
+      profileNameShown = false;
+      notVisible = false;
+      failed = false;
       loading = false;
       busy = false;
     }
@@ -128,30 +230,79 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
 
   Future<void> loadSocial(InteractionSource source) async {
     final target = widget.target, port = boundPort;
-    if (widget.isSelf ||
-        !widget.includeSocialActions ||
-        target == null ||
-        port == null ||
-        busy) {
+    if (widget.isSelf || target == null || port == null || busy) {
       return;
     }
     final current = ++epoch;
+    final wallpaperEpoch = ++_wallpaperEpoch;
     setState(() {
       _readSource = source;
       loading = true;
       social = null;
+      wallpaperId = null;
+      profileHandle = null;
+      profileNameShown = false;
+      notVisible = false;
+      failed = false;
     });
     FriendRow? result;
+    var readFailed = false;
+    final supportsSocial =
+        target.source != 'officialFleet' && target.source != 'market';
     try {
-      result = await port.social(target);
+      if (supportsSocial) result = await port.social(target);
     } on Object {
-      /* Current menu remains usable for profile reads. */
+      readFailed = true;
     }
     if (!mounted || current != epoch) return;
     setState(() {
       social = result;
       loading = false;
+      failed = readFailed;
     });
+    if (wallpaperEpoch != _wallpaperEpoch ||
+        readFailed ||
+        (supportsSocial && result == null) ||
+        result?.identityUnavailable == true ||
+        result?.relationship == 'self' ||
+        result?.relationship == 'blocked' ||
+        target.isPublicRsi) {
+      return;
+    }
+    try {
+      // The full visitor page uses this same port. Social rows do not carry
+      // visibility; the authorized snapshot's restricted flag decides it
+      // (PersonalProfileView), rather than guessing from the relationship.
+      final profile = await port
+          .profile(target)
+          .timeout(const Duration(seconds: 5));
+      if (!mounted || current != epoch || wallpaperEpoch != _wallpaperEpoch) {
+        return;
+      }
+      if (profile.restricted ||
+          profile.failureKey == 'profile.visitor.notVisible') {
+        setState(() {
+          notVisible = true;
+        });
+        return;
+      }
+      // Match UserProfilePage's read-only guard; never display owner/local data.
+      if (profile.availability != PersonalProfileAvailability.available ||
+          profile.allowEditing ||
+          profile.local != null ||
+          profile.restricted) {
+        return;
+      }
+      setState(() {
+        profileNameShown = !profile.nameMasked;
+        profileHandle = profile.nameMasked ? null : profile.gameHandle;
+        wallpaperId = PersonalProfileWallpaperCatalog.cardWallpaperId(
+          profile.wallpaperId,
+        );
+      });
+    } on Object {
+      // Optional decoration: a failure or timeout keeps the page default.
+    }
   }
 
   Future<void> execute(String action, FriendRow row) async {
@@ -169,45 +320,37 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
     setState(() {
       busy = false;
       social = null;
+      wallpaperId = null;
+      profileHandle = null;
+      profileNameShown = false;
+      notVisible = false;
+      failed = false;
     });
-    final strings = AppStrings.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      starBridgeTimedSnackBar(
-        content: Text(
-          strings.text(
-            result.status == 'accepted'
-                ? 'friends.success.$action'
-                : 'friends.error.${result.error ?? 'unavailable'}',
-          ),
-        ),
-      ),
-    );
+    showFriendCommandOutcome(context, result, action);
   }
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final scope = UserInteractionScope.maybeOf(context);
+    final social = this.social;
     final isSelf = widget.isSelf || social?.relationship == 'self';
     final target = widget.target;
     final onViewProfile =
         widget.onViewProfile ??
-        (target != null && scope?.port != null && scope?.navigation.open != null
-            ? () => unawaited(
-                scope!.navigation.open!(
-                  context,
-                  (_) => UserProfilePage(
-                    port: scope.port!,
-                    target: target,
-                    avatarImageData:
-                        widget.avatarImageData ??
-                        _inlineAvatar(widget.avatarBytes),
-                  ),
-                  'navigation.profile',
-                ),
-              )
-            : null);
+        userProfileOpener(
+          context,
+          target,
+          avatarImageData:
+              widget.avatarImageData ?? _inlineAvatar(widget.avatarBytes),
+        );
     final actions = widget.actions;
+    final listHandle = widget.target?.query ?? '';
+    final handle = profileNameShown || (target?.isPublicRsi ?? false)
+        ? _firstHandle([social?.gameId, listHandle, profileHandle])
+        : listHandle;
+    final presence = _presenceKey(social, widget.listPresenceKey);
+    final own = isSelf ? OwnProfileCardScope.maybeOf(context) : null;
     const ownProfile = OpenDestinationIntent('/profile');
     final canOpenSelf =
         isSelf &&
@@ -219,9 +362,11 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
       FutureOr<void> Function()? callback, {
       Widget? icon,
       Color? color,
+      String? disabledReason,
     }) => StarBridgeMenuEntry(
       id: id,
       label: label,
+      disabledReason: disabledReason,
       onActivate: callback == null
           ? null
           : (source) =>
@@ -239,6 +384,25 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
         ],
       ),
     );
+    // D565 (12-03): a primary click opens the profile directly; right-click,
+    // long-press, Shift+F10 / the menu key or ArrowDown open this menu. With
+    // no profile to open (disabled, unavailable) a click opens the menu so the
+    // reason is shown instead of nothing happening.
+    final FutureOr<void> Function()? openProfile =
+        widget.profileDisabledReason != null || notVisible
+        ? null
+        : canOpenSelf
+        ? () async {
+            if (!context.mounted) return;
+            if (scope?.navigation.openSelf != null) {
+              await scope!.navigation.openSelf!(context);
+            } else {
+              Actions.invoke(context, ownProfile);
+            }
+          }
+        : isSelf
+        ? null
+        : onViewProfile;
     final customIds = <String, int>{};
     Object customId(AvatarMenuAction action) => (
       'avatar-custom',
@@ -253,91 +417,128 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
         maximumSize: const Size(320, 480),
         onOpen: onOpen,
         onOpenWithSource: (source) => unawaited(loadSocial(source)),
-        onClose: onClose,
-        header: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const Divider(height: 16),
-              if (!canOpenSelf && (isSelf || onViewProfile == null))
-                SizedBox(
-                  width: 250,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      strings.text('avatar.profileUnavailable'),
-                      style: Theme.of(context).textTheme.bodySmall,
+        onClose: () {
+          _wallpaperEpoch++;
+          wallpaperId = null;
+          profileHandle = null;
+          profileNameShown = false;
+          // The primary click was built with the card's verdict; rebuild so
+          // it does not keep reopening a closed card and reading again.
+          if (notVisible) {
+            notVisible = false;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() {});
+            });
+          }
+          onClose();
+        },
+        // D583/D589: the shared profile header (wallpaper, framed avatar,
+        // presence, name, @ID, one status line) heads the mini card.
+        header: SizedBox(
+          width: 296,
+          child: _CardHeader(
+            own: own,
+            name: widget.name,
+            handle: handle,
+            avatarImageData:
+                widget.avatarImageData ?? _inlineAvatar(widget.avatarBytes),
+            presenceKey: presence,
+            wallpaperId: wallpaperId,
+            status: _status(strings, social, loading, failed, presence),
+            statusTone: failed ? context.tokens.colors.warning : null,
+            below: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.profileDisabledReason == null &&
+                      !canOpenSelf &&
+                      (isSelf || onViewProfile == null))
+                    SizedBox(
+                      width: 250,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          strings.text('avatar.profileUnavailable'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              if (loading)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: SocialReadActivity(
-                    key: ValueKey(('avatar-social-read', epoch)),
-                    source: _readSource,
-                    opening: false,
-                    label: strings.text('friends.loading'),
-                    height:
-                        ProgressIndicatorTheme.of(context).linearMinHeight ?? 4,
-                  ),
-                ),
-            ],
+                  if (loading)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SocialReadActivity(
+                        key: ValueKey(('avatar-social-read', epoch)),
+                        source: _readSource,
+                        opening: false,
+                        label: strings.text('friends.loading'),
+                        height:
+                            ProgressIndicatorTheme.of(context)
+                                .linearMinHeight ??
+                            4,
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
         entries: [
+          if (failed)
+            entry(
+              'avatar-retry',
+              strings.text('avatar.retry'),
+              busy ? null : () => loadSocial(currentStarBridgeActivationSource),
+              icon: const StandardIcon(StandardIconSemantic.refresh, size: 18),
+            ),
           entry(
             'avatar-view-profile',
             strings.text(isSelf ? 'navigation.profile' : 'avatar.viewProfile'),
-            canOpenSelf
-                ? () async {
-                    if (!context.mounted) return;
-                    if (scope?.navigation.openSelf != null) {
-                      await scope!.navigation.openSelf!(context);
-                    } else {
-                      Actions.invoke(context, ownProfile);
-                    }
-                  }
-                : isSelf
-                ? null
-                : onViewProfile,
+            openProfile,
+            disabledReason:
+                widget.profileDisabledReason ??
+                (notVisible ? strings.text('avatar.profileNotVisible') : null),
             icon: const StandardIcon(
               StandardIconSemantic.accountCircle,
               size: 18,
             ),
           ),
-          if (social case final row? when !isSelf) ...[
-            if (row.chatTargetRef != null &&
-                scope?.messagePage != null &&
-                scope?.navigation.open != null &&
-                !actions.any(
-                  (a) => a.label == strings.text('avatar.sendMessage'),
-                ))
-              entry(
-                'avatar-send-message',
-                strings.text('avatar.sendMessage'),
-                busy
-                    ? null
-                    : () => scope!.navigation.open!(
-                        context,
-                        (pageContext) => scope.messagePage!(
-                          row,
-                          () => Navigator.of(pageContext).pop(),
-                        ),
-                        'direct.title',
-                      ),
-                icon: const StandardIcon(
-                  StandardIconSemantic.chatBubble,
-                  size: 18,
-                ),
+          if (!isSelf &&
+              widget.includeSocialActions &&
+              (social != null || loading || failed) &&
+              scope != null &&
+              scope.navigation.open != null &&
+              !actions.any(
+                (a) => a.label == strings.text('avatar.sendMessage'),
+              ))
+            entry(
+              'avatar-send-message',
+              strings.text('avatar.sendMessage'),
+              busy ||
+                      ChatWindowScope.disabledReason(context) != null ||
+                      social?.chatTargetRef == null
+                  ? null
+                  : () => openFriendChat(context, social!),
+              disabledReason:
+                  ChatWindowScope.disabledReason(context) ??
+                  (loading
+                      ? strings.text('friends.loading')
+                      : failed
+                      ? strings.text('avatar.socialFailed')
+                      : social?.chatTargetRef == null
+                      ? strings.text(
+                          social?.relationship == 'friend'
+                              ? 'direct.menu.not_migrated'
+                              : 'avatar.messageNeedsFriend',
+                        )
+                      : null),
+              icon: const StandardIcon(
+                StandardIconSemantic.chatBubble,
+                size: 18,
               ),
+            ),
+          if (social case final row?
+              when !isSelf && widget.includeSocialActions) ...[
             for (final action in row.actions.where(
               (a) => const ['send', 'accept', 'reject', 'cancel'].contains(a),
             ))
@@ -357,20 +558,101 @@ class _UserAvatarMenuState extends State<UserAvatarMenu> {
                       if (context.mounted) action.onPressed!();
                     },
               color: action.color,
+              disabledReason: action.disabledReason,
             ),
         ],
-        builder: (context, controller, focus, toggle) => StarBridgeTooltip(
-          message: widget.includeNameInHint
-              ? '${widget.name} · ${strings.text('avatar.menu')}'
-              : strings.text('avatar.menu'),
-          child: StarBridgeActionRow(
-            controlKey: const Key('user-avatar-menu-anchor'),
-            focusNode: focus,
-            onActivate: (_, source) => toggle(source),
-            child: KeyedSubtree(key: _portrait, child: widget.child),
-          ),
-        ),
+        builder: (context, controller, focus, toggle) {
+          final hint = strings.text(
+            openProfile == null ? 'avatar.menu' : 'avatar.openProfileHint',
+          );
+          // Inside an outer context menu (e.g. the visitor header, a member
+          // row) the keyboard menu keys stay with that outer menu, as before;
+          // right-click / long-press on the avatar itself still opens this
+          // menu so its social actions stay reachable by mouse (review P1).
+          final nested = StarBridgeContextMenuScope.maybeOf(context) != null;
+          return StarBridgeTooltip(
+            message: widget.includeNameInHint ? '${widget.name} · $hint' : hint,
+            child: StarBridgeContextClaim(
+              onSecondary: () => toggle(InteractionSource.pointer),
+              child: GestureDetector(
+                onLongPress: () => toggle(InteractionSource.pointer),
+                child: CallbackShortcuts(
+                  bindings: {
+                    if (!nested) ...{
+                      const SingleActivator(
+                        LogicalKeyboardKey.contextMenu,
+                      ): () =>
+                          toggle(InteractionSource.keyboard),
+                      const SingleActivator(
+                        LogicalKeyboardKey.f10,
+                        shift: true,
+                      ): () =>
+                          toggle(InteractionSource.keyboard),
+                    },
+                  },
+                  child: StarBridgeActionRow(
+                    controlKey: const Key('user-avatar-menu-anchor'),
+                    focusNode: focus,
+                    onActivate: (_, source) => openProfile == null
+                        ? toggle(source)
+                        : unawaited(
+                            runStarBridgeActivation<void>(source, openProfile),
+                          ),
+                    child: KeyedSubtree(key: _portrait, child: widget.child),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
+    );
+  }
+}
+
+/// The mini card head. For the user's own card [own] supplies what the
+/// top-bar menu shows and keeps it current while the card is open.
+class _CardHeader extends StatelessWidget {
+  const _CardHeader({
+    required this.own,
+    required this.name,
+    required this.handle,
+    required this.avatarImageData,
+    required this.presenceKey,
+    required this.wallpaperId,
+    required this.status,
+    required this.statusTone,
+    required this.below,
+  });
+  final OwnProfileCardScope? own;
+  final String name, handle;
+  final String? avatarImageData, presenceKey, wallpaperId, status;
+  final Color? statusTone;
+  final Widget below;
+
+  Widget _header(OwnProfileCard? mine) => ProfileCardHeader(
+    name: name,
+    handle: mine == null ? handle : mine.handle,
+    avatarImageData: mine == null ? avatarImageData : mine.avatarImageData,
+    presenceKey: mine == null ? presenceKey : mine.presenceKey,
+    banner: PersonalProfileWallpaperBackdrop(
+      wallpaperId: PersonalProfileWallpaperCatalog.cardWallpaperId(
+        mine?.wallpaperId ?? wallpaperId,
+      ),
+      quietFailure: true,
+    ),
+    status: mine == null ? status : mine.status,
+    statusTone: mine == null ? statusTone : mine.statusTone,
+    below: below,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = own;
+    if (scope == null) return _header(null);
+    return ListenableBuilder(
+      listenable: scope.changes,
+      builder: (context, _) => _header(scope.read(context)),
     );
   }
 }
@@ -394,4 +676,78 @@ String? _inlineAvatar(Uint8List? bytes) {
       bytes[2] == 255;
   if (!png && !jpeg) return null;
   return 'data:image/${png ? 'png' : 'jpeg'};base64,${base64Encode(bytes)}';
+}
+
+/// Opens [target]'s profile page the way the avatar menu's 查看资料 does
+/// (shared with chat right-click menus); null when this context cannot open
+/// one (no target, no interaction scope or no navigation).
+VoidCallback? userProfileOpener(
+  BuildContext context,
+  UserTarget? target, {
+  String? avatarImageData,
+}) {
+  final scope = UserInteractionScope.maybeOf(context);
+  final port = scope?.port, open = scope?.navigation.open;
+  if (target == null || port == null || open == null) return null;
+  return () => unawaited(
+    open(
+      context,
+      (_) => UserProfilePage(
+        port: port,
+        target: target,
+        avatarImageData: avatarImageData,
+      ),
+      'navigation.profile',
+    ),
+  );
+}
+
+String _firstHandle(List<String?> values) => values
+    .whereType<String>()
+    .firstWhere((value) => value.trim().isNotEmpty, orElse: () => '');
+
+/// Shared friend presence wins; every other card keeps the list's verdict.
+String? _presenceKey(FriendRow? row, String? listPresence) {
+  // A blocked or unidentifiable person shows no presence at all.
+  if (row != null &&
+      (row.identityUnavailable || row.relationship == 'blocked')) {
+    return null;
+  }
+  final shared = row?.relationship == 'friend'
+      ? switch (row?.shared['presence']) {
+          'InGame' => 'presence.inGame',
+          'AppOnline' => 'presence.online',
+          'Away' => 'presence.away',
+          'Offline' || 'Invisible' || 'invisible' => 'presence.offline',
+          _ => null,
+        }
+      : null;
+  return shared ??
+      switch (listPresence) {
+        'presence.inGame' ||
+        'presence.online' ||
+        'presence.away' ||
+        'presence.offline' => listPresence,
+        'presence.invisible' => 'presence.offline',
+        _ => null,
+      };
+}
+
+String? _status(
+  AppStrings strings,
+  FriendRow? row,
+  bool loading,
+  bool failed,
+  String? presence,
+) {
+  if (presence != null) return strings.text(presence);
+  if (failed) return strings.text('avatar.socialFailed');
+  if (row == null) return loading ? strings.text('friends.loading') : null;
+  return switch (row.relationship) {
+    'friend' => strings.text('friends.friends'),
+    'incoming' => strings.text('friends.incoming'),
+    'outgoing' => strings.text('friends.outgoing'),
+    'blocked' => strings.text('friends.blocked'),
+    _ => null,
+  };
 }

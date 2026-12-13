@@ -29,6 +29,11 @@ internal sealed partial class CommunityClient
         var images = row.TryGetProperty("imageFeatures", out var features);
         var fields = new[] { "schemaVersion", "editRef", "sourceRef", "state", "strategy", "inventoryState", "canGrant",
             "canPublish", "canReduce", "selectionKnown", "selectedCount", "maximumSelected", "selectedRefs", "scopes", "scopeRef", "page" };
+        if (row.TryGetProperty("serverInventory", out var serverInventory))
+        {
+            fields = fields.Concat(["serverInventory"]).ToArray();
+            if (!ShapeChoice(serverInventory, "synced", "notSynced", "unknown", "notApplicable")) return "server-inventory-invalid";
+        }
         if (!ShapeFields(row, images ? fields.Concat(["imageFeatures", "imageCount", "canClearImages"]).ToArray() : fields)) return "draft-fields-invalid";
         if (!ShapeNumber(row.GetProperty("schemaVersion"), 1)) return "schema-invalid";
         var edit = row.GetProperty("editRef");

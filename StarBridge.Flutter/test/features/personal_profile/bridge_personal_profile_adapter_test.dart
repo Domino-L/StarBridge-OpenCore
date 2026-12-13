@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/personal_profile/bridge_personal_profile_adapter.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_presentation.dart';
@@ -828,6 +830,69 @@ void main() {
     expect(snapshot.roles[1].category, PersonalProfileTagCategory.groundCombat);
     expect(snapshot.roles[2].displayLabel, '自定义岗位');
   });
+
+  // build111 user report: HK stores catalog ids (TODO 43), and the page showed
+  // "pve", "squad-missions", "social", "command" as raw ids.
+  test(
+    'interest and support ids from HK show their names in all three languages',
+    () async {
+      final harness = _PersonalProfileHostHarness();
+      addTearDown(harness.close);
+      final profile = _profilePayload['profile']! as Map<String, Object?>;
+      harness.profileOverrides = {
+        'content': {
+          ...(profile['content']! as Map<String, Object?>),
+          'participationInterests': [
+            'pve',
+            'squad-missions',
+            'social',
+            '自定义玩法',
+          ],
+          'supportCapabilities': ['command', '自定义支援'],
+        },
+      };
+      final snapshot = await harness.adapter.read();
+      final interests = snapshot.participationInterests;
+      final support = snapshot.supportCapabilities;
+      expect(interests.take(3).map((tag) => tag.labelKey), [
+        'profile.collab.interests.pve',
+        'profile.collab.interests.squad-missions',
+        'profile.collab.interests.social',
+      ]);
+      expect(support.first.labelKey, 'profile.collab.support.command');
+      for (final tag in [...interests.take(3), support.first]) {
+        expect(tag.displayLabel, isNull, reason: tag.labelKey);
+      }
+      // Free text that is not a catalog id stays exactly as the owner wrote it.
+      expect(interests.last.displayLabel, '自定义玩法');
+      expect(support.last.displayLabel, '自定义支援');
+
+      String shown(AppStrings strings, PersonalProfileTagValue tag) =>
+          tag.displayLabel ?? strings.text(tag.labelKey);
+      final expected = <Locale, List<String>>{
+        Locale('zh', 'CN'): ['PVE 战斗', '小队任务', '休闲社交', '自定义玩法', '战术指挥'],
+        Locale('zh', 'TW'): ['PVE 戰鬥', '小隊任務', '休閒社交', '自定义玩法', '戰術指揮'],
+        Locale('en', 'US'): [
+          'PVE combat',
+          'Squad missions',
+          'Casual socializing',
+          '自定义玩法',
+          'Tactical command',
+        ],
+      };
+      for (final MapEntry(key: locale, value: names) in expected.entries) {
+        final strings = AppStrings.resolve(locale);
+        expect(
+          [
+            for (final tag in interests) shown(strings, tag),
+            shown(strings, support.first),
+          ],
+          names,
+          reason: '$locale',
+        );
+      }
+    },
+  );
 
   test(
     'uses affiliation logo data already present in the profile projection',

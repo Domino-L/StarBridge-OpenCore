@@ -39,6 +39,7 @@ List<Widget> communityDirectoryControls({
                 () => model.refresh(newQuery: search.text),
               ),
             ),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
       ),

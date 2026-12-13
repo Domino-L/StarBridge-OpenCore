@@ -14,7 +14,11 @@ import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../common/user_avatar_menu.dart';
 import '../common/social_identity_text.dart';
+import 'chat_window_list_style.dart';
+import 'direct_message_conversation_tag.dart';
+import 'direct_message_identity_notice.dart';
 import 'direct_messages_module.dart';
+import 'direct_message_row_menu.dart';
 import 'chat_avatar.dart';
 import 'communication_time_formatter.dart';
 
@@ -25,10 +29,18 @@ class DirectMessageDirectory extends StatelessWidget {
     required this.search,
     required this.onOpen,
     this.onOpenProfile,
+    this.include,
+    this.extra = const [],
     super.key,
   });
   final DirectMessagesModule module;
   final String search;
+
+  /// C7: the messages page's friends/trade filter (null: every row).
+  final bool Function(Conversation)? include;
+
+  /// C7: group rows, merged into the list by their last activity.
+  final List<DirectoryExtraRow> extra;
   final Future<void> Function(Conversation) onOpen;
   final void Function(Conversation)? onOpenProfile;
   @override
@@ -39,12 +51,27 @@ class DirectMessageDirectory extends StatelessWidget {
     final visible = module.visible
         .where(
           (row) =>
-              search.isEmpty ||
-              row.name.toLowerCase().contains(search) ||
-              row.gameId.toLowerCase().contains(search),
+              (include?.call(row) ?? true) &&
+              (search.isEmpty ||
+                  row.name.toLowerCase().contains(search) ||
+                  row.gameId.toLowerCase().contains(search)),
         )
         .toList();
-    if (visible.isEmpty &&
+    final extras = [
+      for (final row in extra)
+        if (search.isEmpty || row.name.toLowerCase().contains(search)) row,
+    ];
+    // One list, newest first: a group row goes before the first conversation
+    // that is older than it.
+    final entries = <Object>[...visible];
+    for (final row in extras) {
+      final at = entries.indexWhere(
+        (entry) => entry is Conversation && entry.time.isBefore(row.time),
+      );
+      entries.insert(at < 0 ? entries.length : at, row);
+    }
+    if (entries.isEmpty &&
+        module.error != 'identity_unavailable' &&
         search.isEmpty &&
         module.loaded &&
         GuideEmptyState.active(context)) {
@@ -56,12 +83,14 @@ class DirectMessageDirectory extends StatelessWidget {
         ),
       );
     }
-    if (visible.isEmpty) {
+    if (entries.isEmpty) {
       return Center(
         child: Text(
           t(
             search.isNotEmpty
                 ? 'noSearchResults'
+                : module.error == 'identity_unavailable'
+                ? directIdentitySyncHint(context, module)
                 : module.loaded
                 ? 'empty'
                 : module.busy
@@ -72,96 +101,140 @@ class DirectMessageDirectory extends StatelessWidget {
       );
     }
     return ListView.builder(
-      itemCount: visible.length,
+      itemCount: entries.length,
       itemBuilder: (context, index) {
-        final row = visible[index];
+        final entry = entries[index];
+        if (entry is DirectoryExtraRow) return entry.build(context);
+        final row = entry as Conversation;
+        final chatWindow = ChatWindowListStyle.of(context);
         final selected =
             module.selected?.ref == row.ref ||
             (row.conversationKey != null &&
                 module.selected?.conversationKey == row.conversationKey);
         return Material(
           color: Colors.transparent,
-          child: StarBridgeActionRow(
-            controlKey: ValueKey(('chat-conversation', row.ref)),
-            semanticLabel: '${row.name}  ${row.gameId}',
-            semanticSelected: selected,
-            onActivate: (_, source) => unawaited(
-              runStarBridgeActivation<void>(source, () => onOpen(row)),
-            ),
-            child: ListTile(
-              leading: ChatAvatar(
-                onViewProfile: onOpenProfile == null
-                    ? null
-                    : () => onOpenProfile!(row),
-                label: row.name,
-                source: row.avatar,
-                target: UserTarget('conversation', row.ref, query: row.gameId),
-                actions: [
-                  AvatarMenuAction(
-                    AppStrings.of(context).text('avatar.sendMessage'),
-                    () => unawaited(onOpen(row)),
+          child: DirectMessageRowMenu(
+            key: ValueKey(('chat-conversation-menu', row.ref)),
+            conversation: row,
+            onOpen: () => unawaited(onOpen(row)),
+            onViewProfile: onOpenProfile == null
+                ? null
+                : () => onOpenProfile!(row),
+            row: (focus) => StarBridgeActionRow(
+              controlKey: ValueKey(('chat-conversation', row.ref)),
+              focusNode: focus,
+              semanticLabel: '${row.name}  ${row.gameId}',
+              semanticSelected: selected,
+              onActivate: (_, source) => unawaited(
+                runStarBridgeActivation<void>(source, () => onOpen(row)),
+              ),
+              child: ListTile(
+                leading: ChatAvatar(
+                  onViewProfile: onOpenProfile == null
+                      ? null
+                      : () => onOpenProfile!(row),
+                  label: row.name,
+                  listPresenceKey: switch (conversationPresence(
+                    row.state,
+                    row.presence,
+                  )) {
+                    final presence? => 'presence.$presence',
+                    _ => null,
+                  },
+                  source: row.avatar,
+                  target: UserTarget(
+                    'conversation',
+                    row.ref,
+                    query: row.gameId,
                   ),
-                ],
-              ),
-              selected: selected,
-              selectedTileColor: context.tokens.colors.accent.withValues(
-                alpha: .15,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 4,
-              ),
-              title: Row(
-                children: [
-                  Expanded(
-                    child: SocialIdentityText(
-                      callsign: row.name,
-                      gameId: row.gameId,
-                      callsignStyle: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(fontWeight: FontWeight.w600),
-                      gameIdColor: context.tokens.colors.textSecondary,
+                  actions: [
+                    AvatarMenuAction(
+                      AppStrings.of(context).text('avatar.sendMessage'),
+                      () => unawaited(onOpen(row)),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      time(row.time),
-                      maxLines: 1,
-                      overflow: TextOverflow.fade,
-                      softWrap: false,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          row.preview,
-                          maxLines: 1,
-                          overflow: TextOverflow.fade,
-                          softWrap: false,
-                        ),
+                  ],
+                ),
+                selected: selected,
+                selectedTileColor: context.tokens.colors.accent.withValues(
+                  alpha: .15,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                title: Row(
+                  children: [
+                    Expanded(
+                      child: SocialIdentityText(
+                        callsign: row.name,
+                        gameId: row.gameId,
+                        // The chat window bolds only conversations with new
+                        // messages (ChatFlash074); the main window, all.
+                        callsignStyle: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(
+                              fontWeight: !chatWindow || row.unread > 0
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: chatWindow && row.unread > 0
+                                  ? context.tokens.colors.textPrimary
+                                  : null,
+                            ),
+                        gameIdColor: context.tokens.colors.textSecondary,
                       ),
-                      const SizedBox(width: 6),
-                      AttentionCount(count: row.unread),
-                    ],
-                  ),
-                  if (conversationPresence(row.state, row.presence)
-                      case final presence?)
-                    directMessagePresenceLabel(
-                      context,
-                      presence,
-                      lastOnlineDays: row.lastOnlineDays,
-                    )
-                  else if (row.state == 'friend' && row.lastOnlineDays != null)
-                    directMessageLastOnlineLabel(context, row.lastOnlineDays!),
-                ],
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        time(row.time),
+                        maxLines: 1,
+                        overflow: TextOverflow.fade,
+                        softWrap: false,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            row.preview,
+                            maxLines: 1,
+                            overflow: TextOverflow.fade,
+                            softWrap: false,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        chatWindow
+                            ? ChatWindowUnreadCount(row.unread)
+                            : AttentionCount(count: row.unread),
+                      ],
+                    ),
+                    if (conversationPresence(row.state, row.presence)
+                        case final presence?)
+                      directMessagePresenceLabel(
+                        context,
+                        presence,
+                        lastOnlineDays: row.lastOnlineDays,
+                      )
+                    else if (row.state == 'friend' &&
+                        row.lastOnlineDays != null)
+                      directMessageLastOnlineLabel(
+                        context,
+                        row.lastOnlineDays!,
+                      ),
+                    if (directConversationTag(row.state) case final tag?)
+                      Text(
+                        t(tag),
+                        key: ValueKey('direct-conversation-tag-${row.ref}'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -224,3 +297,17 @@ Widget directMessagePresenceLabel(
     ],
   ),
 );
+
+/// C7: a row from another source (a group chat) in the conversation list.
+final class DirectoryExtraRow {
+  const DirectoryExtraRow({
+    required this.key,
+    required this.name,
+    required this.time,
+    required this.build,
+  });
+  final Object key;
+  final String name;
+  final DateTime time;
+  final WidgetBuilder build;
+}

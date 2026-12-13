@@ -146,7 +146,7 @@ void main() {
       await t.pumpAndSettle();
       expect(
         find.ancestor(
-          of: find.byKey(const Key('help-copy-feedback-group')),
+          of: find.byKey(const Key('help-copy-feedback-team-group')),
           matching: find.byType(StarBridgeActionButton),
         ),
         findsOneWidget,

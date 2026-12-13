@@ -1,3 +1,4 @@
+using StarBridge.Core.Locations;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
@@ -31,7 +32,8 @@ public sealed record LocationCatalogMetadata(
     int ObjectContainerAliasCount,
     int DynamicPatternCount,
     int ScmLinkedEntryCount,
-    int ExcludedEntryCount);
+    int ExcludedEntryCount,
+    int SupplementAliasCount = 0);
 
 internal sealed class LocationCatalogIndex
 {
@@ -77,7 +79,11 @@ internal sealed class LocationCatalogIndex
     internal IReadOnlyDictionary<string, LocationCatalogMatch> Lookup => _lookup;
     internal LocationCatalogMetadata Metadata { get; }
 
-    internal static LocationCatalogIndex Load(string path)
+    internal static LocationCatalogIndex Load(string path) => Load(path, LocationAliasSupplement.Entries);
+
+    internal static LocationCatalogIndex Load(
+        string path,
+        IReadOnlyList<LocationAliasSupplementEntry> supplement)
     {
         try
         {
@@ -234,6 +240,32 @@ internal sealed class LocationCatalogIndex
             ValidateStatistics(document.Statistics, entries, document.Aliases ?? [], excludedCodes.Count);
             ValidateHierarchy(canonical);
 
+            var supplementAliasCount = 0;
+            foreach (var alias in supplement)
+            {
+                // A supplement alias only fills a gap: never a code the catalogue, its dynamic
+                // patterns or the navigation station map already answers, in any prefix form.
+                // Only the base code is stored (as a quantum alias, so the prefixed form resolves
+                // too); both forms are checked. A pattern that times out counts as a collision.
+                var code = alias.Code.StartsWith(optionalQuantumPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? alias.Code[optionalQuantumPrefix.Length..] : alias.Code;
+                var prefixed = optionalQuantumPrefix + code;
+                if (code.Length == 0 || code.StartsWith(optionalQuantumPrefix, StringComparison.OrdinalIgnoreCase) ||
+                    lookup.ContainsKey(code) || lookup.ContainsKey(prefixed) ||
+                    StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationCode(code, out _) ||
+                    StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationCode(prefixed, out _) ||
+                    dynamicPatterns.Any(pattern => MatchesOrTimesOut(pattern.Pattern, code) || MatchesOrTimesOut(pattern.Pattern, prefixed)) ||
+                    !canonical.TryGetValue(alias.CanonicalCode, out var target))
+                    continue;
+
+                lookup.Add(code, target with
+                {
+                    Kind = "quantum-target",
+                    RuntimeAliasSource = "unpacked-supplement"
+                });
+                supplementAliasCount++;
+            }
+
             DateTimeOffset? generatedAtUtc = DateTimeOffset.TryParse(document.GeneratedAtUtc, out var generatedAt)
                 ? generatedAt
                 : null;
@@ -250,7 +282,8 @@ internal sealed class LocationCatalogIndex
                     string.Equals(alias.Kind, "object-container", StringComparison.OrdinalIgnoreCase)),
                 dynamicPatterns.Length,
                 entries.Count(entry => !string.IsNullOrWhiteSpace(entry.ScmLocationCode)),
-                excludedCodes.Count);
+                excludedCodes.Count,
+                supplementAliasCount);
 
             return new LocationCatalogIndex(
                 new ReadOnlyDictionary<string, LocationCatalogMatch>(canonical),
@@ -479,6 +512,12 @@ internal sealed class LocationCatalogIndex
 
     private static bool IsQuantumAlias(LocationCatalogMatch match) =>
         match.Kind.Equals("quantum-target", StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesOrTimesOut(Regex pattern, string input)
+    {
+        try { return pattern.IsMatch(input); }
+        catch (RegexMatchTimeoutException) { return true; }
+    }
 
     private static bool ContainsCjk(string value) =>
         value.Any(character => character is >= '\u4e00' and <= '\u9fff');

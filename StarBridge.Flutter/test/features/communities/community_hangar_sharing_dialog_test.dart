@@ -10,7 +10,9 @@ import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/communities/community_hangar_sharing_dialog.dart';
 import 'package:starbridge_flutter/features/communities/community_hangar_sharing_port.dart';
+import 'package:starbridge_flutter/features/communities/community_organization_sharing_adapter.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 
 import '../friends/social_layout_test.dart' show loadFonts;
 
@@ -27,6 +29,7 @@ class _Port implements CommunityHangarSharingPort {
   bool explicitTargets = true;
   String result = 'accepted';
   String? readError;
+  String? saveError;
   @override
   Future<CommunityHangarSharing> readHangarSharing() async {
     reads++;
@@ -41,6 +44,7 @@ class _Port implements CommunityHangarSharingPort {
           {
             'targetRef': id * 32,
             'name': 'Org $id',
+            'communityCode': id,
             'selected': selected.contains(id * 32),
           },
       ],
@@ -56,7 +60,7 @@ class _Port implements CommunityHangarSharingPort {
     writes++;
     images = includeImages;
     selected = List.of(selectedRefs);
-    return CommunityHangarSharingOutcome(result);
+    return CommunityHangarSharingOutcome(result, error: saveError);
   }
 }
 
@@ -86,6 +90,106 @@ Widget _host(_Port port, Locale locale) => MaterialApp(
 
 void main() {
   setUpAll(loadFonts);
+  test('CONSENT-STATE #12: unwrapped hangar editor saves changes directly', () async {
+    final port = _Port();
+    addTearDown(port.changes.close);
+    final editor = CommunityOrganizationSharingAdapter(port);
+    final draft = await editor.read(null);
+    // A concurrent change to untouched B must survive the fresh-snapshot merge.
+    port.selected.add('b' * 32);
+    final outcome = await editor.save(draft.editRef, null, null, []);
+    expect(outcome.status, 'accepted');
+    expect(port.writes, 1);
+    expect(port.reads, 2);
+    expect(port.selected, ['b' * 32]);
+  });
+  testWidgets(
+    'CONSENT-STATE #26: host rejection keeps hangar save visible with reason and permits closing',
+    (tester) async {
+      final port = _Port()
+        ..result = 'rejected'
+        ..saveError = 'privacy_local.invisible';
+      addTearDown(port.changes.close);
+      hangarExplicitSave[port] = () async {
+        Future<CommunityHangarSharingOutcome> wrapped(
+          Map<String, bool> choices,
+          Set<String> changed,
+          Future<CommunityHangarSharingOutcome> Function(
+            void Function(String?),
+            bool Function(),
+            Future<bool> Function(Set<String>),
+          )
+          save,
+        ) => save((_) {}, () => true, (_) async => true);
+        return wrapped;
+      };
+      await tester.pumpWidget(_host(port, const Locale('en')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      tester
+          .widget<StarBridgeCheckboxTile>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is StarBridgeCheckboxTile &&
+                  w.controlKey == ValueKey('hangar-share-target-${'b' * 32}'),
+            ),
+          )
+          .onChanged!(true);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('hangar-sharing-save')));
+      await tester.pumpAndSettle();
+      final save = find.byKey(const Key('hangar-sharing-save'));
+      expect(save, findsOneWidget);
+      expect(
+        tester
+            .widget<StarBridgeActionButton>(
+              find.ancestor(
+                of: save,
+                matching: find.byType(StarBridgeActionButton),
+              ),
+            )
+            .onActivate,
+        isNull,
+      );
+      expect(
+        find.text("You're invisible. Go back online to share."),
+        findsWidgets,
+      );
+      tester
+          .widget<StarBridgeCheckboxTile>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is StarBridgeCheckboxTile &&
+                  w.controlKey == ValueKey('hangar-share-target-${'b' * 32}'),
+            ),
+          )
+          .onChanged!(false);
+      await tester.pump();
+      tester
+          .widget<StarBridgeCheckboxTile>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is StarBridgeCheckboxTile &&
+                  w.controlKey == ValueKey('hangar-share-target-${'a' * 32}'),
+            ),
+          )
+          .onChanged!(false);
+      await tester.pump();
+      expect(
+        tester
+            .widget<StarBridgeActionButton>(
+              find.ancestor(
+                of: save,
+                matching: find.byType(StarBridgeActionButton),
+              ),
+            )
+            .onActivate,
+        isNotNull,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   for (final withdraw in [false, true]) {
     testWidgets(
       'image choice is explicit and suppressed on withdrawal $withdraw',
@@ -131,7 +235,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('还没有可共享的组织。'), findsOneWidget);
     expect(find.text('停止组织共享'), findsNothing);
-    expect(find.text('当前未向任何组织共享机库。'), findsOneWidget);
+    expect(find.text('当前共享组织数：0。'), findsOneWidget);
     expect(
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNull,
@@ -164,7 +268,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('当前未向任何组织共享机库。'), findsNothing);
+    expect(find.text('当前共享组织数：0。'), findsNothing);
     expect(find.text('当前沿用旧版共享规则，尚未设置明确的组织范围。'), findsOneWidget);
     expect(find.text('设为不向组织共享'), findsOneWidget);
     expect(port.writes, 0);
@@ -188,7 +292,7 @@ void main() {
     );
     await tester.tap(find.text('Org a'));
     await tester.pump();
-    expect(find.text('当前未向任何组织共享机库。'), findsOneWidget);
+    expect(find.text('当前共享组织数：0。'), findsOneWidget);
     expect(
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNotNull,
@@ -248,7 +352,9 @@ void main() {
       expect(port.writes, 1);
       await tester.tap(find.byType(OutlinedButton));
       await tester.pumpAndSettle();
-      expect(port.reads, 2);
+      // CONSENT-STATE #12: the unwrapped save rereads the snapshot to merge
+      // only the changes, so the refresh is the third read.
+      expect(port.reads, 3);
       port.changes.add(null);
       await tester.pumpAndSettle();
       expect(find.byType(StarBridgeCheckboxTile), findsNothing);

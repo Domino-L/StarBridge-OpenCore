@@ -36,6 +36,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 if (_disposed || token.IsCancellationRequested || sessionGeneration != generation() || !sourceCurrent()) return;
                 var observed = _trade.Observe(owner, sessionGeneration, item);
                 if (observed is null) return;
+                if (!AdmitQuiet(QuietKind.CardTrade)) return;
                 fresh = observed;
                 _delivery.Record(NotificationDeliveryChannel.Desktop, NotificationDeliveryStage.FreshEvent);
                 // Consume before preferences, focus and native delivery. Suppressed messages never replay.

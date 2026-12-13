@@ -17,6 +17,7 @@ import 'community_workspace_copy.dart';
 import 'community_workspace_port.dart';
 import 'community_workspace_image.dart';
 import 'community_activity_time.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Read-only information shown by the expanded organization header.
 final class CommunityWorkspaceInformation {
@@ -265,7 +266,12 @@ final class CommunityWorkspaceInformation {
                 ])
                   Row(
                     children: [
-                      Expanded(child: SelectableText('$platform · $value')),
+                      Expanded(
+                        child: SelectableText(
+                          '$platform · $value',
+                          contextMenuBuilder: starBridgeTextContextMenu,
+                        ),
+                      ),
                       StarBridgeIconAction(
                         controlKey: ValueKey(
                           'community-copy-contact-$platform-$value',

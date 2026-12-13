@@ -32,6 +32,7 @@ enum OnboardingAction {
   login,
   cancelLogin,
   selectLog,
+  resetLogSources,
   locateLogs,
   skipLog,
   refresh,
@@ -144,14 +145,19 @@ final class OnboardingReply {
     this.restored,
     this.saved,
     this.completed,
+    this.resetStatisticsChoiceCleared,
   });
 
   /// Presentation policy only; this does not grant online or completion authority.
-  bool get canUseUsageMode =>
+  bool get setupCompletedOrReturning =>
       completed != null || facts.eligibility == OnboardingEligibility.returning;
+
+  bool get canOpenFirstUseSetup =>
+      facts.available && facts.canSave && !setupCompletedOrReturning;
 
   final OnboardingFacts facts;
   final OnboardingCheckpoint? restored, saved, completed;
+  final bool? resetStatisticsChoiceCleared;
 }
 
 @immutable
@@ -209,6 +215,10 @@ final class OnboardingView {
     sourceKey: facts.sourceKey,
     evidenceKey: facts.evidenceKey,
   );
+
+  /// Visible stages omit the legacy mode checkpoint used by host navigation.
+  List<OnboardingStep> get visibleSteps =>
+      steps.where((step) => step != OnboardingStep.mode).toList();
 
   List<OnboardingStep> get steps => [
     OnboardingStep.welcome,

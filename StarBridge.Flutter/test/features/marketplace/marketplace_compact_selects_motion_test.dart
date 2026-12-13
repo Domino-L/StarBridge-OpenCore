@@ -83,23 +83,25 @@ void main() {
   ) async {
     var c = await _confirm(tester, InteractionSuite.standard);
     try {
-      // m99 C/D: one quantity row in the confirm dialog moves these +13.
+      // m99 C/D adds the quantity row. Hall 3A also reserves 50px for the
+      // disabled reason (10px padding + 40px text at this fixture's width).
+      // The centred dialog therefore moves controls above it up exactly 25px.
       expect(
         tester.getRect(_delivery),
-        const Rect.fromLTRB(786.5, 510.5, 839, 542.5),
+        const Rect.fromLTRB(786.5, 485.5, 839, 517.5),
       );
       expect(
         tester.getRect(
           find.descendant(of: _delivery, matching: find.text('面交')).first,
         ),
-        const Rect.fromLTRB(786.5, 516.5, 815, 536.5),
+        const Rect.fromLTRB(786.5, 491.5, 815, 511.5),
       );
       expect(_style(tester, _delivery, '面交').fontSize, 14);
       expect(
         tester.getRect(
           find.descendant(of: _delivery, matching: find.byType(Icon)),
         ),
-        const Rect.fromLTRB(815, 514.5, 839, 538.5),
+        const Rect.fromLTRB(815, 489.5, 839, 513.5),
       );
       await tester.pumpWidget(const SizedBox.shrink());
       c.dispose();
@@ -126,6 +128,11 @@ void main() {
       final semantics = tester.ensureSemantics();
       final c = await _confirm(tester, suite);
       try {
+        // The same 50px reserved feedback row shifts every suite up 25px.
+        expect(
+          tester.getRect(_delivery),
+          const Rect.fromLTRB(786.5, 485.5, 839, 517.5),
+        );
         _activate(tester, '交付方式');
         await tester.pumpAndSettle();
         await tester.tap(find.text('代运').last);

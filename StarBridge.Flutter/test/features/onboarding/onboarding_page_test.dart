@@ -9,6 +9,7 @@ import 'package:starbridge_flutter/features/onboarding/onboarding_controller.dar
 import 'package:starbridge_flutter/features/onboarding/onboarding_copy.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_models.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_page.dart';
+import 'package:starbridge_flutter/features/onboarding/onboarding_progress.dart';
 import 'package:starbridge_flutter/features/onboarding/device_review_controller.dart';
 import 'package:starbridge_flutter/features/onboarding/device_review_port.dart';
 import 'package:starbridge_flutter/features/onboarding/local_statistics_controller.dart';
@@ -36,6 +37,8 @@ Future<OnboardingController> pumpSetup(
   LocalHistoryController? localHistory,
   NativeOverlayCheckController? nativeOverlay,
   OnlineReviewController? onlineReview,
+  bool twoStepSetup = false,
+  Future<String?> Function()? setupSignIn,
 }) async {
   final fake =
       port ??
@@ -55,7 +58,7 @@ Future<OnboardingController> pumpSetup(
     sourceKey: fake.facts.sourceKey,
     evidenceKey: fake.facts.evidenceKey,
   );
-  final controller = OnboardingController(fake);
+  final controller = OnboardingController(fake, twoStepSetup: twoStepSetup);
   addTearDown(controller.dispose);
   final tokens = FutureRestraintStyle.resolve(appearance);
   await tester.pumpWidget(
@@ -86,6 +89,7 @@ Future<OnboardingController> pumpSetup(
             localHistory: localHistory,
             nativeOverlay: nativeOverlay,
             onlineReview: onlineReview,
+            setupSignIn: setupSignIn,
           ),
         ),
       ),
@@ -96,6 +100,92 @@ Future<OnboardingController> pumpSetup(
 }
 
 void main() {
+  for (final logReady in [true, false]) {
+    testWidgets('two-step log with no candidates (logReady=$logReady)', (
+      tester,
+    ) async {
+      final observation = facts(logReady: logReady, source: 'fixture-live-h05');
+      expect(observation.logCandidates, isNull);
+      final controller = await pumpSetup(
+        tester,
+        step: OnboardingStep.log,
+        observation: observation,
+        twoStepSetup: true,
+      );
+      expect(controller.value.step, OnboardingStep.log);
+      expect(controller.value.facts.sourceKey, 'fixture-live-h05');
+      expect(find.text('日志已选择'), logReady ? findsWidgets : findsNothing);
+      expect(
+        find.text('日志检查尚未完成，请重新检查。'),
+        logReady ? findsNothing : findsOneWidget,
+      );
+    });
+  }
+
+  testWidgets('two-step sign-in shows a reason and can retry', (tester) async {
+    final port = FakeOnboardingPort(
+      facts(confirmed: false, signedIn: false, onlineReviewed: false),
+    );
+    var attempts = 0;
+    final controller = await pumpSetup(
+      tester,
+      port: port,
+      twoStepSetup: true,
+      setupSignIn: () async =>
+          ++attempts == 1 ? 'firstUse.identity_mismatch' : null,
+    );
+    await tester.tap(find.byKey(const Key('onboarding-next')));
+    await tester.pumpAndSettle();
+    final signIn = find.byKey(const Key('onboarding-sign-in'));
+    await tester.tap(signIn);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('firstUse.identity_mismatch'), findsOneWidget);
+    expect(port.finishes, 0);
+    await tester.tap(signIn);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(controller.value.completed, isTrue);
+  });
+
+  for (final hasLog in [false, true]) {
+    testWidgets('two-step setup completes with log selected: $hasLog', (
+      tester,
+    ) async {
+      final port = FakeOnboardingPort(
+        facts(
+          logReady: hasLog,
+          confirmed: false,
+          localReady: false,
+          signedIn: false,
+          onlineReviewed: false,
+        ),
+      );
+      final controller = await pumpSetup(
+        tester,
+        port: port,
+        twoStepSetup: true,
+      );
+      expect(find.text('第 1 步，共 2 步'), findsOneWidget);
+      final next = find.byKey(const Key('onboarding-next'));
+      final logAction = hasLog
+          ? next
+          : find.byKey(const Key('onboarding-skip-log'));
+      await tester.ensureVisible(logAction);
+      await tester.tap(logAction);
+      await tester.pumpAndSettle();
+      expect(find.text('第 2 步，共 2 步'), findsOneWidget);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(port.finishes, 1);
+      expect(controller.value.completed, isTrue);
+      expect(port.actions, isNot(contains(OnboardingAction.confirmHandle)));
+      expect(
+        port.actions,
+        isNot(contains(OnboardingAction.reviewLocalSettings)),
+      );
+    });
+  }
+
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     for (final font in <String, String>{
@@ -159,15 +249,19 @@ void main() {
     }
   }
 
-  testWidgets('local selection never triggers a login request', (tester) async {
+  testWidgets('retired mode chooser cannot trigger a login request', (
+    tester,
+  ) async {
     final port = FakeOnboardingPort(facts(signedIn: false, confirmed: true));
     final c = await pumpSetup(tester, step: OnboardingStep.mode, port: port);
-    await tester.tap(find.byKey(const Key('onboarding-mode-local')));
+    expect(find.byKey(const Key('onboarding-mode-local')), findsNothing);
+    expect(find.byKey(const Key('onboarding-mode-online')), findsNothing);
     await tester.pump();
-    expect(c.value.mode, OnboardingMode.local);
+    expect(c.value.mode, isNull);
     await tester.tap(find.byKey(const Key('onboarding-next')));
     await tester.pump();
-    expect(c.value.step, OnboardingStep.local);
+    expect(c.value.step, OnboardingStep.mode);
+    expect(c.value.mode, isNull);
     expect(port.actions, isEmpty);
   });
 
@@ -267,20 +361,85 @@ void main() {
     );
   });
 
-  testWidgets('keyboard can select local mode and continue', (tester) async {
+  testWidgets('retired mode chooser has no keyboard controls', (tester) async {
     final port = FakeOnboardingPort(facts(signedIn: false, confirmed: true));
     final c = await pumpSetup(tester, step: OnboardingStep.mode, port: port);
-    // Follow the actual native tab order: close action, then the radio group.
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pump();
-    // RadioGroup responds to arrows/space without pointer clicks.
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
-    await tester.pump();
-    expect(c.value.mode, OnboardingMode.local);
+    expect(find.byKey(const Key('onboarding-mode-local')), findsNothing);
+    expect(find.byKey(const Key('onboarding-mode-online')), findsNothing);
+    for (final key in [
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.space,
+      LogicalKeyboardKey.enter,
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+      expect(c.value.mode, isNull);
+      expect(c.value.step, OnboardingStep.mode);
+    }
     expect(port.actions, isEmpty);
   });
+
+  for (final (kind, step) in [
+    for (final kind in OnboardingProgressKind.values)
+      for (final step in [OnboardingStep.mode, OnboardingStep.summary])
+        (kind, step),
+  ]) {
+    testWidgets('$kind at $step omits the legacy mode stage', (tester) async {
+      final view = OnboardingView(step: step, mode: OnboardingMode.online);
+      expect(view.visibleSteps, const [
+        OnboardingStep.welcome,
+        OnboardingStep.log,
+        OnboardingStep.identity,
+        OnboardingStep.local,
+        OnboardingStep.online,
+        OnboardingStep.verify,
+        OnboardingStep.summary,
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildStarBridgeTheme(
+            FutureRestraintStyle.resolve(AppearanceMode.dark),
+            const Locale('en', 'US'),
+          ),
+          home: Scaffold(
+            body: OnboardingProgress(
+              kind: kind,
+              view: view,
+              copy: const OnboardingCopy(Locale('en', 'US')),
+              // Even callers passing host navigation steps cannot show mode.
+              steps: view.steps,
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('onboarding-stage-mode')), findsNothing);
+      for (final stage in view.visibleSteps) {
+        expect(
+          find.byKey(ValueKey('onboarding-stage-${stage.name}')),
+          findsOneWidget,
+        );
+      }
+      expect(find.text(''), findsNothing);
+      if (kind == OnboardingProgressKind.bar) {
+        const copy = OnboardingCopy(Locale('en', 'US'));
+        final current = step == OnboardingStep.mode
+            ? OnboardingStep.local
+            : step;
+        expect(
+          find.text(
+            copy
+                .text('progress.where')
+                .replaceAll('{n}', '${view.visibleSteps.indexOf(current) + 1}')
+                .replaceAll('{total}', '${view.visibleSteps.length}')
+                .replaceAll('{name}', copy.step(current)),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final stage in OnboardingStep.values) {
     testWidgets('${stage.name} fits at 320 with 160% text', (tester) async {
@@ -306,7 +465,6 @@ void main() {
 
   for (final capture
       in <String, (OnboardingStep, OnboardingMode?, OnboardingFacts)>{
-        'mode-dark': (OnboardingStep.mode, null, facts(confirmed: true)),
         'identity-dark': (
           OnboardingStep.identity,
           OnboardingMode.local,
@@ -338,7 +496,7 @@ void main() {
             : AppearanceMode.dark,
       );
       if (!const bool.fromEnvironment('STARBRIDGE_PUBLIC_SOURCE')) {
-        if (capture.key == 'mode-dark') {
+        if (capture.key == 'identity-dark') {
           // This isolated update is the first page to decode brand assets.
           // pumpAndSettle can finish before asynchronous image decoding.
           await tester.runAsync(() async {
@@ -367,7 +525,9 @@ void main() {
       const Locale('en', 'US'),
     ]) {
       final copy = OnboardingCopy(locale);
-      for (final stage in OnboardingStep.values) {
+      for (final stage in OnboardingStep.values.where(
+        (step) => step != OnboardingStep.mode,
+      )) {
         expect(copy.step(stage), isNotEmpty);
         expect(copy.title(stage), isNotEmpty);
         expect(copy.description(stage), isNotEmpty);

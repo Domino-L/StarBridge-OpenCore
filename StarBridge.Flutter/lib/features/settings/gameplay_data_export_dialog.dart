@@ -4,9 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import '../account/account_models.dart';
@@ -169,10 +170,11 @@ class _GameplayDataExportDialogState extends State<GameplayDataExportDialog> {
     final capability = SettingsCapabilityCatalog.planned.singleWhere(
       (item) => item.id == 'local-data-management',
     );
-    return AlertDialog(
+    return StarBridgeAlertDialog(
       key: const Key('settings-entry-local-data-management'),
       scrollable: true,
-      title: Text(strings.text(capability.titleKey)),
+      title: strings.text(capability.titleKey),
+      maxWidth: 560,
       content: SizedBox(
         width: 560,
         child: Column(
@@ -194,7 +196,8 @@ class _GameplayDataExportDialogState extends State<GameplayDataExportDialog> {
         ),
       ),
       actions: [
-        StarBridgeActionButton(
+        StarBridgeDialogAction(
+          label: t('close'),
           controlKey: const Key('settings-entry-close'),
           kind: StarBridgeActionKind.quiet,
           onActivate: (source) {
@@ -205,7 +208,6 @@ class _GameplayDataExportDialogState extends State<GameplayDataExportDialog> {
             }
             dismissStarBridgeDialog(context, source: source);
           },
-          child: Text(t('close')),
         ),
       ],
     );

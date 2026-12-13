@@ -5,7 +5,7 @@ namespace StarBridge.HostRuntime.Onboarding;
 
 public sealed partial class FirstUseBridgeDispatcher
 {
-    private async Task Execute(string action, Dictionary<string, object?> checkpoint, View view, CancellationToken token, int? candidateIndex = null)
+    private async Task<bool?> Execute(string action, Dictionary<string, object?> checkpoint, View view, CancellationToken token, int? candidateIndex = null)
     {
         var step = checkpoint["step"] as string;
         switch (action)
@@ -97,6 +97,17 @@ public sealed partial class FirstUseBridgeDispatcher
                     _logSearchBlocked = -1;
                 }
                 break;
+            case "resetLogSources":
+                if (step != "log" || !_mode.AllowsLocalIdentitySetup)
+                    throw new LocalFirstUseException("firstUse.invalid_request");
+                var statisticsChoiceCleared = _local.ResetLogSources(view.Local.Revision, Op(),
+                    () => !_closed && !token.IsCancellationRequested && _mode.AllowsLocalIdentitySetup &&
+                        _mode.ControlGeneration == view.Generation && _mode.Current == view.Mode);
+                _evidence.Invalidate();
+                _logCandidates = null;
+                _logCandidateGeneration = -1;
+                _logSearchBlocked = -1;
+                return statisticsChoiceCleared;
             case "locateLogs":
                 // Disk state is checked once before and once after the scan. In
                 // between only in-memory lifecycle, generation and mode fences run.
@@ -139,7 +150,11 @@ public sealed partial class FirstUseBridgeDispatcher
                 if (currentEvidence.EvidenceKey != evidence)
                 {
                     currentEvidence = _evidence.Refresh(source, token);
-                    if (!currentEvidence.IdentityConfirmed) throw new LocalFirstUseException("firstUse.evidence_required");
+                    // Expiry alone does not revoke the candidate the user saw:
+                    // Refresh reuses its key only for the same source, stamp and
+                    // origin. Changed evidence still needs a new explicit review;
+                    // Confirm retains its own source/content/context commit guard.
+                    if (!currentEvidence.IdentityConfirmed && currentEvidence.EvidenceKey != evidence) throw new LocalFirstUseException("firstUse.evidence_required");
                 }
                 _evidence.Confirm(source, currentEvidence.EvidenceKey!);
                 FinishLogSetup(_local.Read(), view, token);
@@ -168,6 +183,7 @@ public sealed partial class FirstUseBridgeDispatcher
                 break;
             default: throw new LocalFirstUseException("firstUse.invalid_request");
         }
+        return null;
     }
 
     private void FinishLogSetup(LocalFirstUseSnapshot snapshot, View view, CancellationToken token)
@@ -248,7 +264,7 @@ public sealed partial class FirstUseBridgeDispatcher
         if (current.Response.Status != "ok") throw new LocalFirstUseException("firstUse.mode_receipt_required");
         var state = current.Response.Payload.GetProperty("state").GetString();
         if (state == "signedIn")
-            await _mode.ApplyManualOfflineAsync(_mode.Current.Revision, Op(), _native, token).ConfigureAwait(false);
+            await _mode.RetainSessionForLocalSetupAsync(_mode.Current.Revision, Op(), _native, token).ConfigureAwait(false);
         else if (state == "signedOut")
             await _mode.ApplyLocalAsync(_mode.Current.Revision, Op(), _root.Generation, token).ConfigureAwait(false);
         else throw new LocalFirstUseException("firstUse.mode_receipt_required");

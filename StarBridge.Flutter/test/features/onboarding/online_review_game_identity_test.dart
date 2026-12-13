@@ -164,10 +164,7 @@ void main() {
       expect(find.byKey(_verify), findsOneWidget);
       expect(find.byKey(const Key('online-review-cancel')), findsOneWidget);
       final copy = OnboardingCopy(const Locale('zh', 'CN'));
-      expect(
-        find.text(copy.text('onlineReview.verificationRequired')),
-        findsOneWidget,
-      );
+      expect(find.text(copy.text('accountCard.unverified')), findsWidgets);
     });
   }
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_field_frame.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_controls.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_global_group.dart';
@@ -136,6 +137,7 @@ void main() {
             var draft = settings({
               'showEventNotifications': true,
               'eventNotificationTypes': 1024,
+              'contractEventTypes': overlayContractEventDefault,
             });
             final changes = <(String, Object?, InteractionSource)>[];
             late StateSetter update;
@@ -168,6 +170,14 @@ void main() {
             );
             await _frames(t);
             final first = find.byKey(const Key('overlay-event-type-1'));
+            for (final (bit, _) in overlayContractEventOptions) {
+              final row = t.widget<StarBridgeCheckboxTile>(
+                find.byKey(ValueKey('overlay-contract-event-$bit')),
+              );
+              expect(row.value, (overlayContractEventDefault & bit) != 0);
+              expect(row.onChanged, isNull, reason: 'Contracts are off');
+            }
+            expect(find.byKey(const Key('overlay-event-type-2048')), findsOneWidget);
             await _chip(t, first, input);
             expect(draft['eventNotificationTypes'], 1025);
             await _chip(t, first, input);
@@ -194,6 +204,21 @@ void main() {
             await _frames(t);
             expect(changes, hasLength(2));
             expect(draft['eventNotificationTypes'], 1024);
+            update(
+              () => draft = draft
+                  .withValue('showEventNotifications', true)
+                  .withValue('eventNotificationTypes', 1024 | 2048),
+            );
+            await _frames(t);
+            final completed = find.byKey(
+              const ValueKey('overlay-contract-event-2'),
+            );
+            await t.ensureVisible(completed);
+            await t.tap(completed);
+            await _frames(t);
+            expect(draft['contractEventTypes'], 5);
+            expect(draft['eventNotificationTypes'], 1024 | 2048);
+            expect(changes.last.$1, 'contractEventTypes');
             expect(t.takeException(), isNull);
             await t.pumpWidget(const SizedBox());
             await _frames(t);

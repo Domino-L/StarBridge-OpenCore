@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 
@@ -30,98 +31,105 @@ class OwnHealthNotesDialog extends StatelessWidget {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
-    final body = textTheme.bodySmall?.copyWith(color: tokens.colors.textSecondary);
+    final body = textTheme.bodySmall?.copyWith(
+      color: tokens.colors.textSecondary,
+    );
     Widget section(String key) => Padding(
       padding: EdgeInsets.only(top: tokens.space.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(strings.text('settings.general.ownHealth.$key.title'), style: textTheme.titleSmall),
+          Text(
+            strings.text('settings.general.ownHealth.$key.title'),
+            style: textTheme.titleSmall,
+          ),
           SizedBox(height: tokens.space.xxs),
           Text(strings.text('settings.general.ownHealth.$key'), style: body),
         ],
       ),
     );
-    return AlertDialog(
+    return StarBridgeAlertDialog(
       key: Key(consent ? 'own-health-consent' : 'own-health-notes'),
-      title: Text(
-        strings.text(
-          consent ? 'settings.general.ownHealth.dialog.title' : 'settings.general.ownHealth.title',
-        ),
+      title: strings.text(
+        consent
+            ? 'settings.general.ownHealth.dialog.title'
+            : 'settings.general.ownHealth.title',
       ),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final key in const ['what', 'how', 'never', 'note']) section(key),
-              SizedBox(height: tokens.space.md),
-              DecoratedBox(
-                key: const Key('own-health-risk'),
-                decoration: BoxDecoration(
-                  color: tokens.colors.warningSoft,
-                  // 只有一边有边框时不能再加圆角（Flutter 会报错），所以这里是直角。
-                  border: BorderDirectional(
-                    start: BorderSide(color: tokens.colors.warning, width: 3),
-                  ),
-                ),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: tokens.space.sm,
-                    vertical: tokens.space.xs,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        strings.text('settings.general.ownHealth.risk.title'),
-                        style: textTheme.titleSmall?.copyWith(color: tokens.colors.warning),
-                      ),
-                      SizedBox(height: tokens.space.xxs),
-                      Text(
-                        strings.text('settings.general.ownHealth.risk'),
-                        style: textTheme.bodySmall?.copyWith(color: tokens.colors.textPrimary),
-                      ),
-                    ],
-                  ),
-                ),
+      maxWidth: 560,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final key in const ['what', 'how', 'never', 'note'])
+            section(key),
+          SizedBox(height: tokens.space.md),
+          DecoratedBox(
+            key: const Key('own-health-risk'),
+            decoration: BoxDecoration(
+              color: tokens.colors.warningSoft,
+              // 只有一边有边框时不能再加圆角（Flutter 会报错），所以这里是直角。
+              border: BorderDirectional(
+                start: BorderSide(color: tokens.colors.warning, width: 3),
               ),
-              if (consent) ...[
-                SizedBox(height: tokens.space.md),
-                Text(
-                  strings.text('settings.general.ownHealth.dialog.agree'),
-                  style: textTheme.bodySmall?.copyWith(color: tokens.colors.textPrimary),
-                ),
-              ],
-            ],
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: tokens.space.sm,
+                vertical: tokens.space.xs,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    strings.text('settings.general.ownHealth.risk.title'),
+                    style: textTheme.titleSmall?.copyWith(
+                      color: tokens.colors.warning,
+                    ),
+                  ),
+                  SizedBox(height: tokens.space.xxs),
+                  Text(
+                    strings.text('settings.general.ownHealth.risk'),
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.colors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
+          if (consent) ...[
+            SizedBox(height: tokens.space.md),
+            Text(
+              strings.text('settings.general.ownHealth.dialog.agree'),
+              style: textTheme.bodySmall?.copyWith(
+                color: tokens.colors.textPrimary,
+              ),
+            ),
+          ],
+        ],
       ),
       actions: [
         if (consent) ...[
-          StarBridgeActionButton(
+          StarBridgeDialogAction.close(
             controlKey: const Key('own-health-consent-cancel'),
-            kind: StarBridgeActionKind.quiet,
-            onActivate: (source) =>
-                dismissStarBridgeDialog<bool>(context, source: source, result: false),
-            child: Text(strings.text('settings.general.ownHealth.dialog.cancel')),
+            result: false,
+            label: strings.text('settings.general.ownHealth.dialog.cancel'),
           ),
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
             controlKey: const Key('own-health-consent-agree'),
             kind: StarBridgeActionKind.primary,
-            onActivate: (source) =>
-                dismissStarBridgeDialog<bool>(context, source: source, result: true),
-            child: Text(strings.text('settings.general.ownHealth.dialog.confirm')),
+            onActivate: (source) => dismissStarBridgeDialog<bool>(
+              context,
+              source: source,
+              result: true,
+            ),
+            label: strings.text('settings.general.ownHealth.dialog.confirm'),
           ),
         ] else
-          StarBridgeActionButton(
+          StarBridgeDialogAction.close(
             controlKey: const Key('own-health-notes-close'),
-            kind: StarBridgeActionKind.quiet,
-            onActivate: (source) =>
-                dismissStarBridgeDialog<bool>(context, source: source, result: false),
-            child: Text(strings.text('settings.general.ownHealth.dialog.close')),
+            result: false,
+            label: strings.text('settings.general.ownHealth.dialog.close'),
           ),
       ],
     );

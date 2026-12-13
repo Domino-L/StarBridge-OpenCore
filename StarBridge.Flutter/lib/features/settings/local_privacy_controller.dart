@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../platform/bridge/bridge_client_session.dart';
+import 'bridge_local_privacy.dart';
 import 'local_privacy_port.dart';
 import 'local_privacy_settings.dart';
 import 'privacy_publication_port.dart';
@@ -12,10 +13,12 @@ import 'official_runtime_privacy_port.dart';
 import 'official_runtime_privacy_module.dart';
 import 'local_privacy_official_edits.dart';
 import 'local_privacy_community_edits.dart';
+import 'local_privacy_community_members.dart';
 import 'privacy_publication_monitor.dart';
 
 import 'local_privacy_read_helpers.dart';
 import 'coalesced_read.dart';
+import 'local_privacy_save.dart';
 
 enum LocalPrivacyStatus { initial, loading, ready, unavailable, signedOut }
 
@@ -23,7 +26,8 @@ enum CommunityTargetsFailure { none, serviceUnavailable, retryable }
 
 /// Owns one account's draft; invalidation discards it before any new read starts.
 final class LocalPrivacyController extends ChangeNotifier
-    with LocalPrivacyOfficialEdits, LocalPrivacyCommunityEdits {
+    with LocalPrivacyOfficialEdits, LocalPrivacyCommunityEdits
+    implements LocalPrivacySaveState {
   LocalPrivacyController(this._port)
     : _official = OfficialRuntimePrivacyModule(_port) {
     _subscription = _port.invalidations.listen((_) {
@@ -41,6 +45,7 @@ final class LocalPrivacyController extends ChangeNotifier
       status = LocalPrivacyStatus.initial;
       communityTargets = null;
       _pendingTargetNames.clear();
+      communityDefaultsApplied.clear();
       communityTargetsFailed = false;
       communityTargetsFailure = CommunityTargetsFailure.none;
       _settingsReading = false;
@@ -60,6 +65,13 @@ final class LocalPrivacyController extends ChangeNotifier
     }
   }
   final LocalPrivacyPort _port;
+  VoidCallback? requestCommunityConfirmation;
+  final communitySharingUnsaved = ValueNotifier(false);
+  final communityDefaultsApplied = <String>{};
+  void recordCommunityDefaultsApplied(String name) {
+    if (communityDefaultsApplied.add(name)) notifyListeners();
+  }
+
   bool get locationConfidenceSupported =>
       _port is LocationConfidencePrivacyPort &&
       (_port as LocationConfidencePrivacyPort).locationConfidenceSupported;
@@ -131,16 +143,20 @@ final class LocalPrivacyController extends ChangeNotifier
     _publicationReading = false;
   }
 
-  int _memberReads = 0;
+  late final _communityMembers = LocalPrivacyCommunityMembers(_port);
   bool get communitySharingSupported =>
       _port is CommunitySharingPort &&
       (_port as CommunitySharingPort).communitySharingSupported;
   int _epoch = 0;
   Timer? _targetsTimer;
+  @override
   bool publicationBusy = false;
+  @override
   bool publicationObserved = false;
+  @override
   int publicationReadFailures = 0;
   int _publicationMonitors = 0;
+  @override
   bool get savedPublicationEnabled =>
       _snapshot?.settings?.publicationEnabled == true;
 
@@ -153,49 +169,31 @@ final class LocalPrivacyController extends ChangeNotifier
   );
 
   @override
-  PrivacyPublicationView publicationView = const PrivacyPublicationView('inactive');
+  PrivacyPublicationView publicationView = const PrivacyPublicationView(
+    'inactive',
+  );
+  @override
   bool get publicationSupported =>
       _port is PrivacyPublicationPort &&
       (_port as PrivacyPublicationPort).publicationSupported;
+  @override
   int get revision => _snapshot?.revision ?? 0;
   int get scopeEpoch => _epoch;
-  bool get communityMemberSharingSupported =>
-      _port is CommunityMemberSharingPort &&
-      (_port as CommunityMemberSharingPort).communityMemberSharingSupported;
+  bool get communityMemberSharingSupported => _communityMembers.supported;
 
   Future<List<CommunitySharingMember>> readCommunityMembers(
     CommunitySharingScope scope,
-  ) async {
-    _memberReads++;
-    try {
-      return await _readCommunityMembers(scope);
-    } finally {
-      _memberReads--;
-    }
-  }
-
-  Future<List<CommunitySharingMember>> _readCommunityMembers(
-    CommunitySharingScope scope,
-  ) async {
-    if (!communityMemberSharingSupported) {
-      throw const BridgeClientException('host.capability_missing');
-    }
+  ) {
     final epoch = _epoch;
-    void requireCurrent() {
-      if (!_current(epoch) ||
-          !canEdit ||
-          !(communityTargets?.communities.any(
+    return _communityMembers.read(
+      scope,
+      isCurrent: () =>
+          _current(epoch) &&
+          canEdit &&
+          (communityTargets?.communities.any(
                 (target) => target.matches(scope),
               ) ??
-              false)) {
-        throw const BridgeClientException('privacy_local.account_changed');
-      }
-    }
-
-    return readCommunityMemberSnapshot(
-      _port as CommunityMemberSharingPort,
-      scope,
-      requireCurrent: requireCurrent,
+              false),
     );
   }
 
@@ -209,20 +207,10 @@ final class LocalPrivacyController extends ChangeNotifier
       !needsReload &&
       !publicationBusy;
   bool get _ordinaryDirty => privacySettingsDiffer(draft, _snapshot?.settings);
+  @override
   bool get dirty => _ordinaryDirty || officialDirty;
   bool get canSave =>
-      _saveToken == null &&
-      !officialScopeReading &&
-      canEdit &&
-      (dirty || officialReconfirmRequired ||
-          !hasSaved ||
-          publicationSupported &&
-              draft?.publicationEnabled == true &&
-              const {
-                'inactive',
-                'withdrawn',
-                'failed',
-              }.contains(publicationView.state));
+      _saveToken == null && !officialScopeReading && canSubmitPrivacyChanges;
 
   void open() {
     _opened = true;
@@ -297,7 +285,7 @@ final class LocalPrivacyController extends ChangeNotifier
         (status != LocalPrivacyStatus.ready ||
             dirty ||
             _targets.active ||
-            _memberReads > 0)) {
+            _communityMembers.isReading)) {
       return;
     }
     var epoch = silently ? _epoch : ++_epoch;
@@ -343,7 +331,7 @@ final class LocalPrivacyController extends ChangeNotifier
       hasReadOnce = true;
     } catch (error) {
       if (!_current(epoch)) return;
-      if (_accountError(error)) {
+      if (isLocalPrivacyAccountError(error)) {
         status = LocalPrivacyStatus.signedOut;
         draft = null;
         _snapshot = null;
@@ -354,7 +342,7 @@ final class LocalPrivacyController extends ChangeNotifier
       } else {
         status = LocalPrivacyStatus.unavailable;
       }
-      errorKey = 'privacy.local.readFailed';
+      errorKey = localPrivacyFailureKey(error, 'privacy.local.readFailed');
     } finally {
       if (_current(epoch)) _settingsReading = false;
       if (identical(_settingsReadDone, completed)) {
@@ -370,12 +358,12 @@ final class LocalPrivacyController extends ChangeNotifier
     }
   }
 
-  Future<void> refreshCommunityTargets() async {
+  Future<bool> refreshCommunityTargets() async {
     if (_disposed ||
         !communitySharingSupported ||
         _settingsReading ||
         status != LocalPrivacyStatus.ready) {
-      return;
+      return false;
     }
     final epoch = _epoch;
     // A request during a round waits only for the next shared round.
@@ -404,23 +392,27 @@ final class LocalPrivacyController extends ChangeNotifier
           status == LocalPrivacyStatus.ready,
     );
     if (_current(epoch)) notifyListeners();
+    return _current(epoch) &&
+        !_settingsReading &&
+        status == LocalPrivacyStatus.ready &&
+        !communityTargetsFailed;
   }
 
   Future<void> refreshPublication() => _publication('status');
-  bool get canRetryPublication =>
-      publicationSupported &&
-      canEdit &&
-      hasSaved &&
-      !dirty &&
-      !officialReconfirmRequired && // reapplying it only fails again
-      savedPublicationEnabled &&
-      const {
-        'inactive',
-        'withdrawn',
-        'failed',
-        'reconnecting',
-      }.contains(publicationView.state);
-  Future<void> applyPublication() => _publication('apply');
+  Future<bool> refreshPublicationForDefault() async {
+    final epoch = _epoch;
+    if (_publicationReadDone case final pending?) {
+      await pending.future;
+      return _current(epoch) &&
+          publicationObserved &&
+          publicationReadFailures == 0;
+    }
+    return await _publication('status') != null;
+  }
+
+  bool get canRetryPublication => canRetrySavedPrivacyPublication;
+  Future<PrivacyPublicationView?> applyPublication({bool unasked = false}) =>
+      _publication(unasked ? 'applyGrantingUnasked' : 'apply');
   Future<void> stopPublication() => _publication('stop');
   Future<PrivacyPublicationView?> _publication(
     String action, {
@@ -434,8 +426,11 @@ final class LocalPrivacyController extends ChangeNotifier
         _settingsReading ||
         saving ||
         status != LocalPrivacyStatus.ready ||
-        ((action == 'apply' || action == 'applyPreservingPause') &&
-            (dirty && !ignoreDraft || !hasSaved || needsReload))) {
+        (action.startsWith('apply') &&
+            (dirty && !ignoreDraft ||
+                needsReload ||
+                !hasSaved && action != 'applyGrantingUnasked'))) {
+      // D563 probe
       return null;
     }
     final epoch = _epoch;
@@ -467,7 +462,7 @@ final class LocalPrivacyController extends ChangeNotifier
       }
     } catch (error) {
       if (_current(epoch)) {
-        if (_accountError(error)) {
+        if (isLocalPrivacyAccountError(error)) {
           status = LocalPrivacyStatus.signedOut;
           draft = null;
           _snapshot = null;
@@ -475,16 +470,13 @@ final class LocalPrivacyController extends ChangeNotifier
           publicationView = const PrivacyPublicationView('inactive');
           publicationObserved = false;
           publicationReadFailures = 0;
-        } else if (reading) {
-          // Losing the local status read is not evidence of a failed remote
-          // publication. Keep its receipt separate from read freshness.
+        } else if (reading && !localPrivacyOwnerUnavailable(error)) {
+          // A lost status read is not a failed remote publication.
           publicationReadFailures++;
         } else {
           publicationObserved = true;
-          publicationView = PrivacyPublicationView(
-            'failed',
-            errorCode: error is BridgeClientException ? error.code : null,
-          );
+          if (localPrivacyOwnerUnavailable(error)) publicationReadFailures = 0;
+          publicationView = privacyPublicationFailureView(error);
         }
       }
     } finally {
@@ -529,33 +521,16 @@ final class LocalPrivacyController extends ChangeNotifier
     int fields, {
     int? audience,
     bool automaticDefault = false,
-  }) async {
-    if (!canEditOfficial ||
-        officialScope?.choiceRequired != true &&
-            officialScope?.fleetChanged != true ||
-        fields < 0 ||
-        fields > 15) {
-      return false;
-    }
-    if (dirty) {
+  }) => saveOfficialFirstPrivacyChoice(
+    fields,
+    audience: audience,
+    automaticDefault: automaticDefault,
+    save: _save,
+    onPendingEdits: () {
       errorKey = 'privacy.official.pendingEdits';
       notifyListeners();
-      return false;
-    }
-    editOfficialFields(fields);
-    if (officialScope!.audienceRankSupported) {
-      _official.editAudience(fields == 0 ? null : audience);
-    }
-    final scope = officialScope;
-    final result = await _save(
-      officialOnly: true,
-      firstOfficialDefault:
-          automaticDefault && _official.isFirstDefault(fields, audience),
-      requireAppliedPublication: scope?.fleetChanged == true,
-    );
-    if (!result && identical(scope, officialScope)) _official.discard();
-    return result;
-  }
+    },
+  );
 
   Future<bool> save({
     bool refreshStatus = true,
@@ -563,12 +538,17 @@ final class LocalPrivacyController extends ChangeNotifier
     bool officialOnly = false,
     String? onlyCommunity,
     bool keepDraft = false,
+    ({int revision, Future<bool> Function() membershipCurrent})?
+    defaultAuthority,
+    VoidCallback? onLocalCommitted,
   }) => _save(
     refreshStatus: refreshStatus,
     explicitEditsOnly: explicitEditsOnly,
     officialOnly: officialOnly,
     onlyCommunity: onlyCommunity,
     keepDraft: keepDraft,
+    defaultAuthority: defaultAuthority,
+    onLocalCommitted: onLocalCommitted,
   );
 
   Future<bool> _save({
@@ -579,32 +559,27 @@ final class LocalPrivacyController extends ChangeNotifier
     bool keepDraft = false,
     bool requireAppliedPublication = false,
     bool firstOfficialDefault = false,
+    ({int revision, Future<bool> Function() membershipCurrent})?
+    defaultAuthority,
+    VoidCallback? onLocalCommitted,
   }) async {
     if (!canSave || draft == null) return false;
+    final authorityView = publicationView;
     final epoch = _epoch;
     final kept = draft!, keptSaved = _snapshot?.settings;
     final scoped = keepDraft || onlyCommunity != null;
-    // Bind the saved legacy Fleet grant before replacing one community.
-    final base = onlyCommunity != null && keptSaved != null
-        ? bindCommunityChoices(keptSaved)
-        : keptSaved;
-    if (onlyCommunity != null &&
-        keptSaved != null &&
-        base?.communities == null) {
+    final submitted = prepareLocalPrivacySubmission(
+      kept,
+      keptSaved,
+      onlyCommunity: onlyCommunity,
+      explicitEditsOnly: explicitEditsOnly,
+      bindCommunityChoices: bindCommunityChoices,
+    );
+    if (submitted == null) {
       errorKey = 'privacy.local.readFailed';
       notifyListeners();
       return false;
     }
-    // Partial page saves must not turn untouched first-use suggestions into
-    // consent or grants. Reuse the same field-level rebase as scoped saves.
-    final ordinaryDraft = explicitEditsOnly
-        ? rebaseFirstPrivacyEdits(emptyPrivacySettings, kept, keptSaved)
-        : kept;
-    final submitted = scopedPrivacySubmission(
-      ordinaryDraft,
-      base,
-      onlyCommunity,
-    );
     final submittedOfficial = officialSubmitRequired && onlyCommunity == null
         ? officialScope
         : null;
@@ -642,12 +617,56 @@ final class LocalPrivacyController extends ChangeNotifier
       if (!currentSave() || needsReload || status != LocalPrivacyStatus.ready) {
         return false;
       }
+      if (defaultAuthority != null) {
+        if (!await defaultAuthority.membershipCurrent() ||
+            !currentSave() ||
+            needsReload ||
+            status != LocalPrivacyStatus.ready ||
+            !confirmsPrivacyDefaultAuthority(defaultAuthority.revision)) {
+          return false;
+        }
+      }
       if (saveOrdinary) {
-        final result = await _port.save(submitted);
+        final port = _port;
+        final LocalPrivacySnapshot result;
+        if (defaultAuthority != null && port is GuardedLocalPrivacyPort) {
+          final publicationRevision = authorityView.revision;
+          if (publicationRevision == null) return false;
+          try {
+            if (port is BridgeLocalPrivacy) {
+              final receipt = authorityView is BridgePrivacyPublicationView
+                  ? authorityView.guardReceipt
+                  : null;
+              final currentView = publicationView;
+              if (receipt == null ||
+                  currentView is! BridgePrivacyPublicationView ||
+                  currentView.guardReceipt != receipt) {
+                return false;
+              }
+              result = await port.saveExpectingPublication(
+                submitted,
+                publicationRevision: publicationRevision,
+                publicationReceipt: receipt,
+              );
+            } else {
+              result = await (port as GuardedLocalPrivacyPort)
+                  .saveExpectingPublication(
+                    submitted,
+                    publicationRevision: publicationRevision,
+                  );
+            }
+          } on BridgeClientException catch (error) {
+            if (error.code == 'privacy_local.publication_changed') return false;
+            rethrow;
+          }
+        } else {
+          result = await port.save(submitted);
+        }
         if (!currentSave()) return false;
         _snapshot = result;
         draft = keepEdits(result.settings, kept, keptSaved, onlyCommunity);
         committedOrdinary = true;
+        onLocalCommitted?.call();
       }
       if (submittedOfficial != null) {
         _official.stage = OfficialPrivacySaveStage.savingOfficial;
@@ -668,23 +687,17 @@ final class LocalPrivacyController extends ChangeNotifier
         _official.stage = OfficialPrivacySaveStage.renewingLease;
         final result = await _port.read();
         if (!currentSave()) return false;
-        if (result.revision != receipt.revision || result.settings == null) {
-          throw const FormatException('Unconfirmed common privacy lease.');
-        }
+        verifyLocalPrivacyLease(result, receipt);
         final scope = await (_port as OfficialRuntimePrivacyPort)
             .readOfficialRuntimePrivacy();
         if (!currentSave()) return false;
-        if (scope.revision != receipt.revision ||
-            scope.savedFields != receipt.fields ||
-            audience != null &&
-                scope.maximumRankValue != audience.maximumRankValue ||
-            !cancelOfficial &&
-                (scope.scopeRef != submittedOfficial.scopeRef ||
-                    scope.sourceRef != submittedOfficial.sourceRef ||
-                    !scope.savedForCurrentSource ||
-                    scope.fields != receipt.fields)) {
-          throw const BridgeClientException('privacy_local.changed');
-        }
+        verifyOfficialPrivacySave(
+          scope,
+          receipt,
+          submittedOfficial,
+          audience: audience,
+          cancelOfficial: cancelOfficial,
+        );
         _snapshot = result;
         draft = keepDraft
             ? rebaseFirstPrivacyEdits(result.settings!, kept, keptSaved)
@@ -697,13 +710,9 @@ final class LocalPrivacyController extends ChangeNotifier
       bool publicationApplied = false;
       if (refreshStatus) {
         if (officialOnly || onlyCommunity != null) {
-          if (publicationSupported &&
-              savedPublicationEnabled &&
-              publicationObserved &&
-              publicationReadFailures == 0 &&
-              publicationView.allowsOrganizationApply(
-                firstDefault: firstOfficialDefault,
-              )) {
+          if (canApplySavedOrganizationPrivacy(
+            firstDefault: firstOfficialDefault,
+          )) {
             if (submittedOfficial != null) {
               _official.stage = OfficialPrivacySaveStage.applying;
             }
@@ -738,21 +747,17 @@ final class LocalPrivacyController extends ChangeNotifier
     } catch (error) {
       if (!_current(epoch)) return false;
       saving = false;
-      if (LocalPrivacyController._accountError(error)) {
+      if (isLocalPrivacyAccountError(error)) {
         _snapshot = null;
         draft = null;
         status = LocalPrivacyStatus.signedOut;
         errorKey = 'privacy.local.accountChanged';
       } else {
-        needsReload =
-            error is BridgeClientException &&
-            const {
-              'privacy_local.conflict',
-              'privacy_local.refresh_required',
-            }.contains(error.code);
-        errorKey = needsReload
-            ? 'privacy.local.conflict'
-            : 'privacy.local.saveFailed';
+        needsReload = localPrivacySaveNeedsReload(error);
+        errorKey = localPrivacyFailureKey(
+          error,
+          needsReload ? 'privacy.local.conflict' : 'privacy.local.saveFailed',
+        );
       }
       if (submittedOfficial != null) {
         _official.failSave(
@@ -775,13 +780,6 @@ final class LocalPrivacyController extends ChangeNotifier
   }
 
   bool _current(int epoch) => !_disposed && epoch == _epoch;
-  static bool _accountError(Object error) =>
-      error is BridgeClientException &&
-      const {
-        'privacy_local.account_changed',
-        'privacy_publication.account_changed',
-        'bridge.stale_generation',
-      }.contains(error.code);
 
   @override
   void dispose() {
@@ -795,6 +793,7 @@ final class LocalPrivacyController extends ChangeNotifier
     _official.retire(saving: false);
     unawaited(_officialSubscription?.cancel());
     unawaited(_port.close());
+    communitySharingUnsaved.dispose();
     super.dispose();
   }
 }

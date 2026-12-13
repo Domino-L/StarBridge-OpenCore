@@ -70,5 +70,35 @@ const _copy = <String, (String, String, String)>{
     '本機資料未遷移，仍使用原資料夾。請在設定中重新選擇。',
     'Local data was not moved. The original folder is still in use. Choose a location again in Settings.',
   ),
+  'migrationTooLarge': (
+    '数据较多，仍使用原文件夹。请在设置中迁移。',
+    '資料較多，仍使用原資料夾。請在設定中遷移。',
+    'Too much data to move at startup. Use Settings to move it.',
+  ),
+  'migrationUseSettings': (
+    '安装时选的数据位置没有生效：这台电脑上已经有星海舰桥数据。要换位置，请到 设置 → 数据位置 里迁移。',
+    '安裝時選的資料位置沒有生效：這台電腦上已經有星海艦橋資料。要換位置，請到 設定 → 資料位置 裡遷移。',
+    'The data location selected during installation was not applied because this computer already has StarBridge data. To change it, go to Settings → Data location.',
+  ),
+  'migrationInvalidPending': (
+    '保存位置无效，仍使用原文件夹。请在设置中重新选择。',
+    '儲存位置無效，仍使用原資料夾。請在設定中重新選擇。',
+    'Invalid location. The original folder is still in use. Choose again in Settings.',
+  ),
+  'migrationSourceUnavailable': (
+    '安装时选的数据位置没有生效：读不到原来的数据位置，已保持不变。请确认那个磁盘已连接后，再到 设置 → 数据位置 里更改。',
+    '安裝時選的資料位置沒有生效：讀不到原來的資料位置，已保持不變。請確認那個磁碟已連接後，再到 設定 → 資料位置 裡變更。',
+    'The data location selected during installation was not applied because the original data location could not be read. It has been kept unchanged. Check that the drive is connected, then go to Settings → Data location to change it.',
+  ),
+  'migrationPreflightTimeout': (
+    '安装时选的数据位置没有生效：磁盘响应太慢，已保持不变。请检查那个磁盘后，再到 设置 → 数据位置 里更改。',
+    '安裝時選的資料位置沒有生效：磁碟回應太慢，已保持不變。請檢查那個磁碟後，再到 設定 → 資料位置 裡變更。',
+    'The data location selected during installation was not applied because the drive took too long to respond. It has been kept unchanged. Check the drive, then go to Settings → Data location to change it.',
+  ),
+  'migrationTooSlow': (
+    '迁移耗时过长，仍使用原文件夹。请在设置中重试。',
+    '遷移耗時過長，仍使用原資料夾。請在設定中重試。',
+    'Migration timed out. The original folder is still in use. Retry in Settings.',
+  ),
   'close': ('关闭', '關閉', 'Close'),
 };

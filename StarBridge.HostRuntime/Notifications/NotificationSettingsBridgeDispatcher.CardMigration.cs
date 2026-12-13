@@ -18,6 +18,104 @@ public sealed partial class NotificationSettingsBridgeDispatcher
     private readonly QuietCardSummary _quietSummary = new();
     private Timer? _quietTimer;
     private static readonly TimeSpan QuietCheck = TimeSpan.FromMinutes(1);
+    private readonly Queue<GlobalQuietSummarySnapshot> _globalQuietSummaries = new();
+    private Timer? _globalQuietTimer;
+    private int _drainingGlobalQuiet;
+
+    public Task PresentGlobalQuietSummaryAsync(GlobalQuietSummarySnapshot summary)
+    {
+        lock (_gate)
+        {
+            if (_disposed || desktop is null || summary.Counts.Count == 0 || summary.Generation != generation())
+                return Task.CompletedTask;
+            _globalQuietSummaries.Enqueue(summary);
+            _globalQuietTimer ??= new Timer(_ => _ = DrainGlobalQuietSummariesAsync(), null, QuietCheck, QuietCheck);
+        }
+        return DrainGlobalQuietSummariesAsync();
+    }
+
+    internal async Task DrainGlobalQuietSummariesAsync()
+    {
+        if (Interlocked.Exchange(ref _drainingGlobalQuiet, 1) != 0)
+            return;
+        try
+        {
+            while (true)
+            {
+                GlobalQuietSummarySnapshot summary;
+                DesktopNotification notice;
+                lock (_gate)
+                {
+                    if (_disposed || desktop is null || !_globalQuietSummaries.TryPeek(out summary!))
+                    {
+                        StopGlobalQuietTimer();
+                        return;
+                    }
+                    if (summary.Generation != generation())
+                    {
+                        _globalQuietSummaries.Dequeue();
+                        continue;
+                    }
+                    if (quiet?.IsQuiet == true || SocialSuppressionReason().Length != 0)
+                        return;
+                    var settings = Read();
+                    if (!settings.WindowsEnabled)
+                    {
+                        _globalQuietSummaries.Clear();
+                        StopGlobalQuietTimer();
+                        return;
+                    }
+                    var epoch = Interlocked.Read(ref _reminderEpoch);
+                    var session = summary.Generation;
+                    bool Current() => !_disposed && session == generation() && epoch == Interlocked.Read(ref _reminderEpoch);
+                    var locale = new Settings.ApplicationPreferencesStore(dataRoot).Load().Snapshot.LocaleOverride
+                        ?? System.Globalization.CultureInfo.CurrentUICulture.Name;
+                    var zh = locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+                    var id = Guid.NewGuid();
+                    var rallyId = summary.RallyIdAt(_rallyTime.GetUtcNow());
+                    bool RallyCurrent() => rallyId is not null && _currentRallyId == rallyId &&
+                        summary.RallyIdAt(_rallyTime.GetUtcNow()) is not null;
+                    notice = CreateDesktop(id, false, 0, 0, settings, Current) with
+                    {
+                        GlobalQuietSummaryGeneration = session,
+                        Reminder = new(zh ? "免打扰期间" : "While quiet",
+                            zh ? "免打扰期间的提醒" : "Reminders while quiet", summary.Format(zh))
+                        {
+                            RallyId = rallyId
+                        },
+                        Activated = activationEvent is null ? null : () =>
+                            Activate(id, Current, reference: rallyId, referenceCurrent: RallyCurrent),
+                        BackgroundOnly = false,
+                        DeferWhileSuppressed = true
+                    };
+                }
+
+                if (notice.IsCurrent() &&
+                    !(await desktop!.TryPresentDetailedAsync(notice, CancellationToken.None).ConfigureAwait(false)).Submitted)
+                    return;
+                lock (_gate)
+                {
+                    if (_globalQuietSummaries.TryPeek(out var pending) && ReferenceEquals(pending, summary))
+                        _globalQuietSummaries.Dequeue();
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            // Match the existing quiet-summary retry on transient environment, file and sink failures.
+            System.Diagnostics.Trace.TraceWarning("Global quiet summary could not be presented ({0}).", exception.GetType().Name);
+        }
+        finally
+        {
+            Volatile.Write(ref _drainingGlobalQuiet, 0);
+        }
+    }
+
+    private void StopGlobalQuietTimer()
+    {
+        _globalQuietTimer?.Dispose();
+        _globalQuietTimer = null;
+    }
 
     /// <summary>
     /// The social gate with the summary: a card held back by Windows do-not-disturb or quiet time is
@@ -89,6 +187,8 @@ public sealed partial class NotificationSettingsBridgeDispatcher
     {
         _quietSummary.Reset();
         StopQuietTimer();
+        _globalQuietSummaries.Clear();
+        StopGlobalQuietTimer();
     }
 
     /// <summary>
@@ -99,7 +199,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
         DesktopNotification? notice = null;
         lock (_gate)
         {
-            if (_disposed || desktop == null || !current()) return false;
+            if (_disposed || desktop == null || !current() || !PeekQuiet(QuietKind.ContinuousPlay)) return false;
             LocalNotificationSettings settings;
             try { settings = Read(); }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { return false; }

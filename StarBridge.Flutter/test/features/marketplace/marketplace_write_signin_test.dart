@@ -184,39 +184,78 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final action in ['cancel', 'create']) {
-    testWidgets('reopened $action dialog can inspect a shared uncertain write', (tester) async {
-      final port = WritePort()..failure = TimeoutException('fixture');
-      final market = MarketplaceController(port);
-      addTearDown(market.dispose);
-      await market.trades.submit('cancel', {'transactionNumber': 'T1'});
-      expect(market.trades.writeUncertain, isTrue);
-      await openDialog(tester, (context) => action == 'cancel'
-          ? tradeDialog(context, market, action, port.row)
-          : confirmMarketTrade(context, market, {
-              'orderNumber': 'O1', 'creatorType': 1,
-              'locationId': 1, 'availableQuantity': 2, 'unitPrice': 10,
-            }));
-      expect(find.textContaining('不要重复提交'), findsOneWidget);
-      final submit = find.byKey(Key(action == 'cancel'
-          ? 'market-trade-action-submit' : 'market-confirm-submit'));
-      expect(submit, findsNothing);
-      await tester.tap(find.text('刷新交易单'));
-      await tester.pumpAndSettle();
-      expect(market.trades.writeUncertain, isFalse);
-      // The checked dialog closes; a new one offers submission again.
-      expect(find.byType(Dialog), findsNothing);
-      expect(port.writes, 1);
-      await openDialog(tester, (context) => action == 'cancel'
-          ? tradeDialog(context, market, action, port.row)
-          : confirmMarketTrade(context, market, {
-              'orderNumber': 'O1', 'creatorType': 1,
-              'locationId': 1, 'availableQuantity': 2, 'unitPrice': 10,
-            }));
-      expect(submit, findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
+  testWidgets('reopened cancel dialog can inspect a shared uncertain write', (tester) async {
+    final port = WritePort()..failure = TimeoutException('fixture');
+    final market = MarketplaceController(port);
+    addTearDown(market.dispose);
+    await market.trades.refresh();
+    await market.trades.submit('cancel', {'transactionNumber': 'T1'});
+    port.row = {...port.row, 'deliveryStatus': 4, 'transactionStatus': 3};
+    expect(market.trades.writeUncertain, isTrue);
+    Future<void> reopen() => openDialog(
+      tester, (context) => tradeDialog(context, market, 'cancel', port.row),
+    );
+    final submit = find.byKey(const Key('market-trade-action-submit'));
+    await reopen();
+    expect(find.textContaining('结果还在确认中'), findsOneWidget);
+    expect(submit, findsNothing);
+    await tester.tap(find.text('再查一次'));
+    await tester.pumpAndSettle();
+    expect(market.trades.writeUncertain, isFalse);
+    expect(find.byType(Dialog), findsNothing);
+    expect(port.writes, 1);
+    await reopen();
+    expect(submit, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('reopened create dialog locks only the matching uncertain order', (tester) async {
+    final port = WritePort()..failure = TimeoutException('fixture');
+    final market = MarketplaceController(port);
+    addTearDown(market.dispose);
+    await market.trades.refresh();
+    await market.trades.submit('create', {
+      'orderNumber': 'O1', 'number': 1, 'locationId': 99,
+      'deliveryMethod': 0, 'shippingFee': 0,
+    }, seed: {'amount': 10});
+    await market.tradeLocations.load();
+    market.tradeLocations.choose(99);
+    expect(market.trades.writeUncertain, isTrue);
+
+    Future<void> reopen(String number) => openDialog(
+      tester, (context) => confirmMarketTrade(context, market, {
+        'orderNumber': number, 'creatorType': 1,
+        'locationId': 1, 'availableQuantity': 2, 'unitPrice': 10,
+      }),
+    );
+    final submit = find.byKey(const Key('market-confirm-submit'));
+    FilledButton submitButton() => tester.widget<FilledButton>(
+      find.descendant(of: submit, matching: find.byType(FilledButton)),
+    );
+    await reopen('O2');
+    expect(find.textContaining('结果还在确认中'), findsNothing);
+    expect(submitButton().onPressed, isNotNull);
+    Navigator.of(tester.element(submit)).pop();
+    await tester.pumpAndSettle();
+
+    await reopen('O1');
+    expect(find.textContaining('结果还在确认中'), findsOneWidget);
+    expect(submit, findsNothing);
+    final reads = port.reads;
+    await tester.tap(find.text('再查一次'));
+    await tester.pumpAndSettle();
+    expect(port.reads, reads + 1);
+    expect(market.trades.writeUncertain, isTrue);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(submit, findsNothing);
+    await tester.tap(find.text('放弃待核对'));
+    await tester.pumpAndSettle();
+    expect(market.trades.writeUncertain, isFalse);
+    expect(market.trades.writeError, '可能已经提交，请先到列表核对');
+    expect(submitButton().onPressed, isNotNull);
+    expect(port.writes, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final failure in <Object>[
     const MarketplaceTradeError('marketplace.reauthorize_required'),
@@ -287,7 +326,7 @@ void main() {
     });
   }
 
-  testWidgets('uncertain listing disables actions and one inspection unlocks them', (tester) async {
+  testWidgets('an uncertain listing edit blocks only the matching request until abandoned', (tester) async {
     size(tester, const Size(1280, 1000));
     final port = ListingWritePort()..failure = TimeoutException('fixture');
     final c = MarketplaceListingsController(port);
@@ -296,53 +335,78 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey<(String, Object?)>(('market-listing-select', 1))));
     await tester.pumpAndSettle();
-    await c.write('update', {'id': 1});
+    const edit = {'id': 1, 'price': 11, 'quantity': 2, 'visible': true};
+    expect(await c.write('update', edit), isFalse);
     await tester.pumpAndSettle();
-    expect(find.text('请先刷新核对上次操作结果，再编辑或发布挂单'), findsOneWidget);
+    expect(find.text('结果还在确认中'), findsOneWidget);
     for (final key in ['market-listing-edit', 'market-listing-more']) {
       final icon = find.byWidgetPredicate((w) => w is StarBridgeNativeIconAction &&
           (w.key == ValueKey<(String, Object?)>((key, 1)) ||
               w.controlKey == ValueKey<(String, Object?)>((key, 1))));
-      expect(tester.widget<StarBridgeNativeIconAction>(icon).onActivate, isNull);
+      expect(tester.widget<StarBridgeNativeIconAction>(icon).onActivate, isNotNull);
     }
     for (final label in ['发布挂单', '上架', '下架', '复制为新挂单']) {
       final buttons = find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton));
       expect(buttons, findsWidgets);
       for (final button in tester.widgetList<ButtonStyleButton>(buttons)) {
-        expect(button.onPressed, isNull);
+        expect(button.onPressed, isNotNull);
       }
     }
-    expect(await c.setVisibility([port.row], true), isEmpty);
+    port.failure = null;
+    expect((await c.setVisibility([port.row], true)).single['success'], isTrue);
     expect(find.textContaining('成功 0'), findsNothing);
+    expect(await c.write('update', edit), isFalse);
+    expect(port.writes, 2);
+    await tester.pumpAndSettle();
     final reads = port.reads;
-    await tester.tap(find.text('已核对，继续操作'));
+    await tester.tap(find.text('再查一次'));
     await tester.pumpAndSettle();
     expect(port.reads, reads + 1);
+    expect(c.writeUncertain, isTrue);
+    expect(await c.write('update', edit), isFalse);
+    expect(port.writes, 2);
+    await tester.tap(find.text('放弃待核对'));
+    await tester.pumpAndSettle();
     expect(c.writeUncertain, isFalse);
-    expect(port.writes, 1);
+    expect(find.text('可能已经提交，请先到列表核对'), findsWidgets);
+    expect(await c.write('update', edit), isTrue);
+    expect(port.writes, 3);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('publish review inspects uncertainty without repeating a write', (tester) async {
+  testWidgets('publish review inspects the matching uncertain draft without repeating a write', (tester) async {
     final port = ListingWritePort()..failure = TimeoutException('fixture');
     final c = MarketplaceListingsController(port);
     addTearDown(c.dispose);
-    await c.write('create', {});
+    final draft = ListingDraft(
+      item: {'id': 1, 'name': 'Fixture'}, price: '10', location: '1',
+    );
+    expect(await c.write('create', draft.toInput()), isFalse);
     await openDialog(tester, (context) => showDialog<void>(
       context: context,
-      builder: (_) => ListingPublishDialog(c, ListingDraft(
-        item: {'id': 1, 'name': 'Fixture'}, price: '10', location: '1',
-      ), initialStep: 3),
+      builder: (_) => ListingPublishDialog(c, draft, initialStep: 3),
     ));
-    expect(find.text('刷新核对'), findsOneWidget);
-    await tester.tap(find.text('刷新核对'));
+    final publish = find.descendant(
+      of: find.byKey(const Key('market-publish-next')),
+      matching: find.byType(FilledButton),
+      matchRoot: true,
+    );
+    expect(find.text('再查一次'), findsOneWidget);
+    expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+    final reads = port.reads;
+    await tester.tap(find.text('再查一次'));
+    await tester.pumpAndSettle();
+    expect(port.reads, reads + 1);
+    expect(c.writeUncertain, isTrue);
+    expect(port.writes, 1);
+    expect(find.byType(ListingPublishDialog), findsOneWidget);
+    expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+    await tester.tap(find.text('放弃待核对'));
     await tester.pumpAndSettle();
     expect(c.writeUncertain, isFalse);
+    expect(c.error, '可能已经提交，请先到列表核对');
+    expect(tester.widget<FilledButton>(publish).onPressed, isNotNull);
     expect(port.writes, 1);
-    // The listing may already exist: the wizard closes rather than offering
-    // 发布 again (CX-HALL-FIX2-REVIEW P1).
-    expect(find.byType(ListingPublishDialog), findsNothing);
-    expect(find.text('发布'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -433,7 +497,7 @@ void main() {
     addTearDown(c.dispose);
     Widget banner() => app(MarketHallHead(c, search: const SizedBox.shrink(), onRefresh: null));
     Finder todoValue() => find.descendant(
-      of: find.ancestor(of: find.text('待我处理'), matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Stat')),
+      of: find.ancestor(of: find.text('待我处理'), matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == 'MarketBannerStat')),
       matching: find.text('—'),
     );
     await tester.pumpWidget(banner());
@@ -490,11 +554,11 @@ void main() {
     expect(c.trades.listFailed, isFalse);
     await tester.pumpWidget(app(MarketplaceTradesPage(c)));
     await tester.pumpAndSettle();
-    expect(find.text('加载失败 · 重试'), findsNothing);
+    expect(find.text('重试交易列表'), findsNothing);
     port.listFailure = true;
     await c.trades.refresh();
     await tester.pumpAndSettle();
-    expect(find.text('加载失败 · 重试'), findsOneWidget);
+    expect(find.text('重试交易列表'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -9,11 +9,10 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'personal_profile_avatar.dart';
-import '../common/user_avatar_menu.dart';
-import '../common/user_profile_page.dart';
 import 'personal_profile_affiliation_mark.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_public_facts.dart';
+import '../../design_system/components/starbridge_expandable_text.dart';
 
 class PersonalProfileIdentityHeader extends StatelessWidget {
   const PersonalProfileIdentityHeader({
@@ -81,33 +80,44 @@ class PersonalProfileIdentityHeader extends StatelessWidget {
             ],
           );
         }
-        return IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                flex: 3,
-                child: _Identity(
-                  projection: projection,
-                  presence: publicOnly ? null : presence,
-                  isSelf: isSelf,
-                  publicOnly: publicOnly,
+        // A table, not IntrinsicHeight: the introduction may expand, and its
+        // expandable text cannot answer intrinsic size queries. Dividers fill
+        // the row; the columns stay centred as before.
+        const divider = TableCellVerticalAlignment.fill;
+        TableCell cell(Widget child, [TableCellVerticalAlignment? align]) =>
+            TableCell(verticalAlignment: align, child: child);
+        return Table(
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          columnWidths: {
+            0: const FlexColumnWidth(3),
+            if (!publicOnly) ...{
+              1: const FixedColumnWidth(1),
+              2: const FlexColumnWidth(4),
+            },
+            (publicOnly ? 1 : 3): const FixedColumnWidth(1),
+            (publicOnly ? 2 : 4): const FlexColumnWidth(3),
+          },
+          children: [
+            TableRow(
+              children: [
+                cell(
+                  _Identity(
+                    projection: projection,
+                    presence: publicOnly ? null : presence,
+                    isSelf: isSelf,
+                    publicOnly: publicOnly,
+                  ),
+                  TableCellVerticalAlignment.middle,
                 ),
-              ),
-              if (!publicOnly) ...[
-                _SectionDivider(horizontal: false),
-                Expanded(
-                  flex: 4,
-                  child: _Introduction(projection: projection, isSelf: isSelf),
-                ),
+                if (!publicOnly) ...[
+                  cell(_SectionDivider(horizontal: false), divider),
+                  cell(_Introduction(projection: projection, isSelf: isSelf)),
+                ],
+                cell(_SectionDivider(horizontal: false), divider),
+                cell(_Affiliations(projection: projection, isSelf: isSelf)),
               ],
-              _SectionDivider(horizontal: false),
-              Expanded(
-                flex: 3,
-                child: _Affiliations(projection: projection, isSelf: isSelf),
-              ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );
@@ -135,17 +145,11 @@ class _Identity extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        UserAvatarMenu(
-          name: projection.callSign,
-          avatarImageData: projection.avatarImageData,
-          isSelf: isSelf,
-          target: isSelf ? null : UserProfileTargetScope.of(context),
-          child: PersonalProfileAvatar(
-            callSign: projection.callSign,
-            styleIndex: projection.avatarStyle,
-            imageData: projection.avatarImageData,
-            size: tokens.density.controlHeight * 2.25,
-          ),
+        PersonalProfileAvatar(
+          callSign: projection.callSign,
+          styleIndex: projection.avatarStyle,
+          imageData: projection.avatarImageData,
+          size: tokens.density.controlHeight * 2.25,
         ),
         SizedBox(width: tokens.space.lg),
         Expanded(
@@ -251,7 +255,7 @@ class _Introduction extends StatelessWidget {
                 ?.copyWith(color: tokens.colors.textSecondary),
           ),
           SizedBox(height: tokens.space.sm),
-          Text(
+          StarBridgeExpandableText(
             projection.about.isEmpty
                 ? strings.text(
                     isSelf
@@ -259,8 +263,7 @@ class _Introduction extends StatelessWidget {
                         : 'profile.visitor.aboutUnavailable',
                   )
                 : projection.about,
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
+            collapsedLines: 4,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               fontSize: Theme.of(context).textTheme.bodyLarge?.fontSize,
             ),

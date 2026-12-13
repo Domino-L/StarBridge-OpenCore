@@ -23,6 +23,59 @@ const _emptyPending = <String, Object?>{
 };
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets(
+      'Official announcement timeout before dispatch=$beforeDispatch',
+      (tester) async {
+        final held = <String>{};
+        final host = CommunityHarness(
+          capabilities: [..._caps],
+          holdNames: held,
+          responses: {
+            _outcome: _emptyPending,
+            _editor: hostWire('lifecycle-01-editor-response'),
+          },
+        );
+        addTearDown(host.close);
+        final port = BridgeOfficialFleetAnnouncementManagement(host.adapter);
+        addTearDown(port.close);
+        final outcomes = OrganizationAnnouncementOutcomesController(port);
+        addTearDown(outcomes.dispose);
+        final model = OrganizationAnnouncementManagementSession(
+          port,
+          'officialFleet:7',
+          outcomes: outcomes,
+        );
+        addTearDown(model.dispose);
+        await model.prepare();
+        expect(model.canSubmit('publish'), isTrue);
+        host.requests.clear();
+        held.add(beforeDispatch ? 'account.getCurrent' : _manage);
+        final pending = model.submit(
+          'publish',
+          title: 'Draft title',
+          content: 'Draft body',
+        );
+        await tester.pump();
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) _manage,
+        ]);
+        await tester.pump(const Duration(seconds: 16));
+        await pending;
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) _manage,
+        ]);
+        expect(model.outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+        expect(
+          model.outcome?.error,
+          beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+        );
+        expect(model.canPrepare, beforeDispatch);
+      },
+    );
+  }
   test(
     'generic or partial capability never admits official management',
     () async {

@@ -139,6 +139,132 @@ internal static partial class ContractAchievementTests
         Require(Pending(store).Contract == "unknown" && Cloud.Awards(Pending(store)).SetEquals(["contract-first"]), "missing template still supports first contract without guessing TSG");
         return Task.CompletedTask;
     }
+    internal static async Task GauntletObservation()
+    {
+        const string objective = "a61907c8-f55b-a942-8123-abf36f3af484";
+        const string contract = ContractAchievementPolicy.GauntletPrefix + "7_V2";
+        const string stageAward = "contract-gauntlet-7";
+        var parser = new RegexLogEventParser();
+        var start = Ended.AddMinutes(-1);
+        (FleetEvent Event, bool Live) Line(int seconds, string line) =>
+            (parser.TryParse($"<{start.AddSeconds(seconds):O}> {line}") ?? throw new Exception(line), true);
+
+        foreach (var (seconds, state, expected) in new[] {
+            (3, "COMPLETED", true), (59, "COMPLETED", true), (59, "FAILED", false) })
+        {
+            var root = Root();
+            try
+            {
+                var store = new ContractAchievementStore(root);
+                var cloud = new Cloud();
+                var celebrated = new List<string>();
+                using var runtime = new AchievementRuntime(new(root), cloud, () => (Owner, 1), () => null, _ => { },
+                    time: new Clock(), startTimer: false, contractStore: store,
+                    seriesEarned: (_, id, _, _) => celebrated.Add(id));
+                await runtime.TickAsync(true);
+                var hints = new List<string>();
+                var tracker = new ContractRunTracker(store, liveCompletion: observation =>
+                {
+                    if (runtime.MissingGauntletPrerequisite(observation) is { } missing) hints.Add(missing);
+                });
+                var events = new[] {
+                    Line(0, $"<SHUDEvent_OnNotification> Added notification \"Contract Accepted: Combat Gauntlet - Scenario #7\" MissionId[{Mission}]"),
+                    Line(1, $"<CLocalMissionPhaseMarker::CreateMarker> missionId [{Mission}], contract [{contract}], objectiveId [{objective}]"),
+                    Line(2, $"<ObjectiveUpserted> mission_id {Mission} - objective_id {objective} - state MISSION_OBJECTIVE_STATE_WITHDRAWN"),
+                    Line(seconds, $"<MissionEnded> mission_id {Mission} - mission_state MISSION_STATE_{state}"),
+                };
+                Require(tracker.Observe(Owner, HandleHash, events, () => true) == expected,
+                    $"Gauntlet upload at {seconds}s ({state})");
+                if (!expected)
+                {
+                    Require(hints.Count == 0, "failed runs do not show a prerequisite hint");
+                    continue;
+                }
+                var observation = Pending(store);
+                Require(observation.Contract == contract && observation.PredictGauntletAward(cloud.Earned) is null &&
+                    !observation.Owner && !observation.CompleteRun && observation.ArrivedAt is null,
+                    "valid Gauntlet completion with an objective withdrawn still needs its prerequisite");
+                Require(!tracker.Observe(Owner, HandleHash, events, () => true),
+                    "repeated Gauntlet completion for the same mission does not queue again");
+                Require(hints.SequenceEqual(["contract-gauntlet-6"]), "a blocked live completion sends one hint");
+                await runtime.TickAsync(true);
+                Require(cloud.Reports == 1 && cloud.Earned.ContainsKey("contract-first") &&
+                    celebrated.Count == 0 && Read(store).Runs.Single().Confirmed,
+                    "receipt still acknowledges a blocked completion without a celebration");
+
+                cloud.Earned["contract-gauntlet-6"] = observation.CompletedAt.AddSeconds(1);
+                await runtime.TickAsync(true);
+                Require(cloud.Reports == 1 && celebrated.Count == 0 &&
+                    observation.PredictGauntletAward(cloud.Earned) is null,
+                    "earning a prerequisite later does not revive the earlier attempt");
+                var replay = events.Select(e => (e.Event with
+                {
+                    Timestamp = e.Event.Timestamp!.Value.AddMinutes(2),
+                    Contract = e.Event.Contract! with { MissionId = "6eaf826c-8da9-44d7-876e-d697217179cb" }
+                }, e.Live)).ToArray();
+                tracker.Observe(Owner, HandleHash, replay, () => true);
+                var next = Read(store).Runs.Single(r => r.Pending is not null).Pending!;
+                Require(next.PredictGauntletAward(cloud.Earned) == stageAward && hints.Count == 1,
+                    "a later completion with its prerequisite sends no hint");
+                cloud.ContractGrants = _ => [stageAward];
+                await runtime.TickAsync(true);
+                Require(celebrated.SequenceEqual([stageAward]), "eligible confirmed award celebrates");
+            }
+            finally { Directory.Delete(root, recursive: true); }
+        }
+
+        var awards = new[] { stageAward, ContractAchievementPolicy.GauntletGraduate };
+        new ContractAchievementReceipt(1, awards.ToDictionary(id => id, _ => Ended), awards).Validate();
+        Console.WriteLine("PASS Gauntlet observation, strict prediction, live hint and confirmed celebration");
+    }
+
+    private static Task HyperionObservation()
+    {
+        const string otherMission = "faf17c4b-3df6-4fa8-abae-83ccbaf02f29";
+        const string objective = "a61907c8-f55b-a942-8123-abf36f3af484";
+        const string hyperion = ContractAchievementPolicy.HyperionPrefix + "_SxCy";
+        var parser = new RegexLogEventParser();
+        var start = Ended.AddMinutes(-40);
+        (FleetEvent Event, bool Live) Line(int minute, string line) =>
+            (parser.TryParse($"<{start.AddMinutes(minute):O}> {line}") ?? throw new Exception(line), true);
+        string Hud(string text, string mission = Mission) =>
+            $"<SHUDEvent_OnNotification> Added notification \"{text}\" [1] to queue. MissionId[{mission}]";
+        var store = new ContractAchievementStore(Root());
+        var tracker = new ContractRunTracker(store);
+        var events = new[] {
+            Line(0, Hud("Contract Accepted: Project Hyperion")),
+            Line(1, $"<ObjectiveUpserted> mission_id {Mission} - objective_id {objective} - state MISSION_OBJECTIVE_STATE_INPROGRESS - created 1"),
+            Line(2, Hud("任务完成：前往 玛瑙设施 S1C1", otherMission)),
+            Line(10, Hud("任务完成：前往 玛瑙设施 S1C2")),
+            Line(11, $"<CLocalMissionPhaseMarker::CreateMarker> missionId [{Mission}], contract [{hyperion}], objectiveId [{objective}]"),
+            Line(12, Hud("Objective Complete: Go to Onyx Facility S1C3")),
+            Line(40, $"<MissionEnded> mission_id {Mission} - mission_state MISSION_STATE_COMPLETED"),
+        };
+        tracker.Observe(Owner, HandleHash, events[..4], () => true, ownershipCovered: true);
+        tracker.Observe(Owner, HandleHash, events[4..], () => true, ownershipCovered: true);
+        var observation = Pending(store);
+        Require(observation.Contract == hyperion && observation.Owner && observation.CompleteRun && observation.Deaths == 0,
+            "Hyperion template and run facts are preserved");
+        Require(observation.ArrivedAt == start.AddMinutes(10), "first matching HUD arrival is retained across batches");
+        Require(!ContractAchievementPolicy.IsHyperion("Other_" + hyperion), "Hyperion family matches only the code prefix");
+
+        var shortStore = new ContractAchievementStore(Root());
+        var shortTracker = new ContractRunTracker(shortStore);
+        var shortEvents = events.Select(e => (e.Event with
+        {
+            Timestamp = start.AddSeconds((e.Event.Timestamp!.Value - start).TotalMinutes)
+        }, e.Live)).ToArray();
+        Require(shortTracker.Observe(Owner, HandleHash, shortEvents, () => true, ownershipCovered: true) &&
+            Pending(shortStore).CompletedAt - Pending(shortStore).AcceptedAt == TimeSpan.FromSeconds(40),
+            "Hyperion completion under five minutes queues for upload");
+
+        var ids = new[] { "contract-first", "contract-hyperion-open", "contract-hyperion-lead",
+            "contract-hyperion-deathless", "contract-hyperion-swift", "contract-hyperion-veteran" };
+        new ContractAchievementReceipt(1, ids.ToDictionary(id => id, _ => Ended), ids,
+            new() { ["contract-tsg-veteran"] = 3, ["contract-hyperion-veteran"] = 5 }).Validate();
+        return Task.CompletedTask;
+    }
+
     private static Task CorruptionAndIsolation()
     {
         var root = Root(); var store = new ContractAchievementStore(root); var tracker = new ContractRunTracker(store);
@@ -152,6 +278,9 @@ internal static partial class ContractAchievementTests
         var observation = new ContractObservation(1, HandleHash, Mission, ContractAchievementPolicy.Tsg, ContractAchievementPolicy.TsgDefinition,
             "completed", true, true, 0, Ended.AddHours(-2), Ended.AddHours(-1), Ended);
         Require(observation.IsValid && !(observation with { MissionId = Guid.Empty.ToString() }).IsValid &&
+            (observation with { AcceptedAt = Ended, ArrivedAt = Ended }).IsValid &&
+            !(observation with { AcceptedAt = Ended.AddSeconds(1), ArrivedAt = null }).IsValid &&
+            !(observation with { ArrivedAt = observation.AcceptedAt.AddSeconds(-1) }).IsValid &&
             !(observation with { ArrivedAt = Ended.AddSeconds(1) }).IsValid && !(observation with { Deaths = -1 }).IsValid,
             "observation validation and order");
         return Task.CompletedTask;
@@ -160,6 +289,7 @@ internal static partial class ContractAchievementTests
     {
         internal bool Offline, Invalid, Reject; internal int Reports;
         internal readonly Dictionary<string, DateTimeOffset> Earned = [];
+        internal Func<ContractObservation, IEnumerable<string>>? ContractGrants;
         internal static HashSet<string> Awards(ContractObservation o)
         {
             // Fake server only: production Host never grants or applies a timing limit.
@@ -179,7 +309,7 @@ internal static partial class ContractAchievementTests
         {
             Reports++; if (Offline) throw new IOException("synthetic outage");
             if (Reject) throw new HttpRequestException("synthetic reject", null, System.Net.HttpStatusCode.Forbidden);
-            var newly = Awards(observation).Where(id => !Earned.ContainsKey(id)).ToArray();
+            var newly = (ContractGrants?.Invoke(observation) ?? Awards(observation)).Where(id => !Earned.ContainsKey(id)).ToArray();
             foreach (var id in newly) Earned[id] = observation.CompletedAt;
             return Task.FromResult(new ContractAchievementReceipt(1, new(Earned), Invalid ? ["unknown-id"] : newly));
         }
@@ -261,7 +391,8 @@ internal static partial class ContractAchievementTests
             ("historical share and startup coverage", HistoricalShareOwnership),
             ("Java contract grammar and unknown fallback", ContractCodeGrammar),
             ("real 38-objective timeline and two synthetic deaths", Timeline), ("gaps, restart and historical guard", GapsAndRestart),
-            ("ownership and noncompletion", OwnershipAndOutcomes), ("stage and timing semantics", StageSemantics),
+            ("ownership and noncompletion", OwnershipAndOutcomes), ("stage and timing semantics", StageSemantics), ("Hyperion observation", HyperionObservation),
+            ("Flight school observation", GauntletObservation),
             ("integrity and account isolation", CorruptionAndIsolation), ("durable upload and retry", DurableUpload),
             ("receipt admission and retry", RejectedReceipt), ("lasting upload refusal", RejectedUpload), ("contract storage fault isolation", StorageFaultIsolation),
             ("runtime reader eligibility and rotation", RuntimeReading),

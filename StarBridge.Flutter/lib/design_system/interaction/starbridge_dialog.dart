@@ -26,7 +26,14 @@ class StarBridgeDialogRoute<T> extends SuiteDialogRoute<T>
     super.traversalEdgeBehavior,
     this.dismissible = true,
     this.autofocusFallback = true,
-  }) : super(surfaceBuilder: _surface);
+    this.useSuiteSurface = true,
+  }) : super(surfaceBuilder: useSuiteSurface ? _surface : _contentOnly);
+
+  static Widget _contentOnly(
+    BuildContext context,
+    Animation<double> animation,
+    Widget child,
+  ) => child;
 
   static Widget _surface(
     BuildContext context,
@@ -35,6 +42,17 @@ class StarBridgeDialogRoute<T> extends SuiteDialogRoute<T>
   ) => StarBridgeDialogSurface(animation: animation, child: child);
 
   final bool dismissible;
+
+  /// Turn off suite visuals when the dialog paints its own surface and scrim.
+  final bool useSuiteSurface;
+  @override
+  Color? get barrierColor => useSuiteSurface ? super.barrierColor : null;
+  @override
+  Duration get transitionDuration =>
+      useSuiteSurface ? super.transitionDuration : Duration.zero;
+  @override
+  Duration get reverseTransitionDuration =>
+      useSuiteSurface ? super.reverseTransitionDuration : Duration.zero;
 
   /// Keep the existing empty-dialog fallback by default. A dialog with its
   /// own autofocus target can let that target win instead of this ancestor.
@@ -88,6 +106,8 @@ Future<T?> showStarBridgeDialog<T>(
   bool? requestFocus,
   TraversalEdgeBehavior? traversalEdgeBehavior,
   ValueChanged<StarBridgeDialogRoute<T>>? onRouteCreated,
+  bool autofocusFallback = true,
+  bool useSuiteSurface = true,
 }) {
   final effectiveSource =
       source ?? StarBridgeActivationOrigin.sourceOf(context);
@@ -101,6 +121,8 @@ Future<T?> showStarBridgeDialog<T>(
     dismissible: barrierDismissible,
     requestFocus: requestFocus,
     traversalEdgeBehavior: traversalEdgeBehavior,
+    autofocusFallback: autofocusFallback,
+    useSuiteSurface: useSuiteSurface,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
   );
   onRouteCreated?.call(route);

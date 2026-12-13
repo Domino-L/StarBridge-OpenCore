@@ -200,7 +200,7 @@ final class CachedLocalHangar
       (_source as LocalHangarReconciliationPort).reconciliationAvailable;
 
   @override
-  Future<List<LocalHangarRemovalGroup>> previewRemovals(
+  Future<LocalHangarRemovalPreview> previewRemovals(
     String operationId,
     int expectedRevision,
   ) async {

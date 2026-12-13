@@ -66,10 +66,12 @@ internal static class ScmAchievementUnlockTests
             ("中 登", "中 登"), ("中登！", "中登！"), (null, "资深玩家"), ("", "资深玩家"), (" ★ ", "资深玩家"), ("🎉", "资深玩家") })
             Check(ScmAchievementPresentation.DisplayName(daily with { Title = title }) == expected,
                 $"Title {title ?? "null"} displays as {expected}");
-        Check(ScmAchievementPresentation.DisplayName(daily with { Title = null, Name = "资深\n玩家\t" }) == "资深 玩家 ",
-            "Fallback name keeps the single-line card rule");
+        Check(ScmAchievementPresentation.DisplayName(daily with { Title = null, Name = "资深\n玩家\t" }) == "资深\n玩家\t",
+            "Fallback name stays intact for the lookup key before card rendering");
         var holiday = Item(1) with { Name = "圣诞节成就", Title = "✨星际圣诞！" };
         Check(ScmAchievementPresentation.DisplayName(holiday) == "星际圣诞！", "Holiday card shows the cleaned title");
+        Check(ScmAchievementPresentation.DisplayName(holiday with { Title = "\uFEFF登高望远\u0085" }) == "登高望远",
+            "Card display trims the explicit Hong Kong whitespace");
         Check(ScmAchievementPresentation.Artwork(holiday) == "Assets/Achievements/scm-holiday-christmas-512.webp",
             "Holiday art matches the title, ignoring a trailing exclamation mark");
         Check(ScmAchievementPresentation.Artwork(Item(1) with { Name = "星际圣诞", Title = "别的节日" }) is null,

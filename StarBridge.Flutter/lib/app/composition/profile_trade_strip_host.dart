@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 
-import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../features/marketplace/marketplace_controller.dart';
 import '../../features/marketplace/marketplace_copy.dart';
 import '../../features/marketplace/marketplace_details.dart';
@@ -69,54 +68,46 @@ class _ProfileTradeStripHostState extends State<ProfileTradeStripHost> {
         if (!_read && c.blocks['timezones'] == null) {
           return _withFacts(context, null);
         }
-        var data = profileTradeStripData(context, c, profile);
-        // With SCM account facts the reputation and trade counts sit in the
-        // facts grid, as on every visitor page, and the strip keeps only the
-        // days and window, which visitors see too (user 11-08: the owner's
-        // page must look exactly like the visitor's).
-        final factsShown = ProfileOwnerTradeFactsScope.factsOf(context) != null;
-        if (factsShown && data != null) {
-          data = ProfileTradeStripData(
-            localDays: data.localDays,
-            localWindow: data.localWindow,
-            openNow: data.openNow,
-            ownerWindow: data.ownerWindow,
-          );
-        }
-        return switch (widget.view) {
-          ProfileTradeStripView.owner => _withFacts(
-            context,
-            ProfileTradeStrip(
-              data: data,
-              isSelf: true,
-              onEdit: () => unawaited(_edit()),
-            ),
-            hasReputation: data?.reputation?.isNotEmpty == true,
-            hasCompletedTrades:
-                data?.reputation != null &&
-                marketNumber(profile['completedTransactionCount']) != null,
-          ),
-          ProfileTradeStripView.visitor => _withFacts(
-            context,
-            ProfileTradeStrip(data: data, isSelf: false),
-            hasReputation: data?.reputation?.isNotEmpty == true,
-            hasCompletedTrades:
-                data?.reputation != null &&
-                marketNumber(profile['completedTransactionCount']) != null,
-          ),
-          // Outside the visibility only the days and window stay public.
-          ProfileTradeStripView.restrictedVisitor => ProfileTradeStrip(
-            data: data == null
-                ? null
-                : ProfileTradeStripData(
-                    localDays: data.localDays,
-                    localWindow: data.localWindow,
-                    openNow: data.openNow,
-                    ownerWindow: data.ownerWindow,
-                  ),
-            isSelf: false,
-          ),
-        };
+        final data = profileTradeStripData(context, c, profile);
+        // With SCM account facts the strip keeps only the days and window,
+        // as on every visitor page (user 11-08: the owner's page and its
+        // preview look exactly like the visitor's); outside the visibility
+        // only those stay public. R1 P1-3: the contact channel follows the
+        // same rule as before the merge. R2 P1-3: a preview never shows it,
+        // because no visitor's projection carries one.
+        final factsShown =
+            context
+                .dependOnInheritedWidgetOfExactType<
+                  ProfileOwnerTradeFactsScope
+                >()
+                ?.facts !=
+            null;
+        final strip = ProfileTradeStrip(
+          data: data == null
+              ? null
+              : ProfileTradeStripData(
+                  localDays: data.localDays,
+                  localWindow: data.localWindow,
+                  openNow: data.openNow,
+                  ownerWindow: data.ownerWindow,
+                  contact:
+                      factsShown || widget.view != ProfileTradeStripView.owner
+                      ? null
+                      : data.contact,
+                ),
+          isSelf: widget.view == ProfileTradeStripView.owner,
+          onEdit: widget.view == ProfileTradeStripView.owner
+              ? () => unawaited(_edit())
+              : null,
+        );
+        return _withFacts(
+          context,
+          strip,
+          reputation: data == null ? null : _tradeReputation(c, profile),
+          completedTrades: data == null
+              ? null
+              : marketNumber(profile['completedTransactionCount'])?.toInt(),
+        );
       },
     );
   }
@@ -124,29 +115,26 @@ class _ProfileTradeStripHostState extends State<ProfileTradeStripHost> {
   Widget _withFacts(
     BuildContext context,
     Widget? strip, {
-    bool hasReputation = false,
-    bool hasCompletedTrades = false,
+    int? reputation,
+    int? completedTrades,
   }) {
     if (widget.view == ProfileTradeStripView.restrictedVisitor) {
       return strip ?? const SizedBox.shrink();
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ?strip,
-        // The same gap as between the strip and the numbers on a visitor page.
-        if (strip != null &&
-            ProfileOwnerTradeFactsScope.factsOf(context) != null)
-          SizedBox(height: context.tokens.space.lg),
-        ProfileOwnerTradeFactsScope.supplement(
-          context,
-          hasReputation: hasReputation,
-          hasCompletedTrades: hasCompletedTrades,
-        ),
-      ],
+    return ProfileOwnerTradeFactsScope.supplement(
+      context,
+      strip: strip,
+      reputation: reputation,
+      completedTrades: completedTrades,
     );
   }
 }
+
+int? _tradeReputation(MarketplaceController c, MarketRow profile) =>
+    c.failures.contains('reputation')
+    ? null
+    : marketNumber(c.blocks['reputation']?.data['point'] ?? profile['point'])
+          ?.toInt();
 
 /// Maps the SCM trade profile to the strip, in the viewer's local time.
 /// Null when the profile has no valid window (the owner should set it up).
@@ -193,9 +181,7 @@ ProfileTradeStripData? profileTradeStripData(
       localEnd = shifted.end;
     }
   }
-  final point = c.failures.contains('reputation')
-      ? null
-      : c.blocks['reputation']?.data['point'] ?? profile['point'];
+  final point = _tradeReputation(c, profile);
   final done = marketNumber(profile['completedTransactionCount']);
   return ProfileTradeStripData(
     localDays: [for (final d in days) d == 1],

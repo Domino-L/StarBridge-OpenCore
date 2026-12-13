@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ import '../../app/shell/chrome/shell_chrome_projection.dart';
 
 import 'package:flutter/foundation.dart';
 
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
@@ -29,11 +31,17 @@ import 'personal_profile_draft.dart';
 import 'personal_profile_access.dart';
 import 'personal_profile_visibility.dart';
 import 'personal_profile_visibility_dialog.dart';
-import 'personal_profile_wallpaper_backdrop.dart';
+import 'profile_wallpaper_download_backdrop.dart';
+import 'profile_wallpaper_packs.dart';
 import 'personal_profile_wallpaper_catalog.dart';
+import 'profile_wallpaper_credit.dart';
 import 'personal_profile_achievement_showcase.dart';
 import 'personal_profile_notice_placement.dart';
+import '../../design_system/controls/semantic_action_style.dart';
+import '../../design_system/interaction/starbridge_snack_bar.dart';
+import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import 'personal_profile_view.dart';
+import 'profile_showcase_editor_entry.dart';
 
 class PersonalProfilePage extends StatefulWidget {
   const PersonalProfilePage({
@@ -44,7 +52,9 @@ class PersonalProfilePage extends StatefulWidget {
     this.offline = false,
     this.readOnlyOwnerImportPending = false,
     this.visitorAvatarImageData,
+    this.visitorActions,
     this.pageToolbar,
+    this.wallpaperLookup,
     this.viewState,
     this.access,
     super.key,
@@ -57,9 +67,11 @@ class PersonalProfilePage extends StatefulWidget {
   final bool offline;
   final bool readOnlyOwnerImportPending;
   final String? visitorAvatarImageData;
+  final Widget Function(PersonalProfileProjection)? visitorActions;
 
   /// Navigation overlays the wallpaper without reducing its viewport.
   final Widget? pageToolbar;
+  final WallpaperImageLookup? wallpaperLookup;
   final GameplayTimeController? gameplayTime;
   final ValueListenable<ShellChromeProjection>? presence;
 
@@ -77,12 +89,16 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
   PersonalProfileEditorDraft? _restoredDraft;
   bool _visitorPreview = false;
   bool _editing = false;
+  bool _editorRequestQueued = false;
   PersonalProfileEditingSession? _editingOwner;
   List<PersonalProfileModuleLayoutItem>? _layoutDraft;
   List<String>? _achievementDraft;
   bool _achievementsActivated = false;
   String? _wallpaperDraft;
   int _wallpaperReadEpoch = 0;
+  // The backdrop drew the Fan Kit stand-in for an unavailable pack image.
+  bool _backdropFallback = false;
+  (String, int, bool, WallpaperImageLookup?)? _creditSource;
   bool _profileWasRefreshing = false;
   PersonalProfilePublicFacts? _ownerFacts;
   bool _factsRequested = false;
@@ -162,6 +178,71 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
         widget.module.projection.value.operation ==
         PersonalProfileOperation.refreshing;
     unawaited(_readAccountFacts());
+    ProfileShowcaseEditorRequest.listenable.addListener(_answerEditorRequest);
+    _answerEditorRequest();
+  }
+
+  /// 0.7.4 S3 part 2: the points shop's "去个人页摆放" opens this page in
+  /// the showcase editor (openOwnProfileShowcaseEditor). A page that cannot
+  /// be edited takes the request and stays as it is.
+  void _answerEditorRequest() {
+    if (_editorRequestQueued || !_editorRequestReady()) return;
+    _editorRequestQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _editorRequestQueued = false;
+      // Checked again: the page may have started a refresh in between.
+      if (!mounted || !_editorRequestReady()) return;
+      ProfileShowcaseEditorRequest.take();
+      if (!_editing) _beginEdit(widget.module.projection.value);
+      if (!_editing) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final grid = profileModuleGridContext(context);
+        if (grid != null) {
+          unawaited(Scrollable.ensureVisible(grid));
+        }
+      });
+      // An editor already open does not rebuild; the scroll needs a frame.
+      WidgetsBinding.instance.scheduleFrame();
+    });
+    // A request can arrive while the page is idle; make sure a frame comes.
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Whether this page takes a live request now. A visitor or offline page
+  /// never does (an offline page may be the frozen view before the online
+  /// one takes over; an unanswered request lapses). Loading, refreshing and
+  /// saving wait: the next profile change asks again.
+  bool _editorRequestReady() {
+    if (widget.isVisitor ||
+        widget.offline ||
+        !ProfileShowcaseEditorRequest.pending) {
+      return false;
+    }
+    final projection = widget.module.projection.value;
+    return projection.availability == PersonalProfileAvailability.available &&
+        projection.operation == PersonalProfileOperation.none;
+  }
+
+  void _beginEdit(PersonalProfileProjection projection) {
+    if (widget.access?.permitsEditing == false ||
+        widget.offline ||
+        !projection.canEdit) {
+      return;
+    }
+    final module = widget.module;
+    if (module is PersonalProfileEditingSession) {
+      if (!(module as PersonalProfileEditingSession).beginEditing()) {
+        return;
+      }
+      _editingOwner = module as PersonalProfileEditingSession;
+    }
+    setState(() {
+      _editing = true;
+      _visitorPreview = false;
+      _wallpaperDraft = projection.wallpaperId;
+      _layoutDraft = PersonalProfileLayout.normalize(projection.moduleLayout);
+    });
   }
 
   @override
@@ -209,6 +290,11 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
       _view = widget.viewState;
       _restoreView();
     }
+    // A frozen offline view handed over to the online page, or a module
+    // that arrives already loaded: answer a waiting request now.
+    if (moduleChanged || oldWidget.offline != widget.offline) {
+      _answerEditorRequest();
+    }
   }
 
   void _onProfileChanged() {
@@ -232,6 +318,7 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
       _readPhase++;
     }
     _profileWasRefreshing = refreshing;
+    _answerEditorRequest();
     if (_editing &&
         widget.module is PersonalProfileDraftSession &&
         !(widget.module as PersonalProfileDraftSession).editingLeaseActive) {
@@ -420,9 +507,14 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
         !_visitorPreview &&
         result.outcome == PersonalProfileActionOutcome.completed &&
         result.messageKey != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+      showStarBridgeSnackBar(
+        context,
+        starBridgeTimedSnackBar(
           content: Text(AppStrings.of(context).text(result.messageKey!)),
+          duration: const Duration(seconds: 4),
+          startOnVisible: true,
+          // "Only saved on this computer" is a caution, not a success.
+          tone: ActionTone.info,
         ),
       );
     }
@@ -436,6 +528,9 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
     _rememberView();
     _parkDraft(widget.module);
     widget.module.projection.removeListener(_onProfileChanged);
+    ProfileShowcaseEditorRequest.listenable.removeListener(
+      _answerEditorRequest,
+    );
     _releaseEditing();
     _scrollController.dispose();
     _noticeFloats.dispose();
@@ -463,37 +558,70 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
             : PersonalProfileWallpaperCatalog.noneId;
         // The default picture stands in only once a page is shown; while
         // loading or after the account changes the backdrop stays plain.
+        final wallpaper = PersonalProfileWallpaperCatalog.resolve(wallpaperId);
         final pageDefault =
-            hasProfile && wallpaperId == PersonalProfileWallpaperCatalog.noneId;
+            hasProfile &&
+            wallpaper.id == PersonalProfileWallpaperCatalog.noneId &&
+            !PersonalProfileWallpaperCatalog.isPackWallpaper(wallpaperId);
         final shownWallpaperId = pageDefault
             ? PersonalProfileWallpaperCatalog.pageDefaultId
             : wallpaperId;
-        final wallpaper = PersonalProfileWallpaperCatalog.resolve(
+        final notice = switch (PersonalProfileWallpaperCatalog.noticeFor(
           shownWallpaperId,
-        );
-        final notice = wallpaper.requiresCigFankitNotice
-            ? const CigFankitNoticeButton(key: Key('profile-cig-fankit-notice'))
-            : null;
+          fallbackDrawn: _backdropFallback,
+        )) {
+          PersonalProfileWallpaperAttribution.cigFankit =>
+            const CigFankitNoticeButton(key: Key('profile-cig-fankit-notice')),
+          PersonalProfileWallpaperAttribution.cigOfficialMedia =>
+            const CigFankitNoticeButton(
+              key: Key('profile-cig-official-notice'),
+              officialMedia: true,
+            ),
+          PersonalProfileWallpaperAttribution.none => null,
+        };
+        final visitor = widget.isVisitor || _visitorPreview;
+        final lookup = widget.wallpaperLookup;
+        final source = (shownWallpaperId, _wallpaperReadEpoch, visitor, lookup);
+        final credit =
+            _creditSource == source && showsWallpaperCredit(shownWallpaperId);
         final content = Stack(
           key: const Key('profile-page-wallpaper-stack'),
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: PersonalProfileWallpaperBackdrop(
+              child: DownloadableProfileBackdrop(
                 key: ValueKey(_wallpaperReadEpoch),
-                wallpaperId: shownWallpaperId,
-                quietFailure: pageDefault,
+                id: shownWallpaperId,
+                visitor: visitor,
+                quiet: pageDefault,
+                lookup: lookup,
+                onCredit: (shown) {
+                  final next = shown ? source : null;
+                  if (mounted && _creditSource != next) {
+                    setState(() => _creditSource = next);
+                  }
+                },
+                onFallback: (drawn) {
+                  if (mounted && _backdropFallback != drawn) {
+                    setState(() => _backdropFallback = drawn);
+                  }
+                },
               ),
             ),
-            Scrollbar(
-              controller: _scrollController,
-              thumbVisibility: true,
+            ProfileWallpaperCreditClearance(
+              shown: credit,
+              contentMaxWidth: tokens.density.contentMaxWidth,
               child: SingleChildScrollView(
                 controller: _scrollController,
+                // The scrollbar lane takes part of the end padding, so the
+                // scrollbar sits on the page edge and the content stays put.
                 padding: EdgeInsetsDirectional.fromSTEB(
                   tokens.space.xl,
                   widget.pageToolbar == null ? tokens.space.lg : 64,
-                  tokens.space.xl,
+                  math.max(
+                    0,
+                    tokens.space.xl - StarBridgeEdgeScroll.laneOf(context),
+                  ),
                   tokens.space.xxl,
                 ),
                 child: Align(
@@ -541,6 +669,7 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
                               gameplayTime: widget.gameplayTime,
                               visitorPreview: _visitorPreview,
                               isVisitor: widget.isVisitor,
+                              visitorActions: widget.visitorActions,
                               offline: widget.offline,
                               readOnlyOwnerImportPending:
                                   widget.readOnlyOwnerImportPending,
@@ -557,28 +686,7 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
                                   setState(() => _visitorPreview = true),
                               onExitPreview: () =>
                                   setState(() => _visitorPreview = false),
-                              onEdit: () {
-                                if (widget.access?.permitsEditing == false) {
-                                  return;
-                                }
-                                final module = widget.module;
-                                if (module is PersonalProfileEditingSession) {
-                                  if (!(module as PersonalProfileEditingSession)
-                                      .beginEditing()) {
-                                    return;
-                                  }
-                                  _editingOwner =
-                                      module as PersonalProfileEditingSession;
-                                }
-                                setState(() {
-                                  _editing = true;
-                                  _wallpaperDraft = projection.wallpaperId;
-                                  _layoutDraft =
-                                      PersonalProfileLayout.normalize(
-                                        projection.moduleLayout,
-                                      );
-                                });
-                              },
+                              onEdit: () => _beginEdit(projection),
                               onCancelEdit: () => setState(_clearDraft),
                               onSaved: () => setState(_clearDraft),
                               onWallpaperChanged: (wallpaperId) => setState(() {
@@ -606,8 +714,6 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
                                   : null,
                               onSave: _save,
                               onRefresh: () => unawaited(_refresh()),
-                              onEditPositions: () =>
-                                  _editorKey.currentState?.editPositions(),
                             ),
                         },
                         if (notice != null)
@@ -628,6 +734,15 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
                 ),
               ),
             ),
+            if (credit)
+              const PositionedDirectional(
+                key: Key('profile-wallpaper-credit-position'),
+                end: 18,
+                bottom: 8,
+                child: ProfileWallpaperCredit(
+                  key: Key('profile-wallpaper-credit'),
+                ),
+              ),
             if (widget.pageToolbar != null)
               PositionedDirectional(
                 start: tokens.space.sm,
@@ -639,7 +754,10 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
             if (notice != null)
               PositionedDirectional(
                 end: tokens.space.xl,
-                bottom: tokens.space.lg,
+                // Lifted clear of the corner credit (D604).
+                bottom:
+                    tokens.space.lg +
+                    (credit ? ProfileWallpaperCreditClearance.stripHeight : 0),
                 child: ProfileNoticeSlot(
                   floats: _noticeFloats,
                   floating: true,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'marketplace_port.dart';
+import 'marketplace_realtime_batch.dart';
 import 'marketplace_time.dart';
 
 /// One paged record list in 我的交易 (reviews, reports or blocklist).
@@ -23,8 +24,15 @@ class MarketRecordList {
 /// and the blocklist with unblock. Reads only what is asked for; an unblock is
 /// sent once and then the list is read again (never replayed).
 class MarketplaceRecordsController extends ChangeNotifier {
-  MarketplaceRecordsController(this.port);
+  MarketplaceRecordsController(this.port) {
+    if (port case final MarketplacePort source) {
+      _live = MarketplaceRealtimeBatch(source, _receiveReviews, prepare: (push) =>
+          push['kind'] == 'trade' && push['change'] == 'commented' ? push : null)..start();
+    }
+  }
   final MarketplaceRecordsPort port;
+  MarketplaceRealtimeBatch? _live;
+  final _liveReviews = <String, MarketRow>{};
 
   final reviews = MarketRecordList();
   final reports = MarketRecordList();
@@ -35,6 +43,42 @@ class MarketplaceRecordsController extends ChangeNotifier {
   int _epoch = 0;
 
   bool get supported => port.recordsSupported;
+
+  Object _reviewKey(MarketRow row) => (
+    row['sourceType'], row['reviewer'], row['rating'],
+    scmInstant(row['createTime'])?.millisecondsSinceEpoch ?? row['createTime'],
+  );
+
+  void _receiveReviews(List<MarketRow> batch) {
+    if (_disposed || reviews.page == 0 && !reviews.loading) return;
+    for (final push in batch) {
+      final row = push['row'];
+      if (row is! Map || row['transactionNumber'] is! String) continue;
+      final reviewer = switch (row['actorRole']) {
+        'buyer' => 'seller',
+        'seller' => 'buyer',
+        _ => null,
+      };
+      if (reviewer == null || row['${reviewer}Rating'] is! int ||
+          row['${reviewer}CommentTime'] == null) {
+        continue;
+      }
+      final review = <String, Object?>{
+        'sourceType': 'trade',
+        'reviewer': row['${reviewer}ReviewerName'],
+        'avatar': row['${reviewer}ReviewerAvatar'],
+        'rating': row['${reviewer}Rating'],
+        'content': row['${reviewer}Content'],
+        'createTime': row['${reviewer}CommentTime'],
+      };
+      if (reviews.rows.any((known) => _reviewKey(known) == _reviewKey(review))) continue;
+      _liveReviews[row['transactionNumber'] as String] = review;
+      reviews.rows = [review, ...reviews.rows];
+      reviews.total++;
+      if (reviews.tradeTotal != null) reviews.tradeTotal = reviews.tradeTotal! + 1;
+    }
+    notifyListeners();
+  }
 
   MarketRecordList _list(String operation) => switch (operation) {
     'reviews' => reviews,
@@ -66,6 +110,15 @@ class MarketplaceRecordsController extends ChangeNotifier {
       if (operation == 'reviews') {
         list.tradeTotal = (data['tradeTotal'] as num?)?.toInt();
         list.contractTotal = (data['contractTotal'] as num?)?.toInt();
+        final previousLive = _liveReviews.values.toSet();
+        final confirmed = rows.map(_reviewKey).toSet();
+        _liveReviews.removeWhere((_, row) => confirmed.contains(_reviewKey(row)));
+        list.rows = [
+          ..._liveReviews.values,
+          for (final row in list.rows) if (!previousLive.contains(row)) row,
+        ];
+        list.total += _liveReviews.length;
+        if (list.tradeTotal != null) list.tradeTotal = list.tradeTotal! + _liveReviews.length;
         list.rows.sort((a, b) => (scmInstant(b['createTime'])?.millisecondsSinceEpoch ?? 0)
             .compareTo(scmInstant(a['createTime'])?.millisecondsSinceEpoch ?? 0));
       }
@@ -106,6 +159,8 @@ class MarketplaceRecordsController extends ChangeNotifier {
   /// A new account starts empty.
   void reset() {
     _epoch++;
+    _liveReviews.clear();
+    _live?..stop()..start();
     for (final list in [reviews, reports, blocklist]) {
       list
         ..rows = const []
@@ -124,6 +179,7 @@ class MarketplaceRecordsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _live?.stop();
     super.dispose();
   }
 }

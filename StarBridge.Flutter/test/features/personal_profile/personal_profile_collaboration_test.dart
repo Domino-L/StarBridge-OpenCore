@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_mo
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_editor.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_schedule_editor.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_collaboration.dart';
+import 'package:starbridge_flutter/features/personal_profile/personal_profile_main_role.dart';
 
 import '../../shared/clock_field_test.dart' show clockShown, pickClock;
 import 'local_personal_profile_test.dart' show Harness, edit, shipA;
@@ -31,6 +32,52 @@ const schedule = PersonalProfileSchedule(
   ],
 );
 void main() {
+  test('a main role stored as a localized name still marks its role (R1)', () {
+    for (final stored in [
+      ['驾驶员'],
+      ['pilot'],
+    ]) {
+      final roles = ProfileCollaboration.tags(stored, 'roles')!;
+      final marked = ProfileMainRole.mark(roles, '驾驶员');
+      expect(marked.single.isPrimary, isTrue, reason: '$stored');
+      expect(ProfileCollaboration.idOf(marked.single, 'roles'), 'pilot');
+    }
+    expect(ProfileCollaboration.canonicalId('驾驶员', 'roles'), 'pilot');
+    expect(ProfileCollaboration.canonicalId('pilot', 'roles'), 'pilot');
+    expect(ProfileCollaboration.canonicalId('旧版岗位', 'roles'), '旧版岗位');
+  });
+
+  test('stored localized names are written back as catalog ids, once (TODO 43)', () {
+    for (final group in ['roles', 'interests', 'support']) {
+      final entry = ProfileCollaboration.options[group]!.entries.first;
+      for (final locale in AppStrings.supportedLocales) {
+        final name = AppStrings.resolve(locale).text(entry.value.labelKey);
+        expect(name, isNot(entry.key), reason: '$group $locale has a label');
+        final tags = ProfileCollaboration.tags([entry.key, name], group)!;
+        expect(
+          ProfileCollaboration.ids(tags, group),
+          [entry.key],
+          reason: '$group $locale',
+        );
+        final alone = ProfileCollaboration.tags([name], group)!;
+        expect(ProfileCollaboration.ids(alone, group), [entry.key]);
+        expect(ProfileCollaboration.idOf(alone.single, group), entry.key);
+      }
+    }
+    // Tags that already are catalog ids stay as they are, once each.
+    final ids = [
+      for (final group in ['roles', 'interests', 'support'])
+        (group, ProfileCollaboration.options[group]!.keys.take(3).toList()),
+    ];
+    for (final (group, list) in ids) {
+      final tags = ProfileCollaboration.tags(list, group)!;
+      expect(ProfileCollaboration.ids(tags, group), list, reason: group);
+    }
+    // Text no catalog entry translates to is still kept as written.
+    final unknown = ProfileCollaboration.tags(['旧版岗位', 'pilot'], 'roles')!;
+    expect(ProfileCollaboration.ids(unknown, 'roles'), ['旧版岗位', 'pilot']);
+  });
+
   test('imported labels remain literal and removable without allowing new unknown values', () {
     final tags = ProfileCollaboration.tags(['旧版岗位', 'pilot'], 'roles')!;
     expect(tags.first.displayLabel, '旧版岗位');

@@ -9,6 +9,9 @@ internal static class InformationOverlayLayoutGeometryTests
 
     public static void RunAll()
     {
+        var factoryLayout = InformationOverlayDefaults.CreateLayout(InformationOverlayPresetCodec.DefaultPresetId);
+        True(factoryLayout.Count == 4 && factoryLayout.All(item => item.BackgroundOpacity == 0.35),
+            "all four factory layout records start at 35% background opacity");
         var file = LoadConformanceFile();
         Equal(1, file.SchemaVersion, "supported conformance schema");
 

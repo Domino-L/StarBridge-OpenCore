@@ -19,13 +19,15 @@ internal sealed class CommunityReadJournal(string root)
             "official-ships-http" or "official-ships-host" or "official-members" or "official-runtime-members" or "official-hangar-entry" or "official-governance-activation" or
             "official-announcements" or "official-announcement-detail" or "official-announcement-editor" or
             "official-hangar-current-http" or "official-hangar-current-parse" or "official-hangar-intents-http" or
-            "official-hangar-intents-parse" or "official-hangar-project" or "official-hangar-shape" or "publication-receipt" or
+            "official-hangar-intents-parse" or "official-hangar-project" or "official-hangar-shape" or
+            "official-hangar-inventory" or "publication-receipt" or
             "publication-membership" or "publication-community-directory" or "publication-member-directory" or "publication-official-context" or
             "publication-official-consent-read" or "publication-official-consent-save" or "publication-official-consent-check")) return;
         var safeCode = code switch
         {
             "draft-invalid" or "draft-fields-invalid" or "schema-invalid" or "edit-ref-invalid" or "source-ref-invalid" or
-            "state-invalid" or "strategy-invalid" or "inventory-state-invalid" or "maximum-selected-invalid" or "selected-count-invalid" or
+            "state-invalid" or "strategy-invalid" or "inventory-state-invalid" or "server-inventory-invalid" or
+            "maximum-selected-invalid" or "selected-count-invalid" or
             "selected-refs-invalid" or "selected-refs-duplicate" or "scopes-invalid" or "scope-ref-invalid" or "flags-invalid" or
             "image-features-invalid" or "image-count-invalid" or "clear-images-invalid" or "publish-without-complete" or "scope-missing" or
             "selected-count-mismatch" or "selection-unknown-with-refs" or "selected-without-pool" or "scope-row-invalid" or

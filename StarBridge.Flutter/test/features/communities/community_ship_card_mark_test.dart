@@ -253,15 +253,34 @@ class _Ships implements CommunityShipsPort {
   });
 }
 
+/// Catalog ship art is gitignored: some checkouts have it, some do not.
+/// Regression tests choose [present] or [missing] instead of reading
+/// whatever is on disk; only review captures use [disk].
+enum _ShipArt { disk, present, missing }
+
 /// Image.asset still uses the regular asset path. The preview supplies the
-/// existing local Fan Kit originals without copying them into product assets.
+/// existing local maker silhouettes without copying them into product assets.
 class _PreviewAssets extends CachingAssetBundle {
+  _PreviewAssets({this.shipArt = _ShipArt.disk});
+
+  final _ShipArt shipArt;
+
   @override
   Future<ByteData> load(String key) async {
     if (key.startsWith('assets/ships/catalog-maker-')) {
       final bytes = _logoBytes[key];
       if (bytes != null) return bytes;
       throw StateError('Optional preview logo absent');
+    }
+    if (key.startsWith('assets/ships/catalog-')) {
+      switch (shipArt) {
+        case _ShipArt.present:
+          return syntheticImageData();
+        case _ShipArt.missing:
+          throw FlutterError('Missing ship art $key');
+        case _ShipArt.disk:
+          break;
+      }
     }
     if (openCoreTestSource &&
         key.startsWith('assets/ships/catalog-') &&
@@ -285,7 +304,8 @@ Future<void> _readPreviewArt() async {
   final logos = Directory('../StarBridge.Desktop/Data/ManufacturerLogos');
   if (await logos.exists()) {
     for (final file in logos.listSync().whereType<File>()) {
-      if (file.path.endsWith('.png')) {
+      final name = file.uri.pathSegments.last;
+      if (name.startsWith('catalog-maker-') && name.endsWith('-mono.png')) {
         _logoBytes['assets/ships/${file.uri.pathSegments.last}'] =
             ByteData.sublistView(await file.readAsBytes());
       }
@@ -567,13 +587,14 @@ Widget _stressGrid(
   bool english, {
   AppearanceMode mode = AppearanceMode.dark,
   double textScale = 1,
+  _ShipArt shipArt = _ShipArt.disk,
 }) {
   final locale = english ? const Locale('en') : const Locale('zh', 'CN');
   return RepaintBoundary(
     key: key,
     child: _appIn(
       DefaultAssetBundle(
-        bundle: _PreviewAssets(),
+        bundle: _PreviewAssets(shipArt: shipArt),
         child: ShipThumbnailScope(
           read: null,
           child: Builder(
@@ -651,7 +672,13 @@ void main() {
             size(tester, Size(width * 4 + 14 * 3 + 40, 900));
             Future<List<double>> heights() async {
               await tester.pumpWidget(
-                _stressGrid(GlobalKey(), width, english, textScale: scale),
+                _stressGrid(
+                  GlobalKey(),
+                  width,
+                  english,
+                  textScale: scale,
+                  shipArt: _ShipArt.present,
+                ),
               );
               await _settleImages(tester);
               expect(tester.takeException(), isNull);
@@ -744,7 +771,7 @@ void main() {
                 expect(marks[0].overlaps(marks[1]), isFalse);
               }
             }
-            // The private package carries the Fan Kit originals; public source
+            // The private package carries the maker silhouettes; public source
             // has none and every card simply shows no logo. Large text may give
             // a narrow card's corner back to the price.
             if (_logoBytes.isNotEmpty && scale == 1 && width == 385) {
@@ -756,6 +783,39 @@ void main() {
       }
     }
   }
+
+  // The ship art itself is optional too: a card without it shows the
+  // fallback at the same height, with nothing thrown.
+  testWidgets('missing ship art keeps card height and throws nothing', (
+    tester,
+  ) async {
+    size(tester, const Size(385 * 4 + 14 * 3 + 40, 900));
+    Future<List<double>> heights(_ShipArt art) async {
+      await tester.pumpWidget(
+        _stressGrid(GlobalKey(), 385, false, shipArt: art),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      return [
+        for (var i = 0; i < _stress.length; i++)
+          tester
+              .getSize(
+                find.byKey(ValueKey('community-ship-card-${_ref(200 + i)}')),
+              )
+              .height,
+      ];
+    }
+
+    final withArt = await heights(_ShipArt.present);
+    await tester.pumpWidget(const SizedBox());
+    final withoutArt = await heights(_ShipArt.missing);
+    expect(withoutArt, withArt);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('missing logo pack shows no logo and no placeholder', (
     tester,
@@ -770,6 +830,39 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final mode in [AppearanceMode.dark, AppearanceMode.light]) {
+    testWidgets('maker silhouette uses the name strip color in ${mode.name}', (
+      tester,
+    ) async {
+      const asset = 'assets/ships/catalog-maker-aegis-mono.png';
+      final original = _logoBytes[asset];
+      _logoBytes[asset] = syntheticImageData();
+      LocalHangarMakerLogos.instance.debugUse({asset});
+      addTearDown(() {
+        if (original == null) {
+          _logoBytes.remove(asset);
+        } else {
+          _logoBytes[asset] = original;
+        }
+        LocalHangarMakerLogos.instance.debugUse(const {});
+      });
+      await _card(tester, mode: mode);
+      final mark = find.byKey(ValueKey('community-ship-maker-${_ref(1)}'));
+      final filter = tester.widget<ColorFiltered>(
+        find.descendant(of: mark, matching: find.byType(ColorFiltered)),
+      );
+      expect(
+        filter.colorFilter,
+        ColorFilter.mode(
+          tester.element(mark).tokens.colors.textPrimary,
+          BlendMode.srcIn,
+        ),
+      );
+      final image = filter.child! as Image;
+      expect((image.image as ResizeImage).imageProvider, AssetImage(asset));
+    });
+  }
 
   testWidgets(
     'silhouette steps aside for large text, the logo stays on the art',

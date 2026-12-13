@@ -44,7 +44,7 @@ void main() {
       );
       await refreshing;
       expect(controller.value.isEarned('first-entry'), isTrue);
-      expect(controller.value.rank('hangar-home'), 2);
+      expect(controller.value.isEarned('hangar-home-2'), isTrue);
       expect(controller.value.progressFor('hangar-home'), 4);
       expect(controller.value.earnedAt['first-entry'], earnedAt);
     },

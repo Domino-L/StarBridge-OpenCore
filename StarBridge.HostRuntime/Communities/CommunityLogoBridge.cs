@@ -25,6 +25,8 @@ internal sealed class CommunityLogoBridge(ICommunityLogoPicker picker,
     private bool _disposed;
     private sealed record WideSource(string Ref, string Kind, int Width, int Height);
     private volatile WideSource? _wideSource;
+    // 2 MiB of JPEG as a base64 data URL; matches the crop result limit.
+    internal const int WidePreviewLength = 2796236;
     internal static readonly string[] Requests = ["communities.pickLogo", "communities.cropLogo", "communities.clearLogo",
         "account.pickAvatar", "account.cropAvatar", "account.clearAvatarDraft",
         "communities.pickWideImage", "communities.cropWideImage", "communities.clearWideImage"];
@@ -62,8 +64,9 @@ internal sealed class CommunityLogoBridge(ICommunityLogoPicker picker,
             {
                 _wideSource = null;
                 var source = await (wide ? picker.PickWideAsync(linked.Token) : picker.PickAsync(linked.Token)).ConfigureAwait(false);
-                if (source is not null && (source.PreviewImageData.Length > 700000 ||
-                    !source.PreviewImageData.StartsWith("data:image/png;base64,", StringComparison.Ordinal) ||
+                // Wide previews are a 2048 px JPEG (crop-result budget); logos and avatars stay small PNGs.
+                if (source is not null && (source.PreviewImageData.Length > (wide ? WidePreviewLength : 700000) ||
+                    !source.PreviewImageData.StartsWith(wide ? "data:image/jpeg;base64," : "data:image/png;base64,", StringComparison.Ordinal) ||
                     source.Width <= 0 || source.Height <= 0 || (long)source.Width * source.Height > 16 * 1024 * 1024))
                     throw new InvalidDataException();
                 if (wide && source is not null)

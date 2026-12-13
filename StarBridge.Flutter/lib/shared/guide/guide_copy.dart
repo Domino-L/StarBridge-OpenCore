@@ -148,5 +148,10 @@ final class GuideCopy {
       'Show page tips and tours again',
     ),
     'settings.done': ('已重新打开', '已重新開啟', 'Turned back on'),
+    'settings.saveFailed': (
+      '没能保存，这次运行里已重新打开，重启后会恢复。可以再点一次重试。',
+      '沒能儲存，這次執行中已重新開啟，重新啟動後會恢復。可以再點一次重試。',
+      'Could not save. Reopened for this session; it will revert after restarting. Click again to retry.',
+    ),
   };
 }

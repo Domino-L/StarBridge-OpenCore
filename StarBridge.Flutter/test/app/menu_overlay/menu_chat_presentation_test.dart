@@ -4,6 +4,7 @@ import 'package:starbridge_flutter/app/menu_overlay/menu_channel_panel.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_comms_composer.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_feature_view.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_message_bubble.dart';
+import 'package:starbridge_flutter/features/common/chat_bubble_skin_source.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_overlay_theme.dart';
 import 'package:starbridge_flutter/design_system/styles/menu_bridge_palette.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
@@ -13,7 +14,7 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'menu_comms_channels_test.dart' show channel;
 import 'menu_comms_maturity_test.dart' show fixture;
 import '../../features/friends/social_layout_test.dart'
-    show app, size, loadFonts, capture;
+    show app, size, loadFonts, capture, fixtureChatSkin;
 
 void main() {
   setUpAll(loadFonts);
@@ -28,18 +29,33 @@ void main() {
         'role': '舰队指挥官',
         'roleColor': '#FFD240',
       });
+      var lookups = 0;
+      final source = ChatBubbleSkinSource(
+        lookup: (refs) async {
+          lookups++;
+          return {
+            for (final ref in refs) ref: (itemId: 'menu-test', version: 1),
+          };
+        },
+        resolve: (_, _) => fixtureChatSkin,
+      );
+      addTearDown(source.dispose);
       await tester.pumpWidget(
-        app(
-          RepaintBoundary(
-            key: boundary,
-            child: Theme(
-              data: buildMenuOverlayTheme(const Locale('zh')),
-              child: ColoredBox(
-                color: BridgeInk.window,
-                child: MenuChannelPanel(
-                  view: MenuFeatureView.parse(data),
-                  active: false,
-                  onAction: (_, _) {},
+        ChatBubbleSkinSourceScope(
+          source: source,
+          selfRef: 'menu-test-self',
+          child: app(
+            RepaintBoundary(
+              key: boundary,
+              child: Theme(
+                data: buildMenuOverlayTheme(const Locale('zh')),
+                child: ColoredBox(
+                  color: BridgeInk.window,
+                  child: MenuChannelPanel(
+                    view: MenuFeatureView.parse(data),
+                    active: false,
+                    onAction: (_, _) {},
+                  ),
                 ),
               ),
             ),
@@ -65,6 +81,8 @@ void main() {
         find.byType(ChatMessageBubble),
       );
       expect(bubbles.every((b) => b.compact == (width < 380)), isTrue);
+      expect(bubbles.every((b) => b.legacyLayout && b.skin == null), isTrue);
+      expect(lookups, 0);
       final fills = find.descendant(
         of: find.byType(ChatMessageBubble),
         matching: find.byType(Container),

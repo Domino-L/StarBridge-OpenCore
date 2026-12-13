@@ -25,14 +25,13 @@ class OverlayWorkspaceAppearanceEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final snapshot = projection.snapshot!;
-    final skin = overlayWorkspaceShownSkin(projection.settings!);
+    final skin = overlayWorkspaceCurrentAppearanceId(
+      projection.settings!,
+      snapshot.appearances,
+    );
     final appearance = snapshot.appearances
         .cast<OverlayWorkspaceAppearance?>()
-        .firstWhere(
-          (entry) => entry?.id == skin,
-          orElse: () =>
-              snapshot.appearances.isEmpty ? null : snapshot.appearances.first,
-        );
+        .firstWhere((entry) => entry?.id == skin, orElse: () => null);
     final locale = Localizations.localeOf(context);
     final english = locale.languageCode == 'en';
     final name = appearance == null
@@ -108,3 +107,35 @@ class OverlayWorkspaceAppearanceEntry extends StatelessWidget {
 
 String _copy(BuildContext context, String key) =>
     AppStrings.of(context).text(key);
+
+class OverlayAppearanceRequest extends ChangeNotifier {
+  bool _pending = false;
+
+  void ask() {
+    _pending = true;
+    notifyListeners();
+  }
+
+  bool take() {
+    final pending = _pending;
+    _pending = false;
+    return pending;
+  }
+}
+
+/// A route section request is local to this overlay destination.
+class OverlayAppearanceEntryRequest
+    extends InheritedNotifier<OverlayAppearanceRequest> {
+  const OverlayAppearanceEntryRequest({
+    required super.notifier,
+    required super.child,
+    super.key,
+  });
+
+  static bool take(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<OverlayAppearanceEntryRequest>()
+          ?.notifier
+          ?.take() ??
+      false;
+}

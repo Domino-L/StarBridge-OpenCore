@@ -1,4 +1,7 @@
+import 'page_state_strings.dart';
+import 'account_header_strings.dart';
 import 'leaderboard_strings.dart';
+import 'points_strings.dart';
 import 'menu_overlay_strings.dart';
 import 'room_tag_strings.dart';
 import 'community_tag_strings.dart';
@@ -8,6 +11,7 @@ import 'notification_audio_strings.dart';
 import 'profile_settings_strings.dart';
 import 'official_fleet_strings.dart';
 import 'official_fleet_rally_strings.dart';
+import 'organization_activity_strings_zh_tw.dart';
 import 'party_rooms_strings.dart';
 import 'friends_strings.dart';
 import 'communities_strings.dart';
@@ -20,6 +24,7 @@ import 'local_profile_strings.dart';
 import 'startup_strings.dart';
 import 'account_migration_strings.dart';
 import 'gameplay_time_strings.dart';
+import 'local_records_strings.dart';
 import 'game_log_strings.dart';
 import 'help_support_strings.dart';
 import 'overlay_settings_strings.dart';
@@ -31,10 +36,17 @@ import 'exec_hangar_strings.dart';
 import 'key_bindings_strings.dart';
 import 'catalog_strings.dart';
 import 'mission_records_strings.dart';
+import 'contract_collaboration_strings.dart';
 import 'terminal_strings.dart';
+import 'social_spaces_strings.dart';
+import 'lobby_strings.dart';
 
 const traditionalAppStrings = <String, String>{
+  ...pageStateZhTw,
   ...leaderboardZhTw,
+  ...spacesZhTw,
+  ...lobbyZhTw,
+  ...pointsZhTw,
   ...menuOverlayZhTw,
   'account.error.compatibilityProofRejected': '關聯證明無效或已過期，請重新發起帳號關聯。',
   'account.legacyLogin.retired': '此舊帳號已遷入 SCM，請使用 SCM 帳號登入。',
@@ -42,6 +54,7 @@ const traditionalAppStrings = <String, String>{
   ...keyBindingsZhTw,
   ...catalogZhTw,
   ...missionRecordsZhTw,
+  ...contractCollaborationTw,
   ...terminalZhTw,
   ...achievementsZhTw,
   ...handleMismatchZhTw,
@@ -80,12 +93,18 @@ const traditionalAppStrings = <String, String>{
   'navigation.achievements': '成就中心',
   'navigation.achievements.description': '收藏成就與星海旅程',
   'navigation.personal': '個人空間',
+  'navigation.collapse': '收合側欄',
+  'settings.sidebarHoverPeek': '懸停時展開側欄',
+  'navigation.expand': '展開側欄',
+  'common.text.expand': '展開全文',
+  'common.text.collapse': '收合',
+  'navigation.collapse.narrow': '視窗較窄，側欄已自動收合',
   'deferredFeature.title': '即將推出',
   'comingSoon.body': '{feature}正在開發中，上線後會在這裡提供。',
   'comingSoon.section': '{feature}即將推出。',
   'deferredFeature.marketplace.body': '交易與服務功能正在開發中，上線後會在這裡提供。',
   'deferredFeature.tools.body': '個人輔助工具正在開發中，上線後會在這裡提供。',
-  'top.overlayScene': '資訊來源',
+  'top.overlayScene': '浮層資訊來源',
   'top.friends': '好友',
   'top.notifications': '通知',
   'top.account': '帳號',
@@ -104,6 +123,7 @@ const traditionalAppStrings = <String, String>{
   ...traditionalPrivacyScopeSettingsStrings,
   ...traditionalOfficialFleetStrings,
   ...traditionalOfficialFleetRallyStrings,
+  ...traditionalOrganizationActivityStrings,
   ...traditionalPartyRoomsStrings,
   ...traditionalRoomTagStrings,
   ...traditionalCommunityTagStrings,
@@ -113,15 +133,24 @@ const traditionalAppStrings = <String, String>{
   ...traditionalLocalProfileStrings,
   ...traditionalStartupStrings,
   ...gameplayTimeZhTw,
+  ...localRecordsTraditional,
   ...accountMigrationZhTw,
   ...gameLogZhTw,
+  ...accountHeaderZhTw,
   ...helpSupportZhTw,
   ...overlaySettingsZhTw,
   ...homeZhTw,
   'account.notSignedIn': '未登入',
+  'account.menu.signedOutNote': '登入後顯示你的資料、好友和通知。其他工具不登入也能用。',
+  'account.menu.recoveringNote': '帳號連線正在恢復，恢復後才能切換。',
+  'account.menu.invisibleNote': '好友列表裡你顯示為離線，仍可收發私訊。',
+  'account.menu.onlineNote': '遊戲中會自動顯示，不用手動切換。',
   'account.connectionPending': '帳號待確認',
-  'account.offlineMode': '離線模式',
+  'account.offlineMode': '離線',
   'account.loading': '正在讀取帳號狀態…',
+  'account.menu.signingIn': '正在瀏覽器中登入…',
+  'account.menu.signingOut': '正在登出…',
+  'account.menu.signedOutStatus': '未登入 · 好友、聊天等登入後可用',
   'account.signedOut.title': '使用 SCM 帳號繼續',
   'account.signedOut.body': '授權會在系統瀏覽器中完成。登入憑證由本機帳號服務安全保管，不會進入介面頁面。',
   'account.credentialUnavailable.title': 'SCM 暫時無法使用',
@@ -137,6 +166,7 @@ const traditionalAppStrings = <String, String>{
   'account.login.menu': '登入',
   'account.login.waiting': '請在瀏覽器中完成授權；返回應用程式後會自動繼續。',
   'account.login.cancel': '取消登入',
+  'account.accountChanged.restart': '帳號資訊有變化，請重新啟動星海艦橋。',
   'account.login.cancelling': '正在取消登入…',
   'account.login.cancelled': '登入已取消，可以隨時重試。',
   'account.login.success': 'SCM 帳號已連線。',
@@ -185,6 +215,9 @@ const traditionalAppStrings = <String, String>{
   'account.cache.clearing': '正在清除快取…',
   'account.cache.cleared': '目前帳號的本機資料快取已清除。',
   'account.logout.action': '登出帳號',
+  'draft.exit.saveFailed': '草稿未能儲存。請重試，或選擇仍然結束。',
+  'draft.exit.saving': '正在儲存草稿…',
+  'draft.exit.quitAnyway': '仍然結束',
   'account.logout.signingOut': '正在登出…',
   'account.logout.success': '已完整登出 SCM 帳號。',
   'account.compatibility.title': '舊資料相容',
@@ -268,6 +301,24 @@ const traditionalAppStrings = <String, String>{
       '這是新使用者使用舊艦隊、好友、聊天等相容能力所需的內部檔案，不能找回任何舊帳號歷史。',
   'account.compatibility.createDialog.confirm': '建立相容檔案',
   'account.error.hostUnavailable': '本機帳號服務暫時無法使用，無法讀取帳號狀態。',
+  'account.error.overseasRouteUnreachable': '目前使用海外線路，連不上 SCM。如果你在中國大陸，請關閉代理或加速器，在「設定 › SCM 線路」選擇「自動」或「國內」，再點選「重新偵測線路」。',
+  'account.error.domesticRouteUnreachable':
+      '連不上國內線路。可以在「設定 › SCM 線路」改成「自動」或「海外」再試。',
+  'settings.scmRoute.domestic': '國內',
+  'settings.scmRoute.redetect': '重新偵測線路',
+  'settings.scmRoute.detecting': '正在重新偵測線路…',
+  'settings.scmRoute.detectedDomestic': '偵測結果：國內線路。',
+  'settings.scmRoute.detectedDomesticUnavailable': '你在國內，但國內線路暫時連不上，所以選用海外線路。',
+  'settings.scmRoute.detectedOverseas': '偵測結果：海外線路。',
+  'settings.scmRoute.detectedUnknown': '暫時無法判斷所在地區，請稍後再試。',
+  'settings.scmRoute.unknownOverseas': '暫時無法判斷所在地區，仍按海外線路。',
+  'settings.scmRoute.redetectFailed': '重新偵測線路失敗，請再試一次。',
+  'settings.scmRoute.loginBusy': '登入結束後再重新偵測線路。',
+  'settings.scmRoute.noRestart': '無需重新啟動應用程式。',
+  'settings.scmRoute.fixedDomestic': '已選擇國內線路。',
+  'settings.scmRoute.fixedOverseas': '已選擇海外線路。',
+  'account.error.authorizationExpired': '授權已失效，請重新登入。',
+  'account.error.authorizationIncomplete': '沒有收到完整的授權結果，請重新登入。',
   'account.error.timeout': '操作逾時，請重新整理狀態後再試。',
   'account.error.sessionChanged': '帳號工作階段已變更，舊操作結果已捨棄。',
   'account.error.environmentNotEnabled': '目前客戶端僅開放本機聯調環境，尚不能連線正式 SCM 網頁。',
@@ -275,11 +326,19 @@ const traditionalAppStrings = <String, String>{
   'account.error.logoutIncomplete': '登出未完成：本機儲存的登入尚未清除，請重試。',
   'account.error.writeForbidden': '目前帳號沒有資料修改權限。',
   'account.error.profileReadForbidden': '目前帳號資料讀取遭到拒絕，請檢查帳號授權。',
+  'account.login.browserFallback': "無法自動開啟瀏覽器。複製下方連結，在任意瀏覽器開啟即可完成登入。",
+  'account.login.copyLink': "複製連結",
+  'account.login.linkCopied': "已複製",
+  'account.error.writeUnavailable': '暫時無法連上 SCM 服務，資料尚未儲存。請檢查網路後重試。',
   'account.error.writeConflict': '資料已在其他位置更新，請重新載入後再儲存。',
   'account.error.directoryUnavailable': '暫時無法讀取 SCM 時區目錄，資料沒有被修改。',
   'account.error.invalidResponse': '本機帳號服務傳回不相容的資料，已安全停止處理。',
   'account.error.writeRejected': '目前資料變更不合法，未傳送。',
-  'account.error.localMode': '現在是本機模式，無法登入。',
+  'account.error.localMode': '登入後可用',
+  'profile.publicRsi.lookup': '尋找 RSI 公開資料',
+  'profile.publicRsi.organization': '尋找 RSI 公開組織',
+  'profile.publicRsi.mutualFriends': '共同好友',
+  'profile.publicRsi.relationship': '好友關係',
   'account.error.unavailable': '帳號資料暫時無法使用，請稍後重試。',
   'account.error.compatibilityUnavailable': '暫時無法讀取舊資料相容狀態。',
   'account.error.compatibilityWriteUnavailable': '暫時無法完成舊資料相容操作，未知結果沒有被當成成功。',
@@ -330,17 +389,15 @@ const traditionalAppStrings = <String, String>{
   'connection.account.limited.title': '部分同步暫時不可用',
   'connection.account.limited.detail': '目前操作未完成，應用程式會保留現有資料並允許重試。',
   'connection.account.actionFailed.title': '帳號操作需要處理',
+  'connection.account.readSlow.title': '讀取帳號狀態逾時',
+  'connection.account.readSlow.detail': '帳號服務暫時沒有回應。可以先登入，或稍後重試。',
   'connection.relay.unavailable.title': '舊資料相容服務暫時無法使用',
   'connection.relay.unavailable.detail':
       'SCM 帳號及已遷移功能仍可使用；依賴舊服務的資料與線上協作暫時無法使用。',
   'connection.action.retryNow': '立即重試',
-  'connection.account.restorePending.title': '恢復連線尚未完成',
-  'connection.account.restorePending.detail': '上次恢復連線尚未完成，帳號讀取仍暫停。請繼續恢復。',
-  'connection.action.restoreOnline': '繼續恢復連線',
-  'startup.onlineRecoveryRequired': '需要恢復連線',
-  'startup.onlineRecovery.detail': '先進入應用程式，再點選「繼續恢復連線」。現有帳號資料未被清除。',
   'connection.action.retrying': '正在重試…',
   'window.minimize': '最小化',
+  'window.openInMain': '在主視窗開啟',
   'window.maximize': '最大化',
   'window.restore': '還原',
   'window.close': '關閉',
@@ -348,5 +405,9 @@ const traditionalAppStrings = <String, String>{
   'socialWindow.chatTitle': '聊天',
   'socialWindow.actionUnconfirmed': '操作未確認，請重新整理列表核對後再試。',
   'socialWindow.actionFailed': '暫時無法完成操作，請重新開啟視窗核對。',
+  'socialWindow.unavailable': '視窗暫時打不開，請稍後再試',
+  'socialWindow.chatSignInRequired': '登入後可以聊天',
+  'socialWindow.signInRequired': '登入後可用，其他工具不受影響',
+  'socialWindow.windowsOnly': '僅 Windows 版提供獨立視窗',
   'friendsWindow.openRecentChat': '開啟最近聊天',
 };

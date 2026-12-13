@@ -73,9 +73,18 @@ internal sealed partial class ScmAccountBridgeHost
             // Some transports report IO/HTTP failure while observing cancellation.
             token.ThrowIfCancellationRequested();
             Support.IdentityGateJournal.Event("owner-compat", $"code=compat-unavailable exception={Support.IdentityGateJournal.Type(error)}");
+            // A timed-out identity-link read leaves no http-response line; name it
+            // in the auth log next to the sign-in it follows.
+            Auth.ScmAuthDiagnostics.Write("account-handoff", "owner-compat", "failed",
+                $"exceptionType={Support.IdentityGateJournal.Type(error)}" +
+                (error is HttpRequestException { StatusCode: { } code } ? $" status={(int)code}" : ""));
             ObserveLocalDataOwnerFailure(read.Context, read.Generation, read.Sequence, read.Session);
             _compatibilityReader!.Reset();
-            throw new AccountBridgeHostException(AccountBridgeStableErrors.CompatibilityReadUnavailable, true);
+            // Same retry set as the sign-in route: a transport failure without a
+            // status, or 407/502/503/504. Every other HTTP answer is final.
+            var retryable = error is not HttpRequestException { StatusCode: { } status } ||
+                (int)status is 407 or 502 or 503 or 504;
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.CompatibilityReadUnavailable, retryable);
         }
         if (!ObserveLocalDataOwner(read.Context, read.Generation, read.Sequence, result, read.Session))
         {

@@ -10,6 +10,7 @@ import '../communities/community_own_avatar.dart';
 import '../communities/community_author_projection.dart';
 import '../communities/community_author_projection_port.dart';
 import '../communities/community_activity_port.dart';
+import '../communities/community_chat_features.dart';
 import '../onboarding/connection_mode_port.dart';
 
 /// Exposes a scoped collaboration command. Parsers, cancellation, account fencing,
@@ -27,6 +28,7 @@ final class ScopedOrganizationCommunicationBridge
         CommunityAnnouncementAuthorProjectionPort,
         CommunityAnnouncementAuthorDetailPort,
         CommunityChatAuthorDetailPort,
+        CommunityChatFeaturesPort,
         CommunityOwnIdentitySource {
   ScopedOrganizationCommunicationBridge(
     BridgeClientSession session,
@@ -204,9 +206,19 @@ final class ScopedOrganizationCommunicationBridge
     int offset,
     String? version,
   ) => _transport.readChatDetail(targetRef, messageRef, offset, version);
+  // Main fleet step 1 (todo 60, contract v2.1 closing B): replies only, never
+  // @mentions, whatever the relay reports.
+  @override
+  CommunityChatFeatures get chatFeatures =>
+      _transport.chatFeatures.withoutMentions();
+  @override
+  Future<CommunityChatFeatures> readChatFeatures() async =>
+      (await _transport.readChatFeatures()).withoutMentions();
+  @override
+  void forgetChatFeatures() => _transport.forgetChatFeatures();
   @override
   Future<CommunityChatSendOutcome> sendChat(CommunityChatSendIntent intent) =>
-      _transport.sendChat(intent);
+      _transport.sendChat(intent.withoutMentions());
   @override
   Future<CommunityChatReadReceipt> markChatRead(
     String targetRef,
@@ -404,7 +416,9 @@ final class _ScopedCommunicationTransport extends CommunityBridgeTransport
       officialAuthors: authorIdentitiesAvailable,
     );
     if (page.targetRef != targetRef ||
-        page.messages.any((message) => after > 0 && message.sequence <= after)) {
+        page.messages.any(
+          (message) => after > 0 && message.sequence <= after,
+        )) {
       throw const FormatException();
     }
     return page;
@@ -437,7 +451,9 @@ final class _ScopedCommunicationTransport extends CommunityBridgeTransport
     });
     final page = CommunityChatPage.parse(row, officialAuthors: true);
     if (page.targetRef != targetRef ||
-        page.messages.any((message) => after > 0 && message.sequence <= after)) {
+        page.messages.any(
+          (message) => after > 0 && message.sequence <= after,
+        )) {
       throw const FormatException();
     }
     return page;
@@ -592,7 +608,13 @@ final class _ScopedCommunicationTransport extends CommunityBridgeTransport
     Map<String, Object?> payload, {
     Duration? timeout,
     bool Function()? officialAnnouncementCurrent,
+    // Only the menu organization directory read uses this scope.
+    bool Function()? menuDirectoryCurrent,
   }) {
+    // The feature switches are per account, not per scoped source.
+    if (name == 'communities.chatFeatures') {
+      return super.sendRequest(name, payload, timeout: timeout);
+    }
     final action = switch (name) {
       'open' => 'open',
       'communities.announcements' => 'announcements',
@@ -638,6 +660,7 @@ final class _ScopedCommunicationTransport extends CommunityBridgeTransport
           {
             for (final entry in payload.entries)
               if (entry.key != 'observeMessageRefs' &&
+                  entry.key != 'mentions' &&
                   entry.key != 'observeAnnouncementRefs' &&
                   entry.key != 'authorIdentitySchemaVersion' &&
                   entry.key != 'expectedAuthorIdentityVersion' &&

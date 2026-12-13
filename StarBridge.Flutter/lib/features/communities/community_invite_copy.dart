@@ -121,9 +121,9 @@ const communityInviteCopy = <String, (String, String, String)>{
     'These are your existing account sharing settings, not settings just for this organization. Room fields stay unchanged; the master switch also affects rooms. Saving updates an already-active sharing policy.',
   ),
   'publicationWarning': (
-    '本次不会自动启动实时共享或把其它组织的共享关系迁入这里。机库和事件暂只保存选择。',
-    '本次不會自動啟動即時共享或把其他組織的共享關係遷入這裡。機庫和事件暫只儲存選擇。',
-    'This does not start realtime sharing or move sharing relationships from other organizations. Hangar and event choices are currently saved only.',
+    '加入后，本组织的机库和活动事件共享按上方选择生效。实时状态沿用你已保存的共享设置。',
+    '加入後，本組織的機庫和活動事件共享依上方選擇生效。即時狀態沿用你已儲存的共享設定。',
+    'After you join, this organization’s access to your hangar and activity events follows the choices above. Live status follows your saved sharing settings.',
   ),
   'acknowledge': (
     '我已确认以上共享选择及影响范围',

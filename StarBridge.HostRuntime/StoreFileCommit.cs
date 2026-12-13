@@ -15,29 +15,44 @@ internal static class StoreFileCommit
     private static readonly TimeSpan CommitBudget = TimeSpan.FromSeconds(2);
 
     // False when unchanged() withdrew the commit during a wait; nothing was replaced.
-    internal static bool Replace(string temporary, string path, Func<bool> unchanged, string timeoutMessage)
+    internal static bool Replace(string temporary, string path, Func<bool> unchanged, string timeoutMessage,
+        object? commitGate = null, Func<bool>? firstAttemptAllowed = null)
     {
         var waited = Stopwatch.StartNew();
         for (var delay = 1; ; delay = Math.Min(delay * 2, 50))
         {
             CarryDacl(temporary, path);
-            try { File.Move(temporary, path, overwrite: true); return true; }
+            try
+            {
+                if (commitGate is null) File.Move(temporary, path, overwrite: true);
+                else
+                {
+                    lock (commitGate)
+                    {
+                        if (!(firstAttemptAllowed ?? unchanged)()) return false;
+                        File.Move(temporary, path, overwrite: true);
+                    }
+                }
+                return true;
+            }
             catch (Exception error) when (error is UnauthorizedAccessException || error is IOException && IsSharingConflict(error))
             {
                 // Still the IOException that callers handle; the inner error keeps the cause.
                 if (waited.Elapsed >= CommitBudget) throw new IOException(timeoutMessage, error);
             }
             Thread.Sleep(delay);
-            if (!unchanged()) return false;
+            if (commitGate is null && !unchanged()) return false;
+            firstAttemptAllowed = null;
         }
     }
 
     // For a store whose lease does not bind every outside writer: a wait may outlast
     // what the caller read, so every further attempt also compares the file itself.
-    internal static bool ReplaceIfUnchanged(string temporary, string path, Func<bool> allowed, int maximumBytes, string timeoutMessage)
+    internal static bool ReplaceIfUnchanged(string temporary, string path, Func<bool> allowed, int maximumBytes,
+        string timeoutMessage, object? commitGate = null)
     {
         var before = ReadBounded(path, maximumBytes) ?? throw new IOException(timeoutMessage);
-        return Replace(temporary, path, () => allowed() && SameContent(path, before), timeoutMessage);
+        return Replace(temporary, path, () => allowed() && SameContent(path, before), timeoutMessage, commitGate, allowed);
     }
 
     private static bool SameContent(string path, byte[] expected)

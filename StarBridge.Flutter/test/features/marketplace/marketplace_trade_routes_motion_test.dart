@@ -46,7 +46,60 @@ void seed(MarketplaceController c) {
   }, DateTime.utc(2026, 10, 19));
 }
 
+class _QuoteReadBackPort extends TradesPort {
+  Completer<MarketRead>? order;
+
+  @override
+  Future<MarketRead> read(String operation, {int id = 0, String keyword = '',
+    int category = 0, int side = 1, int page = 1, String language = 'CN',
+    Map<String, String> options = const {}}) {
+    if (operation == 'order' && order != null) return order!.future;
+    return super.read(operation, id: id, keyword: keyword, category: category,
+        side: side, page: page, language: language, options: options);
+  }
+}
+
 void main() {
+  testWidgets('quote refresh during real submit prevents a second deduction', (tester) async {
+    size(tester, const Size(1280, 900));
+    final trade = Completer<MarketRow>();
+    final port = _QuoteReadBackPort()..writeGate = trade;
+    final c = MarketplaceController(port);
+    addTearDown(c.dispose);
+    seed(c);
+    await tester.pumpWidget(scopedApp(MarketplaceItemPage(c), InteractionSuite.standard));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('购买'));
+    await tester.pumpAndSettle();
+    await chooseConfirmLocation(tester);
+    await tester.tap(find.byKey(const Key('market-confirm-submit')));
+    await tester.pump();
+    expect(port.writes, 1);
+
+    c.blocks['sell'] = MarketRead({
+      'rows': [{...offer, 'availableQuantity': 2}],
+      'total': 1,
+    }, DateTime.utc(2026, 10, 20));
+    port.order = Completer();
+    trade.complete({'transactionNumber': 'T1', 'confirmed': true});
+    await tester.pump();
+    expect(c.blocks['sell']!.rows.single['availableQuantity'], 2);
+
+    // The readback must not touch the drawer reservation (R3: recorded only in the ordered store).
+    final reservedBefore = Map.of(c.reservedListings(1));
+    port.order!.complete(MarketRead({
+      'orderNumber': 'O1',
+      'availableQuantity': 1,
+      'remainingQuantity': 3,
+    }, DateTime.utc(2026, 10, 21)));
+    await tester.pumpAndSettle();
+    expect(c.quoteQuantities.quantity('O1'), 1);
+    expect(c.blocks['sell']!.rows.single['availableQuantity'], 2);
+    expect(c.reservedListings(1), reservedBefore);
+    expect(port.writes, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final suite in InteractionSuite.values) {
     testWidgets(
       '${suite.name}: reader quote and cancel actions complete routes within two frames',
@@ -279,16 +332,17 @@ void main() {
           await tester.pumpAndSettle();
           final route = ModalRoute.of(tester.element(find.byType(Dialog)))!;
           final label = find.text('查看订单详情');
-          // m99 C/D: the confirm dialog reads the order and shows one
-          // quantity row ("可交易 N" / loading / quantity unknown); the
-          // fixture read fails, so the unknown row adds one line (+13).
+          // m99 C/D adds the unknown-quantity row for this failed read.
+          // Hall 3A reserves another 50px for the disabled reason (10px top
+          // padding + 40px text), moving this footer down exactly 25px in
+          // standard / rail / scan / glow without any state-dependent drift.
           expect(
             tester.getRect(find.byKey(const Key('market-confirm-details'))),
-            const Rect.fromLTRB(430, 689.5, 522, 737.5),
+            const Rect.fromLTRB(430, 714.5, 522, 762.5),
           );
           expect(
             tester.getRect(label),
-            const Rect.fromLTRB(440, 707.5, 512, 719.5),
+            const Rect.fromLTRB(440, 732.5, 512, 744.5),
           );
           Focus.of(tester.element(label)).requestFocus();
           await tester.pump();
@@ -314,7 +368,7 @@ void main() {
       },
     );
     testWidgets(
-      '${suite.name}: keyboard inspection closes only after readback without resubmitting',
+      '${suite.name}: keyboard inspection keeps an unlocated create locked',
       (tester) async {
         size(tester, const Size(1280, 900));
         final write = Completer<MarketRow>();
@@ -336,7 +390,7 @@ void main() {
           expect(c.trades.writeUncertain, isTrue);
           expect(port.writes, 1);
           port.tradeReadGate = read;
-          Focus.of(tester.element(find.text('刷新交易单'))).requestFocus();
+          Focus.of(tester.element(find.text('再查一次'))).requestFocus();
           await tester.pump();
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pump();
@@ -348,15 +402,12 @@ void main() {
           });
           await tester.pump();
           await tester.pump();
-          expect(c.trades.writeUncertain, isFalse);
-          expect(c.mainTab, 3);
+          expect(c.trades.writeUncertain, isTrue);
+          expect(c.mainTab, 0);
           expect(port.writes, 1);
-          expect(
-            route.animation!.value,
-            0,
-            reason: 'Keyboard inspection must complete route exit within two readback frames.',
-          );
-          expect(find.byType(Dialog), findsNothing);
+          expect(route.isCurrent, isTrue);
+          expect(find.byType(Dialog), findsOneWidget);
+          expect(find.byKey(const Key('market-confirm-submit')), findsNothing);
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
         } finally {

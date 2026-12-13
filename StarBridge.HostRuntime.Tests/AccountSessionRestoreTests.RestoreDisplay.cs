@@ -15,6 +15,8 @@ internal static partial class AccountSessionRestoreTests
             var originalVersion = f.Vault.CaptureRetirement(f.Key);
             f.Start(stage, ignoreCancellation: true);
             await f.Transport!.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var restoreFlight = f.OAuth!.PendingRestoreFlight
+                ?? throw new InvalidOperationException("Expected the original restore flight.");
             var heldVersion = f.Vault.CaptureRetirement(f.Key);
             AssertEqual(stage == "token", heldVersion == originalVersion, "only identity stage has already committed rotation");
             AssertEqual("ok", (await f.Read()).Status, "actual Native binding must read only its pending root's cache");
@@ -24,7 +26,11 @@ internal static partial class AccountSessionRestoreTests
             else if (change == "remove") f.Vault.DeleteRefreshToken(f.Key);
             else f.Vault.SaveRefreshToken(change == "same" ? f.Key : f.Options.AuthorityId + ":synthetic-other", "synthetic-new-credential");
             var bytes = File.ReadAllBytes(f.VaultPath);
-            AssertEqual(false, f.Pending!.IsCompleted, "original held HTTP must still be pending during retirement check");
+            // A cancelled waiter replies at once (it must not hold the account gate);
+            // the held HTTP is the shared restore flight, which stays pending.
+            AssertEqual(false, restoreFlight.IsCompleted, "original held HTTP must still be pending during retirement check");
+            if (change is not ("cancel" or "retire"))
+                AssertEqual(false, f.Pending!.IsCompleted, "only a cancelled or retired waiter leaves before the held HTTP");
             var after = await f.Read(direct: true);
             AssertEqual(false, after.Status == "ok", "cancel/retire/replacement must invalidate display before the late HTTP reply");
             f.Transport.Release.TrySetResult();
@@ -34,9 +40,7 @@ internal static partial class AccountSessionRestoreTests
             AssertEqual(false, final.Payload.TryGetProperty("retainedDisplay", out _), "original restore cannot adopt replacement credentials");
             if (change is "cancel" or "retire")
             {
-                // Join the independent flight: a cancelled display waiter may
-                // return before its token/identity work has actually drained.
-                await f.OAuth!.TryRestoreSessionAsync(default);
+                await restoreFlight.WaitAsync(TimeSpan.FromSeconds(3));
                 AssertEqual(f.Key, f.Vault.LoadActiveAccountKey(), "waiter retirement leaves the independent flight's committed credential selected");
                 AssertEqual("synthetic-cold-rotated", f.Vault.LoadRefreshToken(f.Key), "independent flight preserves its actual committed synthetic credential");
                 var committed = f.Vault.CaptureRetirement(f.Key);
@@ -45,7 +49,11 @@ internal static partial class AccountSessionRestoreTests
                 AssertEqual(1, f.Transport.Kinds.Count(kind => kind == "token"), "display retirement leaves exactly one token rotation");
             }
             else
+            {
+                // A credential change can fault the flight. Wait for completion before comparing the vault.
+                await Task.WhenAny(restoreFlight).WaitAsync(TimeSpan.FromSeconds(3));
                 AssertEqual(true, bytes.SequenceEqual(File.ReadAllBytes(f.VaultPath)), "late original reply must preserve actual replacement/removed vault bytes");
+            }
         }
     }
 
@@ -221,7 +229,7 @@ internal static partial class AccountSessionRestoreTests
     {
         internal readonly string Root = Path.Combine(Path.GetTempPath(), "StarBridge-restore-display-" + Guid.NewGuid().ToString("N"));
         internal readonly ScmEnvironmentSettings Settings = CreateEnvironmentSettings();
-        internal ScmOAuthOptions Options => ScmOAuthOptions.Create(Settings);
+        internal ScmOAuthOptions Options => RelayTestOptions.From(Settings);
         internal string VaultPath => Path.Combine(Root, "vault.json");
         internal WindowsTokenVault Vault => new(VaultPath);
         internal string Key => Options.AuthorityId + ":synthetic-cold-owner";
@@ -286,6 +294,9 @@ internal static partial class AccountSessionRestoreTests
             Cancellation.Cancel();
             Transport?.Release.TrySetResult();
             if (Pending is not null) await Pending.WaitAsync(TimeSpan.FromSeconds(3));
+            // The bridge waiter may have left while the flight still owns a vault lock.
+            if (OAuth?.PendingRestoreFlight is { } flight)
+                await Task.WhenAny(flight).WaitAsync(TimeSpan.FromSeconds(3));
             if (Native is not null) await Native.DisposeAsync();
             Runtime?.Dispose();
             Transport?.Dispose();

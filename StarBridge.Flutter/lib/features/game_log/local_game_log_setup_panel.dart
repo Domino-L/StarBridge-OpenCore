@@ -8,7 +8,10 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../onboarding/bridge_onboarding_adapter.dart';
 import '../onboarding/onboarding_models.dart';
 import '../onboarding/onboarding_copy.dart';
+import '../onboarding/onboarding_copy_game_log.dart';
 import '../onboarding/game_log_search_panel.dart';
+import '../onboarding/game_log_reset_button.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// The device-local settings entry borrows the same Host selection/evidence
 /// owner as setup. Completing setup is never used as identity authority.
@@ -30,7 +33,7 @@ class _LocalGameLogSetupPanelState extends State<LocalGameLogSetupPanel> {
   late final _port = BridgeOnboardingAdapter(widget.session);
   OnboardingReply? _reply;
   bool _busy = false;
-  String? _error;
+  String? _errorCode;
   @override
   void initState() {
     super.initState();
@@ -48,51 +51,99 @@ class _LocalGameLogSetupPanelState extends State<LocalGameLogSetupPanel> {
 
   Future<void> _run([OnboardingAction? action, int? candidateIndex]) async {
     if (_busy) return;
+    final displayedHandle = _reply?.facts.handle;
+    final path = candidateIndex == null
+        ? null
+        : _reply!.facts.logCandidates![candidateIndex].path;
     setState(() {
       _busy = true;
-      _error = null;
+      _errorCode = null;
     });
     try {
-      if (candidateIndex == null) _reply = await _port.read();
-      if (action != null &&
-          _reply!.facts.activeMode == OnboardingMode.local &&
-          _reply!.facts.publicationSuspended &&
-          (widget.allowOnlineSetup || !_reply!.facts.onlineSetupPending)) {
-        final checkpoint = _checkpoint(
-          action == OnboardingAction.selectLog ||
-                  action == OnboardingAction.locateLogs
-              ? OnboardingStep.log
-              : OnboardingStep.identity,
-        );
-        _reply = candidateIndex == null
-            ? await _port.execute(action, checkpoint)
-            : await _port.selectLogCandidate(candidateIndex, checkpoint);
-        if (action == OnboardingAction.selectLog &&
-            _reply!.facts.sourceKey != null) {
+      OnboardingCheckpoint? attempted;
+      var confirmed = false;
+      await retryOnboardingObservation(() async {
+        _reply = await _port.read();
+        final facts = _reply!.facts;
+        final currentAction = action;
+        if (!mounted || currentAction == null) return;
+        int? index;
+        if (path != null && currentAction == OnboardingAction.selectLog) {
+          index =
+              facts.logCandidates?.indexWhere(
+                (candidate) =>
+                    candidate.path.toLowerCase() == path.toLowerCase(),
+              ) ??
+              -1;
+          if (index < 0) {
+            _errorCode = 'logSearch.changed';
+            return;
+          }
+        }
+        if (facts.activeMode != OnboardingMode.local ||
+            !facts.publicationSuspended ||
+            (!widget.allowOnlineSetup && facts.onlineSetupPending)) {
+          throw const BridgeClientException('firstUse.context_changed');
+        }
+        if (currentAction == OnboardingAction.confirmHandle) {
+          // Read may have observed an expired Host evidence cache. Confirm only
+          // with the refreshed evidence for the handle shown at click time.
           _reply = await _port.execute(
             OnboardingAction.refresh,
             _checkpoint(OnboardingStep.identity),
           );
+          if (!mounted) return;
+          final refreshed = _reply!.facts;
+          final sameHandle =
+              displayedHandle != null &&
+              refreshed.handle != null &&
+              displayedHandle.toLowerCase() == refreshed.handle!.toLowerCase();
+          if (!sameHandle) _errorCode = 'firstUse.evidence_changed';
+          if (refreshed.evidence != OnboardingEvidence.candidate ||
+              refreshed.evidenceKey == null ||
+              !sameHandle) {
+            return;
+          }
         }
-        if (action == OnboardingAction.confirmHandle ||
-            action == OnboardingAction.finishLogSetup) {
-          await widget.onConfirmed?.call();
+        final checkpoint = _checkpoint(
+          currentAction == OnboardingAction.selectLog ||
+                  currentAction == OnboardingAction.locateLogs ||
+                  currentAction == OnboardingAction.resetLogSources
+              ? OnboardingStep.log
+              : OnboardingStep.identity,
+        );
+        if ((currentAction == OnboardingAction.confirmHandle ||
+                currentAction == OnboardingAction.finishLogSetup) &&
+            attempted != null &&
+            attempted != checkpoint) {
+          throw const BridgeClientException('firstUse.context_changed');
         }
-      }
+        attempted = checkpoint;
+        _reply = index == null
+            ? await _port.execute(currentAction, checkpoint)
+            : await _port.selectLogCandidate(index, checkpoint);
+        confirmed =
+            action == OnboardingAction.confirmHandle ||
+            action == OnboardingAction.finishLogSetup;
+      });
+      if (mounted && confirmed) await widget.onConfirmed?.call();
     } on Object catch (error) {
       // Confirmation may have committed identity before a later save failed.
       // Reread the durable pending state so recovery is visible immediately.
-      try {
-        _reply = await _port.read();
-      } on Object {
-        // Keep the last observation if the Host cannot be reached.
+      if (mounted &&
+          (action == OnboardingAction.confirmHandle ||
+              action == OnboardingAction.finishLogSetup)) {
+        try {
+          _reply = await _port.read();
+        } on Object {
+          // Keep the last observation if the Host cannot be reached.
+        }
       }
-      _error = switch (error) {
-        BridgeClientException(code: 'firstUse.source_invalid') =>
-          'sourceInvalid',
-        BridgeClientException(code: 'firstUse.storage_unavailable') =>
-          'storageUnavailable',
-        _ => 'error',
+      _errorCode = switch (error) {
+        BridgeClientException(:final code) => code,
+        OnboardingObservationChanged() => 'firstUse.context_changed',
+        FormatException() => 'bridge.invalid_response',
+        _ => 'firstUse.unavailable',
       };
     } finally {
       if (mounted) {
@@ -103,10 +154,40 @@ class _LocalGameLogSetupPanelState extends State<LocalGameLogSetupPanel> {
     }
   }
 
+  Future<bool> _resetLogSources() async {
+    if (_busy || _errorCode != 'firstUse.invalid_state') return false;
+    await _run(OnboardingAction.resetLogSources);
+    final choiceCleared = _reply?.resetStatisticsChoiceCleared;
+    if (!mounted || _errorCode != null || choiceCleared == null) return false;
+    await _run(OnboardingAction.locateLogs);
+    return choiceCleared;
+  }
+
   @override
   Widget build(BuildContext context) {
     final copy = OnboardingCopy(Localizations.localeOf(context));
     final f = _reply?.facts;
+    final logCheckStatus = switch (f?.evidence) {
+      OnboardingEvidence.failed => onboardingFailureWithCode(
+        copy,
+        'firstUse.unavailable',
+        'failed',
+      ),
+      OnboardingEvidence.conflict => onboardingFailureWithCode(
+        copy,
+        'firstUse.evidence_required',
+        'conflict',
+      ),
+      OnboardingEvidence.missing when f?.scopeChecked == true =>
+        onboardingFailureWithCode(
+          copy,
+          'firstUse.evidence_required',
+          'missing',
+        ),
+      OnboardingEvidence.checking when f?.requiresFreshEvidence == true =>
+        copy.text('freshRequired'),
+      _ => null,
+    };
     final enabled =
         !_busy &&
         f?.activeMode == OnboardingMode.local &&
@@ -120,11 +201,24 @@ class _LocalGameLogSetupPanelState extends State<LocalGameLogSetupPanel> {
           style: Theme.of(context).textTheme.titleLarge,
         ),
         Text(copy.text('description.log')),
-        if (_error != null) Text(copy.text(_error!)),
+        if (_errorCode != null)
+          Text(onboardingFailureText(copy, _errorCode, alwaysShowCode: true))
+        else if (!_busy && f?.logReady == true && logCheckStatus != null)
+          Text(logCheckStatus),
+        if (_errorCode == 'firstUse.invalid_state')
+          GameLogResetButton(
+            copy: copy,
+            enabled: enabled,
+            onConfirmed: _resetLogSources,
+          ),
         if (_busy) Text(copy.text('busy')),
         if (f?.logDeferred == true)
           Text(copy.text('summary.detail.log.deferred')),
-        if (f?.handle != null) SelectableText(f!.handle!),
+        if (f?.handle != null)
+          SelectableText(
+            f!.handle!,
+            contextMenuBuilder: starBridgeTextContextMenu,
+          ),
         if (f?.version != null) Text(f!.version!),
         if (f?.localIdentityConfirmed == true)
           Text(copy.text('summary.detail.identity.confirmed')),
@@ -134,6 +228,7 @@ class _LocalGameLogSetupPanelState extends State<LocalGameLogSetupPanel> {
           copy: copy,
           candidates: f?.logCandidates,
           blocked: f?.logSearchBlocked ?? false,
+          logReady: f?.logReady ?? false,
           busy: _busy,
           enabled: enabled,
           onSelect: (index) => _run(OnboardingAction.selectLog, index),

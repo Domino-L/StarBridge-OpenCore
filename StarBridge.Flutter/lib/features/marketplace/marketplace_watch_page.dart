@@ -1,6 +1,10 @@
+import 'marketplace_context_menus.dart';
+import '../../design_system/interaction/starbridge_context_region.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_change_text.dart';
 
 import '../../design_system/icons/favorite_icon.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
@@ -14,6 +18,7 @@ import 'marketplace_port.dart';
 import 'marketplace_surfaces.dart';
 import 'marketplace_unified.dart';
 import 'marketplace_widgets.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 const _copy = <String, List<String>>{
@@ -84,7 +89,7 @@ class _WatchPageState extends State<MarketplaceWatchPage> {
 
   List<MarketWatchEntry> _sorted() {
     final entries = c.watchEntries;
-    final order = {for (final (i, id) in c.favorites.indexed) id: i};
+    final order = {for (final (i, id) in c.visibleFavorites.indexed) id: i};
     int recent(MarketWatchEntry a, MarketWatchEntry b) =>
         order[a.id]!.compareTo(order[b.id]!);
     switch (sort) {
@@ -109,6 +114,7 @@ class _WatchPageState extends State<MarketplaceWatchPage> {
 
   Future<void> _unfollow(MarketWatchEntry entry) async {
     final snapshot = c.watchSnapshot(entry.id);
+    final position = c.favorites.indexOf(entry.id);
     final name = entry.item == null
         ? marketText(context, 'thisItem')
         : marketName(entry.item!, marketLocale(context));
@@ -116,6 +122,14 @@ class _WatchPageState extends State<MarketplaceWatchPage> {
     final undo = watchText(context, 'undo');
     final text = watchText(context, 'unfollowed').replaceAll('{name}', name);
     await c.toggleFavorite(entry.id);
+    if (!mounted) return;
+    if (c.preferencesFailed) {
+      messenger?.showOnly(starBridgeTimedSnackBar(
+        tone: ActionTone.danger,
+        content: Text(marketText(context, 'preferencesFailed')),
+      ));
+      return;
+    }
     messenger?.showOnly(
       // QualityPass ②: 2.5 s, paused while pointed at so 撤销 stays reachable.
       starBridgeTimedSnackBar(
@@ -123,7 +137,7 @@ class _WatchPageState extends State<MarketplaceWatchPage> {
         action: SnackBarAction(
           label: undo,
           onPressed: () => unawaited(
-            c.toggleFavorite(entry.id, snapshot: snapshot),
+            c.toggleFavorite(entry.id, snapshot: snapshot, restoreAt: position),
           ),
         ),
       ),
@@ -169,7 +183,12 @@ class _WatchPageState extends State<MarketplaceWatchPage> {
           ),
         ),
       );
-      if (c.favorites.isEmpty) {
+      return MarketMotionCollection<MarketWatchEntry>(
+        rows: entries,
+        identity: (entry) => entry.id,
+        pending: (entry) => c.favoritePendingId == entry.id,
+        builder: (context, shown, motion) {
+      if (shown.isEmpty) {
         return ListView(
           children: [
             header,
@@ -204,13 +223,13 @@ class _WatchPageState extends State<MarketplaceWatchPage> {
               ),
               const SizedBox(height: 12),
               if (!narrow) _columns(context),
-              for (final entry in entries)
-                _WatchRow(
+              for (final entry in shown)
+                motion.wrap(entry, _WatchRow(
                   c,
                   entry,
                   narrow: narrow,
                   unfollow: () => _unfollow(entry),
-                ),
+                )),
               if (c.favorites.length > c.watchLimit)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -229,6 +248,8 @@ class _WatchPageState extends State<MarketplaceWatchPage> {
                 ),
             ],
           );
+        },
+      );
         },
       );
     },
@@ -268,7 +289,22 @@ class _WatchRow extends StatelessWidget {
   final VoidCallback unfollow;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StarBridgeContextMenu(
+      mergeSemantics: false,
+    semanticLabel: marketText(context, 'menuItem'),
+    entries: marketWatchMenu(
+      context,
+      c,
+      entry.id,
+      name: entry.item == null
+          ? ''
+          : marketName(entry.item!, marketLocale(context)),
+      unfollow: unfollow,
+    ),
+    child: _body(context),
+  );
+
+  Widget _body(BuildContext context) {
     final t = context.tokens;
     final item = entry.item;
     final name = item == null ? marketText(context, 'itemNameMissing') : marketName(item, marketLocale(context));
@@ -328,11 +364,12 @@ class _WatchRow extends StatelessWidget {
                 ),
                 style: const TextStyle(fontSize: 12.5),
               ),
-              Text(
+              MarketChangeText(
                 watchText(context, 'bestBid').replaceAll(
                   '{p}',
                   entry.highest == null ? '—' : marketPrice(context, entry.highest),
                 ),
+                numeric: true,
                 style: quiet,
               ),
             ],

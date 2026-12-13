@@ -29,6 +29,20 @@ class _RecordingPort implements OfficialFleetMembersPort {
   Future<void> close() async {}
 }
 
+/// A live-style port: rows age out against the module clock like a real Host.
+class _LivePort extends _RecordingPort
+    implements OfficialFleetMembersActivityPort {
+  _LivePort(super.inner);
+  @override
+  Stream<void> get runtimeChanges => const Stream.empty();
+  @override
+  Stream<void> get runtimeScopeInvalidations => const Stream.empty();
+  @override
+  void setRuntimeActivityVisible(bool visible) {}
+  @override
+  void retireRuntimeActivity() {}
+}
+
 Future<void> _pump(WidgetTester tester, Widget child, {double width = 1200}) {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 800);
@@ -61,7 +75,10 @@ void main() {
     addTearDown(module.dispose);
     await module.open('officialFleet:7');
     final reads = port.queries.length;
-    await _pump(tester, OfficialFleetOnlinePane(members: module.projection));
+    await _pump(
+      tester,
+      OfficialFleetOnlinePane(members: module.realtimeSummary),
+    );
     await tester.pump();
     await tester.pumpAndSettle();
     expect(port.queries, hasLength(reads), reason: 'No second read.');
@@ -86,20 +103,101 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a search in the member list is not who is online', (
+  testWidgets('aged-out live rows show unknown, not a smaller count or zero', (
     tester,
   ) async {
     final module = createOfficialFleetMembersModule(
-      InMemoryOfficialFleetMembersAdapter.forReview(),
+      _LivePort(InMemoryOfficialFleetMembersAdapter.forReview()),
+      now: tester.binding.clock.now,
     );
     addTearDown(module.dispose);
     await module.open('officialFleet:7');
-    await module.search('Nova');
-    await _pump(tester, OfficialFleetOnlinePane(members: module.projection));
+    await _pump(
+      tester,
+      OfficialFleetOnlinePane(members: module.realtimeSummary),
+    );
     await tester.pump();
-    expect(find.text('在线状态暂不可用'), findsOneWidget);
-    expect(find.textContaining('游戏中 ·'), findsNothing);
+    final fresh = module.realtimeSummary.value.visibleOnlineCount!;
+    expect(fresh, greaterThan(0));
+    expect(find.text('$fresh'), findsWidgets);
+
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pump();
+    expect(module.realtimeSummary.value.hasExpiredPresence, isTrue);
+    expect(find.text('—'), findsOneWidget);
+    expect(find.text('暂不可确认'), findsOneWidget);
+    expect(find.text('0'), findsNothing);
+    expect(find.textContaining(RegExp(r'游戏中 · \d')), findsNothing);
+    expect(find.textContaining(RegExp(r'在线 · \d')), findsNothing);
+
+    await module.refresh();
+    await tester.pump();
+    expect(module.realtimeSummary.value.hasExpiredPresence, isFalse);
+    expect(find.text('—'), findsNothing);
+    expect(find.text('$fresh'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+    module.dispose();
+    expect(tester.takeException(), isNull);
   });
+
+  // D487 B
+  testWidgets(
+    'search and paging keep the chat online sidebar and header count',
+    (tester) async {
+      final port = _RecordingPort(
+        InMemoryOfficialFleetMembersAdapter(
+          [
+            for (var index = 0; index < 51; index++)
+              OfficialFleetMember(
+                memberRef: 'member-$index',
+                callsign: 'Pilot $index',
+                gameId: '',
+                officialRankName: null,
+                officialRankValue: null,
+                presence: OfficialFleetMemberPresence.inGame,
+                server: const OfficialFleetMemberField(
+                  OfficialFleetMemberFieldState.unknown,
+                ),
+                ship: const OfficialFleetMemberField(
+                  OfficialFleetMemberFieldState.unknown,
+                ),
+                location: const OfficialFleetMemberField(
+                  OfficialFleetMemberFieldState.unknown,
+                ),
+                starBridgeConnected: true,
+                identityState: OfficialFleetMemberIdentityState.starBridge,
+                runtimePersonKey: index < 2
+                    ? 'same-verified-person'
+                    : 'person-$index',
+              ),
+          ],
+          runtimeCapabilities:
+              const OfficialFleetMemberRuntimeCapabilities.all(),
+        ),
+      );
+      final module = createOfficialFleetMembersModule(port);
+      addTearDown(module.dispose);
+      await module.open('officialFleet:7');
+      expect(port.queries, hasLength(2));
+      expect(module.realtimeSummary.value.members, hasLength(51));
+      expect(module.realtimeSummary.value.visibleOnlineCount, 50);
+      await module.search('Pilot 50');
+      expect(module.projection.value.members, hasLength(1));
+      await module.search('');
+      await module.goToPage(2);
+      expect(module.projection.value.query?.pageNumber, 2);
+      expect(module.realtimeSummary.value.visibleOnlineCount, 50);
+      final reads = port.queries.length;
+      await _pump(
+        tester,
+        OfficialFleetOnlinePane(members: module.realtimeSummary),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('游戏中 · 50'), findsOneWidget);
+      expect(find.text('在线状态暂不可用'), findsNothing);
+      expect(port.queries, hasLength(reads));
+    },
+  );
 
   testWidgets('without presence the column says so instead of guessing', (
     tester,
@@ -109,7 +207,10 @@ void main() {
     );
     addTearDown(module.dispose);
     await module.open('officialFleet:7');
-    await _pump(tester, OfficialFleetOnlinePane(members: module.projection));
+    await _pump(
+      tester,
+      OfficialFleetOnlinePane(members: module.realtimeSummary),
+    );
     await tester.pump();
     await tester.pumpAndSettle();
     expect(find.text('在线状态暂不可用'), findsOneWidget);

@@ -4,11 +4,15 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using StarBridge.Core.Friends;
 using StarBridge.HostRuntime.Account;
 
 internal sealed record DirectReadReceiptView(string TargetRef, long ReadThroughSequence, int UnreadCount)
-{ public int SchemaVersion => 1; }
+{
+    public int SchemaVersion => 1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? CoreReadThroughSequence { get; init; }
+}
 
 internal sealed partial class FriendsReader
 {

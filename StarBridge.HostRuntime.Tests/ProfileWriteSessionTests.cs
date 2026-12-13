@@ -18,7 +18,7 @@ internal static class ProfileWriteSessionTests
         for (var i = 0; i < 3; i++)
             Check(ReferenceEquals(session, await client.AuthorizeProfileWriteAsync(session, default)), "Repeated writes must reuse login");
         Check(calls == 0 && vault.Saves == 0, "Active writes must not exchange or persist temporary grants");
-        await Reject<ScmApiAuthenticationException>(() => client.AuthorizeProfileWriteAsync(
+        await Reject<ScmProfileWriteScopeMissingException>(() => client.AuthorizeProfileWriteAsync(
             session with { Capabilities = ["profile.read"] }, default));
         await Reject<OperationCanceledException>(() => client.AuthorizeProfileWriteAsync(session, new CancellationToken(true)));
 
@@ -50,7 +50,7 @@ internal static class ProfileWriteSessionTests
                     expired with { AuthorityId = "other-authority" }, default));
             }
             else
-                await Reject<ScmApiAuthenticationException>(() => refreshing.AuthorizeProfileWriteAsync(expired, default));
+                await Reject<ScmProfileWriteScopeMissingException>(() => refreshing.AuthorizeProfileWriteAsync(expired, default));
             Check(refreshes == 1, "Refresh must not loop or request a browser grant");
         }
         Console.WriteLine("PASS profile write daily session: reuse, missing grant, cancellation, refresh, revoked grant, owner and authority isolation");

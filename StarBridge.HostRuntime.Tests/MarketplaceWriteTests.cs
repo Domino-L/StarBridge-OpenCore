@@ -122,7 +122,8 @@ internal static partial class MarketplaceWriteTests
             var uri = new Uri("https://fixture.invalid/");
             var client = new OAuthPkceClient(new ScmHttpClient(handler), new Vault(), new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
             var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic", DateTimeOffset.UtcNow.AddHours(1),
-                mode == "noScope" ? ["trade.read"] : ["trade.read", "trade.write"]);
+                // Package B chat grants keep this fixture exercising its original behavior.
+                mode == "noScope" ? ["trade.read", "social.chat.read", "social.chat.write"] : ["trade.read", "trade.write", "social.chat.read", "social.chat.write"]);
             var reference = client.ChatPeerReference("fixture\nopaque", 909, 31);
             var input = BridgePayload.From(mode == "focus" ? (object)new { operation = "focus", @ref = reference }
                 : new { operation = "send", @ref = reference, content = " Hello ", orderNumber = "SO7", clientMessageId = "cxt04-message" });
@@ -141,7 +142,7 @@ internal static partial class MarketplaceWriteTests
             Check(handler.Calls == 0, "send/focus must not create REST requests");
             Check(socket.Writes == (mode is "noScope" or "focus" ? 0 : 1), "one send frame; never replayed");
             if (mode == "noScope") Check(requestedConnection == 0, "scope denied before requesting connection");
-            if (mode == "focus") Check(socket.Focused, "subscribe trusted peer");
+            if (mode == "focus") Check(socket.Subscribed, "push-only focus subscription");
         }
         finally { ScmChatConnection.ReplyTimeout = oldTimeout; }
     }
@@ -150,7 +151,7 @@ internal static partial class MarketplaceWriteTests
     {
         private readonly Channel<string> replies = Channel.CreateUnbounded<string>();
         internal int Writes;
-        internal bool Focused;
+        internal bool Subscribed;
         public Task ConnectAsync(Uri endpoint, CancellationToken token)
         { Check(endpoint.Host == "fixture.invalid" && endpoint.AbsolutePath == "/infra/ws/chat", "fake socket route"); return Task.CompletedTask; }
         public Task SendAsync(string text, CancellationToken token)
@@ -159,8 +160,8 @@ internal static partial class MarketplaceWriteTests
             var body = JsonNode.Parse(frame["content"]!.GetValue<string>())!;
             if (frame["type"]!.GetValue<string>() == "chat-subscribe")
             {
-                if (body["otherUserId"] is not null)
-                { Check(body["otherUserId"]!.GetValue<long>() == 909, "trusted subscribe peer"); Focused = true; }
+                Check(body["otherUserId"] is null, "subscribe must not enable automatic reads");
+                Subscribed = true;
                 return Task.CompletedTask;
             }
             Check(frame["type"]!.GetValue<string>() == "chat-send", "unexpected socket frame");
@@ -200,7 +201,8 @@ internal static partial class MarketplaceWriteTests
         var uri = new Uri("https://fixture.invalid/");
         var vault = new Vault();
         var client = new OAuthPkceClient(http, vault, new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
-        string[] scopes = ["profile.read", "profile.write", "trade.read", "trade.write", "checklist.write", "blocklist.write"];
+        // Package B chat grants keep this fixture exercising its original behavior.
+        string[] scopes = ["profile.read", "profile.write", "trade.read", "trade.write", "social.chat.read", "social.chat.write", "checklist.write", "blocklist.write"];
         var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic", DateTimeOffset.UtcNow.AddHours(mode == "expiredNoScope" ? -1 : 1),
             mode == "expiredNoScope" ? scopes.Where(s => s != (c.Area == "notices" ? "profile.write" : c.Area == "records" ? "blocklist.write" : "trade.write")).ToArray() :
             mode == "noScope" ? scopes.Where(s => s != "trade.write").ToArray() : scopes);

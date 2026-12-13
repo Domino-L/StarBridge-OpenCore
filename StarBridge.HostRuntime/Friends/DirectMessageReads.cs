@@ -3,6 +3,7 @@ namespace StarBridge.HostRuntime.Friends;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using StarBridge.HostRuntime.Account;
 using StarBridge.HostRuntime.PartyRooms;
 using StarBridge.HostRuntime.Chat;
@@ -23,7 +24,14 @@ internal sealed record DirectMessageView(long Sequence, string MessageId, bool I
 {
     public DirectCommunityInvitationView? CommunityInvitation { get; init; }
     public DirectRoomInvitationView? RoomInvitation { get; init; }
+    public DirectReplyView? ReplyTo { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ClientMessageId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? MessageType { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DirectTradeContextView? TradeContext { get; init; }
 }
+internal sealed record DirectTradeContextView(string Kind, string Reference, string? Label);
+/// <summary>Reply snapshot (todo 60): the original sender is only "incoming or mine".</summary>
+internal sealed record DirectReplyView(string MessageId, bool? Incoming, string Excerpt, bool Available);
 internal sealed record DirectCommunityInvitationView(string Title, string Summary, string InviteCode, DateTimeOffset? ExpiresAt);
 internal sealed record DirectRoomInvitationView(string Title, string Summary, string InvitationId, DateTimeOffset ExpiresAt);
 internal sealed record DirectHistoryView(string TargetRef, DirectMessageView[] Messages, long LatestSequence,
@@ -36,6 +44,7 @@ internal sealed partial class FriendsReader
         long Oldest = 0, long Newest = 0, string? Viewer = null, string DisplayName = "", string CredentialOwner = "");
     private readonly Dictionary<string, ConversationTarget> _conversations = new(StringComparer.Ordinal);
     private static AccountBridgeHostException ChatError(string code) => new("directMessages." + code);
+
     private static string ChatState(JsonElement value) => Text(value, "conversationState", 64) is var state &&
         state is "none" or "friend" or "accepted" or "request_incoming" or "request_outgoing" ? state : "unknown";
     internal static (string? Reference, long Before, long After) ParseChatRead(JsonElement payload)
@@ -154,6 +163,21 @@ internal sealed partial class FriendsReader
         return result;
     }
 
+    // A malformed optional reply is ignored; it never fails the page.
+    private static DirectReplyView? DirectReply(JsonElement entry)
+    {
+        if (!entry.TryGetProperty("replyTo", out var raw) || raw.ValueKind != JsonValueKind.Object ||
+            !raw.TryGetProperty("messageId", out var id) || id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: > 0 and <= 256 } messageId ||
+            !raw.TryGetProperty("excerpt", out var excerpt) || excerpt.ValueKind != JsonValueKind.String ||
+            excerpt.GetString() is not { Length: <= 320 } text || text.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')))
+            return null;
+        // Whose message it was only from an explicit boolean; otherwise the reader sees a neutral label.
+        bool? incoming = raw.TryGetProperty("senderIsReader", out var self) && self.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? self.ValueKind == JsonValueKind.False : null;
+        var available = raw.TryGetProperty("available", out var live) && live.ValueKind == JsonValueKind.True;
+        return new(messageId, incoming, text, available);
+    }
+
     private DirectHistoryView ParseHistory(JsonElement root, string reference, ConversationTarget target, long before, long after)
     {
         if (Text(root, "targetAccountId", 256) != target.Id) throw ChatError("data_invalid");
@@ -199,7 +223,7 @@ internal sealed partial class FriendsReader
                 }
             }
             return new DirectMessageView(sequence, id, sender == target.Id, MessageText(entry, "text", 4096), entry.GetProperty("createdAt").GetDateTimeOffset(), kind)
-            { CommunityInvitation = invitation, RoomInvitation = roomInvitation };
+            { CommunityInvitation = invitation, RoomInvitation = roomInvitation, ReplyTo = DirectReply(entry) };
         }).ToArray();
         var latest = root.GetProperty("latestSequence").GetInt64(); var oldest = root.GetProperty("oldestSequence").GetInt64();
         var hasOlder = root.GetProperty("hasOlder").GetBoolean();

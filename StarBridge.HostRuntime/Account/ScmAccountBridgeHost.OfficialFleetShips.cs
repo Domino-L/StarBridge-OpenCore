@@ -23,6 +23,8 @@ internal sealed partial class ScmAccountBridgeHost
             ClearOfficialFleetProfileTargets();
             throw new AccountBridgeHostException("communities.identityUnavailable");
         }
+        long navigationEpoch;
+        lock (_fleetNavigationGate) navigationEpoch = _fleetNavigationEpoch;
         // Where a failed read stopped, as a fixed name. Nothing from the response is recorded.
         var step = "ships-page";
         var session = RequireRelaySession(context);
@@ -77,14 +79,18 @@ internal sealed partial class ScmAccountBridgeHost
             {
                 var observed = fresh[pair.Value.Id];
                 var identity = observed.Identity;
-                if (identity.State != pair.Value.State || identity.Callsign != pair.Value.Callsign)
+                // The relay still reads the legacy shape for restricted owners.
+                var withheld = pair.Value.State == "restricted" && (identity.State == "restricted" ||
+                    identity.State == "visible" && !identity.CanOpenProfile);
+                if (!withheld && (identity.State != pair.Value.State || identity.Callsign != pair.Value.Callsign))
                     throw OfficialFleetMemberIdentity.Invalid();
                 observations[pair.Value.Id] = observed;
-                if (identity.State == "restricted")
+                if (withheld)
                 {
                     result.Add(pair.Key, new("restricted", "", null, null, null, pair.Value.Id));
                     continue;
                 }
+                if (!identity.CanOpenProfile) throw OfficialFleetMemberIdentity.Invalid();
                 step = "ships-binding";
                 var binding = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                     "StarBridge.OfficialFleet.SharedShipOwner.v1\n" + sourceRef + "\n" + pair.Key + "\n" + identity.BusinessSubjectId))).ToLowerInvariant();
@@ -114,9 +120,9 @@ internal sealed partial class ScmAccountBridgeHost
                 .Select(row => row.GetProperty("profileReference").GetString()).Where(value => value is not null).ToHashSet();
             var selected = observations.Values.Select(value => value.Identity).Where(identity =>
                 visible.Contains(OfficialFleetMemberReference(generation, sourceRef!, identity.MemberId))).ToDictionary(identity => identity.MemberId);
-            RememberFleetProfileTargets(context, generation, sourceRef!, observations.Values.Select(value => value.Identity)
-                .Where(identity => identity.State != "visible").ToDictionary(identity => identity.MemberId));
-            RememberFleetProfileTargets(context, generation, sourceRef!, selected);
+            RememberFleetProfileTargets(context, generation, sourceRef!, navigationEpoch, observations.Values.Select(value => value.Identity)
+                .Where(identity => !identity.CanOpenProfile).ToDictionary(identity => identity.MemberId));
+            RememberFleetProfileTargets(context, generation, sourceRef!, navigationEpoch, selected);
             Current(); CommitSharingSession(session, response.ActiveSession); Current();
             return response.Result;
         }

@@ -1,61 +1,74 @@
+// dart format width=120
+import '../../shared/discarded_async_result.dart';
+
 import 'dart:async';
-import 'dart:math';
+import 'dart:math' show max;
 
 import 'package:flutter/widgets.dart';
 
+import 'marketplace_chat_thread_log.dart';
+import 'marketplace_chat_focus.dart';
+import 'marketplace_chat_activity.dart';
+import 'marketplace_chat_outgoing.dart';
+import 'marketplace_chat_operations.dart';
+import 'marketplace_chat_read_state.dart';
+import 'marketplace_chat_unread.dart';
+import 'marketplace_chat_total_retry.dart';
+import 'marketplace_chat_refresh.dart';
+import 'marketplace_chat_recovery.dart';
+import 'marketplace_chat_sending.dart';
+import 'marketplace_chat_contacts.dart';
+import 'marketplace_read_round.dart';
+import 'marketplace_chat_page.dart';
+import 'marketplace_chat_periodic.dart';
 import 'marketplace_port.dart';
 import 'marketplace_trades_controller.dart' show marketplaceAppBinding;
+export 'marketplace_chat_outgoing.dart' show MarketChatAttachment, MarketChatOutgoing;
 
-/// A message this client sent and is still waiting on, or one SCM refused or
-/// never answered. Never resent automatically; the user decides.
-/// An order number to send along with the next message (订单详情, or the
-/// composer's 附上订单); the receiver sees SCM's order card.
-class MarketChatAttachment {
-  const MarketChatAttachment(this.orderNumber, this.label);
-  final String orderNumber;
-  final String label;
-}
-
-class MarketChatOutgoing {
-  MarketChatOutgoing(this.content, {this.orderNumber}) : clientMessageId = _newId();
-  final String content;
-  final String? orderNumber;
-
-  /// SCM's key for this one message: a manual resend keeps it, so SCM
-  /// stores the message once however often it is sent (SCM spec §6.2).
-  final String clientMessageId;
-  String status = 'sending'; // sending | rejected | uncertain
-  String? reason;
-
-  static final _random = Random.secure();
-  static String _newId() => [
-    for (var i = 0; i < 16; i++)
-      _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ].join();
-}
-
-/// SCM trade messages (0.7.2 G9): the conversation list, one open thread with
-/// older pages, sends and read marks. Live pushes carry the message and are
-/// merged at once (no round trip, user decision 2026-10-21 "无延迟同步");
-/// REST reads only reconcile, merging by message id so nothing flickers back.
+/// SCM conversations, paged history, sends and read marks; pushes merge at once.
 class MarketplaceChatController extends ChangeNotifier
-    with WidgetsBindingObserver {
-  MarketplaceChatController(this.port) {
+    with MarketplaceChatSending, MarketplaceChatContacts, WidgetsBindingObserver {
+  MarketplaceChatController(this.port, {this.onUnifiedOpen}) {
     _pushes = port.chatPushes.listen(_onPush);
   }
+  @override
   final MarketplaceChatPort port;
+  @override
+  final bool Function(MarketRow, MarketChatAttachment?)? onUnifiedOpen;
+  bool get unified => onUnifiedOpen != null;
   late final StreamSubscription<MarketRow> _pushes;
   Timer? _reconcile, _periodic;
   static const reconciliationInterval = Duration(seconds: 120);
   static const maxCatchUpPages = 10;
   bool _visible = false, _foreground = true, _autoBlocked = false;
   bool _refreshing = false, _resyncQueued = false, _catchUpQueued = false;
-  final _anchors = <String, int>{};
+  bool _recoverInRound = false, _periodicNewestQueued = false;
+  int? _historyBefore;
+  ({int? before})? _failedHistory;
+  final _logs = TradeChatThreadLogs();
+  int _interrupt = 0;
+  bool _wasHidden = false;
+  final _focus = TradeChatFocus();
+  late final activity = TradeChatActivity(
+    focus: _focus,
+    unread: _unread,
+    reference: () => openRef,
+    visible: () => readVisible,
+    row: () => openConversation,
+    messages: () => thread,
+    port: port,
+    read: (ref) => _focusAndRead(ref, authorize: true),
+    changed: _notify,
+  );
+  late final _recovery = TradeChatRecoveryReads(() => !_disposed && !_autoBlocked);
+  Completer<void>? _listDone;
+  String? get focusReadError => _focus.error;
   int _threadGeneration = 0;
-  int? _gapBefore, _gapAnchor, _queuedAnchor;
-  int? get gapStartId => _gapBefore;
-  bool get hasGap => _gapBefore != null;
-
+  TradeChatThreadLog? get _log => _logs[openRef];
+  int? get gapStartId => _log?.gapStartId;
+  Set<int> get gapStartIds => _log?.gapStartIds ?? const {};
+  bool get hasHiddenEarlierRows => _log?.hasHiddenEarlierRows ?? false;
+  bool get hasGap => _log?.hasGap ?? false;
   WidgetsBinding? _lifecycle;
   void attachLifecycle(WidgetsBinding binding) {
     if (identical(_lifecycle, binding)) return;
@@ -66,17 +79,32 @@ class MarketplaceChatController extends ChangeNotifier
     if (state != null) didChangeAppLifecycleState(state);
   }
 
+  bool get readVisible => !_disposed && _visible && _foreground;
   void setVisible(bool value) {
     attachLifecycle(WidgetsBinding.instance);
+    if (!value) activity.leaving();
+    final returned = value && _wasHidden;
+    _wasHidden = !value;
+    if (returned) _markStale();
     _visible = value;
+    _totalRetry.setActive(readVisible);
+    _notify();
     _ensurePeriodic();
+    if (value && _foreground && (returned || hasGap)) {
+      unawaited(_refresh());
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) activity.leaving();
+    final returned = !_foreground && state == AppLifecycleState.resumed;
+    if (returned) _markStale();
     _foreground = state == AppLifecycleState.resumed;
+    _totalRetry.setActive(_foreground && !_wasHidden);
+    _notify();
     _ensurePeriodic();
-    if (_foreground && _visible) unawaited(_refresh());
+    if (returned) unawaited(_visible ? _refresh() : _totalRetry.retry(wake: true));
   }
 
   void _ensurePeriodic() {
@@ -85,62 +113,73 @@ class MarketplaceChatController extends ChangeNotifier
       _periodic = null;
       return;
     }
-    _periodic ??= Timer.periodic(
-      reconciliationInterval,
-      (_) {
-        if (_visible && _foreground) unawaited(_refresh(catchUp: false));
-      },
+    _periodic ??= tradeChatPeriodicTimer(
+      interval: reconciliationInterval,
+      active: () => _visible && _foreground,
+      repair: () => (_log?.stale ?? false) || hasGap || threadRecovering || threadFailed || focusReadError != null,
+      refresh: (limit) => _refresh(periodic: true, pageLimit: limit),
+      repairLimit: maxCatchUpPages,
     );
   }
 
   void _authorizationFailure(Object e) {
-    if (e is MarketplaceTradeError &&
-        const {
-          'marketplace.forbidden',
-          'marketplace.sign_in_required',
-          'marketplace.reauthorize_required',
-        }.contains(e.code)) {
+    if (TradeChatReadState.isRecovering(e, _accountPhase)) return;
+    if (isTradeChatAuthorizationFailure(e)) {
       _autoBlocked = true;
       _reconcile?.cancel();
       _ensurePeriodic();
     }
   }
 
-  static int _compare(MarketRow a, MarketRow b) {
-    int? time(MarketRow row) {
-      final value = row['time'];
-      // Host preserves JSON epoch milliseconds or ISO text from SCM.
-      return value is num && value.isFinite
-          ? value.toInt() * 1000
-          : DateTime.tryParse('$value')?.microsecondsSinceEpoch;
+  bool _pushedDuringLoad = false;
+  int? serverUnread;
+  final _unread = TradeChatUnreadLedger();
+  late final _totalRetry = TradeChatTotalRetry(
+    () => _unread.refresh(loadUnread),
+    () => _recovery.allowRetry() && _foreground,
+  );
+  @override
+  List<MarketRow> conversations = const [];
+  bool loading = false;
+  final _listRead = TradeChatReadState(), _threadRead = TradeChatReadState();
+  TradeChatAccountPhase _accountPhase = TradeChatAccountPhase.unknown;
+  bool get failed => _listRead.reason(_accountPhase) == TradeChatReadReason.failed;
+  bool get recovering => _listRead.reason(_accountPhase) == TradeChatReadReason.recovering;
+  String? get error => _listRead.code;
+  bool get threadFailed => _threadRead.reason(_accountPhase) == TradeChatReadReason.failed;
+  String? get threadError => _threadRead.code;
+  bool get threadRecovering => _threadRead.reason(_accountPhase) == TradeChatReadReason.recovering;
+  void updateAccountPhase(TradeChatAccountPhase phase) {
+    if (_disposed || phase == _accountPhase) return;
+    if (phase == TradeChatAccountPhase.recovering || phase == TradeChatAccountPhase.confirming) {
+      _markStale();
     }
-
-    final at = time(a), bt = time(b);
-    final order = at != null && bt != null ? at.compareTo(bt) : 0;
-    return order == 0 ? _id(a).compareTo(_id(b)) : order;
+    _accountPhase = phase;
+    if (_recovery.update(phase) && !_autoBlocked) {
+      if (_refreshing) {
+        _recoverInRound = true;
+      } else {
+        unawaited(_refresh());
+      }
+    }
+    _notify();
   }
 
-  bool _pushedDuringLoad = false;
+  void _markStale() {
+    _interrupt++;
+    _logs.markStale();
+    _focus.stale();
+  }
 
-  /// SCM's own unread total, pushed live; null until the first push.
-  int? serverUnread;
-
-  List<MarketRow> conversations = const [];
-  bool loading = false, failed = false;
-  String? error;
-
+  @override
   String? openRef;
+
   /// The order to attach, bound to the conversation it was picked for; it
   /// never rides along to another one (CX-HALL-FIX2-REVIEW P2).
   MarketChatAttachment? _attachment;
   String? _attachmentRef;
-  // Its own conversation, or the one waiting to open (a detached window
-  // reads the pending request's order before opening it).
-  MarketChatAttachment? get attachment => _attachmentRef == null ||
-          _attachmentRef == openRef ||
-          _attachmentRef == pendingRef
-      ? _attachment
-      : null;
+  MarketChatAttachment? get attachment =>
+      _attachmentRef == null || _attachmentRef == openRef || _attachmentRef == pendingRef ? _attachment : null;
   set attachment(MarketChatAttachment? value) {
     _attachment = value;
     _attachmentRef = value == null ? null : openRef;
@@ -156,38 +195,23 @@ class MarketplaceChatController extends ChangeNotifier
   /// changes and the trade-chat view opens [pendingRef] once.
   final requests = ValueNotifier<int>(0);
   String? pendingRef;
-  List<MarketRow> thread = const [];
-  bool threadLoading = false, threadFailed = false, threadEnd = false;
-  final outgoing = <MarketChatOutgoing>[];
+  List<MarketRow> get thread => _log?.messages ?? const [];
+  @override
+  Iterable<MarketRow> get sendHistory => thread;
+  List<({int? gapStartId, List<MarketRow> messages})> get threadSegments => _log?.segments ?? const [];
+  bool get threadUnconfirmed => _log?.covered.isEmpty ?? false;
+  bool threadLoading = false;
+  bool get threadEnd => _log?.uiEnd ?? false;
+  bool get canAutoLoadOlder => !threadLoading && (_log?.canAutoLoadOlder ?? true);
   bool _disposed = false;
   int _epoch = 0;
-
   bool get supported => port.chatSupported;
-
-  int get unread =>
-      serverUnread ??
-      conversations.fold(
-        0,
-        (sum, row) => sum + ((row['unread'] as num?)?.toInt() ?? 0),
-      );
-
-  static int _id(MarketRow message) => (message['id'] as num?)?.toInt() ?? 0;
-
-  /// SCM's limit on one message, in UTF-16 code units like SCM and the Host.
+  int get unread => _unread.displayTotal(serverUnread, conversations);
+  ({bool pending, bool timer}) get totalConfirmation => _totalRetry.state;
   static const maxLength = 150;
-
-  /// Message ids already shown, newest last (bounded, as SCM's Web does):
-  /// a repeated event changes nothing a second time (SCM spec §6.3).
-  final _seen = <int>{};
-  bool _remember(int id) {
-    if (id <= 0) return true;
-    if (!_seen.add(id)) return false;
-    if (_seen.length > 1000) _seen.remove(_seen.first);
-    return true;
-  }
-
+  final _seen = TradeChatSeenMessages();
   void _onPush(MarketRow push) {
-    if (_disposed) return;
+    if (_disposed || unified) return;
     switch (push['kind']) {
       case 'message':
         final reference = push['ref'];
@@ -195,56 +219,73 @@ class MarketplaceChatController extends ChangeNotifier
         if (reference is! String || message is! Map) return;
         _merge(reference, message.cast<String, Object?>(), push['name']);
       case 'unread':
-        serverUnread = (push['count'] as num?)?.toInt();
+        _unread.pushed();
+        serverUnread = switch ((push['count'] as num?)?.toInt()) {
+          final c? => max(0, c),
+          _ => null,
+        };
+        if (serverUnread != null) _totalRetry.cancel();
         _notify();
       default:
-        unawaited(_refresh());
+        if (loading) _pushedDuringLoad = true;
+        unawaited(_refresh(freeze: push['kind'] == 'resync'));
     }
   }
 
-  /// Shows one message now: in the open thread and as the conversation's
-  /// latest line, moved to the top. Each server message counts once; my own
+  /// Shows one message now in the thread; only a newer message replaces the
+  /// conversation summary and moves it to the top. Each message counts once; my own
   /// (sent here or synced from another session) never adds unread, and a
   /// pending send is confirmed only by its own reply (SCM spec §6.3).
   void _merge(String reference, MarketRow message, Object? name) {
-    final id = _id(message);
+    final id = TradeChatThreadLog.id(message);
     final open = reference == openRef;
-    if (open && thread.any((m) => _id(m) == id && id > 0)) {
-      if (message['attachmentMissing'] == true) {
-        thread = [for (final row in thread)
-          if (_id(row) == id) {...row, 'attachmentMissing': true} else row];
-      }
+    final log = _logs.obtain(reference, keep: openRef);
+    final duplicate = id > 0 && log.contains(id);
+    // A refreshed list can omit our private summary ID. Keep the cached
+    // newest row as the tie-breaker before adding this incoming message.
+    final cachedNewest = log.messages.fold<MarketRow?>(
+      null,
+      (newest, row) => newest == null || compareTradeChatMessages(row, newest) > 0 ? row : newest,
+    );
+    log.merge(message);
+    if (open) unawaited(reconcileSendHistory([message]));
+    if (duplicate) {
+      _notify();
       return;
     }
-    if (!_remember(id)) return;
+    if (!_seen.remember(id)) return;
     final mine = message['mine'] == true;
-    if (open) {
-      thread = [...thread, message]..sort(_compare);
-      if (!hasGap && !threadLoading && !_catchUpQueued) {
-        _anchors[reference] = thread.map(_id).reduce(max);
-      }
-    }
     final index = conversations.indexWhere((row) => row['ref'] == reference);
     final previous = index >= 0 ? conversations[index] : null;
-    final unreadBefore = (previous?['unread'] as num?)?.toInt() ?? 0;
+    final newer =
+        previous == null ||
+        (previous['lastMessage'] == null && previous['lastTime'] == null) ||
+        compareTradeChatMessages(message, {
+              'time': previous['lastTime'],
+              'id': previous['_lastMessageId'] ?? cachedNewest?['id'],
+            }) >
+            0;
+    final unreadBefore = TradeChatUnreadLedger.rawCount(previous);
     final row = <String, Object?>{
       ...?previous,
       'ref': reference,
-      if (previous == null) 'name': name,
-      'lastMessage': message['content'],
-      'lastTime': message['time'],
-      'unread': open
-          ? 0
-          : (mine || message['read'] == true ? unreadBefore : unreadBefore + 1),
+      if (previous == null) ...{'name': name, '_provisional': true},
+      if (newer) ...{'lastMessage': message['content'], 'lastTime': message['time'], '_lastMessageId': id},
+      '_rawUnread': mine || message['read'] == true ? unreadBefore : unreadBefore + 1,
     };
     conversations = [
-      row,
+      if (newer) row,
       for (var i = 0; i < conversations.length; i++)
-        if (i != index) conversations[i],
+        if (i != index) conversations[i] else if (!newer) row,
     ];
     if (loading) _pushedDuringLoad = true;
-    // A new conversation needs SCM's full row (ban history, presence, …).
     if (previous == null) _scheduleReconcile();
+    if (!mine && message['read'] != true) {
+      _unread.messageReceived(reference, id: id);
+      if (serverUnread != null) serverUnread = serverUnread! + 1;
+      unawaited(_unread.refresh(loadUnread));
+      if (open) _focus.messageMerged();
+    }
     _notify();
   }
 
@@ -257,6 +298,7 @@ class MarketplaceChatController extends ChangeNotifier
     });
   }
 
+  @override
   MarketRow? get openConversation {
     for (final row in conversations) {
       if (row['ref'] == openRef) return row;
@@ -267,275 +309,335 @@ class MarketplaceChatController extends ChangeNotifier
   /// 在 SCM 打开: the open conversation on the SCM site (the Host turns the
   /// reference into SCM's own link). A Host without that answers
   /// invalid_request; then the SCM home page opens as before.
-  Future<void> openInScm() async {
-    final reference = openRef;
-    if (reference == null) return openScm?.call();
-    try {
-      await port.chat('openScm', {'ref': reference});
-    } on MarketplaceTradeError catch (e) {
-      if (e.code == 'marketplace.invalid_request') openScm?.call();
-    } on Object {
-      // The browser opens or it does not; nothing to show here.
-    }
-  }
-
-  /// The open conversation's block when this client can lift it here
-  /// (the Host sends blockRef only while I block the member).
-  String? get blockRef {
-    final records = port;
-    if (records is! MarketplaceRecordsPort ||
-        !(records as MarketplaceRecordsPort).recordsSupported) {
-      return null;
-    }
-    return switch (openConversation?['blockRef']) {
-      final String ref when ref.isNotEmpty => ref,
-      _ => null,
-    };
-  }
-
-  bool unblocking = false;
-
-  /// 解除拉黑 from the conversation; true when SCM confirmed. The list is read
-  /// again either way, so the banner shows SCM's state.
-  Future<bool> unblock() async {
-    final reference = blockRef;
-    if (reference == null || unblocking) return false;
-    unblocking = true;
-    _notify();
-    var confirmed = false;
-    try {
-      final data = await (port as MarketplaceRecordsPort).records('unblock', {
-        'ref': reference,
-      });
-      confirmed = data['confirmed'] == true;
-    } on Object {
-      // The read below shows the real state.
-    } finally {
-      unblocking = false;
-      if (!_disposed) await loadConversations();
-    }
-    return confirmed;
-  }
+  Future<void> openInScm() => openTradeChatInScm(port, openRef, openScm);
 
   /// [unread] as a listenable, for the 交易消息 group and other badges.
   final unreadValue = ValueNotifier<int>(0);
-
   void _notify() {
     if (_disposed) return;
+    conversations = _unread.displayRows(conversations, readVisible ? openRef : null);
     unreadValue.value = unread;
     notifyListeners();
   }
 
-  static List<MarketRow> _rows(MarketRow data) => [
-    for (final row in data['rows'] as List? ?? const [])
-      if (row is Map) row.cast<String, Object?>(),
-  ];
-
-  /// SCM's unread total, for the sidebar before any push arrived.
-  Future<void> loadUnread() async {
+  Future<void> loadUnread({MarketplaceReadRound? round}) async {
+    if (unified) return;
     if (marketplaceAppBinding() case final binding?) attachLifecycle(binding);
-    final epoch = _epoch;
+    final retry = _totalRetry.revision;
+    final query = _captureUnreadQuery();
     try {
-      final data = await port.chat('unread');
-      if (_disposed || epoch != _epoch) return;
-      serverUnread = (data['count'] as num?)?.toInt();
-      _notify();
+      await readTradeChatTotal(
+        _recovery,
+        round,
+        () => port.chat('unread'),
+        query.apply,
+        confirmLate: round == null && _totalRetry.state.pending,
+      );
+      _totalRetry.failed(retry); // Invalid/superseded totals cannot settle it.
     } on Object catch (e) {
-      if (_disposed || epoch != _epoch) return;
+      if (e is DiscardedAsyncResult) return;
+      if (!query.currentFailure(e)) return;
       _authorizationFailure(e);
-      // The next push or read corrects it.
+      _totalRetry.failed(retry);
     }
   }
 
-  Future<void> loadConversations({bool automatic = false}) async {
-    if (automatic && _autoBlocked) return;
-    if (loading) return;
+  /// A push, a confirmed read or a newer total query can supersede this query.
+  ValueChanged<int> captureUnreadQuery() => _captureUnreadQuery().apply;
+  ({ValueChanged<int> apply, bool Function(Object) currentFailure}) _captureUnreadQuery() {
     final epoch = _epoch;
+    return captureTradeChatTotalQuery(_unread, _recovery, () => !_disposed && epoch == _epoch, (count) {
+      serverUnread = max(0, count);
+      _totalRetry.cancel();
+      _notify();
+    }, loadUnread);
+  }
+
+  ValueChanged<MarketRow> captureRelayedConversations() {
+    final epoch = _epoch, started = _unread.listLoadStarted();
+    return (data) {
+      if (_disposed || epoch != _epoch) return;
+      conversations = _unread.listRows(chatRows(data), conversations, started);
+      _notify();
+    };
+  }
+
+  VoidCallback captureRead(String reference) {
+    final epoch = _epoch;
+    final received = _unread.received(reference);
+    final through = (_logs[reference]?.messages ?? const <MarketRow>[]).fold<int>(
+      0,
+      (id, row) => max(id, TradeChatThreadLog.id(row)),
+    );
+    return () {
+      if (_disposed || epoch != _epoch) return;
+      if (received == _unread.received(reference)) {
+        _unread.readConfirmed(reference, through: through);
+        final (rows, _) = TradeChatUnreadLedger.clearRow(conversations, reference);
+        conversations = rows;
+      }
+      _notify();
+      _totalRetry.begin();
+      // The read owns this first query even after leaving; only retries pause.
+      unawaited(_unread.refresh(loadUnread));
+    };
+  }
+
+  @override
+  Future<void> loadConversations({bool automatic = false, MarketplaceReadRound? round}) async {
+    if (loading) {
+      await _listDone?.future;
+      return;
+    }
+    if (automatic && _autoBlocked) return;
+    if (!automatic) {
+      _autoBlocked = false;
+      unawaited(_totalRetry.retry(wake: true));
+    }
+    final done = _listDone = Completer<void>();
+    final epoch = _epoch, started = _unread.listLoadStarted();
     loading = true;
-    failed = false;
+    _listRead.clear();
     _pushedDuringLoad = false;
     _notify();
+    var discarded = false;
     try {
-      final data = await port.chat('conversations');
+      final data = await _recovery.read(round, () => port.chat('conversations'));
       if (_disposed || epoch != _epoch) return;
-      conversations = _rows(data);
-      if (!automatic) _autoBlocked = false;
+      conversations = _unread.listRows(chatRows(data), conversations, started);
       _ensurePeriodic();
-      error = null;
+      _listRead.clear();
       if (_pushedDuringLoad) _scheduleReconcile();
-    } on MarketplaceTradeError catch (e) {
+    } on Object catch (e) {
+      if (e is DiscardedAsyncResult) {
+        discarded = true;
+        return;
+      }
       if (_disposed || epoch != _epoch) return;
-      failed = true;
-      error = e.code;
+      _listRead.fail(e);
       _authorizationFailure(e);
-    } on Object {
-      if (_disposed || epoch != _epoch) return;
-      failed = true;
     } finally {
+      if (!done.isCompleted) done.complete();
       if (!_disposed && epoch == _epoch) {
         loading = false;
-        _notify();
+        _listDone = null;
+        if (!discarded) _notify();
       }
     }
   }
 
-  /// Opens a thread: newest page, SCM read mark, and live focus so SCM marks
-  /// further messages from this member read while it stays open.
+  /// Opens the newest page and subscribes; opening never authorizes a read.
   Future<void> open(String reference) async {
+    if (openRef != reference) activity.leaving();
+    if (openRef != null && openRef != reference) {
+      unawaited(quietTradeChatWork(() => _focus.serialize(() => port.chat('focus'))));
+    }
     if (_attachmentRef != null && _attachmentRef != reference) {
       attachment = null;
     }
     _threadGeneration++;
+    _failedHistory = null;
+    _focus.reset(opening: true);
     threadLoading = false;
-    _catchUpQueued = false;
-    _gapBefore = _gapAnchor = _queuedAnchor = null;
-    _autoBlocked = false; // Explicit open permits one new authorization probe.
+    _catchUpQueued = _periodicNewestQueued = false;
+    _autoBlocked = false;
+    _logs.obtain(reference);
+    switchChatSendOwner(reference);
     openRef = reference;
-    thread = const [];
-    threadEnd = false;
-    outgoing.clear();
+    _markStale();
     _notify();
-    final generation = _threadGeneration;
     await _loadThread(reconcile: true);
-    if (openRef != reference ||
-        _disposed ||
-        generation != _threadGeneration ||
-        _autoBlocked) {
-      return;
-    }
-    _ensurePeriodic();
-    unawaited(_quiet(() => port.chat('focus', {'ref': reference})));
-    final row = openConversation;
-    if ((row?['unread'] as num? ?? 0) > 0) {
-      await _quiet(() => port.chat('read', {'ref': reference}));
-      if (!_disposed && !_autoBlocked && _foreground) {
-        unawaited(loadConversations(automatic: true));
+    if (!_disposed && !_autoBlocked) _ensurePeriodic();
+  }
+
+  Future<void> _focusAndRead(String reference, {bool authorize = false}) {
+    final generation = _threadGeneration, interrupt = _interrupt;
+    return _focus.run(
+      authorize: authorize,
+      eligible: () =>
+          !_disposed &&
+          !_autoBlocked &&
+          focusReadError == null &&
+          openRef == reference &&
+          generation == _threadGeneration &&
+          interrupt == _interrupt &&
+          _visible &&
+          _foreground,
+      recovery: _recovery,
+      focus: () => _totalRetry.subscribed(() => port.chat('focus', {'ref': reference})),
+      focusFailed: (e) {
+        if (e is DiscardedAsyncResult) return true;
+        if (_focusReadRefused(e)) return true;
+        _authorizationFailure(e);
+        return TradeChatReadState.isRecovering(e, _accountPhase) || isTradeChatAuthorizationFailure(e);
+      },
+      row: () => _unread.readRow(openConversation),
+      read: (admitted) => _markRead(reference, admitted),
+    );
+  }
+
+  bool _focusReadRefused(Object error) {
+    if (!_focus.refused(error)) return false;
+    _notify();
+    return true;
+  }
+
+  Future<bool> _markRead(String reference, bool Function() admitted) async {
+    final epoch = _epoch, apply = captureRead(reference);
+    final generation = _threadGeneration;
+    try {
+      final result = await _recovery.read(
+        null,
+        () => _focus.readOnce(
+          (_epoch, reference),
+          () =>
+              _unread.protectWrite(reference, () => admittedTradeChatRead(port, {'ref': reference}, admitted), _notify),
+        ),
+      );
+      if (result['confirmed'] == true) apply();
+      return result['confirmed'] == true;
+    } on Object catch (e) {
+      if (e is DiscardedAsyncResult) return false;
+      if (!_disposed && epoch == _epoch && generation == _threadGeneration) {
+        if (_focusReadRefused(e)) return false;
+        _authorizationFailure(e);
       }
+      return false;
     }
   }
 
   Future<void> close() async {
     if (openRef == null) return;
+    activity.leaving();
     // Only the closing conversation's own order; one already picked for a
     // pending conversation (交易单「私信对方」) survives.
     if (_attachmentRef == openRef) attachment = null;
     _threadGeneration++;
+    _failedHistory = null;
+    _focus.reset();
     threadLoading = false;
     _catchUpQueued = false;
-    _gapBefore = _gapAnchor = _queuedAnchor = null;
+    switchChatSendOwner(null);
+    _periodicNewestQueued = false;
     openRef = null;
-    thread = const [];
-    outgoing.clear();
     _notify();
-    await _quiet(() => port.chat('focus'));
+    await quietTradeChatWork(() => _focus.serialize(() => port.chat('focus')));
   }
 
-  Future<void> loadOlder() async {
-    if (threadLoading || thread.isEmpty || threadEnd && !hasGap) return;
-    await _loadThread(before: _gapBefore ?? thread.map(_id).reduce(min));
+  Future<void> loadOlder({bool automatic = false}) async {
+    if (automatic && !canAutoLoadOlder) return;
+    if (threadLoading || threadEnd && !hasGap && !(_log?.stale ?? true)) return;
+    await _loadThread();
+  }
+
+  Future<void> retryHistory() async {
+    _autoBlocked = false;
+    final owner = captureChatSendOwner(), reference = openRef;
+    await retryPendingDrafts();
+    if (!owner() || openRef != reference) return;
+    await _loadThread(reconcile: true, retry: _failedHistory);
+    _ensurePeriodic();
   }
 
   Future<void> _loadThread({
-    int? before,
     bool reconcile = false,
-    int? anchorOverride,
+    int pageLimit = maxCatchUpPages,
+    MarketplaceReadRound? sharedRound,
+    bool periodic = false,
+    bool newestOnly = false,
+    ({int? before})? retry,
   }) async {
-    final reference = openRef;
-    if (reference == null || _disposed || _autoBlocked) return;
+    final reference = openRef, log = _log;
+    if (reference == null || log == null || _disposed || _autoBlocked) return;
     if (threadLoading) {
-      if (reconcile) {
+      if (periodic) {
+        if (_historyBefore != null) _periodicNewestQueued = true;
+      } else if (reconcile) {
         _catchUpQueued = true;
-        final anchor = anchorOverride ?? _gapAnchor ?? _anchors[reference];
-        if (anchor != null) {
-          _queuedAnchor = min(_queuedAnchor ?? anchor, anchor);
-        }
       }
       return;
     }
     final epoch = _epoch, generation = _threadGeneration;
-    bool current() =>
-        !_disposed &&
-        epoch == _epoch &&
-        generation == _threadGeneration &&
-        openRef == reference;
-    // Keep the pre-reconnect anchor fixed while live messages arrive.
-    final anchor = reconcile
-        ? (anchorOverride ?? _gapAnchor ?? _queuedAnchor ?? _anchors[reference])
-        : _gapAnchor;
-    var cursor = before;
+    final interrupt = _interrupt;
+    bool owner() => !_disposed && epoch == _epoch && generation == _threadGeneration && openRef == reference;
+    bool current() => owner() && interrupt == _interrupt;
     _catchUpQueued = false;
-    _queuedAnchor = null;
     threadLoading = true;
-    threadFailed = false;
+    _threadRead.clear();
     _notify();
+    final round = sharedRound ?? MarketplaceReadRound();
+    var discarded = false;
+    final plan = periodic && !newestOnly ? _focus.periodicPages(log) : null;
+    var newestApplied = false;
     try {
-      final pages = reconcile && anchor != null ? maxCatchUpPages : 1;
-      for (var i = 0; i < pages; i++) {
-        if (reconcile && !_foreground) {
-          _catchUpQueued = true;
-          _queuedAnchor = anchor;
-          return;
-        }
-        final data = await port.chat('history', {
-          'ref': reference,
-          'before': ?cursor,
-        });
+      for (var i = 0; i < (plan?.length ?? (reconcile ? pageLimit : 1)); i++) {
+        if (reconcile && !_foreground || periodic && !_visible) return;
+        final cursor = i == 0 && retry != null
+            ? retry.before
+            : newestOnly
+            ? null
+            : plan != null
+            ? plan[i]
+            : log.historyCursor(reconcile);
+        // An empty first snapshot may race the first push or send receipt.
+        final allowEmptyLatest = log.messages.isEmpty && log.covered.isEmpty;
+        _historyBefore = cursor;
+        final data = await _recovery.read(round, () => port.chat('history', {'ref': reference, 'before': ?cursor}));
         if (!current()) return;
-        final page = _rows(data).where((m) => _id(m) > 0).take(20).toList();
-        final byId = <int, MarketRow>{
-          for (final m in page) _id(m): m,
-          for (final m in thread) _id(m): m,
-        };
-        for (final m in page) {
-          _remember(_id(m));
+        final rows = chatRows(data);
+        log.apply(rows, before: cursor, allowEmptyLatest: allowEmptyLatest);
+        _failedHistory = null;
+        log.periodic.applied(cursor, rows.isEmpty);
+        if (log.periodic.paused) log.autoLoadPaused = true;
+        await reconcileSendHistory(rows);
+        if (!current()) return;
+        for (final row in rows) {
+          _seen.remember(TradeChatThreadLog.id(row));
         }
-        thread = byId.values.toList()..sort(_compare);
-        final joined = anchor != null && page.any((m) => _id(m) == anchor);
-        final exhausted = page.length < 20;
-        if (joined || exhausted || anchor == null) {
-          if (reconcile || hasGap) _gapBefore = _gapAnchor = null;
-          if (exhausted) threadEnd = true;
-          if (thread.isNotEmpty) {
-            _anchors[reference] = thread.map(_id).reduce(max);
-          }
+        if (cursor == null) {
+          newestApplied = true;
+          _focus.newestApplied();
+          if (periodic) await _focusAndRead(reference);
+          if (!current()) return;
+        }
+        if (rows.isEmpty || !reconcile || newestOnly || plan == null && !log.hasGap) {
           break;
         }
-        final next = page.map(_id).reduce(min);
-        // A non-advancing cursor must leave an honest, manually recoverable gap.
-        _gapBefore = next;
-        _gapAnchor = anchor;
-        threadEnd = false;
-        if (cursor != null && next >= cursor) break;
-        cursor = next;
       }
     } on Object catch (e) {
-      if (!current()) return;
-      _authorizationFailure(e);
-      threadFailed = true;
-      // Preserve a continuation if any pages arrived before the failure.
-      if (anchor != null) {
-        _gapAnchor = anchor;
-        _gapBefore ??= cursor;
+      if (e is DiscardedAsyncResult) {
+        discarded = true;
+        return;
       }
+      if (!current()) return;
+      _failedHistory = (before: _historyBefore);
+      _authorizationFailure(e);
+      _threadRead.fail(e);
+      if (round.expired) _catchUpQueued = false;
     } finally {
-      if (current()) {
+      if (sharedRound == null) round.close();
+      if (owner()) {
         threadLoading = false;
-        _notify();
-        if (_catchUpQueued && _foreground) {
+        if (!discarded) _notify();
+        final newest = _periodicNewestQueued && !_catchUpQueued;
+        _periodicNewestQueued = false;
+        if (!discarded && _catchUpQueued && _foreground && !(current() && log.autoLoadPaused)) {
           _catchUpQueued = false;
-          final anchor = _queuedAnchor;
-          _queuedAnchor = null;
-          unawaited(_loadThread(reconcile: true, anchorOverride: anchor));
+          unawaited(_loadThread(reconcile: true));
+        }
+        if (!discarded && newest && !_catchUpQueued && current() && _visible && _foreground) {
+          unawaited(_loadThread(reconcile: true, periodic: true, newestOnly: true, pageLimit: 1));
+        }
+        if (!discarded && !periodic && newestApplied && current()) {
+          await _focusAndRead(reference);
         }
       }
     }
   }
 
-  /// Sends once. A confirmed message shows from the reply (or its push, if
-  /// that comes first); refused
-  /// and unanswered ones stay visible with their state.
   /// Asks the messages page to show [reference], optionally with an order
   /// already attached to the composer.
+  @override
   void requestOpen(String reference, {MarketChatAttachment? attach}) {
     pendingRef = reference;
     if (attach != null) {
@@ -547,134 +649,52 @@ class MarketplaceChatController extends ChangeNotifier
     requests.value++;
   }
 
-  /// 订单详情「联系卖家」: the Host finds the seller from the order and opens
-  /// (or creates) the conversation. False when SCM refused or is unreachable.
-  Future<bool> openOrder(
-    String orderNumber, {
-    MarketChatAttachment? attach,
-  }) async {
-    final epoch = _epoch;
-    try {
-      final row = await port.chat('openOrder', {'orderNumber': orderNumber});
-      final reference = row['ref'];
-      if (_disposed || epoch != _epoch || reference is! String) return false;
-      if (!conversations.any((c) => c['ref'] == reference)) {
-        conversations = [row, ...conversations];
-        _notify();
-      }
-      requestOpen(reference, attach: attach);
-      return true;
-    } on Object {
-      return false;
-    }
-  }
-
-  /// Ensure first contact exists before asking the messages view to open it.
-  Future<bool> openCounterparty(String reference, {MarketChatAttachment? attach}) async {
-    final epoch = _epoch;
-    try {
-      if (!conversations.any((row) => row['ref'] == reference)) {
-        final row = await port.chat('open', {'ref': reference});
-        if (_disposed || epoch != _epoch || row['ref'] != reference) return false;
-        conversations = [row, ...conversations.where((r) => r['ref'] != reference)];
-        _notify();
-      }
-      if (_disposed || epoch != _epoch) return false;
-      requestOpen(reference, attach: attach);
-      return true;
-    } on Object {
-      return false;
-    }
-  }
-
   /// Shows 交易消息 without opening a conversation (通知中心 → 交易私信):
   /// an empty pending reference switches the group and opens nothing.
   void requestShow() => requestOpen('');
-
-  /// The pending request, once.
   String? takeRequest() {
     final reference = pendingRef;
     pendingRef = null;
     return reference;
   }
 
-  Future<void> send(String text, {String? orderNumber}) async {
-    final reference = openRef;
-    final content = text.trim();
-    if (reference == null || content.isEmpty || content.length > maxLength) {
-      return;
-    }
-    if (orderNumber == null && _attachment != null && _attachmentRef == reference) {
-      orderNumber = _attachment!.orderNumber;
-      attachment = null;
-    }
-    final pending = MarketChatOutgoing(content, orderNumber: orderNumber);
-    outgoing.add(pending);
-    await _deliver(reference, pending);
-  }
-
-  /// Sends a refused or unanswered message again, as the same message.
-  Future<void> resend(MarketChatOutgoing pending) async {
-    final reference = openRef;
-    if (reference == null ||
-        pending.status == 'sending' ||
-        !outgoing.contains(pending)) {
-      return;
-    }
-    pending
-      ..status = 'sending'
-      ..reason = null;
-    await _deliver(reference, pending);
-  }
-
-  Future<void> _deliver(String reference, MarketChatOutgoing pending) async {
+  @override
+  bool Function() captureChatSendOwner() {
     final epoch = _epoch;
-    _notify();
-    MarketRow? data;
-    try {
-      data = await port.chat('send', {
-        'ref': reference,
-        'content': pending.content,
-        'orderNumber': ?pending.orderNumber,
-        'clientMessageId': pending.clientMessageId,
-      });
-      pending
-        ..status = data['status'] as String? ?? 'uncertain'
-        ..reason = data['reason'] as String?;
-    } on MarketplaceTradeError catch (e) {
-      pending
-        ..status = 'rejected'
-        ..reason = e.code;
-    } on Object {
-      pending.status = 'uncertain';
-    }
-    if (_disposed || epoch != _epoch) return;
-    if (pending.status == 'sent') {
-      outgoing.remove(pending);
-      final message = data?['message'];
-      if (message is Map) {
-        _merge(reference, {
-          ...message.cast<String, Object?>(),
-          if (pending.orderNumber != null &&
-              (message['quote'] is! Map || (message['quote'] as Map)['type'] != 'order'))
-            'attachmentMissing': true,
-        }, null);
-      }
-    }
-    _notify();
+    return () => !_disposed && epoch == _epoch;
   }
 
-  void dismiss(MarketChatOutgoing message) {
-    if (outgoing.remove(message)) _notify();
+  @override
+  String? takeChatSendOrder() {
+    if (_attachmentRef != openRef) return null;
+    final order = _attachment?.orderNumber;
+    attachment = null;
+    return order;
   }
+
+  @override
+  void notifyChatSend() => _notify();
+  @override
+  void mergeChatSend(String reference, MarketRow message) => _merge(reference, message, null);
 
   /// Pushes stopped for a while (the menu was hidden): read what was missed.
-  Future<void> catchUp() => _refresh();
+  Future<void> catchUp() => _refresh(freeze: true);
 
-  /// A resync repairs only the open thread. Closed threads retain their anchor
-  /// and catch up on their next explicit open, without background history reads.
-  Future<void> _refresh({bool catchUp = true}) async {
-    if (_disposed || _autoBlocked || !_foreground) return;
+  /// Closed threads catch up on explicit open, without background history reads.
+  Future<void> _refresh({
+    bool catchUp = true,
+    bool freeze = false,
+    bool periodic = false,
+    int pageLimit = maxCatchUpPages,
+  }) async {
+    if (_disposed) return;
+    if (!_visible && _totalRetry.state.pending) return _totalRetry.retry(wake: true);
+    if (freeze) _markStale();
+    if (_autoBlocked || !_foreground) return;
+    if (periodic && (_refreshing || threadLoading)) {
+      if (threadLoading && _historyBefore != null) _periodicNewestQueued = true;
+      return;
+    }
     if (_refreshing) {
       _resyncQueued = _resyncQueued || catchUp;
       return;
@@ -682,62 +702,74 @@ class MarketplaceChatController extends ChangeNotifier
     final epoch = _epoch;
     _refreshing = true;
     final reference = openRef, generation = _threadGeneration;
-    final anchor = _gapAnchor ?? _anchors[reference];
     try {
-      if (loading) _pushedDuringLoad = true;
-      // Sequential admission: a 403 stops the rest of this automatic batch.
+      final unread = _totalRetry.refreshUnread((round) => loadUnread(round: round));
       bool stop() =>
           _disposed ||
           epoch != _epoch ||
           _autoBlocked ||
           !_foreground ||
-          !catchUp && !_visible;
-      await loadConversations(automatic: true);
-      if (stop()) return;
-      await loadUnread();
-      if (stop()) return;
-      if (catchUp &&
-          openRef == reference &&
-          generation == _threadGeneration &&
-          reference != null) {
-        await _loadThread(reconcile: true, anchorOverride: anchor);
-      }
+          !catchUp && !_visible ||
+          periodic && (!_visible || openRef != reference || generation != _threadGeneration);
+      await refreshTradeChatReads(
+        stop: stop,
+        conversations: (round) => loadConversations(automatic: true, round: round),
+        unread: unread,
+        history: (round) async {
+          final recovered = _recoverInRound;
+          _recoverInRound = false;
+          if ((catchUp || recovered) && openRef == reference && generation == _threadGeneration && reference != null) {
+            await _loadThread(
+              reconcile: true,
+              pageLimit: recovered ? maxCatchUpPages : pageLimit,
+              sharedRound: round,
+              periodic: periodic && !recovered,
+            );
+          }
+        },
+      );
     } finally {
       if (epoch == _epoch) {
         _refreshing = false;
-        if (_resyncQueued) {
+        _notify();
+        if (_resyncQueued || _recoverInRound) {
           _resyncQueued = false;
+          _recoverInRound = false;
           unawaited(_refresh());
         }
       }
     }
   }
 
-  static Future<void> _quiet(Future<Object?> Function() work) async {
-    try {
-      await work();
-    } on Object {
-      // Read marks and focus are best effort; the next read shows the truth.
-    }
-  }
-
   /// A new account starts empty.
   void reset() {
     _epoch++;
+    _recovery.reset();
+    _recoverInRound = false;
+    _accountPhase = TradeChatAccountPhase.unknown;
+    _listDone = null;
+    _unread.reset();
+    _totalRetry.cancel();
     _threadGeneration++;
-    _anchors.clear();
-    _gapBefore = _gapAnchor = _queuedAnchor = null;
+    _failedHistory = null;
+    _focus.reset();
+    _logs.clear();
+    _wasHidden = false;
     _autoBlocked = _refreshing = _resyncQueued = _catchUpQueued = false;
     _periodic?.cancel();
     _periodic = null;
     conversations = const [];
-    loading = failed = false;
-    error = null;
+    loading = false;
+    _listRead.clear();
+    _threadRead.clear();
+    _periodicNewestQueued = false;
     openRef = null;
-    thread = const [];
-    threadLoading = threadFailed = threadEnd = false;
-    outgoing.clear();
+    threadLoading = false;
+    clearChatSends();
     _seen.clear();
+    sendDrafts = null;
+    sendDraftKey = null;
+    draftConfirmed = null;
     serverUnread = null;
     attachment = null;
     pendingRef = null;
@@ -749,6 +781,7 @@ class MarketplaceChatController extends ChangeNotifier
   @override
   void dispose() {
     _disposed = true;
+    _totalRetry.cancel();
     _lifecycle?.removeObserver(this);
     _periodic?.cancel();
     _reconcile?.cancel();

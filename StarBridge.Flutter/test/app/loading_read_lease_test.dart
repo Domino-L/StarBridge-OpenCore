@@ -72,7 +72,7 @@ void main() {
       final rows = <Map<String, Object>>[];
       final metrics = LoadingMetrics(nowUs: () => time++, write: rows.add);
       final held = Completer<Object?>();
-      metrics.route('/messages');
+      metrics.route('window:messages');
       metrics.background(() => metrics.observe(
         'directMessages.read', held.future, transport: true,
       ));
@@ -109,7 +109,7 @@ void main() {
   test('retired consumer still records its real error without error payloads', () async {
     final rows = <Map<String, Object>>[];
     final metrics = LoadingMetrics(nowUs: () => 1, write: rows.add);
-    metrics.route('/messages');
+    metrics.route('window:messages');
     final held = Completer<Object?>();
     final outcome = held.future.then((_) => 'ok', onError: (Object _) => 'error');
     final retire = metrics.observe('directMessages.read', held.future, transport: false);
@@ -125,14 +125,14 @@ void main() {
   test('retirement remains attributed to subscription visit after navigation', () async {
     final rows = <Map<String, Object>>[];
     final metrics = LoadingMetrics(nowUs: () => 1, write: rows.add);
-    metrics.route('/messages');
+    metrics.route('window:messages');
     final held = Completer<Object?>();
     final retire = metrics.observe('directMessages.read', held.future, transport: false);
     metrics.route('/profile');
     retire(LoadingReadRetirement.disposed);
     final retired = rows.singleWhere((r) => r['kind'] == 'readLeaseRetired');
     expect(retired['visit'], 1);
-    expect(retired['route'], '/messages');
+    expect(retired['route'], 'window:messages');
     expect(retired['activity'], 'unclassified');
     expect(metrics.pendingPageReadsFor(1), 0);
     expect(metrics.pendingPageReadsFor(2), 0);
@@ -162,7 +162,7 @@ void main() {
   test('stopped recorder cannot change the business Future or add events', () async {
     final rows = <Map<String, Object>>[];
     final metrics = LoadingMetrics(nowUs: () => 1, write: rows.add);
-    metrics.route('/messages');
+    metrics.route('window:messages');
     final held = Completer<Object?>();
     final retire = metrics.observe('directMessages.read', held.future, transport: true);
     metrics.stop();

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using StarBridge.Core.Profiles;
@@ -47,6 +48,18 @@ public sealed partial class OAuthPkceClient
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var response = await scmHttpClient.SendAsync(request, writeSession.AccessToken, token,
             completionOption: HttpCompletionOption.ResponseHeadersRead);
+        if (edit.EditedGroups.Contains("wallpaper", StringComparer.Ordinal))
+            await RequireUnlockedWallpaperAsync(response, token);
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            var (favoriteLimit, field) = await ReadPageRejectionAsync(response.Content, token);
+            // 0.7.4 (D187): a favourite showcase past what the owner bought.
+            if (favoriteLimit)
+                throw new AccountBridgeHostException(AccountBridgeStableErrors.PersonalProfileFavoriteLimitReached);
+            if (field is not null)
+                throw new AccountBridgeHostException("personalProfile.field_lossy", personalProfileField: field);
+            throw new HttpRequestException("Page presentation update failed.", null, response.StatusCode);
+        }
         await ScmHttpClient.EnsureSuccessAsync(response, "Page presentation update", token);
         using var json = await LegacyPasswordRecoveryClient.ReadBoundedJsonAsync(response.Content, token, 1024 * 1024);
         var result = json.RootElement.Deserialize<PersonalProfileDocumentContract>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -56,6 +69,34 @@ public sealed partial class OAuthPkceClient
             edit.EditedGroups.Any(group => result.Presentation!.Origins[group] != "custom"))
             throw new ScmApiProtocolException("Page write acknowledgement is invalid.");
         return result; // Host confirms via the normal read authority; never replace its session with this grant.
+    }
+
+    /// <summary>One read of a page-edit 400: the favourite showcase limit, or a complete lossy refusal.</summary>
+    private static async Task<(bool FavoriteLimit, string? Field)> ReadPageRejectionAsync(HttpContent content,
+        CancellationToken token)
+    {
+        try
+        {
+            using var json = await LegacyPasswordRecoveryClient.ReadBoundedJsonAsync(content, token, 4096);
+            var body = json.RootElement;
+            if (body.EnumerateObject().Count(property => property.NameEquals("code")) != 1 ||
+                !body.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.String)
+                return (false, null);
+            if (code.GetString() == FavoriteLimitReachedCode) return (true, null);
+            if (code.GetString() != "PERSONAL_PROFILE_FIELD_LOSSY") return (false, null);
+            var field = body.EnumerateObject().Count(property => property.NameEquals("field")) == 1 &&
+                body.TryGetProperty("field", out var value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString() : null;
+            return (false, field is "introduction" or "activityRhythm" or "skilledRoles" or "supportCapabilities" or
+                "participationInterests" or "shipWishlist" or "favoriteShipCodes" or "mainRole" or
+                "showOnlineTime" or "onlineTimeStart" or "onlineTimeEnd" or "availabilityTimeZoneId" or
+                "availabilityWindows" or "modules" or "showcases" or "achievementShowcase" or
+                "favoriteShowcaseExtra" or "favoriteShowcaseExtras" ? field : "unknown");
+        }
+        catch (Exception error) when (error is JsonException or IOException or HttpRequestException or InvalidOperationException or NotSupportedException)
+        {
+            return (false, null);
+        }
     }
 
     internal static byte[] EncodePageEdit(PersonalProfilePageEditContract edit)

@@ -207,7 +207,11 @@ void main() {
     test('a request for another opening is refused', () async {
       await expectLater(
         relay.handle(
-          {'opening': 6, 'action': 'request', 'payload': _request('marketplace.read')},
+          {
+            'opening': 6,
+            'action': 'request',
+            'payload': _request('marketplace.read'),
+          },
           opening: opening,
           isCurrent: () => true,
         ),
@@ -215,7 +219,11 @@ void main() {
       );
       await expectLater(
         relay.handle(
-          {'opening': 7, 'action': 'request', 'payload': _request('marketplace.read')},
+          {
+            'opening': 7,
+            'action': 'request',
+            'payload': _request('marketplace.read'),
+          },
           opening: opening,
           isCurrent: () => false,
         ),
@@ -270,7 +278,11 @@ void main() {
       final stale = _reply(
         await call({
           'action': 'request',
-          'payload': _request('communities.saveRoles', id: 'own-3', owner: owner),
+          'payload': _request(
+            'communities.saveRoles',
+            id: 'own-3',
+            owner: owner,
+          ),
         }),
       );
       expect(stale.error?.code, 'communities.refreshRequired');
@@ -285,10 +297,12 @@ void main() {
         subject: 'legacy-account-1234567890',
       );
       final pair = InMemoryBridgeConnection.createPair();
-      final session = BridgeClientSession(
-        connection: pair.client,
-        sessionGeneration: 3,
-      )..acceptHostCapabilities(const {'account.getCurrent', 'marketplace.read'});
+      final session =
+          BridgeClientSession(connection: pair.client, sessionGeneration: 3)
+            ..acceptHostCapabilities(const {
+              'account.getCurrent',
+              'marketplace.read',
+            });
       pair.host.incoming.listen(
         (request) => pair.host.send(
           BridgeEnvelope(
@@ -356,40 +370,41 @@ void main() {
     });
 
     test('hello offers only listed capabilities', () async {
-      final state = jsonDecode(await call({'action': 'hello'}) as String) as Map;
+      final state =
+          jsonDecode(await call({'action': 'hello'}) as String) as Map;
       expect(state['generation'], 3);
-      expect(
-        (state['capabilities'] as List).toSet(),
-        {
-          'marketplace.read',
-          'marketplace.trade',
-          'marketplace.chat',
-          'tradeProfile.read',
-          'account.getCurrent',
-          'officialFleet.getMembers',
-          'officialFleet.governanceRole',
-        },
-      );
+      expect((state['capabilities'] as List).toSet(), {
+        'marketplace.read',
+        'marketplace.trade',
+        'marketplace.chat',
+        'tradeProfile.read',
+        'account.getCurrent',
+        'officialFleet.getMembers',
+        'officialFleet.governanceRole',
+      });
       expect(state['online'], isFalse);
     });
 
-    test('events: only listed ones, account bodies stripped, none after retire', () async {
-      await call({'action': 'hello'});
-      await host.event('overlay.changed');
-      await host.event('marketplace.changed', payload: {'kind': 'trade'});
-      await host.event('bootstrap.invalidated', payload: {'secret': 'x'});
-      await pumpEventQueue();
-      expect(published, hasLength(2));
-      final first = jsonDecode(published[0]['payload'] as String) as Map;
-      final second = jsonDecode(published[1]['payload'] as String) as Map;
-      expect(first['envelope']['name'], 'marketplace.changed');
-      expect(first['envelope']['payload'], {'kind': 'trade'});
-      expect(second['envelope']['payload'], isEmpty);
-      relay.retire();
-      await host.event('marketplace.changed');
-      await pumpEventQueue();
-      expect(published, hasLength(2));
-    });
+    test(
+      'events: only listed ones, account bodies stripped, none after retire',
+      () async {
+        await call({'action': 'hello'});
+        await host.event('overlay.changed');
+        await host.event('marketplace.changed', payload: {'kind': 'trade'});
+        await host.event('bootstrap.invalidated', payload: {'secret': 'x'});
+        await pumpEventQueue();
+        expect(published, hasLength(2));
+        final first = jsonDecode(published[0]['payload'] as String) as Map;
+        final second = jsonDecode(published[1]['payload'] as String) as Map;
+        expect(first['envelope']['name'], 'marketplace.changed');
+        expect(first['envelope']['payload'], {'kind': 'trade'});
+        expect(second['envelope']['payload'], isEmpty);
+        relay.retire();
+        await host.event('marketplace.changed');
+        await pumpEventQueue();
+        expect(published, hasLength(2));
+      },
+    );
 
     test('trade chat: requests and pushes pass without contact numbers, and '
         'pushes stop when the menu hides', () async {
@@ -426,150 +441,207 @@ void main() {
       expect(published, hasLength(1));
     });
 
-    test('fleet: reads pass without emails, client-only writes do not', () async {
-      final members = _reply(
-        await call({
-          'action': 'request',
-          'payload': _request('officialFleet.getMembers', owner: owner),
-        }),
+    test('SCM hall live rows reach only the open menu generation', () async {
+      await call({'action': 'hello'});
+      await host.event(
+        'marketplace.realtime',
+        payload: {
+          'schemaVersion': 1,
+          'push': {
+            'kind': 'trade',
+            'change': 'approved',
+            'row': {'transactionNumber': 'T-21', 'deliveryStatus': 1},
+          },
+        },
       );
-      expect(members.status, 'ok');
-      expect(jsonEncode(members.payload), isNot(contains('example.invalid')));
-      expect(jsonEncode(members.payload), contains('Member'));
-      final role = _reply(
-        await call({
-          'action': 'request',
-          'payload': _request(
-            'officialFleet.governance.activate',
-            owner: owner,
-          ),
-        }),
+      await pumpEventQueue();
+      final message = jsonDecode(published.single['payload'] as String) as Map;
+      expect(message['envelope']['name'], 'marketplace.realtime');
+      expect(
+        message['envelope']['sessionGeneration'],
+        host.session.activeGeneration,
       );
-      expect(role.error?.code, 'menu.relay_not_allowed');
-      expect(host.seen, ['officialFleet.getMembers']);
+      expect(
+        message['envelope']['payload']['push']['row']['transactionNumber'],
+        'T-21',
+      );
+      relay.retire();
+      await host.event(
+        'marketplace.realtime',
+        payload: {'schemaVersion': 1, 'push': {}},
+      );
+      await pumpEventQueue();
+      expect(published, hasLength(1));
     });
 
-    test('organizations: reads, chat and approved writes pass; picking, overlay '
-        'and whole-organization writes stay in the client; its pushes arrive without bodies', () async {
-      for (final name in const [
-        'communities.pickLogo',
-        'communities.cropLogo',
-        'communities.disband',
-        'communities.transferOwnership',
-        'overlay.updateWorkspace',
-        'account.refreshRsiData',
-      ]) {
-        final reply = _reply(
+    test(
+      'fleet: reads pass without emails, client-only writes do not',
+      () async {
+        final members = _reply(
           await call({
             'action': 'request',
-            'payload': _request(name, owner: owner),
+            'payload': _request('officialFleet.getMembers', owner: owner),
           }),
         );
-        expect(reply.error?.code, 'menu.relay_not_allowed', reason: name);
-      }
-      expect(host.seen, isEmpty);
-      for (final name in const [
-        'communities.read',
-        'communities.sendChat',
-        'communities.removeMember',
-        'officialFleet.writeRankPolicy',
-      ]) {
-        expect(MenuBridgeRelay.requests, contains(name));
-      }
-      await call({'action': 'hello'});
-      await host.event('hangarReader.changed', payload: {'secret': 'x'});
-      await host.event('account.presentationChanged', payload: {'secret': 'x'});
-      await host.event('communities.unlisted');
-      await pumpEventQueue();
-      expect(published, hasLength(2));
-      for (final message in published) {
-        final envelope = (jsonDecode(message['payload'] as String) as Map)['envelope'];
-        expect(envelope['payload'], isEmpty);
-      }
-    });
+        expect(members.status, 'ok');
+        expect(jsonEncode(members.payload), isNot(contains('example.invalid')));
+        expect(jsonEncode(members.payload), contains('Member'));
+        final role = _reply(
+          await call({
+            'action': 'request',
+            'payload': _request(
+              'officialFleet.governance.activate',
+              owner: owner,
+            ),
+          }),
+        );
+        expect(role.error?.code, 'menu.relay_not_allowed');
+        expect(host.seen, ['officialFleet.getMembers']);
+      },
+    );
 
-    test('own profile: only name and inline avatar, and it follows changes', () async {
-      final profile = ValueNotifier(
-        const AccountProfile(
-          displayName: 'Self',
-          avatarUrl: 'https://example.invalid/a.png',
-          avatarImageData: 'not-an-inline-image',
-          email: 'self@example.invalid',
-          maskedAccount: 's***@example.invalid',
-        ),
-      );
-      relay = MenuBridgeRelay(
-        host.session,
-        mode: () => null,
-        channel: primary,
-        ownProfile: () => profile.value,
-        ownProfileChanges: profile,
-      );
-      final state = jsonDecode(await call({'action': 'hello'}) as String) as Map;
-      expect(state['self'], {'displayName': 'Self'});
-      expect(jsonEncode(state), isNot(contains('example.invalid')));
-      profile.value = const AccountProfile(displayName: 'Renamed');
-      await pumpEventQueue();
-      final pushed = jsonDecode(published.last['payload'] as String) as Map;
-      expect(pushed['self'], {'displayName': 'Renamed'});
-      relay.retire();
-      final count = published.length;
-      profile.value = const AccountProfile(displayName: 'Hidden');
-      await pumpEventQueue();
-      expect(published, hasLength(count));
-    });
+    test(
+      'organizations: reads, chat and approved writes pass; picking, overlay '
+      'and whole-organization writes stay in the client; its pushes arrive without bodies',
+      () async {
+        for (final name in const [
+          'communities.pickLogo',
+          'communities.cropLogo',
+          'communities.disband',
+          'communities.transferOwnership',
+          'overlay.updateWorkspace',
+          'account.refreshRsiData',
+        ]) {
+          final reply = _reply(
+            await call({
+              'action': 'request',
+              'payload': _request(name, owner: owner),
+            }),
+          );
+          expect(reply.error?.code, 'menu.relay_not_allowed', reason: name);
+        }
+        expect(host.seen, isEmpty);
+        for (final name in const [
+          'communities.read',
+          'communities.sendChat',
+          'communities.removeMember',
+          'officialFleet.writeRankPolicy',
+        ]) {
+          expect(MenuBridgeRelay.requests, contains(name));
+        }
+        await call({'action': 'hello'});
+        await host.event('hangarReader.changed', payload: {'secret': 'x'});
+        await host.event(
+          'account.presentationChanged',
+          payload: {'secret': 'x'},
+        );
+        await host.event('communities.unlisted');
+        await pumpEventQueue();
+        expect(published, hasLength(2));
+        for (final message in published) {
+          final envelope =
+              (jsonDecode(message['payload'] as String) as Map)['envelope'];
+          expect(envelope['payload'], isEmpty);
+        }
+      },
+    );
 
-    test('SCM-only is a single yes or no and follows account changes', () async {
-      final account = ValueNotifier(false);
-      relay = MenuBridgeRelay(
-        host.session,
-        mode: () => null,
-        channel: primary,
-        ownProfileChanges: account,
-        scmOnly: () => account.value,
-      );
-      final state = jsonDecode(await call({'action': 'hello'}) as String) as Map;
-      expect(state['scmOnly'], isFalse);
-      account.value = true;
-      await pumpEventQueue();
-      final pushed = jsonDecode(published.last['payload'] as String) as Map;
-      expect(pushed['scmOnly'], isTrue);
-    });
+    test(
+      'own profile: only name and inline avatar, and it follows changes',
+      () async {
+        final profile = ValueNotifier(
+          const AccountProfile(
+            displayName: 'Self',
+            avatarUrl: 'https://example.invalid/a.png',
+            avatarImageData: 'not-an-inline-image',
+            email: 'self@example.invalid',
+            maskedAccount: 's***@example.invalid',
+          ),
+        );
+        relay = MenuBridgeRelay(
+          host.session,
+          mode: () => null,
+          channel: primary,
+          ownProfile: () => profile.value,
+          ownProfileChanges: profile,
+        );
+        final state =
+            jsonDecode(await call({'action': 'hello'}) as String) as Map;
+        expect(state['self'], {'displayName': 'Self'});
+        expect(jsonEncode(state), isNot(contains('example.invalid')));
+        profile.value = const AccountProfile(displayName: 'Renamed');
+        await pumpEventQueue();
+        final pushed = jsonDecode(published.last['payload'] as String) as Map;
+        expect(pushed['self'], {'displayName': 'Renamed'});
+        relay.retire();
+        final count = published.length;
+        profile.value = const AccountProfile(displayName: 'Hidden');
+        await pumpEventQueue();
+        expect(published, hasLength(count));
+      },
+    );
 
-    test('hiding cancels relayed reads before a mode change, not writes', () async {
-      final clock = Stopwatch()..start();
-      await call({'action': 'hello'});
-      host.hold = Completer();
-      final read = call({
-        'action': 'request',
-        'payload': _request('marketplace.read', id: 'read-1', owner: owner),
-      });
-      final write = call({
-        'action': 'request',
-        'payload': _request('marketplace.trade', id: 'write-1', owner: owner),
-      });
-      await pumpEventQueue();
-      relay.retire();
-      expect(_reply(await read).status, 'cancelled');
-      await pumpEventQueue();
-      expect(host.seen.where((name) => name == 'bridge.cancel'), hasLength(1));
-      var switched = false;
-      final change = host.session.runConnectionModeChange(
-        () async => switched = true,
-      );
-      // The read was cancelled at the Host before the change began; the menu
-      // engine then says its own work has exited.
-      await relay.handle(
-        {'opening': opening, 'action': 'exited'},
-        opening: null,
-        isCurrent: () => false,
-      );
-      host.hold!.complete();
-      expect(_reply(await write).status, 'ok');
-      await change;
-      expect(switched, isTrue);
-      expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
-    });
+    test(
+      'SCM-only is a single yes or no and follows account changes',
+      () async {
+        final account = ValueNotifier(false);
+        relay = MenuBridgeRelay(
+          host.session,
+          mode: () => null,
+          channel: primary,
+          ownProfileChanges: account,
+          scmOnly: () => account.value,
+        );
+        final state =
+            jsonDecode(await call({'action': 'hello'}) as String) as Map;
+        expect(state['scmOnly'], isFalse);
+        account.value = true;
+        await pumpEventQueue();
+        final pushed = jsonDecode(published.last['payload'] as String) as Map;
+        expect(pushed['scmOnly'], isTrue);
+      },
+    );
+
+    test(
+      'hiding cancels relayed reads before a mode change, not writes',
+      () async {
+        final clock = Stopwatch()..start();
+        await call({'action': 'hello'});
+        host.hold = Completer();
+        final read = call({
+          'action': 'request',
+          'payload': _request('marketplace.read', id: 'read-1', owner: owner),
+        });
+        final write = call({
+          'action': 'request',
+          'payload': _request('marketplace.trade', id: 'write-1', owner: owner),
+        });
+        await pumpEventQueue();
+        relay.retire();
+        expect(_reply(await read).status, 'cancelled');
+        await pumpEventQueue();
+        expect(
+          host.seen.where((name) => name == 'bridge.cancel'),
+          hasLength(1),
+        );
+        var switched = false;
+        final change = host.session.runConnectionModeChange(
+          () async => switched = true,
+        );
+        // The read was cancelled at the Host before the change began; the menu
+        // engine then says its own work has exited.
+        await relay.handle(
+          {'opening': opening, 'action': 'exited'},
+          opening: null,
+          isCurrent: () => false,
+        );
+        host.hold!.complete();
+        expect(_reply(await write).status, 'ok');
+        await change;
+        expect(switched, isTrue);
+        expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+      },
+    );
 
     test('a menu that hides while asked to pause is waited for until it has '
         'exited', () async {
@@ -594,63 +666,69 @@ void main() {
       expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
     });
 
-    test('hide, reopen and hide again: each opening\'s exit is awaited', () async {
-      final first = opening;
-      await call({'action': 'hello'});
-      relay.retire(); // Opening A hides.
-      var switched = false;
-      final clock = Stopwatch()..start();
-      final change = host.session.runConnectionModeChange(
-        () async => switched = true,
-      );
-      await pumpEventQueue();
-      opening = first + 1; // Opening B, then it hides too.
-      await call({'action': 'hello'});
-      relay.retire();
-      await pumpEventQueue();
-      expect(switched, isFalse);
-      // A's word arrives after the reopening (native accepts an earlier one).
-      await relay.handle(
-        {'opening': first, 'action': 'exited'},
-        opening: null,
-        isCurrent: () => false,
-      );
-      await pumpEventQueue();
-      expect(switched, isFalse); // B has not said it yet.
-      await relay.handle(
-        {'opening': first + 1, 'action': 'exited'},
-        opening: null,
-        isCurrent: () => false,
-      );
-      await change;
-      expect(switched, isTrue);
-      expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
-    });
+    test(
+      'hide, reopen and hide again: each opening\'s exit is awaited',
+      () async {
+        final first = opening;
+        await call({'action': 'hello'});
+        relay.retire(); // Opening A hides.
+        var switched = false;
+        final clock = Stopwatch()..start();
+        final change = host.session.runConnectionModeChange(
+          () async => switched = true,
+        );
+        await pumpEventQueue();
+        opening = first + 1; // Opening B, then it hides too.
+        await call({'action': 'hello'});
+        relay.retire();
+        await pumpEventQueue();
+        expect(switched, isFalse);
+        // A's word arrives after the reopening (native accepts an earlier one).
+        await relay.handle(
+          {'opening': first, 'action': 'exited'},
+          opening: null,
+          isCurrent: () => false,
+        );
+        await pumpEventQueue();
+        expect(switched, isFalse); // B has not said it yet.
+        await relay.handle(
+          {'opening': first + 1, 'action': 'exited'},
+          opening: null,
+          isCurrent: () => false,
+        );
+        await change;
+        expect(switched, isTrue);
+        expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+      },
+    );
 
-    test('another page greeting during a pause question does not end it', () async {
-      await call({'action': 'hello'});
-      String? asked;
-      messenger.setMockMethodCallHandler(primary, (call) async {
-        if (call.method == 'bridgeEvent') {
-          final message =
-              jsonDecode((call.arguments as Map)['payload'] as String) as Map;
-          if (message['kind'] == 'pause') asked = '${message['id']}';
-        }
-        return null;
-      });
-      var switched = false;
-      final change = host.session.runConnectionModeChange(
-        () async => switched = true,
-      );
-      await pumpEventQueue();
-      expect(asked, isNotNull);
-      await call({'action': 'hello'}); // The fleet page connects meanwhile.
-      await pumpEventQueue();
-      expect(switched, isFalse);
-      await call({'action': 'paused', 'payload': asked});
-      await change;
-      expect(switched, isTrue);
-    });
+    test(
+      'another page greeting during a pause question does not end it',
+      () async {
+        await call({'action': 'hello'});
+        String? asked;
+        messenger.setMockMethodCallHandler(primary, (call) async {
+          if (call.method == 'bridgeEvent') {
+            final message =
+                jsonDecode((call.arguments as Map)['payload'] as String) as Map;
+            if (message['kind'] == 'pause') asked = '${message['id']}';
+          }
+          return null;
+        });
+        var switched = false;
+        final change = host.session.runConnectionModeChange(
+          () async => switched = true,
+        );
+        await pumpEventQueue();
+        expect(asked, isNotNull);
+        await call({'action': 'hello'}); // The fleet page connects meanwhile.
+        await pumpEventQueue();
+        expect(switched, isFalse);
+        await call({'action': 'paused', 'payload': asked});
+        await change;
+        expect(switched, isTrue);
+      },
+    );
 
     test('pages greeting in one opening keep each other\'s reads', () async {
       await call({'action': 'hello'});
@@ -801,29 +879,32 @@ void main() {
       expect(page.contextRevision, context + 1);
     });
 
-    test('an account event while open moves the context and tells listeners', () async {
-      await open();
-      final context = page.contextRevision;
-      var told = 0;
-      page.addListener(() => told++);
-      page.accept({
-        'opening': opening,
-        'payload': jsonEncode({
-          'kind': 'event',
-          'envelope': const BridgeEnvelope(
-            protocolVersion: 1,
-            messageType: 'event',
-            name: 'account.changed',
-            sessionGeneration: 4,
-            sequence: 1,
-            payload: {},
-          ).toJson(),
-        }),
-      });
-      await pumpEventQueue();
-      expect(page.contextRevision, context + 1);
-      expect(told, greaterThan(0));
-    });
+    test(
+      'an account event while open moves the context and tells listeners',
+      () async {
+        await open();
+        final context = page.contextRevision;
+        var told = 0;
+        page.addListener(() => told++);
+        page.accept({
+          'opening': opening,
+          'payload': jsonEncode({
+            'kind': 'event',
+            'envelope': const BridgeEnvelope(
+              protocolVersion: 1,
+              messageType: 'event',
+              name: 'account.changed',
+              sessionGeneration: 4,
+              sequence: 1,
+              payload: {},
+            ).toJson(),
+          }),
+        });
+        await pumpEventQueue();
+        expect(page.contextRevision, context + 1);
+        expect(told, greaterThan(0));
+      },
+    );
 
     test('a mode change waits until the menu has stopped', () async {
       final session = await open();
@@ -889,21 +970,24 @@ void main() {
       expect(replaced.isClosed, isTrue);
     });
 
-    test('hiding is not going offline for the organization and fleet pages', () async {
-      await open();
-      var hostModeChanges = 0;
-      page.hostMode.addListener(() => hostModeChanges++);
-      expect(page.allowsOnlineTraffic, isTrue);
-      expect(page.hostMode.allowsOnlineTraffic, isTrue);
-      page.update(opening: opening, wanted: false, enabled: true);
-      // Images and the hall close with the menu; writes in flight do not.
-      expect(page.allowsOnlineTraffic, isFalse);
-      expect(page.hostMode.allowsOnlineTraffic, isTrue);
-      expect(hostModeChanges, 0);
-      await page.release();
-      expect(page.hostMode.allowsOnlineTraffic, isFalse);
-      expect(hostModeChanges, 1);
-    });
+    test(
+      'hiding is not going offline for the organization and fleet pages',
+      () async {
+        await open();
+        var hostModeChanges = 0;
+        page.hostMode.addListener(() => hostModeChanges++);
+        expect(page.allowsOnlineTraffic, isTrue);
+        expect(page.hostMode.allowsOnlineTraffic, isTrue);
+        page.update(opening: opening, wanted: false, enabled: true);
+        // Images and the hall close with the menu; writes in flight do not.
+        expect(page.allowsOnlineTraffic, isFalse);
+        expect(page.hostMode.allowsOnlineTraffic, isTrue);
+        expect(hostModeChanges, 0);
+        await page.release();
+        expect(page.hostMode.allowsOnlineTraffic, isFalse);
+        expect(hostModeChanges, 1);
+      },
+    );
 
     test('the own profile is there while open and gone once hidden', () async {
       relay = MenuBridgeRelay(
@@ -993,28 +1077,38 @@ void main() {
         expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
       });
 
-      test('a word for another opening ends no wait; silence is bounded', () async {
-        await open();
-        final exit = Completer<void>();
-        page.registerExit(() => exit.future);
-        hide();
-        await relay.handle(
-          {'opening': opening + 1, 'action': 'exited'},
-          opening: null,
-          isCurrent: () => false,
-        );
-        final clock = Stopwatch()..start();
-        await host.session.runConnectionModeChange(() async {});
-        expect(clock.elapsed, greaterThan(const Duration(milliseconds: 2900)));
-        exit.complete();
-      });
+      test(
+        'a word for another opening ends no wait; silence is bounded',
+        () async {
+          await open();
+          final exit = Completer<void>();
+          page.registerExit(() => exit.future);
+          hide();
+          await relay.handle(
+            {'opening': opening + 1, 'action': 'exited'},
+            opening: null,
+            isCurrent: () => false,
+          );
+          final clock = Stopwatch()..start();
+          await host.session.runConnectionModeChange(() async {});
+          expect(
+            clock.elapsed,
+            greaterThan(const Duration(milliseconds: 2900)),
+          );
+          exit.complete();
+        },
+      );
 
       test('the exit word opens nothing: requests stay refused', () async {
         await open();
         hide();
         await expectLater(
           relay.handle(
-            {'opening': opening, 'action': 'request', 'payload': _request('marketplace.read')},
+            {
+              'opening': opening,
+              'action': 'request',
+              'payload': _request('marketplace.read'),
+            },
             opening: null,
             isCurrent: () => false,
           ),
@@ -1032,7 +1126,7 @@ void main() {
       page.update(opening: opening, wanted: true, enabled: true);
       final second = page.connect();
       expect(await second, isNotNull);
-      expect(await first, anyOf(isNull, isNotNull));
+      expect(await first, isNull);
       expect(page.allowsOnlineTraffic, isTrue);
     });
 
@@ -1052,7 +1146,10 @@ void main() {
     });
 
     test('a new native tools epoch revokes the session', () async {
-      page.fromSnapshot(opening, true, {'pageRelay': true, 'localToolsEpoch': 1});
+      page.fromSnapshot(opening, true, {
+        'pageRelay': true,
+        'localToolsEpoch': 1,
+      });
       final session = (await page.connect())!;
       page.fromSnapshot(opening, false, {'localToolsEpoch': 2});
       await pumpEventQueue();
@@ -1126,16 +1223,13 @@ void main() {
     );
     final old = beforeFleet.where((id) => id != 'marketplace');
     expect(
-      MenuToolbarPreferences.parse(saved(old.toList()))?.order.sublist(
-        old.length,
-      ),
+      MenuToolbarPreferences.parse(saved(old.toList()))?.order
+          .sublist(old.length),
       ['marketplace', 'officialFleet'],
     );
-    // A newer tool without an older one was never written by any version.
-    expect(
-      MenuToolbarPreferences.parse(saved([...old, 'officialFleet'])),
-      isNull,
-    );
+    final gap = MenuToolbarPreferences.parse(saved([...old, 'officialFleet']))!;
+    expect(gap.order.last, 'marketplace');
+    expect(gap.hidden, isEmpty);
     final older = old.where((id) => id != 'execHangar').toList();
     expect(
       MenuToolbarPreferences.parse({

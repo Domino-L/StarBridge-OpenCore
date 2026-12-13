@@ -15,12 +15,14 @@ public sealed record InformationOverlayRoomMember(string Callsign, string GameId
 public sealed record InformationOverlayRoomMessage(long Sequence, string SenderCallsign,
     string SenderGameId, string Text, DateTimeOffset CreatedAt, bool IsSystem)
 {
+    internal Func<IReadOnlySet<long>>? ReadVisibleFleetAuthors { get; init; }
     public bool? IsSelf { get; init; }
     // Only the kind crosses into the HUD; never attachment packages or invite tokens.
     public string? AttachmentKind { get; init; }
     // Host-only lifetime of a fleet author projection; never part of the HUD wire.
-    // Null is reserved for room/community messages with their existing semantics.
     internal DateTimeOffset? AuthorValidUntil { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? AuthorDisplay { get; init; }
 }
 
 public sealed record InformationOverlayRoomContent(string RoomId, string Title, string Goal,

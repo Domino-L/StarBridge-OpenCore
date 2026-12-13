@@ -369,7 +369,8 @@ internal static class OwnerAlias073Tests
             }
         }
         finally { Directory.Delete(root, true); }
-        Check(RelayClientVersion.Value.Split('.').Length == 4 && RelayClientVersion.Value.StartsWith("0.7.3", StringComparison.Ordinal),
+        // The relay only needs four numeric parts at or above 0.7.3 (older or malformed means "before 0.7.3"); the exact version follows Directory.Build.props.
+        Check(RelayClientVersion.Value.Split('.').Length == 4 && Version.Parse(RelayClientVersion.Value) >= new Version(0, 7, 3, 0),
             "four-part product version: " + RelayClientVersion.Value);
         Check(RelayClientVersion.Format(new Version(0, 7, 3)) == "0.7.3.0", "missing parts become zero");
     }
@@ -631,7 +632,7 @@ internal static class OwnerAlias073Tests
 
     private static ScmAccountBridgeHost Host(ScmOAuthSession session, S2CompatibilityReader reader,
         LegacyPasswordLoginClient legacy, LocalOwnerAliasStore? aliases, TimeProvider? clock = null) => new(
-        new OAuthPkceClient(new ScmHttpClient(new Offline()), new Vault(), ScmOAuthOptions.CreateDefault()),
+        new OAuthPkceClient(new ScmHttpClient(new Offline()), new Vault(), RelayTestOptions.Create()),
         new ScmProfileCacheStore(), "development", () => null, initialSession: session,
         compatibilityReader: reader, legacyPasswordLogin: legacy)
         { LocalDataOwnerClock = clock ?? new Clock(), LocalOwnerAliases = aliases };

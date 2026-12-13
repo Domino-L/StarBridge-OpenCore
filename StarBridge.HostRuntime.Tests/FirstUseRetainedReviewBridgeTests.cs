@@ -26,7 +26,7 @@ internal static partial class FirstUseBusinessOwnerTests
     private static async Task RunRetainedReviewBridge()
     {
         await Case("v2 retained review crosses real refresh and identity owners without browser or activation", RetainedBridgeReview);
-        await Case("v2 retained cancel waits actual held refresh and retains credentials", RetainedBridgeDrain);
+        await Case("v2 retained cancel drains held refresh and saves the rotation", RetainedBridgeDrain);
         await Case("old and contradictory review wires cannot stage retained authentication", RetainedBridgeStrict);
         await Case("v2 resume cannot replace a fresh login with implicit credential restore", FreshBridgeNoResume);
     }
@@ -62,7 +62,8 @@ internal static partial class FirstUseBusinessOwnerTests
         using var f = new Fixture(); f.Original.Clock.AllowTimers = true; await f.Start();
         await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime); await EnterOffline(f, native);
         await ResumeWire(f.Original, "begin"); f.Original.Transport.HoldToken = true;
-        var bytes = File.ReadAllBytes(f.Original.VaultPath);
+        f.Original.Transport.ReturnedRefreshToken = RetainedRotatedRefreshToken;
+        var account = f.Original.Vault.LoadActiveAccountKey() ?? throw new InvalidOperationException("Expected a retained account.");
         var resume = ResumeWire(f.Original, "resume"); await WaitRefresh(f);
         var cancel = ResumeWire(f.Original, "cancel");
         try
@@ -81,8 +82,9 @@ internal static partial class FirstUseBusinessOwnerTests
             f.Original.Transport.ReleaseToken.TrySetResult();
             await Finish(resume); await Finish(cancel);
         }
-        Check(bytes.SequenceEqual(File.ReadAllBytes(f.Original.VaultPath)) && f.Original.Transport.Revokes == 0 &&
-            f.Original.Mode.LocalMode().Active, "Actual cancellation retains original credential and local readiness.");
+        Check(f.Original.Vault.LoadActiveAccountKey() == account &&
+            f.Original.Vault.LoadRefreshToken(account) == RetainedRotatedRefreshToken && f.Original.Transport.Revokes == 0 &&
+            f.Original.Mode.LocalMode().Active, "Actual cancellation retains the same account's rotated credential and local readiness.");
     }
     private static async Task RetainedBridgeStrict()
     {

@@ -222,6 +222,12 @@ internal sealed partial class ScmAccountBridgeHost
         }
         try
         {
+            var identity = session.Scm?.AuthoritativeGameIdentity;
+            var selfHandle = identity is not null &&
+                Core.Identity.IdentityBindingPolicy.Evaluate(identity, (string?)null).State == Core.Identity.IdentityVerificationState.Verified
+                ? identity.Handle : null;
+            var rosterHandles = rosterTarget is null ? null :
+                await ReadCommunityRosterHandleCasesAsync(context, generation, rosterTarget.Code, token);
             var result = await SendRelayRequestAsync(session,
                 (active, ct) => surface switch
                 {
@@ -234,7 +240,8 @@ internal sealed partial class ScmAccountBridgeHost
                             legacy.AccountId, ct)
                         : client.ReadProfileAsync(active.AccessToken, payload, FriendScope(context, generation), ct),
                     _ => client.ReadWorkspaceAsync(active.AccessToken, payload, FriendScope(context, generation), ct, observed, backgroundActivity,
-                        !backgroundActivity || rosterReady is not null ? value => workspaceRoster = value : null, includeManagement)
+                        !backgroundActivity || rosterReady is not null ? value => workspaceRoster = value : null,
+                        includeManagement, selfHandle, rosterHandles)
                 }, token);
             if (_disposed || generation != Generation) throw new BridgeStaleGenerationException(generation, Generation);
             RequireSameRelaySession(RequireRelaySession(context), result.ActiveSession);
@@ -334,6 +341,9 @@ internal sealed partial class ScmAccountBridgeHost
         _session = result.ActiveSession.Scm;
         return result.Result;
     }
+
+    internal string? ExistingSidebarOrganizationRef(BridgeAccountContext context, long generation, string code) =>
+        _communities?.ExistingOrganizationRef(FriendScope(context, generation), code);
 
     public Task<object> ReadCommunitiesAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token) =>
         ReadCommunitiesCoreAsync(context, payload, token);

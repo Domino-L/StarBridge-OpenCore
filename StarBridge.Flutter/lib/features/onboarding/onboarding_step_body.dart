@@ -14,6 +14,7 @@ import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'onboarding_controller.dart';
 import 'game_log_search_panel.dart';
+import 'game_log_reset_button.dart';
 import 'onboarding_copy.dart';
 import 'onboarding_models.dart';
 import 'app_behavior_choice_controller.dart';
@@ -23,6 +24,7 @@ import 'device_review_panel.dart';
 import 'device_review_port.dart';
 import 'local_statistics_controller.dart';
 import 'local_statistics_panel.dart';
+import 'local_records_onboarding_choice.dart';
 import 'local_history_controller.dart';
 import 'local_history_panel.dart';
 import 'onboarding_summary.dart';
@@ -34,6 +36,7 @@ import 'onboarding_profile_controller.dart';
 import 'onboarding_profile_panel.dart';
 import 'recognition_check_controller.dart';
 import 'recognition_check_panel.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class OnboardingStepBody extends StatelessWidget {
   const OnboardingStepBody({
@@ -105,11 +108,24 @@ class OnboardingStepBody extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [Text(testBuildNoticeBody(copy.locale))],
       ),
-      OnboardingStep.mode => _mode(context),
+      OnboardingStep.mode =>
+        onlineReview == null
+            ? const SizedBox.shrink()
+            : OnlineReviewPanel(
+                controller: onlineReview!,
+                copy: copy,
+                enabled: !view.busy && view.facts.available && view.modeApplied,
+                onChanged: controller.refresh,
+                accountCard: true,
+                retainedAccountCard: true,
+                autoReview: true,
+                onContinue: controller.canContinue ? controller.next : null,
+              ),
       OnboardingStep.log => GameLogSearchPanel(
         copy: copy,
         candidates: f.logCandidates,
         blocked: f.logSearchBlocked,
+        logReady: f.logReady,
         busy: view.busy,
         enabled: !view.busy && f.available && onlineReview?.value.busy != true,
         searchEnabled:
@@ -121,23 +137,20 @@ class OnboardingStepBody extends StatelessWidget {
         manualKey: const Key('onboarding-action-selectLog'),
         searchKey: const Key('onboarding-refresh'),
         extra: [
+          if (view.errorCode == 'firstUse.invalid_state')
+            GameLogResetButton(
+              copy: copy,
+              enabled:
+                  !view.busy &&
+                  onlineReview?.value.busy != true &&
+                  f.activeMode == OnboardingMode.local &&
+                  f.publicationSuspended,
+              onConfirmed: controller.resetLogSources,
+            ),
           // Deferring the log needs local mode; never offer it as a way to
           // switch an online account off.
-          if (f.activeMode != OnboardingMode.online)
+          if (!controller.twoStepSetup && f.activeMode != OnboardingMode.online)
             _action('skipLog', OnboardingAction.skipLog),
-          if (controller.canUseLocalForLog) ...[
-            Text(copy.text('logNeedsLocalBody')),
-            StarBridgeActionButton(
-              controlKey: const Key('onboarding-action-useLocalForLog'),
-              kind: StarBridgeActionKind.secondary,
-              onActivate: _tap(
-                onlineReview?.value.busy == true
-                    ? null
-                    : controller.useLocalForLog,
-              ),
-              child: Text(copy.text('useLocalForLog')),
-            ),
-          ],
           if (view.withoutLog) Text(copy.text('logDeferredBody')),
           if (f.logReady) Text(copy.text('logReady')),
         ],
@@ -197,6 +210,12 @@ class OnboardingStepBody extends StatelessWidget {
               },
               interactionBlocked: nativeOverlay?.value.busy == true,
             ),
+            if (controller.supportsLocalRecordsChoice)
+              LocalRecordsOnboardingChoice(
+                locale: copy.locale,
+                enabled: controller.localRecordsEnabled,
+                onChanged: view.busy ? null : controller.selectLocalRecords,
+              ),
             SizedBox(height: t.space.lg),
           ],
           if (view.mode == OnboardingMode.online) ...[
@@ -271,62 +290,6 @@ class OnboardingStepBody extends StatelessWidget {
     return StarBridgeSurface(
       role: SurfaceRole.panel,
       child: Material(type: MaterialType.transparency, child: content),
-    );
-  }
-
-  Widget _mode(BuildContext context) {
-    final t = context.tokens;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final mode in OnboardingMode.values) ...[
-          RadioListTile<OnboardingMode>(
-            key: Key('onboarding-mode-${mode.name}'),
-            value: mode,
-            title: Text(copy.text(mode.name)),
-            subtitle: Text(copy.text('${mode.name}Description')),
-            toggleable: false,
-            enabled:
-                !view.busy &&
-                onlineReview?.value.busy != true &&
-                (mode == OnboardingMode.local || view.identityReady),
-          ),
-          SizedBox(height: t.space.md),
-          if (mode == OnboardingMode.online &&
-              !view.identityReady &&
-              view.withoutLog)
-            Text(copy.text('onlineNeedsLog')),
-        ],
-        if (view.mode == OnboardingMode.online) ...[
-          if (onlineReview != null)
-            OnlineReviewPanel(
-              controller: onlineReview!,
-              copy: copy,
-              enabled: !view.busy && view.facts.available && view.modeApplied,
-              onChanged: controller.refresh,
-              accountCard: true,
-              retainedAccountCard: true,
-              autoReview: true,
-              onContinue: controller.canContinue ? controller.next : null,
-            )
-          else ...[
-            if (controller.canCancelLogin)
-              StarBridgeActionButton(
-                controlKey: const Key('onboarding-cancel-login'),
-                kind: StarBridgeActionKind.quiet,
-                onActivate: _tap(
-                  () => controller.run(OnboardingAction.cancelLogin),
-                ),
-                child: Text(copy.text('cancelLogin')),
-              ),
-            if (view.facts.signedIn)
-              Text(copy.text('signedIn'))
-            else
-              _action('login', OnboardingAction.login),
-            _refresh(),
-          ],
-        ],
-      ],
     );
   }
 
@@ -570,6 +533,7 @@ class OnboardingStepBody extends StatelessWidget {
               SelectableText(
                 value,
                 style: Theme.of(context).textTheme.titleMedium,
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ],
           ),

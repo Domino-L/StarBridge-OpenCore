@@ -79,6 +79,7 @@ public sealed partial class FirstUseBridgeDispatcher : IBridgeRequestDispatcher
             }
             var view = await Capture(work.Token).ConfigureAwait(false);
             Dictionary<string, object?>? saved = null;
+            bool? resetStatisticsChoiceCleared = null;
             if (request.Name != "onboarding.read")
             {
                 var issued = _issued;
@@ -91,12 +92,17 @@ public sealed partial class FirstUseBridgeDispatcher : IBridgeRequestDispatcher
                 // recorded, save nothing and say it was the data folder.
                 if (!_startup.EnsureRecorded()) return Error(request, "firstUse.storage_unavailable");
                 if (request.Name == "onboarding.execute")
-                    await Execute(request.Payload.GetProperty("action").GetString()!, checkpoint, view, work.Token,
+                    resetStatisticsChoiceCleared = await Execute(request.Payload.GetProperty("action").GetString()!, checkpoint, view, work.Token,
                         request.Payload.TryGetProperty("candidateIndex", out var index) ? index.GetInt32() : null).ConfigureAwait(false);
                 else if (request.Name == "onboarding.saveProgress")
                 {
                     SaveProgress(checkpoint, view, work.Token);
                     saved = checkpoint;
+                }
+                else if (checkpoint["step"] as string == "log" &&
+                    !request.Payload.TryGetProperty("localRecordsEnabled", out _))
+                {
+                    await _completion.FinishSetupAsync(view.Generation, view.Mode, view.Local, work.Token).ConfigureAwait(false);
                 }
                 else
                 {
@@ -121,7 +127,8 @@ public sealed partial class FirstUseBridgeDispatcher : IBridgeRequestDispatcher
                             return Error(request, "firstUse.evidence_required");
                     }
                     var readiness = await _completion.ReadAsync(work.Token).ConfigureAwait(false);
-                    if (readiness.State == "ready") await _completion.FinishAsync(readiness.CompletionKey!, work.Token).ConfigureAwait(false);
+                    if (readiness.State == "ready") await _completion.FinishAsync(readiness.CompletionKey!, work.Token,
+                        request.Payload.TryGetProperty("localRecordsEnabled", out var recordsEnabled) ? recordsEnabled.GetBoolean() : null).ConfigureAwait(false);
                     else if (readiness.State != "completed") return Error(request, "firstUse.completion_required");
                 }
                 view = await Capture(work.Token).ConfigureAwait(false);
@@ -129,13 +136,16 @@ public sealed partial class FirstUseBridgeDispatcher : IBridgeRequestDispatcher
             work.Token.ThrowIfCancellationRequested();
             if (_closed || view.Generation != _mode.ControlGeneration) return Error(request, "firstUse.context_changed");
             _issued = new(Guid.NewGuid().ToString("N"), view.Fingerprint, view.Generation);
-            return new(BridgeEnvelope.Response(request, new Dictionary<string, object?> {
+            var response = new Dictionary<string, object?> {
                 ["schemaVersion"] = 1, ["stateKey"] = _issued.Key, ["facts"] = view.Facts,
                 ["restored"] = ProgressWire(view.Local.Progress, view), ["saved"] = saved, ["completed"] = view.Completed,
                 // The reply stays on its original correlation. This next-generation
                 // fact is only transport freshness; no account context is issued.
                 ["controlGeneration"] = view.Generation
-            }, preserveRequestAccountContext: false), []);
+            };
+            if (resetStatisticsChoiceCleared is { } cleared)
+                response["resetStatisticsChoiceCleared"] = cleared;
+            return new(BridgeEnvelope.Response(request, response, preserveRequestAccountContext: false), []);
         }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request with { AccountContext = null }), []); }
         catch (LocalFirstUseException error) { return Error(request, error.Code); }
@@ -158,14 +168,36 @@ public sealed partial class FirstUseBridgeDispatcher : IBridgeRequestDispatcher
                 value is < 0 or >= LocalGameLogSearch.MaximumCandidates) throw new LocalFirstUseException("firstUse.invalid_request");
             expected = [.. expected, "candidateIndex"];
         }
+        if (request.Name == "onboarding.finish" && body.TryGetProperty("localRecordsEnabled", out var localRecords))
+        {
+            if (localRecords.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new LocalFirstUseException("firstUse.invalid_request");
+            expected = [.. expected, "localRecordsEnabled"];
+        }
         if (fields.Length != expected.Length || fields.Distinct().Count() != fields.Length || fields.Except(expected).Any() ||
             !body.GetProperty("schemaVersion").TryGetInt32(out var schema) || schema != 1 ||
             request.Name != "onboarding.read" && body.GetProperty("expectedStateKey").ValueKind != JsonValueKind.String ||
             request.Name == "onboarding.execute" && body.GetProperty("action").ValueKind != JsonValueKind.String)
             throw new LocalFirstUseException("firstUse.invalid_request");
     }
-    private static BridgeDispatchBatch Error(BridgeEnvelope request, string code) =>
-        new(BridgeEnvelope.ErrorResponse(request with { AccountContext = null }, new(code, "Setup could not be confirmed.", true)), []);
+    private static BridgeDispatchBatch Error(BridgeEnvelope request, string code)
+    {
+        var name = Handles(request.Name) ? request.Name : "other";
+        var action = "-";
+        if (name == "onboarding.execute" && request.Payload.ValueKind == JsonValueKind.Object &&
+            request.Payload.TryGetProperty("action", out var raw))
+        {
+            action = raw.ValueKind == JsonValueKind.String ? raw.GetString() switch
+            {
+                "applyMode" or "prepareLog" or "login" or "cancelLogin" or "skipLog" or "selectLog" or
+                    "locateLogs" or "refresh" or "confirmHandle" or "finishLogSetup" or "resetLogSources" or
+                    "reviewLocalSettings" or "reviewOnlineChoices" => raw.GetString()!,
+                _ => "other"
+            } : "other";
+        }
+        FirstUseIdentityDiagnostics.NoteOnboarding(name, action, code);
+        return new(BridgeEnvelope.ErrorResponse(request with { AccountContext = null }, new(code, "Setup could not be confirmed.", true)), []);
+    }
     internal Task RetireAsync() { _closed = true; _issued = null; return _work.Close(); }
     public void Dispose() => _ = RetireAsync();
 }

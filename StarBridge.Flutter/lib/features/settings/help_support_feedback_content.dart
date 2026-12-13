@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/brand/scm_brand_mark.dart';
-import '../../design_system/brand/starbridge_app_icon.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -14,7 +13,9 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
 import 'help_support_action.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class HelpSupportFeedbackContent extends StatelessWidget {
   const HelpSupportFeedbackContent({
@@ -23,17 +24,11 @@ class HelpSupportFeedbackContent extends StatelessWidget {
     super.key,
   });
 
-  // Three ways to reach us (user 11-16): the StarBridge QQ group, the SCM
-  // team QQ group (also the "join us" group), and email. Each copies on tap.
-  // The two groups show their own brand marks (user 11-16); email keeps the
-  // design-system glyph.
+  // Two ways to reach us: the SCM team QQ feedback group (also the "join us"
+  // group) and email. Each copies on tap. User 11-22: one QQ group only, so
+  // the old StarBridge group is no longer listed. The group shows the SCM brand
+  // mark (user 11-16); email keeps the design-system glyph.
   static const contacts = <HelpSupportContact>[
-    HelpSupportContact(
-      id: 'group',
-      value: '534268220',
-      icon: StarBridgeIconSemantic.friends,
-      brand: HelpSupportContactBrand.starBridge,
-    ),
     HelpSupportContact(
       id: 'teamGroup',
       value: '588620092',
@@ -68,7 +63,7 @@ class HelpSupportFeedbackContent extends StatelessWidget {
   }
 }
 
-enum HelpSupportContactBrand { starBridge, scm }
+enum HelpSupportContactBrand { scm }
 
 class HelpSupportContact {
   const HelpSupportContact({
@@ -86,7 +81,6 @@ class HelpSupportContact {
   final HelpSupportContactBrand? brand;
 
   String get _keySuffix => switch (id) {
-    'group' => 'group',
     'teamGroup' => 'team-group',
     _ => id,
   };
@@ -160,6 +154,7 @@ class _ContactCard extends StatelessWidget {
               SelectableText(
                 contact.text(strings, 'number'),
                 style: Theme.of(context).textTheme.titleMedium,
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
               HelpSupportAction(
                 kind: StarBridgeActionKind.primary,
@@ -184,6 +179,7 @@ class _ContactCard extends StatelessWidget {
         starBridgeSnackBarFromContext(
           context,
           starBridgeTimedSnackBar(
+            tone: ActionTone.success,
             content: Text(contact.text(AppStrings.of(context), 'copied')),
           ),
           source: source,
@@ -206,9 +202,6 @@ class _ContactMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return switch (contact.brand) {
-      HelpSupportContactBrand.starBridge => const StarBridgeAppIcon(
-        size: markExtent,
-      ),
       HelpSupportContactBrand.scm => Image.asset(
         ScmBrandMark.markAssetPath,
         width: markExtent,

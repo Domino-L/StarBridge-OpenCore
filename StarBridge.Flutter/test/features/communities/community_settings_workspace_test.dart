@@ -2,10 +2,13 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import '../../support/text_fit_assertions.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_alert_dialog.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -185,6 +188,7 @@ Future<SettingsTestPort> openSettings(
   AppearanceMode mode = AppearanceMode.dark,
   Locale locale = const Locale('zh', 'CN'),
   bool reviewerOnly = false,
+  String? description,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -195,9 +199,15 @@ Future<SettingsTestPort> openSettings(
   port.admissions.canDecide = !reviewerOnly;
   final reviewerPayload = workspacePayload(target: target);
   (reviewerPayload['access'] as Map)['canReviewApplications'] = true;
-  final workspace = reviewerOnly
+  var workspace = reviewerOnly
       ? CommunityWorkspace.parse(reviewerPayload)
       : await port.readWorkspace(target, '', 0);
+  if (description != null) {
+    workspace = CommunityWorkspace.parse({
+      ...reviewerPayload,
+      'description': description,
+    });
+  }
   await tester.pumpWidget(
     MaterialApp(
       locale: locale,
@@ -247,6 +257,39 @@ Future<void> select(
 }
 
 void main() {
+  for (final long in [true, false]) {
+    testWidgets('设置概览正文 long=$long', (tester) async {
+      final body = long ? textFitVeryLongBody : textFitShortBody;
+      await openSettings(
+        tester,
+        size: const Size(1280, 900),
+        description: body,
+      );
+      await expectTextFitBody(
+        tester,
+        body,
+        collapsedLines: 3,
+        long: long,
+        roomy: true,
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+  testWidgets('设置概览：超过 3 行但页面放得下时整段显示', (tester) async {
+    // 12 lines is past the default fold, yet a 900px window has room.
+    await openSettings(
+      tester,
+      size: const Size(1280, 900),
+      description: textFitLongBody,
+    );
+    await expectTextFitBody(
+      tester,
+      textFitLongBody,
+      collapsedLines: 3,
+      long: false,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
   setUpAll(loadFonts);
   testWidgets(
     'non-owner read-only reviewer opens applications without write grants',
@@ -299,8 +342,11 @@ void main() {
     await tester.runAsync(() async {
       final image = await boundary.toImage();
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await File('build/community-profile-scrollbar-gutter.png')
-          .writeAsBytes(bytes!.buffer.asUint8List());
+      final file = File(
+        "${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build'}/community-profile-scrollbar-gutter.png",
+      );
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
     });
     await tester.pumpWidget(const SizedBox());
@@ -368,6 +414,7 @@ void main() {
         }
         expect(state.model.changes['description'], '一页中的资料草稿');
         expect(port.profileReads, 1);
+        expect(find.byType(StarBridgeAlertDialog), findsNothing);
         expect(find.byType(AlertDialog), findsNothing);
         expect(
           find.widgetWithText(FilledButton, '保存更改').hitTestable(),
@@ -401,9 +448,17 @@ void main() {
       final choosing = state.chooseTags();
       await tester.pumpAndSettle();
       expect(find.byType(CommunityTagPicker), findsOneWidget);
+      expect(find.byType(StarBridgeAlertDialog), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(InputChip), findsNWidgets(5));
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('community-tag-cancel')),
+          matching: find.text('取消'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('community-tag-cancel')));
       await choosing;
       await tester.pumpAndSettle();
       expect(state.model.changes['type'], raw);
@@ -477,8 +532,11 @@ void main() {
           final bytes = await rendered.toByteData(
             format: ui.ImageByteFormat.png,
           );
-          await File('build/community-settings-wide-tags-${mode.name}.png')
-              .writeAsBytes(bytes!.buffer.asUint8List());
+          final file = File(
+            "${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build'}/community-settings-wide-tags-${mode.name}.png",
+          );
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(bytes!.buffer.asUint8List());
           rendered.dispose();
         });
         await tester.pumpWidget(const SizedBox());
@@ -549,6 +607,7 @@ void main() {
       await tester.ensureVisible(description);
       await tester.enterText(description, '跨分类保留的草稿');
       await select(tester, 'schedule');
+      expect(find.byType(StarBridgeAlertDialog), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(ChoiceChip), findsNothing);
       expect(
@@ -564,16 +623,17 @@ void main() {
       );
       expect(state.model.changes['description'], '跨分类保留的草稿');
       await select(tester, 'contacts');
+      expect(find.byType(StarBridgeAlertDialog), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
       await select(tester, 'profile');
       expect(find.text('跨分类保留的草稿'), findsOneWidget);
       await select(tester, 'overview');
       expect(
-        find.byType(AlertDialog),
+        find.byType(StarBridgeAlertDialog),
         findsOneWidget,
         reason: 'Leaving the entire profile still protects its unsaved draft.',
       );
-      await tester.tap(find.widgetWithText(TextButton, '继续编辑'));
+      await tester.tap(find.byKey(const Key('profile-leave-stay')));
       await tester.pumpAndSettle();
       expect(state.model.dirty, isTrue);
       await tester.pumpWidget(const SizedBox());
@@ -656,8 +716,11 @@ void main() {
               final data = await image.toByteData(
                 format: ui.ImageByteFormat.png,
               );
-              await File('build/community-settings-$section-${mode.name}.png')
-                  .writeAsBytes(data!.buffer.asUint8List());
+              final file = File(
+                "${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build'}/community-settings-$section-${mode.name}.png",
+              );
+              await file.parent.create(recursive: true);
+              await file.writeAsBytes(data!.buffer.asUint8List());
               image.dispose();
             });
           }
@@ -678,18 +741,13 @@ void main() {
     await tester.ensureVisible(description);
     await tester.enterText(description, '未保存的简介');
     await select(tester, 'roles');
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(StarBridgeAlertDialog), findsOneWidget);
     expect(find.byType(CommunityProfileDialog), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, '继续编辑'));
+    await tester.tap(find.byKey(const Key('profile-leave-stay')));
     await tester.pumpAndSettle();
     expect(find.text('未保存的简介'), findsOneWidget);
     await select(tester, 'roles');
-    await tester.tap(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.widgetWithText(TextButton, '放弃更改'),
-      ),
-    );
+    await tester.tap(find.byKey(const Key('profile-leave-discard')));
     await tester.pumpAndSettle();
     expect(find.byType(CommunityRolesDialog), findsOneWidget);
     expect(find.byType(CommunityProfileDialog), findsNothing);
@@ -746,7 +804,7 @@ void main() {
     await tester.ensureVisible(description);
     await tester.enterText(description, '保留草稿');
     await select(tester, 'overview', compact: true);
-    await tester.tap(find.widgetWithText(TextButton, '继续编辑'));
+    await tester.tap(find.byKey(const Key('profile-leave-stay')));
     await tester.pumpAndSettle();
     expect(
       tester
@@ -790,8 +848,11 @@ void main() {
       await tester.runAsync(() async {
         final image = await boundary.toImage();
         final data = await image.toByteData(format: ui.ImageByteFormat.png);
-        await File('build/community-settings-full-client.png')
-            .writeAsBytes(data!.buffer.asUint8List());
+        final file = File(
+          "${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build'}/community-settings-full-client.png",
+        );
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(data!.buffer.asUint8List());
         image.dispose();
       });
       final description = find.byWidgetPredicate(
@@ -801,8 +862,8 @@ void main() {
       await tester.enterText(description, '保留完整客户端草稿');
       await tester.tap(find.byKey(const ValueKey('/communities')));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '继续编辑'));
+      expect(find.byType(StarBridgeAlertDialog), findsOneWidget);
+      await tester.tap(find.byKey(const Key('profile-leave-stay')));
       await tester.pumpAndSettle();
       expect(module.selected, isNotNull);
       expect(find.text('保留完整客户端草稿'), findsOneWidget);

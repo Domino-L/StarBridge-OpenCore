@@ -65,7 +65,7 @@ void main() {
       await show(null);
       await show(rows.last);
       expect(find.byType(AlertDialog), findsOneWidget);
-      // An account invalidation clears the owning FriendsPage's pending target.
+      // An account invalidation clears the owning module's pending target.
       await show(null);
       await tester.tap(find.text('放弃输入并离开'));
       await tester.pumpAndSettle();

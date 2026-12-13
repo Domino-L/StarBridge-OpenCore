@@ -7,6 +7,7 @@ import 'painters.dart';
 import 'pressable.dart';
 import 'suite.dart';
 import 'tooltip.dart';
+import 'attention_badge_palette.dart';
 
 @immutable
 class SideNavItem {
@@ -768,7 +769,7 @@ class SuiteSideNavState extends State<SuiteSideNav>
                 constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: p.danger,
+                  color: AttentionBadgePalette.background,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -776,7 +777,7 @@ class SuiteSideNavState extends State<SuiteSideNav>
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
-                    color: p.onDanger,
+                    color: AttentionBadgePalette.foreground,
                   ),
                 ),
               )

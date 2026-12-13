@@ -4,6 +4,7 @@ import '../../platform/bridge/bridge_client_session.dart';
 import 'community_member_sharing.dart';
 import 'community_sharing.dart';
 import 'local_privacy_settings.dart';
+import 'privacy_publication_port.dart';
 
 bool privacySettingsDiffer(
   LocalPrivacySettings? draft,
@@ -172,3 +173,27 @@ CommunitySharingTargets withTargetNames(
 bool communityScopesUnavailable(Object error) =>
     error is BridgeClientException &&
     error.code == 'privacy_publication.community_scopes_unavailable';
+
+const localPrivacyOwnerUnavailableCode = 'privacy_local.owner_unavailable';
+
+/// The host is reconnecting this account's local data owner (0742 round B).
+bool localPrivacyOwnerUnavailable(Object error) =>
+    error is BridgeClientException &&
+    error.code == localPrivacyOwnerUnavailableCode;
+
+String localPrivacyFailureKey(Object error, String otherwise) =>
+    localPrivacyOwnerUnavailable(error)
+    ? 'privacy.notice.localRecovering.title'
+    : otherwise;
+
+/// A reconnecting owner is shown as reconnecting, not as a failed publication.
+PrivacyPublicationView privacyPublicationFailureView(Object error) =>
+    localPrivacyOwnerUnavailable(error)
+    ? const PrivacyPublicationView(
+        'reconnecting',
+        errorCode: localPrivacyOwnerUnavailableCode,
+      )
+    : PrivacyPublicationView(
+        'failed',
+        errorCode: error is BridgeClientException ? error.code : null,
+      );

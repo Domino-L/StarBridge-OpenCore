@@ -15,13 +15,13 @@ internal static class InstalledAppearanceIdentityTests
             Check((OverlaySkin)profile.GetType().GetProperty("Id")!.GetValue(profile)! != OverlaySkin.HajiCitizen,
                 "Public build invented an uninstalled profile");
         var canUse = (bool)catalog.GetMethod("CanUse", flags)!.Invoke(null,
-            [OverlaySkin.HajiCitizen, new[] { "overlay.skin.night-shadow", "overlay.skin.verdict" }])!;
+            [OverlaySkin.HajiCitizen, new[] { "overlay.skin.night-shadow", "overlay.skin.verdict" }, null])!;
         Check(!canUse, "Known identity or unrelated entitlement granted use");
         var settings = OverlayDisplaySettings.Default with { Skin = OverlaySkin.HajiCitizen, RequestedSkin = OverlaySkin.HajiCitizen };
-        var result = catalog.GetMethod("Resolve", flags)!.Invoke(null, [settings, Array.Empty<string>()])!;
+        var result = catalog.GetMethod("Resolve", flags)!.Invoke(null, [settings, Array.Empty<string>(), null])!;
         Check((OverlaySkin)result.GetType().GetProperty("EffectiveSkin")!.GetValue(result)! == OverlaySkin.Default,
             "Uninstalled requested identity did not fall back safely");
-        var ordinary = catalog.GetMethod("Resolve", flags)!.Invoke(null, [OverlayDisplaySettings.Default, Array.Empty<string>()])!;
+        var ordinary = catalog.GetMethod("Resolve", flags)!.Invoke(null, [OverlayDisplaySettings.Default, Array.Empty<string>(), null])!;
         Check((bool)ordinary.GetType().GetProperty("IsAvailable")!.GetValue(ordinary)!, "Ordinary appearance became unavailable");
         using var runtime = WindowsInformationOverlayRuntimeFactory.Create(() => StarBridge.HostRuntime.Presence.GameLogSessionSnapshot.Empty);
         var preview = (StarBridge.HostRuntime.Overlay.IInformationOverlayAppearancePreviewRuntime)runtime;

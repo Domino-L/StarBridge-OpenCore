@@ -11,6 +11,7 @@ import 'room_chat_module.dart';
 import 'room_preset_port.dart';
 import '../overlay_settings/overlay_preset_inspection_port.dart';
 import '../overlay_settings/overlay_preset_import_preview.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 Future<void> roomPresetDialog(
@@ -34,6 +35,7 @@ Future<void> roomPresetDialog(
   if (context.mounted && result != null && message != null) {
     ScaffoldMessenger.of(context).showSnackBar(
       starBridgeTimedSnackBar(
+        tone: ActionTone.success,
         content: Text('${roomActionText(context, 'presetImported')} $result'),
       ),
     );

@@ -1,4 +1,6 @@
 using StarBridge.HostRuntime.Achievements;
+using StarBridge.Core.Achievements;
+using StarBridge.NativeBridge;
 using System.IO;
 using StarBridge.OverlayRuntime.Windows;
 
@@ -20,8 +22,38 @@ internal static class AchievementCelebrationPlaybackTests
         public void UpdatePosition() { }
         public void Dispose() { Disposed = true; Hide(); if (FailDispose) throw new IOException("Synthetic dispose failure"); }
     }
+    private static void PlaysTheDisplayedQuality()
+    {
+        var earnedAt = DateTimeOffset.UnixEpoch.AddDays(1);
+        var cases = new (AchievementCelebration Notice, AchievementQuality Quality)[]
+        {
+            (new("first-entry", earnedAt, 1, () => true), AchievementQuality.Steel),
+            (new("journey-stanton", earnedAt, 1, () => true), AchievementQuality.Cyan),
+            (new("hangar-home", earnedAt, 1, () => true, Rank: 5), AchievementQuality.Gold),
+            (new("scm-1", earnedAt, 1, () => true, DisplayName: "\u661f\u9645\u5723\u8bde\uff01") { ScmType = "HOLIDAY" }, AchievementQuality.Gold)
+        };
+        var received = new List<AchievementQuality?>();
+        using var playback = new AchievementCelebrationPlayback(_ => new Surface(), () => true,
+            (notice, current) => NativeAchievementCelebrationRuntime.PlayNotice(notice, current, (quality, owns) =>
+            {
+                if (!owns()) return false;
+                received.Add(quality);
+                return true;
+            }), () => { });
+
+        foreach (var (notice, _) in cases) playback.Submit(notice);
+        for (var i = 0; i < 300; i++) playback.Advance(100);
+
+        var expected = cases.Select(item => (AchievementQuality?)item.Quality);
+        Require(received.SequenceEqual(expected) && received.SequenceEqual(cases.Select(item =>
+            (AchievementQuality?)AchievementQualityPolicy.Resolve(
+                item.Notice.AchievementId, item.Notice.Rank, item.Notice.DisplayName, item.Notice.ScmType).Quality)),
+            "Queued playback receives each card's Core quality in presentation order");
+    }
+
     internal static void Run()
     {
+        PlaysTheDisplayedQuality();
         var current = true; var allowed = true; var calls = 0; var plays = 0; var stops = 0;
         var surfaces = new List<Surface>();
         using var playback = new AchievementCelebrationPlayback(_ =>
@@ -30,7 +62,7 @@ internal static class AchievementCelebrationPlaybackTests
             var surface = new Surface(); surfaces.Add(surface);
             if (calls == 1) allowed = false; // Windows switched desktops during hidden HWND creation.
             return surface;
-        }, () => allowed, check => { if (!check()) return false; plays++; return true; }, () => stops++);
+        }, () => allowed, (_, check) => { if (!check()) return false; plays++; return true; }, () => stops++);
         var notice = new AchievementCelebration("first-entry", DateTimeOffset.UnixEpoch.AddDays(1), 1, () => current);
         playback.Submit(notice); playback.Advance(250);
         Require(!playback.HasActive && surfaces[0].Disposed && plays == 0,
@@ -58,10 +90,178 @@ internal static class AchievementCelebrationPlaybackTests
         Require(!playback.HasActive && surfaces[1].Disposed, "Account expiry clears presentation even when desktop is blocked");
         SerialAndFailure();
         SeriesQueue();
+        BacklogTiming();
+        FreshPriority();
+        BacklogRestart();
+        ResumeTickKeepsShortGap();
         FailureOwnership();
         GlassCompletion();
         Placement();
         Console.WriteLine("PASS achievement playback: desktop race, locked entrance/hold, suspend and account expiry");
+    }
+    private static AchievementCelebration OwnCard(string key, int day, bool backlog, Action? presented = null)
+    {
+        var (id, rank) = OwnAchievementCelebrationStore.Card(key)!.Value;
+        return new(id, DateTimeOffset.UnixEpoch.AddDays(day), 1, () => true, rank, Receipt: "own:" + key)
+            { Backlog = backlog, Presented = presented };
+    }
+
+    private static void Tick(AchievementCelebrationPlayback playback, double milliseconds)
+    {
+        while (milliseconds > 0)
+        {
+            var step = Math.Min(milliseconds, 1000);
+            playback.Advance(step);
+            milliseconds -= step;
+        }
+    }
+
+    private static void BacklogTiming()
+    {
+        foreach (var (startForeground, endForeground, gap) in new[]
+        {
+            (true, true, 30_000), (false, false, 220), (true, false, 220), (false, true, 30_000)
+        })
+        {
+            var foreground = startForeground;
+            var allowed = true;
+            var shown = new List<string>();
+            var presented = 0;
+            using var playback = new AchievementCelebrationPlayback(card =>
+            {
+                shown.Add(card.AchievementId);
+                return new Surface();
+            }, () => allowed, (_, check) => check(), () => { }, gameForeground: () => foreground);
+            playback.Submit(OwnCard("journey-levski", 2, true));
+            playback.Submit(OwnCard("first-entry", 1, true, () => presented++));
+            playback.Advance(0);
+            Tick(playback, 2000);
+            allowed = false;
+            Tick(playback, 40_000);
+            Require(presented == 0, "An inactive desktop contributes no visible dwell");
+            allowed = true;
+            playback.Advance(250);
+            Tick(playback, 3980);
+            Require(presented == 1 && shown.SequenceEqual(["first-entry"]),
+                "Only complete visible dwell marks the oldest backlog card");
+            Tick(playback, 100);
+            foreground = endForeground;
+            allowed = false;
+            Tick(playback, 40_000);
+            allowed = true;
+            playback.Advance(0);
+            Tick(playback, gap - 101);
+            Require(shown.Count == 1, "Pause time never shortens the gap and the last foreground state controls spacing");
+            Tick(playback, 1);
+            Require(shown.SequenceEqual(["first-entry", "journey-levski"]), $"Backlog advances at {gap} ms");
+        }
+    }
+
+    // R1 P2-2: the tick that crosses an unlock does not spend an own card's short gap.
+    private static void ResumeTickKeepsShortGap()
+    {
+        var allowed = true;
+        var shown = new List<string>();
+        var presented = 0;
+        using var playback = new AchievementCelebrationPlayback(card =>
+        {
+            shown.Add(card.AchievementId);
+            return new Surface();
+        }, () => allowed, (_, check) => check(), () => { }, gameForeground: () => false);
+        playback.Submit(OwnCard("first-entry", 1, true, () => presented++));
+        playback.Submit(OwnCard("journey-levski", 2, true));
+        playback.Advance(0);
+        Tick(playback, 5980);
+        Require(presented == 1 && shown.Count == 1, "The first backlog card completes its dwell");
+        allowed = false;
+        playback.Advance(16);
+        allowed = true;
+        playback.Advance(250);
+        Require(shown.Count == 1, "A resume tick longer than the remaining gap does not start the next card");
+        Tick(playback, 220);
+        Require(shown.SequenceEqual(["first-entry", "journey-levski"]), "The full short gap follows the unlock");
+    }
+
+    private static void FreshPriority()
+    {
+        var started = new List<string>();
+        using var playback = new AchievementCelebrationPlayback(card =>
+        {
+            started.Add(card.AchievementId);
+            return new Surface();
+        }, () => true, (_, check) => check(), () => { }, gameForeground: () => true);
+        playback.Submit(OwnCard("first-entry", 1, true));
+        playback.Submit(OwnCard("journey-levski", 2, true));
+        playback.Advance(0);
+        playback.Submit(OwnCard("journey-pyro-all", 4, false));
+        playback.Submit(OwnCard("journey-pyro-majors", 3, false));
+        Tick(playback, 5979);
+        Require(started.SequenceEqual(["first-entry"]) && playback.HasActive, "Fresh receipts never interrupt the active backlog card");
+        Tick(playback, 1);
+        Tick(playback, 220);
+        Require(started.SequenceEqual(["first-entry", "journey-pyro-majors"]), "Fresh receipts take priority by earned time without the 30-second delay");
+        Tick(playback, 5980);
+        Tick(playback, 220);
+        Require(started.SequenceEqual(["first-entry", "journey-pyro-majors", "journey-pyro-all"]),
+            "All fresh receipts precede the next backlog card");
+        Tick(playback, 5980);
+        Tick(playback, 30_000 - 2 * (5980 + 220));
+        Require(started.Last() == "journey-levski", "The interrupted backlog schedule resumes");
+    }
+
+    private static void BacklogRestart()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sb-playback-own-" + Guid.NewGuid().ToString("N"));
+        var account = new BridgeAccountContext("fixture", "scm", "synthetic-twenty-backlog");
+        var keys = HangarAchievementPolicy.Ids.SelectMany(id => Enumerable.Range(1, 5).Select(rank => $"{id}-{rank}"))
+            .Concat(JourneyAchievementPolicy.AwardIds).Take(20).ToArray();
+        var firstStart = new List<string>();
+        var secondStart = new List<string>();
+        AchievementCelebrationPlayback OpenPlayback(List<string> started) => new(card =>
+        {
+            started.Add(card.Receipt!);
+            return new Surface();
+        }, () => true, (_, check) => check(), () => { });
+        try
+        {
+            var store = new OwnAchievementCelebrationStore(root);
+            for (var index = 0; index < keys.Length; index++)
+                store.RecordEarned(account, new(keys[index], DateTimeOffset.UnixEpoch.AddDays(index + 1)), [], () => true);
+            using (var playback = OpenPlayback(firstStart))
+            using (var delivery = new AchievementCelebrationDelivery(() => (account, 1), ownStore: new(root)))
+            {
+                delivery.Configure(new PlaybackSink(playback));
+                playback.Advance(0);
+                for (var index = 0; index < 6; index++)
+                {
+                    Tick(playback, 5980);
+                    Tick(playback, 220);
+                }
+                Tick(playback, 2000);
+                Require(keys.Length == 20 && firstStart.SequenceEqual(keys.Take(7).Select(key => "own:" + key)) &&
+                    store.Read(account).Seen.Length == 6 && store.Read(account).Pending.Length == 14,
+                    "Closing during the seventh card saves the six completed presentations");
+            }
+            using var restarted = OpenPlayback(secondStart);
+            using var rebuilt = new AchievementCelebrationDelivery(() => (account, 2), ownStore: new(root));
+            rebuilt.Configure(new PlaybackSink(restarted));
+            restarted.Advance(0);
+            for (var index = 6; index < keys.Length; index++)
+            {
+                Tick(restarted, 5980);
+                Tick(restarted, 220);
+            }
+            Require(secondStart.SequenceEqual(keys.Skip(6).Select(key => "own:" + key)) &&
+                store.Read(account).Seen.Length == 20 && store.Read(account).Pending.Length == 0,
+                "Recreated host and playback resume the seventh through twentieth cards, in order");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private sealed class PlaybackSink(AchievementCelebrationPlayback playback) : IAchievementCelebrationSink
+    {
+        public void Submit(AchievementCelebration notice) => playback.Submit(notice);
+        public void Clear() => playback.Clear();
     }
     private static void GlassCompletion()
     {
@@ -72,7 +272,7 @@ internal static class AchievementCelebrationPlaybackTests
             var allowed = true;
             var presented = 0;
             var surface = new GlassSurface(reduced ? 0 : entry, reduced ? 4500 : entry + 4800);
-            using var playback = new AchievementCelebrationPlayback(_ => surface, () => allowed, check => check(), () => { });
+            using var playback = new AchievementCelebrationPlayback(_ => surface, () => allowed, (_, check) => check(), () => { });
             playback.Submit(new("scm-1", at, 1, () => true, DisplayName: "SCM fixture")
                 { RarityTier = rarity, Presented = () => presented++ });
             playback.Advance(0);
@@ -132,7 +332,7 @@ internal static class AchievementCelebrationPlaybackTests
         using var playback = new AchievementCelebrationPlayback(_ => {
             if (failCreate) return null;
             var surface = new Surface { FailDispose = true }; surfaces.Add(surface); return surface;
-        }, () => true, check => check(), () => { stops++; throw new IOException("Synthetic stop failure"); }, activity);
+        }, () => true, (_, check) => check(), () => { stops++; throw new IOException("Synthetic stop failure"); }, activity);
         playback.Submit(notice with { Receipt = "synthetic-retry-receipt" });
         playback.Submit(notice with { Receipt = "synthetic-retry-receipt" });
         for (var i = 0; i < 8; i++) playback.Advance(250);
@@ -158,7 +358,7 @@ internal static class AchievementCelebrationPlaybackTests
         using var playback = new AchievementCelebrationPlayback(notice =>
         {
             notices.Add(notice); var surface = new Surface(); surfaces.Add(surface); return surface;
-        }, () => true, check => check(), () => { }, activity);
+        }, () => true, (_, check) => check(), () => { }, activity);
         var first = new AchievementCelebration("hangar-home", DateTimeOffset.UnixEpoch.AddDays(1), 1, () => current, 1);
         playback.Submit(first);
         playback.Submit(first with { Rank = 2 });
@@ -189,7 +389,7 @@ internal static class AchievementCelebrationPlaybackTests
         using var playback = new AchievementCelebrationPlayback(_ =>
         {
             var surface = new Surface { FailShow = calls++ == 0 }; surfaces.Add(surface); return surface;
-        }, () => true, check => { if (!check()) return false; plays++; return true; }, () => { });
+        }, () => true, (_, check) => { if (!check()) return false; plays++; return true; }, () => { });
         var first = new AchievementCelebration("first-entry", DateTimeOffset.UnixEpoch.AddDays(1), 1, () => current);
         playback.Submit(first);
         playback.Submit(first with { EarnedAt = first.EarnedAt.AddSeconds(1) });

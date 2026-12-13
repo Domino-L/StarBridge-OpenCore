@@ -16,12 +16,23 @@ final class LocalHangarManufacturer {
     this.enShort, {
     this.logo = true,
     this.aliases = const [],
+    this.markGap = 0,
   });
   final String key, cn, tw, en, enShort;
 
-  /// The Fan Kit carries no mark for this maker; it stays text everywhere.
+  /// Whether the private media bundle supplies a mark for this maker.
   final bool logo;
   final List<String> aliases;
+
+  /// The transparent band below the mark's ink, as a share of the mark file's
+  /// height. Size balancing centres each mark on its canvas, so a mark anchored
+  /// to a corner moves down by this much to sit on its ink (D301). Measured by
+  /// `scripts/Build StarBridge Maker Marks Mono.py`; keep both in step.
+  final double markGap;
+
+  /// A wordmark that balancing left visibly small; the hangar wall card shows it
+  /// one step larger (D301).
+  bool get wideMark => markGap >= 0.12;
 
   /// For section titles and the stage.
   String name(LocalHangarCopy c) => c.pick(cn, tw, en);
@@ -42,6 +53,7 @@ abstract final class LocalHangarManufacturers {
       'Aegis Dynamics',
       'Aegis',
       aliases: ['aegis', 'aegs'],
+      markGap: 0.005,
     ),
     LocalHangarManufacturer(
       'anvil',
@@ -66,6 +78,7 @@ abstract final class LocalHangarManufacturers {
       'Argo Astronautics',
       'Argo',
       aliases: ['argo'],
+      markGap: 0.288,
     ),
     LocalHangarManufacturer('banu', '巴努', '巴努', 'Banu', 'Banu'),
     LocalHangarManufacturer(
@@ -75,6 +88,7 @@ abstract final class LocalHangarManufacturers {
       'Consolidated Outland',
       'Consolidated',
       aliases: ['cnou'],
+      markGap: 0.01,
     ),
     LocalHangarManufacturer(
       'crusader',
@@ -91,6 +105,7 @@ abstract final class LocalHangarManufacturers {
       'Drake Interplanetary',
       'Drake',
       aliases: ['drake', 'drak'],
+      markGap: 0.255,
     ),
     LocalHangarManufacturer(
       'esperia',
@@ -99,6 +114,7 @@ abstract final class LocalHangarManufacturers {
       'Esperia',
       'Esperia',
       aliases: ['espr'],
+      markGap: 0.053,
     ),
     LocalHangarManufacturer(
       'gatac',
@@ -107,6 +123,7 @@ abstract final class LocalHangarManufacturers {
       'Gatac Manufacture',
       'Gatac',
       aliases: ['gatac'],
+      markGap: 0.014,
     ),
     LocalHangarManufacturer(
       'greycat',
@@ -114,7 +131,6 @@ abstract final class LocalHangarManufacturers {
       '灰貓',
       'Greycat Industrial',
       'Greycat',
-      logo: false,
       aliases: ['greycat', 'grin'],
     ),
     LocalHangarManufacturer(
@@ -123,7 +139,6 @@ abstract final class LocalHangarManufacturers {
       '格雷黑市',
       "Grey's Market",
       "Grey's",
-      logo: false,
       aliases: ["grey's", 'greys'],
     ),
     LocalHangarManufacturer(
@@ -141,6 +156,7 @@ abstract final class LocalHangarManufacturers {
       'MISC',
       'MISC',
       aliases: ['musashi', 'musashi industrial and starflight concern'],
+      markGap: 0.149,
     ),
     LocalHangarManufacturer(
       'mirai',
@@ -149,6 +165,7 @@ abstract final class LocalHangarManufacturers {
       'Mirai',
       'Mirai',
       aliases: ['mrai'],
+      markGap: 0.154,
     ),
     LocalHangarManufacturer(
       'origin',
@@ -157,6 +174,7 @@ abstract final class LocalHangarManufacturers {
       'Origin Jumpworks',
       'Origin',
       aliases: ['origin', 'orig'],
+      markGap: 0.043,
     ),
     LocalHangarManufacturer(
       'rsi',
@@ -165,6 +183,7 @@ abstract final class LocalHangarManufacturers {
       'Roberts Space Industries',
       'RSI',
       aliases: ['rsi'],
+      markGap: 0.226,
     ),
     LocalHangarManufacturer(
       'tumbril',
@@ -173,6 +192,7 @@ abstract final class LocalHangarManufacturers {
       'Tumbril Land Systems',
       'Tumbril',
       aliases: ['tumbril', 'tmbl'],
+      markGap: 0.26,
     ),
     LocalHangarManufacturer(
       'vanduul',
@@ -220,8 +240,8 @@ abstract final class LocalHangarManufacturers {
   }
 }
 
-/// Official marks ship only in the official package. Public source has no such
-/// files, so every place that shows a mark already reads as text without it.
+/// Monochrome marks from Fan Kit and RSI pages ship in the private media bundle.
+/// The surrounding UI can display maker names when the marks are absent.
 final class LocalHangarMakerLogos {
   LocalHangarMakerLogos._();
   static final instance = LocalHangarMakerLogos._();
@@ -230,11 +250,10 @@ final class LocalHangarMakerLogos {
   Set<String> _assets = const {};
   Future<void>? _loading;
 
-  static String asset(String key, {required bool dark}) =>
-      'assets/ships/catalog-maker-$key-${dark ? 'dark' : 'light'}.png';
+  static String asset(String key) => 'assets/ships/catalog-maker-$key-mono.png';
 
-  bool has(LocalHangarManufacturer maker, {required bool dark}) =>
-      maker.logo && _assets.contains(asset(maker.key, dark: dark));
+  bool has(LocalHangarManufacturer maker) =>
+      maker.logo && _assets.contains(asset(maker.key));
 
   /// Reads the bundle's file list once. A failure means no marks, only text.
   Future<void> ensureLoaded() {
@@ -244,7 +263,11 @@ final class LocalHangarMakerLogos {
         final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
         _assets = manifest
             .listAssets()
-            .where((path) => path.startsWith('assets/ships/catalog-maker-'))
+            .where(
+              (path) =>
+                  path.startsWith('assets/ships/catalog-maker-') &&
+                  path.endsWith('-mono.png'),
+            )
             .toSet();
       } on Object {
         _assets = const {};

@@ -12,15 +12,18 @@ import 'menu_settings_read.dart';
 /// One subscription to the Host's existing raw-input owner. This class never
 /// reads keyboard state or opens a native window by itself.
 final class BridgeMenuHotkeys
-    implements MenuHotkeyPort, MenuShortcutSettingsPort {
+    implements MenuHotkeyPort, MenuCompanionReporter, MenuShortcutSettingsPort {
   BridgeMenuHotkeys(
     this.session, {
     required this.activation,
     required this.isActive,
+    this.scopeIdentity,
   });
   final BridgeClientSession session;
   final Listenable activation;
   final bool Function() isActive;
+  final Object? Function()? scopeIdentity;
+  Object? _scopeIdentity;
   StreamSubscription<BridgeEnvelope>? _events;
   int Function()? _nextClient;
   Future<void> Function(MenuHotkeyIntent)? _onIntent;
@@ -53,7 +56,11 @@ final class BridgeMenuHotkeys
     _retry = null;
     // Synchronous revocation: no event queued behind an account change may open
     // a window while the serialized native detach is still in flight.
-    if (!isActive() || _generation != session.activeGeneration) {
+    final scope = scopeIdentity?.call();
+    if (!isActive() ||
+        _generation != session.activeGeneration ||
+        scope != _scopeIdentity) {
+      _scopeIdentity = scope;
       _retryFailures = 0;
       _authorityEpoch++;
       _attached = false;
@@ -62,7 +69,7 @@ final class BridgeMenuHotkeys
     _work = _work.then((_) => _synchronize());
   }
 
-  Future<void> _synchronize() async {
+  Future<void> _synchronize({bool reportFailure = false}) async {
     if (_disposed) return;
     if (!isActive()) {
       final old = _client;
@@ -120,6 +127,7 @@ final class BridgeMenuHotkeys
           }
         });
       }
+      if (reportFailure) rethrow;
     }
   }
 
@@ -190,6 +198,39 @@ final class BridgeMenuHotkeys
     }
   }
 
+  @override
+  Future<void> companion(int request, int handle) async {
+    final generation = session.activeGeneration, epoch = _authorityEpoch;
+    final owner = _client;
+    await _work;
+    final client = _client;
+    if (_disposed ||
+        !_attached ||
+        client == null ||
+        epoch != _authorityEpoch ||
+        generation != session.activeGeneration ||
+        (owner != null && owner != client) ||
+        !isActive() ||
+        _generation != session.activeGeneration ||
+        !session.hostCapabilities.contains('menuHotkey.companion')) {
+      return;
+    }
+    try {
+      await session.request(
+        'menuHotkey.companion',
+        payload: {
+          'schemaVersion': 1,
+          'client': client,
+          'request': request,
+          'window': handle,
+        },
+        timeout: const Duration(seconds: 3),
+      );
+    } on Object {
+      /* Without the handle Alt+M only closes from the menu itself. */
+    }
+  }
+
   Future<void> _detach(int client) async {
     try {
       await session.request(
@@ -219,7 +260,7 @@ final class BridgeMenuHotkeys
             !isActive()) {
           throw const BridgeClientException('menuHotkey.session_unavailable');
         }
-        if (!_attached) await _synchronize();
+        if (!_attached) await _synchronize(reportFailure: true);
         if (!_attached || _client == null) {
           throw const BridgeClientException('menuHotkey.unavailable');
         }

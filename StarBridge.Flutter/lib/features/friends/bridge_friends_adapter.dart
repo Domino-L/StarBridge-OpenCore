@@ -24,7 +24,6 @@ final class BridgeFriendsAdapter
       (event) {
         _retained?.observeEvent(event);
         if (event.name == 'account.changed' ||
-            event.name == 'account.avatarChanged' ||
             event.name == 'bootstrap.invalidated') {
           if (event.name == 'account.changed' &&
               _retained?.hasHandoff == true) {

@@ -1,10 +1,12 @@
 using System.Text.Json;
+using StarBridge.HostRuntime.Account;
 
 namespace StarBridge.HostRuntime.Marketplace;
 
 /// <summary>Bounded projections for SCM trade messages (0.7.2 G9). Trade messages show the other
-/// member's full handle, as on the SCM site; SCM member ids, avatars and the sender/buyer/seller ids
-/// inside quote snapshots never leave the Host. The peer is an opaque per-process reference.</summary>
+/// member's full handle and, when neither member blocks the other, their validated RSI avatar
+/// on the conversation row. Member ids and message or push avatars stay in the Host.
+/// The peer is an opaque per-process reference.</summary>
 internal static class MarketplaceChat
 {
     internal const int MaxContent = 150;
@@ -28,12 +30,20 @@ internal static class MarketplaceChat
         row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key, out var v) &&
         v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var id) && id > 0 ? id : 0;
 
+    /// True only when SCM sent the field and it says no (false or 0); missing is unknown.
+    internal static bool ExplicitlyFalse(JsonElement row, string key) =>
+        row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key, out var v) &&
+        (v.ValueKind == JsonValueKind.False || v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n == 0);
+
     private static bool Flag(JsonElement row, string key) =>
         row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key, out var v) &&
         (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n == 1);
 
-    internal static object Conversation(JsonElement row, string reference, Func<string> blockReference)
+    internal static object Conversation(JsonElement row, string reference, bool locallyBlocked, Func<string> blockReference,
+        Func<long, string?>? traderRef = null)
     {
+        var blockedMe = Flag(row, "isBlockedByOther");
+        var blockedByMe = Flag(row, "hasBlockedOther");
         var result = new Dictionary<string, object?>
         {
             ["ref"] = reference,
@@ -43,15 +53,25 @@ internal static class MarketplaceChat
             ["locale"] = Value(row, "otherUserLocale", 10),
             ["lastMessage"] = Value(row, "lastMessageContent", 200),
             ["lastTime"] = Value(row, "lastMessageTime", 40),
-            ["unread"] = Value(row, "unreadCount"),
-            ["blockedMe"] = Flag(row, "isBlockedByOther"),
-            ["blockedByMe"] = Flag(row, "hasBlockedOther"),
+            // Never negative: a bad row must not cancel another one's unread.
+            ["unread"] = row.ValueKind == JsonValueKind.Object && row.TryGetProperty("unreadCount", out var u) &&
+                u.ValueKind == JsonValueKind.Number && u.TryGetInt64(out var count) ? (long?)Math.Max(0L, count) : null,
+            ["blockedMe"] = blockedMe,
+            ["blockedByMe"] = blockedByMe,
             ["banHistory"] = Flag(row, "otherUserHasBanHistory"),
             ["banCount"] = Value(row, "otherUserBanCount"),
             ["banActive"] = Flag(row, "otherUserBanActive"),
             ["banReason"] = Value(row, "otherUserLastBanReason", 200),
         };
-        if (Flag(row, "hasBlockedOther")) result["blockRef"] = blockReference();
+        if (blockedByMe) result["blockRef"] = blockReference();
+        if (!blockedMe && !blockedByMe && !locallyBlocked && row.ValueKind == JsonValueKind.Object)
+        {
+            if (RsiAvatarImage.Validate(MarketplaceTradePolicy.Text(row, "otherUserAvatar")) is { } avatar)
+                result["avatar"] = avatar.AbsoluteUri;
+            var peer = Id(row, "otherUserId");
+            if (peer > 0 && traderRef?.Invoke(peer) is { } profileReference)
+                result["traderRef"] = profileReference;
+        }
         return result;
     }
 

@@ -57,22 +57,20 @@ mixin CommunityBridgeManagement on CommunityBridgeTransport
       return CommunityAdmissionOutcome.parse(
         await sendRequest('communities.manageAdmissions', payload),
       );
-    } on CommunityFailure catch (e) {
-      return e.code == 'unavailable'
-          ? const CommunityAdmissionOutcome('rejected', error: 'unavailable')
-          : const CommunityAdmissionOutcome('unknown', error: 'outcomeUnknown');
-    } on BridgeClientException catch (e) {
-      if (e.code == 'communities.dataInvalid') {
+    } catch (error) {
+      if (isCommunityPreDispatchFailure(error)) {
+        return const CommunityAdmissionOutcome(
+          'rejected',
+          error: 'unavailable',
+        );
+      }
+      if (error is BridgeClientException &&
+          error.code == 'communities.dataInvalid') {
         return const CommunityAdmissionOutcome(
           'rejected',
           error: 'dataInvalid',
         );
       }
-      return const CommunityAdmissionOutcome(
-        'unknown',
-        error: 'outcomeUnknown',
-      );
-    } catch (_) {
       // A lost/malformed reply is not evidence that the write was rejected.
       return const CommunityAdmissionOutcome(
         'unknown',
@@ -140,8 +138,10 @@ mixin CommunityBridgeManagement on CommunityBridgeTransport
           'password': password,
         }),
       );
-    } catch (_) {
-      return const CommunityDisbandOutcome('unknown', error: 'outcomeUnknown');
+    } catch (error) {
+      return isCommunityPreDispatchFailure(error)
+          ? const CommunityDisbandOutcome('rejected', error: 'unavailable')
+          : const CommunityDisbandOutcome('unknown', error: 'outcomeUnknown');
     }
   }
 
@@ -477,16 +477,8 @@ mixin CommunityBridgeManagement on CommunityBridgeTransport
           'confirmUncertainRetry': confirmUncertainRetry,
         }),
       );
-    } on BridgeClientException catch (error) {
-      return error.code == 'communities.dataInvalid'
-          ? const CommunityProfileOutcome('rejected', error: 'invalidDraft')
-          : const CommunityProfileOutcome('unknown', error: 'outcomeUnknown');
-    } on CommunityFailure catch (error) {
-      return error.code == 'unavailable'
-          ? const CommunityProfileOutcome('rejected', error: 'unavailable')
-          : const CommunityProfileOutcome('unknown', error: 'outcomeUnknown');
-    } catch (_) {
-      return const CommunityProfileOutcome('unknown', error: 'outcomeUnknown');
+    } catch (error) {
+      return _profileWriteFailure(error);
     }
   }
 
@@ -522,19 +514,19 @@ mixin CommunityBridgeManagement on CommunityBridgeTransport
           'changes': changes,
         }),
       );
-    } on BridgeClientException catch (e) {
-      if (e.code == 'communities.dataInvalid') {
-        return const CommunityProfileOutcome('rejected', error: 'invalidDraft');
-      }
-      return const CommunityProfileOutcome('unknown', error: 'outcomeUnknown');
-    } on CommunityFailure catch (e) {
-      // Missing capability is a pre-dispatch failure. Identity invalidation may
-      // also occur after dispatch, so it must never encourage a second POST.
-      return e.code == 'unavailable'
-          ? const CommunityProfileOutcome('rejected', error: 'unavailable')
-          : const CommunityProfileOutcome('unknown', error: 'outcomeUnknown');
-    } catch (_) {
-      return const CommunityProfileOutcome('unknown', error: 'outcomeUnknown');
+    } catch (error) {
+      return _profileWriteFailure(error);
     }
+  }
+
+  CommunityProfileOutcome _profileWriteFailure(Object error) {
+    if (isCommunityPreDispatchFailure(error)) {
+      return const CommunityProfileOutcome('rejected', error: 'unavailable');
+    }
+    if (error is BridgeClientException &&
+        error.code == 'communities.dataInvalid') {
+      return const CommunityProfileOutcome('rejected', error: 'invalidDraft');
+    }
+    return const CommunityProfileOutcome('unknown', error: 'outcomeUnknown');
   }
 }

@@ -1,17 +1,16 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../features/onboarding/connection_mode_port.dart';
 import '../platform/bridge/bridge_client_session.dart';
+import '../platform/bridge/bridge_public_images.dart';
 
 import 'remote_image_transport.dart';
 import 'remote_image_uri.dart';
 export 'remote_image_uri.dart' show remoteImageUri;
+import 'remote_image_http_read.dart';
 import 'remote_image_transfer_metrics.dart';
 import 'remote_image_cache_policy.dart';
 import 'remote_image_disk_cache.dart';
@@ -55,6 +54,7 @@ final class RemoteImageLoader extends ChangeNotifier
        _pool = pool ?? RemoteImageTransportPool(createClient ?? HttpClient.new),
        _ownsPool = pool == null {
     _lastAllowed = online;
+    _lastPublicAllowed = _canReadPublic;
     mode?.addListener(_modeChanged);
     try {
       _removeParticipant = session?.registerConnectionModeNetworkWork(
@@ -100,6 +100,21 @@ final class RemoteImageLoader extends ChangeNotifier
       kind == RemoteImageResourceKind.ship ||
       kind == RemoteImageResourceKind.organization;
   final _requests = <HttpClientRequest>{};
+  final _publicOperations = <BridgeRequestOperation>{};
+  bool _privateImagesAllowed = true;
+  bool get _allowsPrivateImages =>
+      _parent?._allowsPrivateImages ?? _privateImagesAllowed;
+
+  void selectPrivateImageOwner(bool allowed) {
+    _privateImagesAllowed = allowed;
+    clear();
+  }
+
+  bool _isPublic(Uri uri, RemoteImageResourceKind kind) =>
+      kind != RemoteImageResourceKind.accountAvatar &&
+      _session?.hostCapabilities.contains('publicImages.open') == true &&
+      isPublicImageSource(uri);
+
   final RemoteImageTransportPool _pool;
   final bool _ownsPool;
   final _transports = <RemoteImageTransport>{};
@@ -116,6 +131,7 @@ final class RemoteImageLoader extends ChangeNotifier
       online && rereads.isDue((source, 4 * 1024 * 1024, followRedirects, kind));
 
   bool _disposed = false, _paused = false, _lastAllowed = false;
+  late bool _lastPublicAllowed;
   // Derivation fences and retention facts, never account or IO permission.
   bool get retired => _disposed;
   int get readEpoch => _epoch;
@@ -136,6 +152,16 @@ final class RemoteImageLoader extends ChangeNotifier
       !_paused &&
       (_parent == null || _parent!.online) &&
       _modeAllows(const {ConnectionModeState.online});
+
+  bool get _canReadPublic =>
+      !_disposed &&
+      !_paused &&
+      _modeAllows(const {
+        ConnectionModeState.online,
+        ConnectionModeState.local,
+        ConnectionModeState.signInRequired,
+        ConnectionModeState.offline,
+      });
 
   // Official builds have no connection-mode owner: the snapshot stays the
   // default "unsupported" (scope 0) and every other online reader follows
@@ -177,15 +203,22 @@ final class RemoteImageLoader extends ChangeNotifier
   void _modeChanged() {
     if (_disposed) return;
     final allowed = online;
-    if (!allowed) _cancel();
-    if (_lastAllowed != allowed) {
+    final publicAllowed = _canReadPublic;
+    if ((_lastAllowed && !allowed) || (_lastPublicAllowed && !publicAllowed)) {
+      _cancel();
+    }
+    if (_lastAllowed != allowed || _lastPublicAllowed != publicAllowed) {
       _lastAllowed = allowed;
+      _lastPublicAllowed = publicAllowed;
       notifyListeners();
     }
   }
 
   void _cancel() {
     _epoch++;
+    for (final operation in _publicOperations.toList()) {
+      unawaited(operation.cancel().catchError((Object _) {}));
+    }
     for (final request in _requests.toList()) {
       request.abort();
     }
@@ -200,6 +233,7 @@ final class RemoteImageLoader extends ChangeNotifier
     _paused = true;
     _cancel();
     _lastAllowed = false;
+    _lastPublicAllowed = false;
     notifyListeners();
     await Future.wait(
       _pending.toList(),
@@ -252,7 +286,7 @@ final class RemoteImageLoader extends ChangeNotifier
     bool followRedirects = true,
     RemoteImageResourceKind kind = RemoteImageResourceKind.other,
   }) {
-    if (_disposed) return null;
+    if (_disposed || !_allowsPrivateImages) return null;
     final key = (source, maxBytes, followRedirects, kind),
         entry = _entries[key];
     final bytes = entry?.displayBytes(_now());
@@ -283,10 +317,13 @@ final class RemoteImageLoader extends ChangeNotifier
         uri == null) {
       return Future.value(null);
     }
+    final isPublic = _isPublic(uri, kind);
+    if (isPublic && !_canReadPublic) return Future.value(null);
+    if (!isPublic && !_allowsPrivateImages) return Future.value(null);
     final key = (source, maxBytes, followRedirects, kind),
         entry = _entries[key];
     if (_eligible(kind) && _maintenancePaused) return Future.value(null);
-    if (!online) {
+    if (!online && !isPublic) {
       if (entry?.loading == true) return entry!.future;
       if (entry != null || diskCache == null || !_canReadDisk) {
         return Future.value(
@@ -355,7 +392,7 @@ final class RemoteImageLoader extends ChangeNotifier
               (_eligible(kind) &&
                   (_maintenancePaused ||
                       maintenanceEpoch != _maintenanceEpoch)) ||
-              (!online && result?.fromDisk != true) ||
+              (!online && !isPublic && result?.fromDisk != true) ||
               !identical(_entries[key], next)) {
             if (identical(_entries[key], next)) {
               next.expires = DateTime.fromMillisecondsSinceEpoch(0);
@@ -463,6 +500,22 @@ final class RemoteImageLoader extends ChangeNotifier
             !_maintenancePaused && maintenanceEpoch == _maintenanceEpoch);
     RemoteImageDiskLease? lease;
     try {
+      if (_isPublic(uri, kind)) {
+        final session = _session!;
+        final generation = session.activeGeneration;
+        final bytes = await readPublicImage(
+          session,
+          uri,
+          maxBytes: limit,
+          followRedirects: redirects,
+          current: () =>
+              current() &&
+              _canReadPublic &&
+              generation == session.activeGeneration,
+          operations: _publicOperations,
+        );
+        return bytes == null ? null : RemoteImageFetch.publicImage(bytes);
+      }
       if (diskCache != null && _canReadDisk && current()) {
         try {
           lease = await diskCache!.open(
@@ -570,22 +623,22 @@ final class RemoteImageLoader extends ChangeNotifier
     required bool Function() resourceCurrent,
     required RemoteImageResourceKind kind,
   }) async {
-    HttpClientRequest? request;
     RemoteImageTransport? work;
-    RemoteImageTransferMetrics? measurement;
     Timer? deadline;
     var expired = false;
-    var reusable = false;
     final storedBytes = previous?.bytes;
-    final validator = storedBytes == null ? null : previous?.etag;
-    bool current() =>
-        !_disposed &&
-        online &&
-        epoch == _epoch &&
-        !expired &&
-        resourceCurrent();
+    final read = RemoteImageHttpRead(
+      requests: _requests,
+      current: () =>
+          !_disposed &&
+          online &&
+          epoch == _epoch &&
+          !expired &&
+          resourceCurrent(),
+      cancelTransport: () => work?.cancel(),
+    );
     try {
-      if (!current()) return null;
+      if (!read.current()) return null;
       work = _pool.take();
       if (work == null) return null;
       _transports.add(work);
@@ -593,138 +646,31 @@ final class RemoteImageLoader extends ChangeNotifier
       deadline = Timer(const Duration(seconds: 10), () {
         expired = true;
         onDeadline();
-        request?.abort();
+        read.request?.abort();
         work?.cancel();
       });
       final client = await work.ready;
-      if (client == null || !current()) return null;
+      if (client == null || !read.current()) return null;
       client.connectionTimeout = const Duration(seconds: 5);
-      Future<bool> discard(Stream<List<int>> response) async {
-        request?.abort();
-        try {
-          await response.listen(null).cancel();
-          return true;
-        } on Object {
-          work?.cancel();
-          return false;
-        }
-      }
-
-      var target = uri;
-      RemoteImageCachePolicy? chain;
-      for (var hop = 0; hop <= 5; hop++) {
-        if (!current()) return null;
-        // Retain only a fingerprint, not redirected URLs or signed parameters.
-        final targetKey = sha256
-            .convert(utf8.encode(target.toString()))
-            .toString();
-        final validate =
-            validator != null && previous?.validatorTarget == targetKey;
-        measurement?.finish();
-        measurement = RemoteImageTransferMetrics.start(hop);
-        request = await client.getUrl(target);
-        if (!current()) {
-          request.abort();
-          return null;
-        }
-        _requests.add(request);
-        // An automatic redirect can forward an ETag to a different resource.
-        request.followRedirects = false;
-        if (validate) {
-          request.headers.set(HttpHeaders.ifNoneMatchHeader, validator);
-        }
-        final response = await request.close();
-        final body = measurement?.observe(response) ?? response;
-        if (!current()) return null;
-        if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
-          final location = singleImageHeader(
-            response.headers,
-            HttpHeaders.locationHeader,
-            2048,
-          );
-          chain = RemoteImageCachePolicy.read(response.headers).restrict(chain);
-          final drained = await discard(body);
-          _requests.remove(request);
-          if (!drained || !redirects || hop == 5 || location == null) {
-            return null;
-          }
-          final next = remoteImageUri(target.resolve(location).toString());
-          if (next == null) return null;
-          target = next;
-          continue;
-        }
-        if (response.statusCode == HttpStatus.notModified) {
-          if (!validate || storedBytes == null) {
-            return null;
-          }
-          final etag = imageEtag(response.headers);
-          if (etag != null &&
-              opaqueImageEtag(etag) != opaqueImageEtag(validator)) {
-            return null;
-          }
-          // A validated304 has no body. Consume its stream before returning
-          // the client to the idle pool; otherwise a healthy revalidation
-          // would lose connection reuse or retain an unread response.
-          await for (final chunk in body) {
-            if (!current() || chunk.isNotEmpty) return null;
-          }
-          if (!current()) return null;
-          reusable = true;
-          return RemoteImageFetch(
-            storedBytes,
-            etag ?? validator,
-            RemoteImageCachePolicy.read(
-              response.headers,
-              previous: previous?.policy,
-            ).restrict(chain),
-            response.headers,
-            validatorTarget: targetKey,
-            redirected: hop > 0,
-          );
-        }
-        if (const {401, 403, 404, 410}.contains(response.statusCode)) {
-          final result = RemoteImageFetch.denied(
-            RemoteImageCachePolicy.read(response.headers).restrict(chain),
-            response.headers,
-            redirected: hop > 0,
-          );
-          await discard(body);
-          return result;
-        }
-        if (response.statusCode != HttpStatus.ok ||
-            response.contentLength > limit) {
-          await discard(body);
-          return null;
-        }
-        final bytes = BytesBuilder(copy: false);
-        await for (final chunk in body) {
-          if (!current() || bytes.length + chunk.length > limit) {
-            request.abort();
-            return null;
-          }
-          bytes.add(chunk);
-        }
-        if (!current() || bytes.isEmpty) return null;
-        reusable = true;
-        return RemoteImageFetch(
-          bytes.takeBytes(),
-          imageEtag(response.headers),
-          RemoteImageCachePolicy.read(response.headers).restrict(chain),
-          response.headers,
-          validatorTarget: targetKey,
-          redirected: hop > 0,
-        );
-      }
-      return null;
+      return await read.run(
+        client,
+        uri,
+        limit: limit,
+        redirects: redirects,
+        storedBytes: storedBytes,
+        validator: storedBytes == null ? null : previous?.etag,
+        validatorTarget: previous?.validatorTarget,
+        previousPolicy: previous?.policy,
+      );
     } on Object {
       return null;
     } finally {
       deadline?.cancel();
-      if (request != null) _requests.remove(request);
-      work?.release(reuse: reusable);
-      _transports.remove(work);
-      _resourceKinds.remove(work);
-      measurement?.finish();
+      read.finish(() {
+        work?.release(reuse: read.reusable);
+        _transports.remove(work);
+        _resourceKinds.remove(work);
+      });
     }
   }
 

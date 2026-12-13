@@ -1,6 +1,7 @@
 namespace StarBridge.HostRuntime.Settings;
 
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using StarBridge.NativeBridge;
 
 // Local menu desktop only. No account identifiers, paths, URLs, opened targets,
@@ -11,10 +12,10 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
     private string? _startupToken;
     private bool? _startupSafe;
     private readonly string _path = Path.Combine(Path.GetFullPath(dataRoot), "menu-preferences.v1.json");
-    private static readonly HashSet<string> Panels = ["friends", "comms", "organizations", "rooms", "hud", "screenshot", "image", "browser", "settings", "execHangar", "marketplace", "officialFleet"];
     // Random UI-process receipt only, never an account or Windows process id.
     internal sealed record StartupReceipt(string Token, bool Safe);
-    internal sealed record Snapshot(long Revision, JsonElement Layout, JsonElement Settings, MenuHotkeyOptions? Hotkey = null, StartupReceipt? Startup = null);
+    internal sealed record Snapshot(long Revision, JsonElement Layout, JsonElement Settings, MenuHotkeyOptions? Hotkey = null, StartupReceipt? Startup = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Tools = null);
     internal static Snapshot Default => new(0,
         JsonSerializer.SerializeToElement(new { version = 1, panels = Array.Empty<object>(), open = Array.Empty<string>() }),
         JsonSerializer.SerializeToElement(new { showClock = true, showContext = true, dimming = 133d / 255, restoreDesktop = false, snapWindows = false,
@@ -35,17 +36,22 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
             }
             var value = document.RootElement.Deserialize<Snapshot>(BridgeProtocol.JsonOptions);
             if (value is null || value.Revision < 0) return Default;
-            Validate(value.Layout, value.Settings);
+            var merged = ValidateDocument(value.Layout, value.Settings, value.Tools, out var capped);
             (value.Hotkey ?? new()).Validate();
             if (value.Startup is { } receipt && !MenuSessionRecoveryStore.ValidToken(receipt.Token)) return Default;
+            if (capped)
+            {
+                var projected = MenuToolPreferencesWire.Project(merged.Layout, merged.Settings);
+                return value with { Layout = projected.Layout, Settings = projected.Settings, Tools = projected.Tools };
+            }
             return value;
         }
         catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or FormatException) { return Default; }
     }
 
-    internal Snapshot Save(long revision, JsonElement layout, JsonElement settings)
+    internal Snapshot Save(long revision, JsonElement layout, JsonElement settings, JsonElement? tools = null)
     {
-        lock (_gate) return SaveCore(revision, layout, settings, null);
+        lock (_gate) return SaveCore(revision, layout, settings, null, tools: tools);
     }
 
     public MenuHotkeyPreferences ReadHotkey()
@@ -60,7 +66,7 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
         lock (_gate)
         {
             var value = Read();
-            var saved = SaveCore(expectedRevision, value.Layout, value.Settings, options);
+            var saved = SaveCore(expectedRevision, value.Layout, value.Settings, options, tools: value.Tools);
             return new(saved.Revision, saved.Hotkey!);
         }
     }
@@ -80,17 +86,18 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
             if (!current.Settings.TryGetProperty("safeModeNextLaunch", out var flag) || !flag.GetBoolean()) return (_startupSafe = false).Value;
             var settings = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(current.Settings.GetRawText())!;
             settings["safeModeNextLaunch"] = JsonSerializer.SerializeToElement(false);
-            SaveCore(current.Revision, current.Layout, JsonSerializer.SerializeToElement(settings), null, new(token, true));
+            SaveCore(current.Revision, current.Layout, JsonSerializer.SerializeToElement(settings), null, new(token, true), current.Tools);
             return (_startupSafe = true).Value; // Only after request and receipt are durable.
         }
     }
 
-    private Snapshot SaveCore(long revision, JsonElement layout, JsonElement settings, MenuHotkeyOptions? hotkey, StartupReceipt? startup = null)
+    private Snapshot SaveCore(long revision, JsonElement layout, JsonElement settings, MenuHotkeyOptions? hotkey, StartupReceipt? startup = null, JsonElement? tools = null)
     {
-        Validate(layout, settings);
+        var merged = ValidateDocument(layout, settings, tools, out _);
+        var projected = MenuToolPreferencesWire.Project(merged.Layout, merged.Settings);
         var current = Read();
         if (revision != current.Revision) throw new ApplicationPreferencesException("menuPreferences.revision_conflict", "Menu preferences changed", true);
-        var next = new Snapshot(checked(revision + 1), layout.Clone(), settings.Clone(), hotkey ?? current.Hotkey, startup ?? current.Startup);
+        var next = new Snapshot(checked(revision + 1), projected.Layout, projected.Settings, hotkey ?? current.Hotkey, startup ?? current.Startup, projected.Tools);
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -98,6 +105,7 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             {
                 JsonSerializer.Serialize(file, next, BridgeProtocol.JsonOptions);
+                if (file.Length > 32768) throw new ArgumentException("Invalid menu preferences size");
                 file.Flush(true);
             }
             File.Move(temporary, _path, true);
@@ -106,24 +114,31 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    private static (JsonElement Layout, JsonElement Settings) ValidateDocument(
+        JsonElement layout, JsonElement settings, JsonElement? tools, out bool capped)
+    {
+        Validate(layout, settings);
+        var merged = MenuToolPreferencesWire.Merge(layout, settings, tools, out capped);
+        if (tools is not null) Validate(merged.Layout, merged.Settings);
+        return merged;
+    }
+
     internal static void Validate(JsonElement layout, JsonElement settings)
     {
         Keys(layout, "version", "panels", "open");
         if (layout.GetProperty("version").GetInt32() != 1) throw new ArgumentException("Invalid version");
         var entries = layout.GetProperty("panels");
         var open = layout.GetProperty("open");
-        if (entries.ValueKind != JsonValueKind.Array || entries.GetArrayLength() > Panels.Count || open.ValueKind != JsonValueKind.Array || open.GetArrayLength() > Panels.Count) throw new ArgumentException("Invalid panels");
-        var opened = new HashSet<string>();
-        foreach (var item in open.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { } id || !Panels.Contains(id) || !opened.Add(id)) throw new ArgumentException("Invalid opened panel");
-        }
+        if (entries.ValueKind != JsonValueKind.Array || entries.GetArrayLength() > MenuToolPreferencesWire.Limit)
+            throw new ArgumentException("Invalid panels");
+        var opened = MenuToolPreferencesWire.ReadIds(open);
         var seen = new HashSet<string>();
         foreach (var entry in entries.EnumerateArray())
         {
             Keys(entry, "id", "bounds");
-            var id = entry.GetProperty("id").GetString();
-            if (id is null || !Panels.Contains(id) || !seen.Add(id)) throw new ArgumentException("Invalid panel");
+            var idValue = entry.GetProperty("id");
+            var id = idValue.ValueKind == JsonValueKind.String ? idValue.GetString() : null;
+            if (!MenuToolPreferencesWire.ValidId(id) || !seen.Add(id!)) throw new ArgumentException("Invalid panel");
             var bounds = entry.GetProperty("bounds");
             if (bounds.ValueKind != JsonValueKind.Array || bounds.GetArrayLength() != 4) throw new ArgumentException("Invalid bounds");
             var index = 0;
@@ -155,15 +170,15 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
                 if (badges.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new ArgumentException("Invalid unread badge option");
                 toolbarKeys.Add("showUnreadBadges");
             }
+            if (toolbar.TryGetProperty("position", out var position))
+            {
+                if (position.ValueKind != JsonValueKind.String || position.GetString() is not ("bottom" or "top"))
+                    throw new ArgumentException("Invalid toolbar position");
+                toolbarKeys.Add("position");
+            }
             Keys(toolbar, toolbarKeys.ToArray());
-            string[] tools = ["hud", "organizations", "friends", "comms", "rooms", "screenshot", "image", "browser", "execHangar", "marketplace", "officialFleet"];
-            var order = toolbar.GetProperty("order");
-            var hidden = toolbar.GetProperty("hidden");
-            // Orders saved before a tool existed stay valid; it joins at the end.
-            var missing = order.ValueKind == JsonValueKind.Array ? tools.Length - order.GetArrayLength() : 0;
-            var known = missing is >= 1 and <= 3 ? tools[..^missing] : tools;
-            ValidateTools(order, known, known.Length, true);
-            ValidateTools(hidden, tools.Where(id => id != "hud").ToArray(), tools.Length - 1, false);
+            MenuToolPreferencesWire.ReadIds(toolbar.GetProperty("order"));
+            MenuToolPreferencesWire.ReadIds(toolbar.GetProperty("hidden"), hidden: true);
             if (toolbar.GetProperty("density").GetString() is not ("compact" or "standard" or "comfortable") ||
                 toolbar.GetProperty("labels").GetString() is not ("auto" or "iconsOnly")) throw new ArgumentException("Invalid toolbar presentation");
             keys.Add("toolbar");
@@ -304,10 +319,15 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
                     throw new ArgumentException("Invalid screenshot option");
             keys.Add("screenshot");
         }
+        if (settings.TryGetProperty("browserFavorites", out var favorites))
+        {
+            MenuToolPreferencesWire.ValidateFavorites(favorites);
+            keys.Add("browserFavorites");
+        }
         Keys(settings, keys.ToArray());
         var remembersWindows = (settings.TryGetProperty("restoreDesktop", out var restore) && restore.ValueKind == JsonValueKind.True) ||
             (settings.TryGetProperty("restoreAfterRestart", out var restart) && restart.ValueKind == JsonValueKind.True);
-        if (opened.Count > 0 && !remembersWindows) throw new ArgumentException("Desktop restoration disabled");
+        if (opened.Length > 0 && !remembersWindows) throw new ArgumentException("Desktop restoration disabled");
         foreach (var key in new[] { "showClock", "showContext" })
             if (settings.GetProperty(key).ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new ArgumentException("Invalid visibility");
         if (!settings.GetProperty("dimming").TryGetDouble(out var dimming) || !double.IsFinite(dimming) || dimming is < .3 or > .9) throw new ArgumentException("Invalid dimming");
@@ -320,11 +340,4 @@ internal sealed class MenuPreferencesStore(string dataRoot) : IMenuHotkeyPrefere
         if (actual.Length != keys.Length || actual.Distinct().Count() != keys.Length || actual.Except(keys).Any()) throw new ArgumentException("Unexpected menu data");
     }
 
-    private static void ValidateTools(JsonElement value, string[] allowed, int count, bool exact)
-    {
-        if (value.ValueKind != JsonValueKind.Array || (exact ? value.GetArrayLength() != count : value.GetArrayLength() > count)) throw new ArgumentException("Invalid toolbar tools");
-        var seen = new HashSet<string>();
-        foreach (var entry in value.EnumerateArray())
-            if (entry.ValueKind != JsonValueKind.String || entry.GetString() is not { } id || !allowed.Contains(id) || !seen.Add(id)) throw new ArgumentException("Invalid toolbar tools");
-    }
 }

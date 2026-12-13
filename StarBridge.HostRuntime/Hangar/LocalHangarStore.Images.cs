@@ -29,7 +29,7 @@ public sealed partial class LocalHangarStore
         var imageHash = image is null ? null : Hash(image);
         var reference = imageHash is null ? null : ImageReferencePrefix + imageHash;
         var requestHash = Hash(JsonSerializer.SerializeToUtf8Bytes(new { kind = "custom-image-v1", shipId, reference }));
-        _ = PrepareImage(ReadFile(owner));
+        _ = PrepareImage(ReadFile(owner, canCommit: canCommit));
         try
         {
             CheckDirectory();
@@ -37,7 +37,7 @@ public sealed partial class LocalHangarStore
             var path = GetPath(owner);
             CheckFile(path + ".lock");
             using var writeLock = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            var current = ReadFile(owner);
+            var current = ReadFile(owner, lockHeld: true, canCommit);
             var next = PrepareImage(current);
             CheckCanCommit(canCommit);
             if (ReferenceEquals(current, next)) return next.Snapshot;
@@ -50,9 +50,7 @@ public sealed partial class LocalHangarStore
                 }
                 else Commit(imagePath, image, false, canCommit);
             }
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, OwnerHash(owner), next, Integrity(OwnerHash(owner), next)), Json);
-            if (bytes.Length > MaximumBytes) throw new InvalidDataException("Inventory limit exceeded.");
-            Commit(path, bytes, true, canCommit);
+            WriteFile(path, OwnerHash(owner), next, current, canCommit);
             return next.Snapshot;
         }
         catch (Exception error) when (IsStorageError(error))
@@ -76,7 +74,8 @@ public sealed partial class LocalHangarStore
                 InventorySavedAt = current.Snapshot.InventorySavedAt ?? current.Snapshot.SavedAt,
                 Ships = current.Snapshot.Ships.Select(ship => ship.Id == shipId
                     ? ship with { CustomImagePath = reference, CustomImageCrop = null } : ship).ToArray() };
-            return new(next, expectedRevision, requestHash);
+            return new(next, expectedRevision, requestHash, current.PendingImageScopeDeletes, current.ImageScopeIntents, current.ImageScopeRelayRevision, current.ImageScopeKeys) {
+                ImageScopeIntentKeys = current.ImageScopeIntentKeys, ImageScopeReviewIds = current.ImageScopeReviewIds };
         }
     }
 

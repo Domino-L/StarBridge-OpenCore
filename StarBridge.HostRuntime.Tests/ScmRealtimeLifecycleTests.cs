@@ -24,6 +24,8 @@ internal static class ScmRealtimeLifecycleTests
             var ticketRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var handler = new Handler(request =>
             {
+                if (request.RequestUri?.AbsolutePath == "/app-api/member/websocket/ticket")
+                    return new(HttpStatusCode.Forbidden);
                 if (request.RequestUri != options.WebSocketTicketEndpoint)
                     throw new InvalidOperationException("Unexpected request in realtime lifecycle test.");
                 ticketRequested.TrySetResult();
@@ -68,6 +70,8 @@ internal static class ScmRealtimeLifecycleTests
             "test-client", "test-resource", "profile.read presence.write", "/callback");
         var handler = new Handler(request =>
         {
+            if (request.RequestUri?.AbsolutePath == "/app-api/member/websocket/ticket")
+                return new(HttpStatusCode.Forbidden);
             Interlocked.Increment(ref httpRequests);
             if (request.RequestUri != options.WebSocketTicketEndpoint || request.Method != HttpMethod.Post)
                 throw new InvalidOperationException("Realtime attempted legacy login or changed presence mode.");

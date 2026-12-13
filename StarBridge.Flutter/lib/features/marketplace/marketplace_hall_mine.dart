@@ -1,6 +1,10 @@
+import 'marketplace_context_menus.dart';
+import '../../design_system/interaction/starbridge_context_region.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_change_text.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 
 import '../../design_system/styles/marketplace_palette.dart';
@@ -76,9 +80,17 @@ class _StripState extends State<MarketMyListingsStrip> {
         final cells = columns * 2;
         final shown = rows.length <= cells - 1 ? rows : rows.take(cells - 1).toList();
         _askBestPrices(shown);
-        final children = <Widget>[
-          for (final r in shown) _MineCard(c, r),
-          rows.length <= cells - 1
+        return MarketMotionCollection<MarketRow>(
+          rows: shown,
+          identity: (row) => row['id']!,
+          replaces: (row) => row['replaces'],
+          enterOnReplace: (row) => row['claimedPublish'] == true,
+          pending: (row) => row['pending'] == true,
+          quiet: c.listingBatchQuiet,
+          builder: (context, animated, motion) {
+            final children = <Widget>[
+          for (final r in animated) motion.wrap(r, _MineCard(c, r)),
+          motion.fixed(#listingAction, rows.length <= cells - 1
               ? _CellButton(
                   label: '＋ ${marketText(context, 'publishListing')}',
                   onTap: () => openMarketPublish(context, c),
@@ -87,7 +99,7 @@ class _StripState extends State<MarketMyListingsStrip> {
               : _CellButton(
                   label: marketTextN(context, 'mineAll', rows.length),
                   onTap: c.openMyListings,
-                ),
+                )),
         ];
         return GridView.count(
           crossAxisCount: columns,
@@ -97,6 +109,8 @@ class _StripState extends State<MarketMyListingsStrip> {
           mainAxisSpacing: 10,
           childAspectRatio: (box.maxWidth / columns - 10) / 86,
           children: children,
+        );
+          },
         );
       },
     );
@@ -130,7 +144,12 @@ class _MineCard extends StatelessWidget {
               style: const TextStyle(color: _gold),
             );
     }
-    return MarketHoverCard(
+    // Right-click: the drawer's actions (context menu step 4).
+    return StarBridgeContextMenu(
+      mergeSemantics: false,
+      semanticLabel: marketText(context, 'menuListing'),
+      entries: marketMineMenu(context, c, row),
+      child: MarketHoverCard(
       color: color,
       drawerKey: const ValueKey('market-drawer'),
       drawer: (drawer) => marketMineDrawer(drawer, context, c, row),
@@ -208,6 +227,7 @@ class _MineCard extends StatelessWidget {
         ),
       ),
       ),
+      ),
     );
   }
 }
@@ -278,17 +298,11 @@ class MarketVerbPrice extends StatelessWidget {
         const SizedBox(width: 5),
         if (marketNumber(price) != null)
           Flexible(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: '¤ ',
-                    style: TextStyle(fontSize: compact ? 12 : 14, color: _gold.withValues(alpha: .8)),
-                  ),
-                  TextSpan(text: marketPrice(context, price)),
-                ],
-              ),
-              semanticsLabel: '¤ ${marketMoney(price)}',
+            child: Semantics(
+              label: '¤ ${marketMoney(price)}',
+              excludeSemantics: true,
+              child: MarketChangeText(
+              '¤ ${marketPrice(context, price)}', numeric: true,
               maxLines: 1,
               overflow: fadeOverflow(context),
               softWrap: false,
@@ -298,12 +312,12 @@ class MarketVerbPrice extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 color: _gold,
               ),
-            ),
+            )),
           ),
         if (quantity != null) ...[
           const SizedBox(width: 6),
-          Text(
-            '×$quantity',
+          MarketChangeText(
+            '×$quantity', numeric: true,
             style: TextStyle(fontSize: compact ? 11 : 12, color: t.colors.textSecondary),
           ),
         ],

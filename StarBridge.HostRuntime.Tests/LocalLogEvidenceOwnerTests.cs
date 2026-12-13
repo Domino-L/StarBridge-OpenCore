@@ -1,9 +1,12 @@
 using System.Security.Cryptography;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using StarBridge.HostRuntime.Onboarding;
+using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Presence;
+using StarBridge.NativeBridge;
 
 internal static class LocalLogEvidenceOwnerTests
 {
@@ -16,15 +19,47 @@ internal static class LocalLogEvidenceOwnerTests
     {
         var cases = new (string Name, Action Test)[] {
             ("sticky source gate, reopen and atomic explicit confirmation", Sticky),
+            ("oversized log history permits checked Game.log while the game is closed", OversizedHistory),
             ("source/version separation and no automatic profile merge", Sources),
             ("live identity precedence and confirmed association after game exit", CurrentAndExit),
             ("pending confirmation rechecks source, session, content and context", Confirmation),
+            ("confirmHandle accepts unchanged history after 11 seconds", () => ConfirmHandle(11).GetAwaiter().GetResult()),
+            ("confirmHandle rejects changed history after 11 seconds", () => ConfirmHandle(11, changed: true).GetAwaiter().GetResult()),
+            ("confirmHandle accepts history within 10 seconds through the bridge", () => ConfirmHandle(5).GetAwaiter().GetResult()),
+            ("confirmHandle rejects an arbitrary evidence key", () => ConfirmHandle(11, arbitraryKey: true).GetAwaiter().GetResult()),
             ("fresh byte/session boundary, timestamps and complete records", FreshRecords),
             ("rotation, truncation and process replacement", FileGenerations),
             ("missing file and strict persisted source/baseline document", Persistence),
             ("cancellation, bounds, unsafe nodes and cooperative deadline", Failures)
         };
         foreach (var test in cases) { test.Test(); Console.WriteLine("PASS first-use evidence owner: " + test.Name); }
+    }
+
+    private static void OversizedHistory()
+    {
+        using var f = new Fixture();
+        var backups = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(f.Log)!, "logbackups"));
+        for (var i = 0; i < 513; i++)
+            File.WriteAllText(Path.Combine(backups.FullName, $"archive-{i}.log"), Line(Start.AddMinutes(-2), "Archive-Pilot", "200"));
+
+        Require(f.Select() is { State: "limit", Handle: null, RequiresFreshEvidence: false },
+            "Archives alone cannot establish an identity when their scope is over limit.");
+        File.WriteAllText(f.Log, Line(Start.AddMinutes(-1)) + Line(Start, "Other-Pilot", "300"));
+        Require(f.Refresh() is { State: "conflict", Handle: null, RequiresFreshEvidence: false },
+            "Two identities in the selected file must not result in a candidate.");
+        File.WriteAllBytes(f.Log, [.. Encoding.UTF8.GetBytes(Line(Start.AddMinutes(-1))), .. "nickname="u8, 0xFF, (byte)'\n']);
+        Require(f.Refresh() is { State: "conflict", Handle: null, RequiresFreshEvidence: false },
+            "A damaged line with an identity marker still blocks confirmation.");
+        File.WriteAllBytes(f.Log, [.. Encoding.UTF8.GetBytes(Line(Start.AddMinutes(-1))), 0xFF, (byte)'\n']);
+        var candidate = f.Refresh();
+        Require(candidate is { State: "candidate", Origin: "history", Handle: "Pilot-Example", RequiresFreshEvidence: false },
+            "A complete selected Game.log can advance offline setup with the game closed.");
+        File.AppendAllText(f.Log, Line(Start));
+        Expect("firstUse.context_changed", () => f.Owner.Confirm(candidate.SourceKey!, candidate.EvidenceKey!));
+        candidate = f.Refresh();
+        f.Owner.Confirm(candidate.SourceKey!, candidate.EvidenceKey!);
+        Require(f.Owner.Current is { IdentityConfirmed: true } && Directory.GetFiles(backups.FullName).Length == 513,
+            "Explicit confirmation must preserve the archive files.");
     }
 
     private static void Sticky()
@@ -160,6 +195,83 @@ internal static class LocalLogEvidenceOwnerTests
             Require(original.SequenceEqual(File.ReadAllBytes(f.StatePath)) && !Directory.EnumerateFiles(Path.GetDirectoryName(f.StatePath)!, "*.tmp").Any(),
                 "Losing Host generation during confirmation preserves state and cleans only its own temporary file.");
         }
+    }
+
+    private sealed class NoPicker : IFirstUseLogPicker
+    {
+        public Task<string?> PickAsync(string locale, CancellationToken token) => Task.FromResult<string?>(null);
+    }
+
+    private static async Task ConfirmHandle(int seconds, bool changed = false, bool arbitraryKey = false)
+    {
+        using var f = new Fixture();
+        // Same complete historical nickname/playerGEID record as the owner tests;
+        // no running game, account, real user data or network transport is needed.
+        File.WriteAllText(f.Log, Line(Start.AddMinutes(-1)));
+        var candidate = f.Select();
+        Require(candidate is { State: "candidate", Origin: "history", IdentityConfirmed: false, EvidenceKey: not null },
+            "An unconfirmed historical candidate issues the evidence key shown to the user.");
+        var device = Path.Combine(f.Root, "device");
+        var modes = new FirstUseModeStore(device);
+        var pending = modes.Save(0, Op(), "localPending", () => true);
+        modes.Save(pending.Revision, Op(), "local", () => true);
+        using var runtime = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(device,
+            _ => throw new InvalidOperationException("Local confirmation must not construct an online owner."),
+            localGameProbe: () => new("notRunning"));
+        using var settings = new LocalDeviceSetupReaderTests.Fixture();
+        runtime.ConfigureFirstUseDeviceSetup(settings.Application, settings.Overlay, settings.Notifications, settings.Reminder);
+        await using var native = new NativeAccountRuntimeBinding(runtime);
+        using var guide = new FirstUseBridgeDispatcher(device, runtime, native,
+            new FirstUseStartupReader(device, () => new("fresh", "0.7.4")), new NoPicker(),
+            _ => throw new InvalidOperationException("Local confirmation must not configure an online account."), () => "en");
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        // Inject only the existing owner to control its clock/probe without adding
+        // a production seam or weakening Confirm's real file revalidation.
+        typeof(FirstUseBridgeDispatcher).GetField("_evidence", hidden)!.SetValue(guide, f.Owner);
+        var read = (await guide.DispatchAsync(BridgeEnvelope.Request("onboarding.read", Op(),
+            runtime.FirstUseMode!.ControlGeneration, new { schemaVersion = 1 }))).Response;
+        Require(read.Status == "ok" && read.Payload.GetProperty("facts").GetProperty("evidenceKey").GetString() == candidate.EvidenceKey,
+            "The bridge exposes this unconfirmed candidate without signing in.");
+        var capture = (Task)typeof(FirstUseBridgeDispatcher).GetMethod("Capture", hidden)!.Invoke(guide, [CancellationToken.None])!;
+        await capture;
+        var view = capture.GetType().GetProperty("Result")!.GetValue(capture)!;
+        var checkpoint = new Dictionary<string, object?> {
+            ["step"] = "identity", ["mode"] = "local", ["sourceKey"] = candidate.SourceKey,
+            ["evidenceKey"] = arbitraryKey ? Op() : candidate.EvidenceKey
+        };
+        var before = File.ReadAllBytes(f.StatePath);
+        f.Clock.Now = Start.AddSeconds(seconds);
+        if (changed) File.WriteAllText(f.Log, Line(Start.AddMinutes(-1), "Other-Pilot", "200"));
+        if (seconds > 10)
+            Require(f.Owner.Current is { State: "checking", EvidenceKey: null }, "The action starts with expired cached authority.");
+        if (seconds <= 10)
+        {
+            var result = await guide.DispatchAsync(BridgeEnvelope.Request("onboarding.execute", Op(),
+                runtime.FirstUseMode.ControlGeneration, new { schemaVersion = 1, action = "confirmHandle", checkpoint,
+                    expectedStateKey = read.Payload.GetProperty("stateKey").GetString() }));
+            Require(result.Response.Status == "ok", "The original unexpired full bridge request still succeeds.");
+        }
+        else
+        {
+            // Isolate the actual dispatcher action: the full wire entry also has
+            // fingerprint/checkpoint guards, which may reject an expired view
+            // before this action runs. This is not end-to-end timeout acceptance.
+            var action = (Task<bool?>)typeof(FirstUseBridgeDispatcher).GetMethod("Execute", hidden)!
+                .Invoke(guide, ["confirmHandle", checkpoint, view, CancellationToken.None, null])!;
+            try
+            {
+                await action;
+                Require(!changed && !arbitraryKey, "Changed or unrelated evidence must be rejected.");
+            }
+            catch (LocalFirstUseException error) when ((changed || arbitraryKey) && error.Code == "firstUse.evidence_required") { }
+        }
+        var saved = f.Store.Read();
+        if (changed || arbitraryKey)
+            Require(saved.Profiles.Count == 0 && saved.ActiveProfileId is null && before.SequenceEqual(File.ReadAllBytes(f.StatePath)),
+                "Rejected confirmation neither writes a profile nor changes local state.");
+        else
+            Require(saved.Profiles.Count == 1 && saved.ActiveProfileId is not null && f.Refresh().IdentityConfirmed,
+                "Explicit confirmation persists and activates the profile, including after cache expiry.");
     }
 
     private static void FreshRecords()

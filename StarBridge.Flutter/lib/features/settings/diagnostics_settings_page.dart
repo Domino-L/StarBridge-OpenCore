@@ -10,6 +10,8 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
+import '../game_log/contract_records_panel.dart';
+import '../game_log/contract_records.dart';
 import 'image_cache_maintenance_controller.dart';
 import 'bridge_local_event_history.dart';
 import 'application_support_module.dart';
@@ -35,6 +37,7 @@ class DiagnosticsSettingsPage extends StatefulWidget {
     this.historyPort,
     this.session,
     this.imageMaintenance,
+    this.contractRecordsPort,
     super.key,
   });
   final ApplicationSupportModule support;
@@ -42,6 +45,7 @@ class DiagnosticsSettingsPage extends StatefulWidget {
   final LocalHistoryPort? historyPort;
   final BridgeClientSession? session;
   final ImageCacheMaintenanceController? imageMaintenance;
+  final ContractRecordsPort? contractRecordsPort;
 
   @override
   State<DiagnosticsSettingsPage> createState() =>
@@ -136,6 +140,17 @@ class _DiagnosticsSettingsPageState extends State<DiagnosticsSettingsPage> {
                 ),
               SizedBox(height: tokens.space.sm),
               ApplicationSupportPanel(module: widget.support),
+              SizedBox(height: tokens.space.lg),
+              Text(
+                strings.text('help.topic.log'),
+                key: const Key('diagnostics-log-recognition'),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              SizedBox(height: tokens.space.sm),
+              ContractRecordsPanel(
+                session: widget.session,
+                port: widget.contractRecordsPort,
+              ),
               SizedBox(height: tokens.space.lg),
               LocalEventHistoryDialog(
                 key: ObjectKey(_history),

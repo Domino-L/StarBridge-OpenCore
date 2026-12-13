@@ -3,10 +3,10 @@ import 'menu_overlay_locale.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
-import '../../design_system/interaction/starbridge_field_frame.dart';
+import 'menu_browser_controls.dart';
+import 'menu_browser_favorites_bar.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../features/common/social_read_activity.dart';
 
@@ -18,6 +18,7 @@ import '../../features/overlay_settings/menu_browser_resume_controller.dart';
 import '../localization/app_strings.dart';
 import 'menu_bridge_style.dart';
 import 'menu_browser_address.dart';
+import 'menu_browser_citizen.dart';
 import 'menu_browser_state.dart';
 import 'menu_browser_tabs.dart';
 import 'menu_local_call.dart';
@@ -35,12 +36,18 @@ class MenuBrowserTool extends StatefulWidget {
     this.preferences = const MenuBrowserPreferences(),
     this.resume,
     this.safeMode = false,
+    this.citizenPages,
+    this.favorites,
   });
   final MenuLocalCall call;
+
+  /// D344 favourites bar; null hides it (no local settings to keep them in).
+  final MenuBrowserFavoritesSource? favorites;
   final MenuWorkspaceController workspace;
   final MenuBrowserPreferences preferences;
   final MenuBrowserResumeController? resume;
   final bool safeMode;
+  final MenuBrowserCitizenPages? citizenPages;
   @override
   State<MenuBrowserTool> createState() => _MenuBrowserToolState();
 }
@@ -112,6 +119,8 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
       old.resume?.removeListener(_resumeChanged);
       widget.resume?.addListener(_resumeChanged);
     }
+    if (widget.safeMode) widget.citizenPages?.detach(widget.call);
+    if (!widget.safeMode && old.safeMode && ready) _attachCitizen();
     if (ready &&
         (widget.preferences != old.preferences ||
             widget.safeMode != old.safeMode)) {
@@ -220,7 +229,12 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
       });
       if (!_resumeRestoreFailed) {
         try {
-          await _openHomeIfBlank(epoch, singleTab: true);
+          await menuBrowserOpenHomeIfBlank(
+            widget.call,
+            menuBrowserHome(provider: effectivePreferences.provider),
+            () => mounted && epoch == _epoch,
+            singleTab: true,
+          );
         } on Object {
           if (mounted && epoch == _epoch) {
             setState(
@@ -246,35 +260,22 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
       }
     } finally {
       if (mounted && epoch == _epoch) setState(() => opening = false);
+      // D163: requests are taken only by a started panel (R2), never in safe mode.
+      if (mounted && epoch == _epoch && ready) {
+        widget.safeMode ? widget.citizenPages?.cancel() : _attachCitizen();
+      }
     }
   }
 
-  Future<void> _openHomeIfBlank(int epoch, {bool singleTab = false}) async {
-    final current = MenuBrowserState.parse(
-      await widget
-          .call('browserState', const {})
-          .timeout(const Duration(seconds: 3)),
-    );
-    if (!mounted ||
-        epoch != _epoch ||
-        (singleTab && current.tabs.length != 1)) {
-      return;
-    }
-    final tab = current.active;
-    if (tab.url != 'about:blank' ||
-        tab.loading ||
-        tab.failed ||
-        tab.unavailable) {
-      return;
-    }
-    await widget
-        .call('browserNavigate', {
-          'tabId': tab.id,
-          'url': menuBrowserHome(provider: effectivePreferences.provider)
-              .toString(),
-        })
-        .timeout(const Duration(seconds: 20));
-  }
+  void _attachCitizen() => widget.citizenPages?.attach(
+    widget.call,
+    failed: (failure) => mounted
+        ? setState(
+            () => error = menuText(context, menuBrowserCommandError(failure)),
+          )
+        : null,
+    done: () => mounted ? unawaited(_status(force: true)) : null,
+  );
 
   void _changed() {
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
@@ -299,6 +300,10 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
     // Child hints release their lease while unmounting. mounted is still true
     // after deactivation, but their viewport Element cannot be inspected then.
     if (!mounted || !_elementActive || !ready) return;
+    if (!widget.workspace.panelsVisible ||
+        !widget.workspace.isOpen('browser')) {
+      widget.citizenPages?.cancel(); // D163 R2: hidden, never opened later
+    }
     final render = viewport.currentContext?.findRenderObject();
     if (render is! RenderBox || !render.hasSize) return;
     final ratio = MediaQuery.devicePixelRatioOf(context);
@@ -489,14 +494,7 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
     } on Object catch (failure) {
       if (mounted && epoch == _epoch) {
         setState(
-          () => error =
-              failure is PlatformException &&
-                  failure.code == 'menu.browser_tab_limit'
-              ? menuText(context, 'menu.overlay.browser.tabLimit')
-              : failure is PlatformException &&
-                    failure.code == 'menu.browser_tab_stale'
-              ? menuText(context, 'menu.overlay.browser.staleTab')
-              : menuText(context, 'menu.overlay.browser.actionFailed'),
+          () => error = menuText(context, menuBrowserCommandError(failure)),
         );
       }
     } finally {
@@ -549,6 +547,7 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
     widget.workspace.removeListener(_changed);
     nativeViewportMenus.removeListener(_sync);
     widget.resume?.removeListener(_resumeChanged);
+    widget.citizenPages?.detach(widget.call);
     unawaited(
       widget
           .call('browserBounds', const {'visible': false})
@@ -572,181 +571,116 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
         children: [
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: constraints.maxHeight * .6),
-            child: Scrollbar(
+            // The global scroll behavior keeps the scrollbar lane (D319).
+            child: SingleChildScrollView(
               controller: toolbarScroll,
-              thumbVisibility: true,
-              child: SingleChildScrollView(
-                controller: toolbarScroll,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    MenuBrowserTabs(
-                      state: state,
-                      ready: ready,
-                      busy: busy,
-                      routeActive: routeActive,
-                      workspace: widget.workspace,
-                      keyForTab: (id) =>
-                          _tabKeys.putIfAbsent(id, GlobalKey.new),
-                      onSelect: (id) => _action('browserSelectTab', tabId: id),
-                      onClose: (id) => _action('browserCloseTab', tabId: id),
-                      onNew: () => _action('browserNewTab'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MenuBrowserTabs(
+                    state: state,
+                    ready: ready,
+                    busy: busy,
+                    routeActive: routeActive,
+                    workspace: widget.workspace,
+                    keyForTab: (id) => _tabKeys.putIfAbsent(id, GlobalKey.new),
+                    onSelect: (id) => _action('browserSelectTab', tabId: id),
+                    onClose: (id) => _action('browserCloseTab', tabId: id),
+                    onNew: () => _action('browserNewTab'),
+                  ),
+                  if (state != null && state!.tabs.length >= state!.limit)
+                    BridgeCaption(
+                      menuText(context, 'menu.overlay.browser.tabCount', {
+                        'count': state!.tabs.length,
+                        'limit': state!.limit,
+                      }),
                     ),
-                    if (state != null && state!.tabs.length >= state!.limit)
-                      BridgeCaption(
-                        menuText(context, 'menu.overlay.browser.tabCount', {
-                          'count': state!.tabs.length,
-                          'limit': state!.limit,
-                        }),
-                      ),
-                    Wrap(
-                      spacing: 4,
-                      children: [
-                        for (final item in {
-                          'browserBack': menuText(
-                            context,
-                            'menu.overlay.browser.back',
-                          ),
-                          'browserForward': menuText(
-                            context,
-                            'menu.overlay.browser.forward',
-                          ),
-                          'browserReload': menuText(context, 'friends.refresh'),
-                        }.entries)
-                          BridgeMenuAction(
-                            label: item.value,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            onPressed:
-                                ready &&
-                                    !busy &&
-                                    tab != null &&
-                                    (item.key != 'browserBack' || tab.back) &&
-                                    (item.key != 'browserForward' ||
-                                        tab.forward)
-                                ? () => _action(item.key, tabId: tab.id)
-                                : null,
-                            child: Text(item.value),
-                          ),
-                        if (tab?.loading == true)
-                          BridgeMenuAction(
-                            label: menuText(
-                              context,
-                              'menu.overlay.browser.stop',
-                            ),
-                            onPressed: busy
-                                ? null
-                                : () => _action('browserStop', tabId: tab!.id),
-                            child: Text(
-                              menuText(context, 'menu.overlay.browser.stop'),
-                            ),
-                          ),
-                        if (error != null)
-                          BridgeMenuAction(
-                            label: menuText(context, 'friends.retry'),
-                            onPressed: opening || busy
-                                ? null
-                                : ready
-                                ? _refreshConfiguration
-                                : _open,
-                            child: Text(menuText(context, 'friends.retry')),
-                          ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: StarBridgeFieldFrame(
-                              focusNode: addressFocus,
-                              builder: (context, focus) => TextField(
-                                key: const ValueKey('browser-address'),
-                                controller: address,
-                                focusNode: focus,
-                                maxLength: 2048,
-                                onChanged: (_) {
-                                  if (tab != null) {
-                                    _drafts[tab.id] = address.value;
-                                    _draftRevisions[tab.id] =
-                                        (_draftRevisions[tab.id] ?? 0) + 1;
-                                  }
-                                },
-                                onSubmitted: (_) =>
-                                    runStarBridgeSynchronousActivation(
-                                      InteractionSource.keyboard,
-                                      _navigate,
-                                    ),
-                                decoration: InputDecoration(
-                                  hintText: menuText(
-                                    context,
-                                    'menu.overlay.browser.address',
-                                  ),
-                                  counterText: '',
-                                ),
-                              ),
-                            ),
-                          ),
-                          BridgeMenuAction(
-                            label: menuText(context, 'menu.overlay.browser.go'),
-                            onPressed: ready && !busy && tab != null
-                                ? _navigate
-                                : null,
-                            child: Text(
-                              menuText(context, 'menu.overlay.browser.go'),
-                            ),
-                          ),
-                        ],
+                  buildMenuBrowserActions(
+                    context,
+                    tab: tab,
+                    ready: ready,
+                    busy: busy,
+                    opening: opening,
+                    error: error,
+                    action: _action,
+                    refreshConfiguration: _refreshConfiguration,
+                    open: _open,
+                  ),
+                  buildMenuBrowserAddress(
+                    context,
+                    address: address,
+                    addressFocus: addressFocus,
+                    onChanged: (_) {
+                      if (tab != null) {
+                        _drafts[tab.id] = address.value;
+                        _draftRevisions[tab.id] =
+                            (_draftRevisions[tab.id] ?? 0) + 1;
+                      }
+                    },
+                    navigate: _navigate,
+                    tab: tab,
+                    ready: ready,
+                    busy: busy,
+                  ),
+                  if (widget.favorites case final favorites?)
+                    MenuBrowserFavoritesBar(
+                      source: favorites.source,
+                      read: favorites.read,
+                      write: favorites.write,
+                      currentUrl: tab?.url,
+                      currentTitle: tab?.title,
+                      enabled: ready && !busy && tab != null,
+                      onOpen: (url) => _action(
+                        'browserNavigate',
+                        tabId: tab?.id,
+                        url: favorites.open(url),
                       ),
                     ),
-                    if (error != null) Text(error!),
-                    if (widget.resume?.failed == true || _resumeRestoreFailed)
-                      BridgeCaption(
-                        AppStrings.of(context)
-                            .text('menu.browser.resume.runtimeFailed'),
-                      ),
-                    if (tab?.unavailable == true)
-                      BridgeCaption(
-                        menuText(context, 'menu.overlay.browser.unavailable'),
-                      )
-                    else if (tab?.failed == true)
-                      BridgeCaption(
-                        menuText(context, 'menu.overlay.browser.pageFailed'),
-                      ),
-                    if (busy)
-                      _waiting(
-                        'command',
-                        _commandSource,
-                        menuText(context, 'menu.overlay.browser.busy'),
-                      )
-                    else if (tab?.loading == true)
-                      _waiting(
-                        'page',
-                        InteractionSource.programmatic,
-                        menuText(context, 'menu.overlay.browser.loading'),
-                      )
-                    else if (!ready && error == null)
-                      _waiting(
-                        'starting',
-                        _openingSource,
-                        menuText(context, 'menu.overlay.browser.starting'),
-                      ),
-                    if (busy && tab?.loading != true)
-                      BridgeCaption(
-                        menuText(context, 'menu.overlay.browser.busy'),
-                      ),
-                    if (tab?.loading == true)
-                      BridgeCaption(
-                        menuText(context, 'menu.overlay.browser.loading'),
-                      ),
-                    if (!ready && error == null)
-                      BridgeCaption(
-                        menuText(context, 'menu.overlay.browser.starting'),
-                      ),
-                  ],
-                ),
+                  if (error != null) Text(error!),
+                  if (widget.resume?.failed == true || _resumeRestoreFailed)
+                    BridgeCaption(
+                      AppStrings.of(context)
+                          .text('menu.browser.resume.runtimeFailed'),
+                    ),
+                  if (tab?.unavailable == true)
+                    BridgeCaption(
+                      menuText(context, 'menu.overlay.browser.unavailable'),
+                    )
+                  else if (tab?.failed == true)
+                    BridgeCaption(
+                      menuText(context, 'menu.overlay.browser.pageFailed'),
+                    ),
+                  if (busy)
+                    _waiting(
+                      'command',
+                      _commandSource,
+                      menuText(context, 'menu.overlay.browser.busy'),
+                    )
+                  else if (tab?.loading == true)
+                    _waiting(
+                      'page',
+                      InteractionSource.programmatic,
+                      menuText(context, 'menu.overlay.browser.loading'),
+                    )
+                  else if (!ready && error == null)
+                    _waiting(
+                      'starting',
+                      _openingSource,
+                      menuText(context, 'menu.overlay.browser.starting'),
+                    ),
+                  if (busy && tab?.loading != true)
+                    BridgeCaption(
+                      menuText(context, 'menu.overlay.browser.busy'),
+                    ),
+                  if (tab?.loading == true)
+                    BridgeCaption(
+                      menuText(context, 'menu.overlay.browser.loading'),
+                    ),
+                  if (!ready && error == null)
+                    BridgeCaption(
+                      menuText(context, 'menu.overlay.browser.starting'),
+                    ),
+                ],
               ),
             ),
           ),
@@ -754,41 +688,7 @@ class _MenuBrowserToolState extends State<MenuBrowserTool> {
             child: SizedBox.expand(
               key: viewport,
               child: blankPage
-                  ? Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              menuText(context, 'menu.overlay.browser.empty'),
-                            ),
-                            const SizedBox(height: 12),
-                            BridgeMenuAction(
-                              label: menuText(
-                                context,
-                                'menu.overlay.browser.address',
-                              ),
-                              onPressed: () {
-                                addressFocus.requestFocus();
-                                final inputContext = addressFocus.context;
-                                if (inputContext != null) {
-                                  unawaited(
-                                    Scrollable.ensureVisible(inputContext),
-                                  );
-                                }
-                              },
-                              child: Text(
-                                menuText(
-                                  context,
-                                  'menu.overlay.browser.address',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
+                  ? buildMenuBrowserBlankPage(context, addressFocus)
                   : null,
             ),
           ),

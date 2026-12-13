@@ -83,6 +83,90 @@ internal static class OfficialFleetIdentityObservationTests
         Console.WriteLine("PASS G1 V2 exact negotiation/UTC/privacy and actual101-owner original deadline expiry; V1 regression preserved");
     }
 
+    internal static void NegotiatedBlockedEntries()
+    {
+        const string source = "officialFleet:7";
+        const string avatar = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        var blocked = $$"""{"memberId":42,"state":"visible","callsign":"Blocked pilot","avatarImageData":"{{avatar}}","profileEntryAllowed":false}""";
+        var now = DateTimeOffset.Parse("2026-11-30T12:00:00Z");
+        foreach (var version in new[] { 1, 2 })
+        {
+            OfficialFleetMemberIdentity Read(string row, bool capability)
+            {
+                if (version == 2)
+                    row = row.Insert(row.Length - 1, ""","identityObservedAtUtc":"2026-11-30T12:00:00Z","identityValidUntilUtc":"2026-11-30T12:00:05Z" """);
+                using var document = JsonDocument.Parse($$"""{"schemaVersion":{{version}},"sourceRef":"{{source}}","members":[{{row}}]}""");
+                return version == 1
+                    ? OfficialFleetMemberIdentity.Parse(document.RootElement, source, [42], capability)[42]
+                    : OfficialFleetMemberIdentityObservation.Parse(document.RootElement, source, [42], now, blockedEntrySupported: capability)[42].Identity;
+            }
+            var identity = Read(blocked, true);
+            Check(identity is { State: "visible", Callsign: "Blocked pilot", BusinessSubjectId: null, CanOpenProfile: false },
+                "Negotiated blocked identity preserves the callsign without a profile target");
+            Refuses(() => Read(blocked, false), "Only the negotiated caller can accept the blocked shape");
+            foreach (var value in new[] { "true", "null", "0", "\"false\"" })
+                Refuses(() => Read(blocked.Replace("false", value), true), "Only JSON false is allowed");
+            foreach (var extra in new[] { ""","unrecognized":false""", ""","businessSubjectId":null""", ""","profileEntryAllowed":false""" })
+                Refuses(() => Read(blocked.Insert(blocked.Length - 1, extra), true), "Undeclared or conflicting properties are rejected");
+
+            var data = JsonSerializer.SerializeToElement(new { total = 1, list = new[] { new { userId = 42 } } });
+            var page = JsonSerializer.SerializeToElement(OfficialFleetReadModel.Members(data, source, 1, 25, "", _ => "member-ref", new Dictionary<long, OfficialFleetMemberIdentity> { [42] = identity }));
+            var row = page.GetProperty("members")[0];
+            Check(row.GetProperty("callsign").GetString() == "Blocked pilot" &&
+                row.GetProperty("avatarImageData").GetString() == avatar &&
+                row.GetProperty("profileTargetRef").ValueKind == JsonValueKind.Null &&
+                row.GetProperty("profileEntryAllowed").ValueKind == JsonValueKind.False,
+                "Blocked directory rows disclose the identity without a profile address");
+
+            var moderatedWire = $$"""{"memberId":42,"state":"visible","businessSubjectId":"scm-v1:{{new string('a', 64)}}"}""";
+            var moderated = Read(moderatedWire, true);
+            // D487: a single member's failure or moderated callsign never hides the whole member or page
+            Check(moderated.CallsignModerated && moderated.CanMatchRealtime && !moderated.CanOpenProfile,
+                "Negotiated moderation preserves realtime matching without granting profile access");
+            Refuses(() => Read(moderatedWire, false), "Legacy callers require the callsign");
+            var fallback = JsonSerializer.SerializeToElement(OfficialFleetReadModel.Members(data, source, 1, 25, "", _ => "member-ref",
+                new Dictionary<long, OfficialFleetMemberIdentity> { [42] = moderated }));
+            // D487: a moderated callsign shows the neutral name, never the directory nickname (it may equal the hidden callsign).
+            Check(fallback.GetProperty("members")[0].GetProperty("callsign").GetString() == "成员", "Moderated callsign renders the neutral name");
+
+            var blockedAndModerated = Read($$"""{"memberId":42,"state":"visible","avatarImageData":"{{avatar}}","profileEntryAllowed":false}""", true);
+            var combined = JsonSerializer.SerializeToElement(OfficialFleetReadModel.Members(data, source, 1, 25, "", _ => "member-ref",
+                new Dictionary<long, OfficialFleetMemberIdentity> { [42] = blockedAndModerated })).GetProperty("members")[0];
+            Check(combined.GetProperty("identityState").GetString() == "restricted" &&
+                combined.GetProperty("profileTargetRef").ValueKind == JsonValueKind.Null &&
+                combined.GetProperty("profileEntryAllowed").ValueKind == JsonValueKind.False,
+                "Callsign moderation preserves the blocked profile entry flag without a profile address");
+        }
+    }
+
+    internal static void NegotiatedUnavailableRows()
+    {
+        const string source = "officialFleet:7";
+        const string failed = """{"memberId":42,"state":"unavailable"}""";
+        const string stamps = "\"identityObservedAtUtc\":\"2026-11-30T12:00:00Z\",\"identityValidUntilUtc\":\"2026-11-30T12:00:05Z\"";
+        var now = DateTimeOffset.Parse("2026-11-30T12:00:00Z");
+        foreach (var version in new[] { 1, 2 })
+        {
+            IReadOnlyDictionary<long, OfficialFleetMemberIdentity> Read(string row, bool negotiated)
+            {
+                var visible = $$"""{"memberId":43,"state":"visible","businessSubjectId":"scm-v1:{{new string('a', 64)}}","callsign":"Visible pilot"}""";
+                if (version == 2) visible = visible.Insert(visible.Length - 1, "," + stamps);
+                using var document = JsonDocument.Parse($$"""{"schemaVersion":{{version}},"sourceRef":"{{source}}","members":[{{row}},{{visible}}]}""");
+                return version == 1
+                    ? OfficialFleetMemberIdentity.Parse(document.RootElement, source, [42, 43], negotiated)
+                    : OfficialFleetMemberIdentityObservation.Parse(document.RootElement, source, [42, 43], now,
+                        blockedEntrySupported: negotiated).ToDictionary(pair => pair.Key, pair => pair.Value.Identity);
+            }
+            var identities = Read(failed, true);
+            Check(identities[42] is { IsUnavailable: true, CanMatchRealtime: false, CanOpenProfile: false } &&
+                identities[43] is { Callsign: "Visible pilot", CanMatchRealtime: true, CanOpenProfile: true },
+                "Only the failed row loses its identity and realtime access.");
+            Refuses(() => Read(failed, false), "Unavailable requires capability negotiation");
+            foreach (var extra in new[] { "\"callsign\":null", "\"identityObservedAtUtc\":null", "\"reason\":null" })
+                Refuses(() => Read(failed.Insert(failed.Length - 1, "," + extra), true), "Unavailable rejects every extra field");
+        }
+    }
+
     private static IReadOnlyDictionary<long, OfficialFleetMemberIdentityObservation> Parse(string text, long[] ids, DateTimeOffset now)
     { using var document = JsonDocument.Parse(text); return OfficialFleetMemberIdentityObservation.Parse(document.RootElement, "officialFleet:7", ids, now); }
     private static void Refuses(Action action, string message)
@@ -108,6 +192,7 @@ internal static class OfficialFleetIdentityObservationTests
             ValidRequest = request.RequestUri!.AbsoluteUri == "http://127.0.0.1:18082/app-api/starbridge/v1/official-fleet/member-identities" &&
                 request.Method == HttpMethod.Post && request.Headers.Authorization?.Parameter == "synthetic-access" &&
                 request.Headers.GetValues("X-StarBridge-Member-Identity-Version").Single() == "2" &&
+                request.Headers.GetValues("X-StarBridge-Fleet-Identity").Single() == "blocked-entry-v1" &&
                 body.RootElement.GetProperty("schemaVersion").GetInt32() == 2 && ids.Length is > 0 and <= 100;
             Check(ValidRequest, "actual negotiated request uses fixed route, bearer and bounded exact schema");
             return new(HttpStatusCode.OK) { Content = new StringContent(Override ?? Body(ids), System.Text.Encoding.UTF8, "application/json") };

@@ -8,6 +8,7 @@ import '../../platform/window/overlay_editor_window_port.dart';
 import '../../platform/window/menu_preview_window_port.dart';
 import '../../platform/window/menu_window_preferences.dart';
 import 'menu_settings_draft.dart';
+import '../../platform/window/menu_browser_resume.dart';
 
 import 'overlay_preview_identity.dart';
 import 'overlay_scene_controller.dart';
@@ -32,6 +33,8 @@ final class OverlaySettingsModule {
     this.languageChanges,
     this.language,
     Stream<void>? hostInvalidations,
+    this.menuScopeChanges,
+    this.menuScope,
   }) : workspace = workspacePort == null
            ? null
            : OverlayWorkspaceModule(
@@ -53,7 +56,27 @@ final class OverlaySettingsModule {
     }
     _lastLanguage = language?.call();
     languageChanges?.addListener(_onLanguage);
+    _lastMenuScope = menuScope?.call();
+    menuScopeChanges?.addListener(_onMenuScope);
     _invalidations = hostInvalidations?.listen((_) => resynchronize());
+  }
+
+  final Listenable? menuScopeChanges;
+  final Object? Function()? menuScope;
+  Object? _lastMenuScope;
+
+  void _onMenuScope() {
+    final next = menuScope?.call();
+    if (_disposed || next == _lastMenuScope) return;
+    _lastMenuScope = next;
+    final additional = menuDraft?.additional;
+    if (additional == null) return;
+    // Only browser memory is scoped (local mode vs account); the shortcut and
+    // screenshot directory are device-local and keep their unsaved edits.
+    additional.rebindResume(switch (menuPreview) {
+      final MenuBrowserResumeProvider provider => provider.browserResume,
+      _ => null,
+    });
   }
 
   final Listenable? languageChanges;
@@ -198,6 +221,7 @@ final class OverlaySettingsModule {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    menuScopeChanges?.removeListener(_onMenuScope);
     menuDraft?.dispose();
     _presetAutoSwitch?.dispose();
     _sourceSelection?.dispose();

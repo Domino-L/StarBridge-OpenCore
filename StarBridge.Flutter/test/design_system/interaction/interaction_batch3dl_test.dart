@@ -216,7 +216,7 @@ void main() {
           await t.pumpWidget(host());
           await t.pumpAndSettle();
           if (source == 'reader') {
-            reader(t, '前往相关页面');
+            reader(t, '查看邀请'); // D574: named action
           } else {
             final key = const ValueKey(('notification-destination', 'rooms'));
             final node = t.widget(find.byKey(key));

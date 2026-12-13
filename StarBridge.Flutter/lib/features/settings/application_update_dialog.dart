@@ -19,6 +19,7 @@ import 'application_update_poster.dart';
 import 'application_update_status.dart';
 import 'application_update_strings.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 final _announcedVersions = Expando<Set<String>>();
 // Host: at most 3 origins x 8s; leave 11s for Bridge chunks and validation.
@@ -602,6 +603,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
         const SelectableText(
           'applicationUpdates.installationVersionMismatch',
           key: Key('update-failure-code'),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
       ],
       if (_state == 'downloading' && _phase == 'downloading') ...[

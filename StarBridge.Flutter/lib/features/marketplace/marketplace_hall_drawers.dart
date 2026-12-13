@@ -26,6 +26,7 @@ import 'marketplace_quality_widgets.dart' show MarketTierLadder;
 import 'marketplace_trade_confirm.dart';
 import 'marketplace_trade_copy.dart' show tradeItemName;
 import 'marketplace_widgets.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 // Hover drawer contents (方案 E). Each builder only reads data the hall has
@@ -139,17 +140,25 @@ Widget marketListingDrawer(
 Widget _followButton(BuildContext context, BuildContext host, MarketplaceController c, int id) =>
     MarketSlantButton(
       marketText(context, c.favorites.contains(id) ? 'unfollow' : 'follow'),
-      onTap: c.savingPreferences || c.preferencesFailed
-          ? null
-          : () async {
-              await c.toggleFavorite(id);
-              if (host.mounted && c.favoriteLimitReached) {
-                ScaffoldMessenger.maybeOf(host)?.showOnly(
-                  starBridgeTimedSnackBar(content: Text(marketText(host, 'watchLimit'))),
-                );
-              }
-            },
+      onTap: marketFollowToggle(host, c, id),
     );
+
+/// 关注 / 取消关注 for an item, shared by the hover drawers and the cards'
+/// right-click menus; null while preferences are saving or failed.
+VoidCallback? marketFollowToggle(BuildContext host, MarketplaceController c, int id) =>
+    c.savingPreferences || c.preferencesFailed
+        ? null
+        : () async {
+            await c.toggleFavorite(id);
+            if (host.mounted && (c.favoriteLimitReached || c.preferencesFailed)) {
+              ScaffoldMessenger.maybeOf(host)?.showOnly(
+                starBridgeTimedSnackBar(
+                    tone: c.favoriteLimitReached ? ActionTone.info : ActionTone.danger,
+                    content: Text(marketText(host,
+                    c.favoriteLimitReached ? 'watchLimit' : 'preferencesFailed'))),
+              );
+            }
+          };
 
 /// Trending: live lowest ask, highest bid and listing count, read when the
 /// box opens (SCM's trending figures are 60-day averages and a count of
@@ -204,6 +213,12 @@ Widget _trendingDrawer(
         live(tiers?.buyHighest),
         mono: true,
       ),
+      for (final quote in c.reservedListings(id).entries)
+        MarketDrawerRow(
+          marketText(context, 'instantReserved'),
+          '${quote.key} · ${marketMoney(quote.value)}',
+          mono: true,
+        ),
       if (tiers?.sellCount case final int count)
         MarketDrawerRow(
           marketText(context, 'drawerOnSale'),

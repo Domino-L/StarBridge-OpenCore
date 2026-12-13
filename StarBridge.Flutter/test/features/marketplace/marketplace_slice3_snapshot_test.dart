@@ -15,12 +15,14 @@ import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
 import 'package:starbridge_flutter/app/shell/chrome/in_memory_shell_chrome.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_page.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_port.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_trades_page.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_trade_confirm.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 
+import '../../design_system/interaction/snack_bar_test_support.dart';
 import 'marketplace_trades_test.dart' show TradesPort;
 
 class VisualTradesPort extends TradesPort {
@@ -158,7 +160,7 @@ void main() {
           await tester.runAsync(() async {
             final pic = await boundary.toImage();
             final data = await pic.toByteData(format: ui.ImageByteFormat.png);
-            const out =
+            final out = Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ??
                 '../.artifacts/trading-hall-intake-20261015/slice3-round3/renders';
             await Directory(out).create(recursive: true);
             await File(
@@ -330,10 +332,27 @@ void main() {
         await shot('toast-1280');
         final toast = tester.widget<SnackBar>(find.byType(SnackBar));
         expect(toast.behavior, SnackBarBehavior.floating);
-        expect(toast.width, 560);
+        void expectReadout() {
+          final window = tester.getRect(find.byKey(const Key('trade-window')));
+          final surface = tester.getRect(snackBarSurface);
+          expect(surface.center.dx, closeTo(window.center.dx, 1));
+          expect(surface.width, inInclusiveRange(240, 520));
+          expect(surface.width, lessThan(window.width));
+          expect(
+            snackBarBracketColor(tester),
+            tester.element(snackBarSurface).tokens.colors.success,
+          );
+          expect(
+            find.byKey(const Key('timed-snack-bar-remaining')),
+            findsOneWidget,
+          );
+        }
+
+        expectReadout();
 
         tester.view.physicalSize = const Size(900, 800);
         await shot('toast-900');
+        expectReadout();
         await shot('trades-900');
         showTrade(ctx, c, port.fixtures.first);
         await shot('txn-900');

@@ -26,7 +26,7 @@ internal static class ScmRegionFallbackTests
             Check(!explicitWeb.HasExplicitRouteOverride, "web override does not change API routing");
             var domesticWebRoute = new ScmRegionRoute(new Uri("https://flowcld.xyz/"),
                 new Uri("https://flowcld.xyz/"), "region-api", DateTimeOffset.UnixEpoch);
-            Check(ScmOAuthOptions.Create(explicitWeb, domesticWebRoute).AuthorizeEndpoint ==
+            Check(RelayTestOptions.From(explicitWeb, domesticWebRoute).AuthorizeEndpoint ==
                 new Uri("https://scm.flowcld.com/oauth/authorize"), "explicit web root wins");
             Environment.SetEnvironmentVariable("STARBRIDGE_SCM_WEB_BASE_URL", null);
             Check(settings.RegionFallbackApiUri == new Uri("https://flowcld.xyz/app-api/region"), "production secondary default");
@@ -41,9 +41,9 @@ internal static class ScmRegionFallbackTests
             var baseline = await new ScmRegionRouter(disabledHttp, Path.Combine(root, "disabled"), webSocketProbe: NeverWs)
                 .ResolveAsync(settings with { RegionDiscoveryEnabled = false }, default);
             Check(noCalls.Calls == 0, "explicit false sends no requests");
-            Check(baseline.ApiBaseUri.AbsoluteUri == "https://scmk.flowcld.com/" &&
-                baseline.ResourceBaseUri.AbsoluteUri == "https://scmk.flowcld.com/" &&
-                baseline.EffectiveWebSocketBaseUri.AbsoluteUri == "https://scmk.flowcld.com/", "three original production defaults");
+            Check(baseline.ApiBaseUri.AbsoluteUri == "https://scm.flowcld.com/" &&
+                baseline.ResourceBaseUri.AbsoluteUri == "https://scm.flowcld.com/" &&
+                baseline.EffectiveWebSocketBaseUri.AbsoluteUri == "https://scm.flowcld.com/", "production API, resource and WebSocket defaults");
             foreach (var scenario in new[] { "origin.flowcld.top", "forbidden", "transport", "invalid-json", "timeout", "redirect", "untrusted-host", "untrusted-ws" })
             foreach (var cn in new bool?[] { false, null })
             {
@@ -115,6 +115,7 @@ internal static class ScmRegionFallbackTests
             Check(ScmEnvironmentSettings.Load().RegionFallbackApiUri is null, "local has no secondary default");
             Environment.SetEnvironmentVariable("STARBRIDGE_ENVIRONMENT", null);
             await Domestic(settings, baseline, root);
+            await TrustedOverseas(settings, root);
             await SecondaryClassification(settings, baseline, root);
             await RetainedDomestic(settings, baseline, root);
             Console.WriteLine("PASS regional routing: overseas/default/cache, overrides, strict API contract, WS outcomes (offline fixtures)");
@@ -124,6 +125,19 @@ internal static class ScmRegionFallbackTests
             foreach (var (name, value) in previous) Environment.SetEnvironmentVariable(name, value);
             Directory.Delete(root, true);
         }
+    }
+
+    private static async Task TrustedOverseas(ScmEnvironmentSettings settings, string root)
+    {
+        const string host = "scm.flowcld.com";
+        Check(settings.TrustedRegionHosts.Contains(host), "new SCM host is trusted in production");
+        using var fixture = new Fixture(host, isCN: false);
+        using var http = new HttpClient(fixture);
+        var route = await new ScmRegionRouter(http, Path.Combine(root, "trusted-overseas"), webSocketProbe: NeverWs)
+            .ResolveAsync(settings, default);
+        Check(fixture.Calls == 1 && route.Source == "environment", "classifier accepts the overseas result");
+        Check(route.ApiBaseUri.Host == host && route.ResourceBaseUri.Host == host &&
+            route.EffectiveWebSocketBaseUri.Host == host, "overseas route uses the new SCM host");
     }
 
     private static async Task Domestic(ScmEnvironmentSettings settings, ScmRegionRoute baseline, string root)

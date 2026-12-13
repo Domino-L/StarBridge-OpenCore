@@ -63,6 +63,7 @@ final class StorageMigrationResultFlow {
           final controller = showStorageMigrationResult(
             current,
             migrationResult.state,
+            refusalCode: migrationResult.refusalCode,
           );
           if (controller == null) {
             retry.schedule(revision, () => read(session, revision));

@@ -224,7 +224,7 @@ internal static class GameplayTransient073Tests
             "The fixture fails Read ownership validation only after Open succeeded.");
         var failed = h.Read();
         Require(AbsentOrNull(failed, "pauseReason") &&
-            failed.GetProperty("error").GetString() == "gameplay.unavailable",
+            failed.GetProperty("error").GetString() == "gameplay.ownerPending",
             "Without a confirmation timestamp, Read failure must enter retry rather than connection continuity.");
         var resolutions = h.OwnerResolutions;
         h.Advance(25);
@@ -432,7 +432,7 @@ internal static class GameplayTransient073Tests
             h.Runtime.Suspend();
             h.Available = false;
             h.Runtime.Sample();
-            Require(h.Read().GetProperty("error").GetString() == "gameplay.unavailable",
+            Require(h.Read().GetProperty("error").GetString() == "gameplay.ownerPending",
                 "An unconfirmed owner uses retry, not the transient window.");
             if (changeGeneration) h.Generation++;
             h.Available = true;

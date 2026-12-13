@@ -30,9 +30,9 @@ public sealed partial class FirstUseBridgeDispatcher
             ["logDeferred"] = local.LogDeferred,
             ["logCandidates"] = _mode.LocalMode().Active && _logCandidateGeneration == generation ? _logCandidates?.Select(c => new { path = c.Path, version = c.Version }).ToArray() : null,
             ["logSearchBlocked"] = _mode.LocalMode().Active && _logSearchBlocked == generation,
-            ["evidence"] = candidate ? "candidate" : evidence.State switch { "missing" => "missing", "conflict" => "conflict", "unselected" => "unavailable", "checking" or "waiting" => "checking", _ => "failed" },
+            ["evidence"] = candidate ? "candidate" : evidence.State switch { "missing" => "missing", "conflict" => "conflict", "unselected" => "unavailable", "checking" or "waiting" or "notRunning" or "processUnknown" => "checking", _ => "failed" },
             ["origin"] = candidate ? evidence.Origin : null, ["handle"] = candidate ? evidence.Handle : null,
-            ["observedAt"] = candidate ? evidence.ObservedAt : null, ["scopeChecked"] = evidence.ScopeChecked,
+            ["observedAt"] = candidate ? evidence.ObservedAt?.UtcDateTime : null, ["scopeChecked"] = evidence.ScopeChecked,
             ["requiresFreshEvidence"] = source?.NeedsFreshGameEvidence == true && evidence.Origin != "freshSession",
             ["localIdentityConfirmed"] = candidate && evidence.IdentityConfirmed,
             ["logSetupPending"] = candidate && evidence.IdentityConfirmed &&

@@ -10,6 +10,8 @@ public sealed record ExecHangarSnapshot(int SchemaVersion, int Revision, ExecHan
     ExecHangarMonitoring? Monitoring = null, ExecHangarPlan? Plan = null,
     string MonitoringSource = "none", string GameMonitoringState = "disabled");
 public sealed class ExecHangarConflictException : Exception;
+internal sealed class ExecHangarCommittedException(Exception innerException)
+    : Exception("Hangar update committed but the result could not be confirmed.", innerException);
 public sealed record ExecHangarDelivery(IReadOnlyList<ExecHangarNotice> Notices, Func<bool> IsCurrent,
     ExecHangarConfig? Config = null, DateTimeOffset? MonitoringEndsAt = null, Action? Mute = null, bool Test = false);
 
@@ -44,23 +46,35 @@ public sealed class ExecHangarRuntime : IDisposable
     private bool ManualActive(DateTimeOffset now) => Document.Reminders!.Enabled && (Document.Monitoring?.Active(now) ?? true);
     private bool GameActive(DateTimeOffset now) => Document.Reminders!.AutoDuringGame && Document.Reminders.HasRules &&
         !ManualActive(now) && _gameState == "running" && Document.GameMonitoring is { Paused: false };
-    private void ObserveGame(ExecHangarDocument? update = null)
+    private void ObserveGame(CancellationToken token = default)
+    {
+        var committed = false;
+        ObserveGame(null, ref committed, token);
+    }
+    private void ObserveGame(ExecHangarDocument? update, ref bool committed, CancellationToken token)
     {
         var now = _time.GetUtcNow(); var before = _gameState;
         var document = update ?? Document;
         GameProcessSession observed;
         try { observed = document.Reminders!.AutoDuringGame ? _game() : new("notRunning"); }
         catch { observed = new("unknown"); }
-        _gameState = observed.State == "running" && !string.IsNullOrWhiteSpace(observed.SessionId) && observed.SessionId.Length <= 100 &&
+        var gameState = observed.State == "running" && !string.IsNullOrWhiteSpace(observed.SessionId) && observed.SessionId.Length <= 100 &&
             !observed.SessionId.Any(char.IsControl) ? "running" : observed.State == "notRunning" ? "notRunning" : "unknown";
         var watch = document.Reminders!.AutoDuringGame
-            ? ExecHangarGameMonitoring.Observe(document.GameMonitoring, _gameState, observed.SessionId, now) : null;
-        if (update is not null || (!ManualActive(now) || _autoActive) &&
-            (watch != Document.GameMonitoring || before != _gameState)) {
-            Interlocked.Increment(ref _epoch); _previous = null;
-        }
+            ? ExecHangarGameMonitoring.Observe(document.GameMonitoring, gameState, observed.SessionId, now) : null;
+        var changed = update is not null || (!ManualActive(now) || _autoActive) &&
+            (watch != Document.GameMonitoring || before != gameState);
+        token.ThrowIfCancellationRequested();
         if (update is not null || watch != Document.GameMonitoring) {
-            var next = document with { GameMonitoring = watch }; _store.Write(next); _document = next;
+            var next = document with { GameMonitoring = watch };
+            _store.Write(next, token);
+            _document = next;
+            // A game observation alone does not commit a settings or monitoring command.
+            committed = update is not null;
+        }
+        _gameState = gameState;
+        if (changed) {
+            Interlocked.Increment(ref _epoch); _previous = null;
         }
         var active = GameActive(now);
         if (active && !_autoActive && Reliable(now)) {
@@ -96,7 +110,7 @@ public sealed class ExecHangarRuntime : IDisposable
             var next = Document with { Config = config, FetchedAt = _time.GetUtcNow(), Monitoring = watch,
                 PendingStart = changed ? null : Document.PendingStart };
             networkWork?.RequireCurrent();
-            _store.Write(next); _document = next; _refreshFailed = false;
+            _store.Write(next, token); _document = next; _refreshFailed = false;
             if (changed) { Interlocked.Increment(ref _epoch); _previous = null; _autoActive = false; _gamePendingStart = null; }
         } catch (Exception e) when (e is HttpRequestException or JsonException or InvalidDataException or ArgumentException or
             InvalidOperationException or KeyNotFoundException or FormatException or OverflowException or OperationCanceledException) {
@@ -123,13 +137,14 @@ public sealed class ExecHangarRuntime : IDisposable
     public async Task<ExecHangarSnapshot> ReadAsync(bool refresh = false, CancellationToken token = default)
     {
         await _gate.WaitAsync(token);
-        try { _stop.Token.ThrowIfCancellationRequested(); await RefreshAsync(refresh, token); ObserveGame(); return Snapshot(); }
+        try { _stop.Token.ThrowIfCancellationRequested(); await RefreshAsync(refresh, token); ObserveGame(token); return Snapshot(); }
         finally { _gate.Release(); }
     }
     public async Task<ExecHangarSnapshot> SaveAsync(ExecHangarReminders reminders, int expectedRevision,
         Func<bool> canCommit, CancellationToken token = default)
     {
         reminders.Validate(); await _gate.WaitAsync(token);
+        var committed = false;
         try {
             token.ThrowIfCancellationRequested(); _stop.Token.ThrowIfCancellationRequested();
             if (!canCommit()) throw new OperationCanceledException();
@@ -146,7 +161,7 @@ public sealed class ExecHangarRuntime : IDisposable
                 ? ExecHangarMonitor.Immediate(new ExecHangarSchedule(Document.Config!), now, reminders, watch,
                     Document.Receipts!, Document.LegacyMutedBoundary) : null;
             var next = Document with { Revision = checked(Document.Revision + 1), Reminders = reminders, PendingStart = pending, Monitoring = watch };
-            ObserveGame(next); Interlocked.Increment(ref _epoch);
+            ObserveGame(next, ref committed, token); Interlocked.Increment(ref _epoch);
             // A settings edit is not a new monitoring session. Keep the clock
             // crossing when the same owner remains active, including at-time alerts.
             if ((manual && ManualActive(now)) || (game && GameActive(now) && gameId == Document.GameMonitoring?.Id)) {
@@ -160,7 +175,8 @@ public sealed class ExecHangarRuntime : IDisposable
                         .Select(key => key[prefix.Length..]).ToArray(), Document.GameMonitoring.MutedBoundary);
             }
             _deliveryState = "idle"; return Snapshot();
-        } finally { _gate.Release(); }
+        } catch (Exception e) when (committed) { throw new ExecHangarCommittedException(e); }
+        finally { _gate.Release(); }
     }
     public async Task<ExecHangarSnapshot> MonitorAsync(string action, int expectedRevision,
         int durationMinutes, bool onlyNext, Func<bool> canCommit, CancellationToken token = default)
@@ -168,12 +184,13 @@ public sealed class ExecHangarRuntime : IDisposable
         if (action is not ("start" or "continuous" or "stop" or "extend" or "addHour" or "restore") || action == "start" && durationMinutes is < 1 or > 1440)
             throw new ArgumentException("Invalid monitoring command.");
         await _gate.WaitAsync(token);
+        var committed = false;
         try {
             token.ThrowIfCancellationRequested(); _stop.Token.ThrowIfCancellationRequested();
             if (!canCommit()) throw new OperationCanceledException();
             if (expectedRevision != Document.Revision) throw new ExecHangarConflictException();
             var now = _time.GetUtcNow(); var rules = Document.Reminders!;
-            ObserveGame();
+            ObserveGame(token);
             var game = GameActive(now);
             if (game && action is "extend" or "addHour") throw new InvalidOperationException("Game monitoring follows the game lifetime.");
             ExecHangarMonitoring? watch = Document.Monitoring;
@@ -215,9 +232,10 @@ public sealed class ExecHangarRuntime : IDisposable
                     Paused = action == "stop" || session.Paused,
                     MutedBoundary = action == "restore" && game ? null : session.MutedBoundary } : null };
             if (game && action == "restore") next = next with { Reminders = rules };
-            ObserveGame(next); Interlocked.Increment(ref _epoch);
+            ObserveGame(next, ref committed, token); Interlocked.Increment(ref _epoch);
             _previous = null; _deliveryState = "idle"; return Snapshot();
-        } finally { _gate.Release(); }
+        } catch (Exception e) when (committed) { throw new ExecHangarCommittedException(e); }
+        finally { _gate.Release(); }
     }
     public async Task<ExecHangarSnapshot> PreviewAsync(ExecHangarReminders reminders, int durationMinutes,
         bool onlyNext, CancellationToken token = default)
@@ -247,7 +265,8 @@ public sealed class ExecHangarRuntime : IDisposable
         await _gate.WaitAsync(token);
         try { _stop.Token.ThrowIfCancellationRequested(); snapshot = Snapshot(); epoch = Interlocked.Read(ref _epoch); }
         finally { _gate.Release(); }
-        bool Current() => !_stop.IsCancellationRequested && epoch == Interlocked.Read(ref _epoch) && canDeliver();
+        bool Current() => !token.IsCancellationRequested && !_stop.IsCancellationRequested &&
+            epoch == Interlocked.Read(ref _epoch) && canDeliver();
         if (!Current()) throw new OperationCanceledException();
         if (!snapshot.Reliable || snapshot.Config is null) return snapshot with { DeliveryState = "paused" };
         // Use the real selected event and current calibrated phase. Testing is

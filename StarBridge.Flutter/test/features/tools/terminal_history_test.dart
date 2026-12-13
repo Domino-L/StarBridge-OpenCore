@@ -11,6 +11,7 @@ import 'package:starbridge_flutter/platform/catalog_recent_file_store.dart';
 import 'catalog_browse_test.dart' show size, settle, disposePage;
 import 'catalog_samples.dart';
 import 'terminal_fixtures.dart';
+import '../../support/data_root_fixture.dart';
 
 class HeldRecentStore extends MemoryCatalogRecentStore {
   final held = Completer<CatalogRow>();
@@ -20,6 +21,28 @@ class HeldRecentStore extends MemoryCatalogRecentStore {
 }
 
 void main() {
+  test(
+    'catalog history carries over and saves only in the selected root',
+    () async {
+      final f = DataRootFixture();
+      addTearDown(f.dispose);
+      final directory = f.oldDirectory('ui-catalog-recent');
+      const owner = 'synthetic-owner';
+      await CatalogRecentFileStore(directory).write(owner, {'entries': []});
+      final store = CatalogRecentFileStore(directory, dataRoot: f.resolver);
+      f.select();
+      expect((await store.read(owner))['entries'], isEmpty);
+      await store.write(owner, {
+        'entries': ['changed'],
+      });
+      expect((await store.read(owner))['entries'], ['changed']);
+      expect(
+        (await CatalogRecentFileStore(directory).read(owner))['entries'],
+        isEmpty,
+      );
+    },
+  );
+
   test(
     'recent views deduplicate, retain six, clear and isolate owners',
     () async {

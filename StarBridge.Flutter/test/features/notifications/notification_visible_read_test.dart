@@ -96,7 +96,7 @@ void main() {
     addTearDown(inbox.dispose);
     await tester.pumpWidget(app(inbox));
     expect(inbox.reads, isEmpty);
-    await tester.tap(find.text('Open related page').first);
+    await tester.tap(find.text('View invitations').first);
     expect(inbox.reads, [inbox.items.first.reference]);
     await tester.pumpWidget(const SizedBox());
   });
@@ -131,7 +131,7 @@ void main() {
     String? route;
     await tester.pumpWidget(app(inbox, navigate: (value) => route = value));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Open related page').first);
+    await tester.tap(find.text('View invitations').first);
     expect(route, '/rooms/invitations');
     await tester.pumpWidget(const SizedBox());
   });

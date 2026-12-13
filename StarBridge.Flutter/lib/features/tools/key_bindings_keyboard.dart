@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_tooltip.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'key_bindings_caps.dart';
@@ -661,9 +662,10 @@ final class KeyBindingsKeyPanel extends StatelessWidget {
                         style: secondary,
                       ),
                     ),
-                    TextButton(
-                      key: const Key('key-bindings-panel-close'),
-                      onPressed: onClose,
+                    StarBridgeActionButton(
+                      kind: StarBridgeActionKind.quiet,
+                      controlKey: const Key('key-bindings-panel-close'),
+                      onActivate: (_) => onClose(),
                       child: Text(t('panel.close')),
                     ),
                   ],

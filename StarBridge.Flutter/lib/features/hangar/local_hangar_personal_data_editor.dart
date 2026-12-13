@@ -189,6 +189,7 @@ class _EditorState extends State<LocalHangarPersonalDataEditor> {
         validator: (value) => (value ?? '').characters.length > limit
             ? _pick('内容过长', '內容過長', 'Too long')
             : null,
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     );
     return PopScope(
@@ -197,44 +198,62 @@ class _EditorState extends State<LocalHangarPersonalDataEditor> {
         title: Text(_pick('编辑本艘资料', '編輯本艘資料', 'Edit your ship')),
         content: SizedBox(
           width: 480,
-          child: SingleChildScrollView(
-            child: Form(
-              key: _form,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    _pick(
-                      '昵称和备注仅保存在本机，不会随舰船共享到组织。',
-                      '暱稱和備註僅儲存在本機，不會隨艦船共用到組織。',
-                      'Nicknames and notes stay on this device and are not shared with your organization.',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Form(
+                    key: _form,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          _pick(
+                            '昵称和备注仅保存在本机，不会随舰船共享到组织。',
+                            '暱稱和備註僅儲存在本機，不會隨艦船共用到組織。',
+                            'Nicknames and notes stay on this device and are not shared with your organization.',
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        field(
+                          controller: _nickname,
+                          label: _pick(
+                            '昵称（留空使用型号名称）',
+                            '暱稱（留空使用型號名稱）',
+                            'Nickname (blank uses model name)',
+                          ),
+                          key: 'hangar-nickname',
+                          limit: 64,
+                        ),
+                        const SizedBox(height: 12),
+                        field(
+                          controller: _notes,
+                          label: _pick('备注', '備註', 'Notes'),
+                          key: 'hangar-notes',
+                          limit: 2000,
+                          lines: 3,
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  field(
-                    controller: _nickname,
-                    label: _pick(
-                      '昵称（留空使用型号名称）',
-                      '暱稱（留空使用型號名稱）',
-                      'Nickname (blank uses model name)',
-                    ),
-                    key: 'hangar-nickname',
-                    limit: 64,
-                  ),
-                  const SizedBox(height: 12),
-                  field(
-                    controller: _notes,
-                    label: _pick('备注', '備註', 'Notes'),
-                    key: 'hangar-notes',
-                    limit: 2000,
-                    lines: 3,
-                  ),
-                  if (_error != null)
-                    Semantics(liveRegion: true, child: Text(_error!)),
-                ],
+                ),
               ),
-            ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  // Bounded so a long message at large text sizes scrolls
+                  // inside its own line instead of squeezing the form.
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 96),
+                    child: SingleChildScrollView(
+                      child: Semantics(liveRegion: true, child: Text(_error!)),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         actions: [

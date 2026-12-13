@@ -1,0 +1,16 @@
+{
+  "empty": {
+    "schemaVersion": 1,
+    "state": "unconfirmed",
+    "revision": "missing",
+    "mode": "online",
+    "realtimeStatus": null
+  },
+  "filled": {
+    "schemaVersion": 1,
+    "state": "unconfirmed",
+    "revision": "missing",
+    "mode": "online",
+    "realtimeStatus": 1
+  }
+}

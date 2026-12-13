@@ -147,7 +147,7 @@ void main() {
           'version': 1,
           'panels': [
             {
-              'id': 'p1',
+              'id': 'P1',
               'bounds': [1, 2, 300, 400],
             },
           ],
@@ -268,14 +268,6 @@ void main() {
             'browser',
             'camera',
           ]) {
-            await tester.ensureVisible(find.byKey(ValueKey('menu-tool-$tool')));
-            await tester.tap(find.byKey(ValueKey('menu-tool-$tool')));
-            await tester.pumpAndSettle();
-            expect(tester.takeException(), isNull, reason: tool);
-            // The overlay dock entry opens the quick panel; nothing is sent.
-            expect(hudActions, isEmpty, reason: tool);
-            // Windows now occlude the desktop dock. Move each newly opened
-            // window clear before using another desktop shortcut.
             final id =
                 const {
                   'group': 'organizations',
@@ -284,6 +276,25 @@ void main() {
                   'overlay': 'hud',
                 }[tool] ??
                 tool;
+            if (find.byKey(ValueKey('menu-tool-$tool')).evaluate().isEmpty) {
+              // D378: a tool that does not fit this screen opens from 全部工具.
+              await tester.tap(
+                find.byKey(const ValueKey('menu-tool-allTools')),
+              );
+              await tester.pumpAndSettle();
+              await tester.tap(find.byKey(ValueKey('menu-all-tools-$id')));
+            } else {
+              await tester.ensureVisible(
+                find.byKey(ValueKey('menu-tool-$tool')),
+              );
+              await tester.tap(find.byKey(ValueKey('menu-tool-$tool')));
+            }
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull, reason: tool);
+            // The overlay dock entry opens the quick panel; nothing is sent.
+            expect(hudActions, isEmpty, reason: tool);
+            // Windows now occlude the desktop dock. Move each newly opened
+            // window clear before using another desktop shortcut.
             final panelRect = tester.getRect(
               find.byKey(ValueKey('menu-panel-$id')),
             );

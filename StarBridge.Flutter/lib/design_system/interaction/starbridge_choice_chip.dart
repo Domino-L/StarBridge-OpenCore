@@ -24,6 +24,7 @@ class StarBridgeChoiceChip extends StatefulWidget {
     this.showCheckmark,
     this.shape,
     this.autofocus = false,
+    this.focusNode,
     super.key,
   }) : _filter = false,
        _input = false,
@@ -44,6 +45,7 @@ class StarBridgeChoiceChip extends StatefulWidget {
     this.showCheckmark,
     this.shape,
     this.autofocus = false,
+    this.focusNode,
     super.key,
   }) : _filter = true,
        _input = false,
@@ -70,6 +72,7 @@ class StarBridgeChoiceChip extends StatefulWidget {
     this.showCheckmark,
     this.shape,
     this.autofocus = false,
+    this.focusNode,
     super.key,
   }) : _filter = false,
        _input = true;
@@ -90,6 +93,10 @@ class StarBridgeChoiceChip extends StatefulWidget {
 
   /// Focus this chip when its scope has no focus yet (dialog first field).
   final bool autofocus;
+
+  /// Optional caller-owned focus node, e.g. to hand keyboard focus between
+  /// layouts. The chip owns one when this is null.
+  final FocusNode? focusNode;
   final bool _filter;
   final bool _input;
   final ValueChanged<InteractionSource>? onDeleted;
@@ -102,7 +109,8 @@ class StarBridgeChoiceChip extends StatefulWidget {
 }
 
 class _StarBridgeChoiceChipState extends State<StarBridgeChoiceChip> {
-  final _focus = FocusNode();
+  final _ownedFocus = FocusNode();
+  FocusNode get _focus => widget.focusNode ?? _ownedFocus;
   InteractionSource _nativeSource = InteractionSource.keyboard;
   InteractionSource? _selectionSource;
   bool? _requestedValue;
@@ -151,6 +159,11 @@ class _StarBridgeChoiceChipState extends State<StarBridgeChoiceChip> {
   @override
   void didUpdateWidget(StarBridgeChoiceChip oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldFocus = oldWidget.focusNode ?? _ownedFocus;
+    if (!identical(oldFocus, _focus)) {
+      oldFocus.removeListener(_focusChanged);
+      _focus.addListener(_focusChanged);
+    }
     if (widget.selected != oldWidget.selected) {
       if (_requestedValue == widget.selected &&
           _selectionSource == InteractionSource.keyboard) {
@@ -162,7 +175,8 @@ class _StarBridgeChoiceChipState extends State<StarBridgeChoiceChip> {
 
   @override
   void dispose() {
-    _focus.dispose();
+    _focus.removeListener(_focusChanged);
+    _ownedFocus.dispose();
     super.dispose();
   }
 
@@ -303,7 +317,8 @@ class _StarBridgeChoiceChipState extends State<StarBridgeChoiceChip> {
           ? FilterChip(
               side: widget.side,
               shape: widget.shape,
-              showCheckmark: widget.showCheckmark,
+              // No checkmark by default: selecting must not widen the chip (D584).
+              showCheckmark: widget.showCheckmark ?? false,
               key: widget.controlKey,
               label: Text(widget.label),
               selected: widget.selected,
@@ -326,7 +341,8 @@ class _StarBridgeChoiceChipState extends State<StarBridgeChoiceChip> {
           : ChoiceChip(
               side: widget.side,
               shape: widget.shape,
-              showCheckmark: widget.showCheckmark,
+              // No checkmark by default: selecting must not widen the chip (D584).
+              showCheckmark: widget.showCheckmark ?? false,
               key: widget.controlKey,
               label: Text(widget.label),
               selected: widget.selected,

@@ -55,6 +55,9 @@ class _OnlineRestoreDialogState extends State<_OnlineRestoreDialog> {
   OnlineInstallationSnapshot? _observed;
   int? _revision;
   bool _busy = false, _error = false, _closing = false;
+  bool get _closingAfterReviewError => _revision == null && _review.value.error;
+  bool get _canClose =>
+      !_busy && (!_review.value.busy || _closingAfterReviewError);
   Timer? _poll;
   @override
   void initState() {
@@ -139,12 +142,29 @@ class _OnlineRestoreDialogState extends State<_OnlineRestoreDialog> {
   Future<void> _close([
     InteractionSource source = InteractionSource.programmatic,
   ]) async {
-    if (_busy || _review.value.busy || _closing || !mounted) return;
+    if (!mounted || !_canClose || _closing) return;
     _closing = true;
+    if (_closingAfterReviewError) {
+      // The controller owns the pending request and logs any late failure.
+      unawaited(_review.cancelPending(supersede: true));
+      _finish(false, source);
+      return;
+    }
     try {
-      if (_revision == null && _review.value.snapshot.canCancel) {
-        await _review.execute(OnlineReviewAction.cancel);
-        if (_review.value.error || _review.value.snapshot.canCancel) return;
+      // Never cancel an installation that is already being prepared.
+      if (_revision == null &&
+          _review.value.snapshot.canCancel &&
+          _review.value.snapshot.state !=
+              OnlineReviewState.operationInProgress) {
+        await _review.cancelChecked();
+        if (!mounted) return;
+        if (_review.value.error) return;
+        // A skipped checked cancel means an installation is running: close
+        // without touching it. Older ports keep the original confirmation.
+        if (!_review.checksInstallationBeforeCancel &&
+            _review.value.snapshot.canCancel) {
+          return;
+        }
       }
       if (mounted) {
         _finish(false, source);
@@ -195,17 +215,35 @@ class _OnlineRestoreDialogState extends State<_OnlineRestoreDialog> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [Text(copy.text('onlineRestore.$status'))],
+                      children: [
+                        Text(
+                          copy.text(
+                            const {'local', 'recovery'}.contains(status)
+                                ? 'onlineRestore.unconfirmed'
+                                : 'onlineRestore.$status',
+                          ),
+                        ),
+                      ],
                     ),
                   )
                 : OnlineReviewPanel(
                     controller: _review,
                     copy: copy,
                     enabled: !_busy,
+                    realignOnError: true,
                   ),
           ),
         ),
         actions: [
+          if (!installing && _review.value.error)
+            StarBridgeActionButton(
+              controlKey: const Key('online-restore-cancel-switch'),
+              kind: StarBridgeActionKind.quiet,
+              onActivate: _tap(
+                _closing || _review.value.busy ? null : _review.cancelPending,
+              ),
+              child: Text(copy.text('onlineRestore.cancelSwitch')),
+            ),
           if (!installing && _readyToInstall)
             StarBridgeActionButton(
               controlKey: const Key('online-restore-install'),
@@ -230,7 +268,7 @@ class _OnlineRestoreDialogState extends State<_OnlineRestoreDialog> {
           StarBridgeActionButton(
             controlKey: const Key('online-restore-close'),
             kind: StarBridgeActionKind.quiet,
-            onActivate: _busy || _review.value.busy ? null : _close,
+            onActivate: _canClose ? _close : null,
             child: Text(copy.text('onlineRestore.close')),
           ),
         ],

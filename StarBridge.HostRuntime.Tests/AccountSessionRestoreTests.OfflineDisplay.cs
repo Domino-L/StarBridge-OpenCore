@@ -12,7 +12,7 @@ internal static partial class AccountSessionRestoreTests
         try
         {
             var settings = CreateEnvironmentSettings();
-            var options = ScmOAuthOptions.Create(settings);
+            var options = RelayTestOptions.From(settings);
             var key = options.AuthorityId + ":synthetic-owner";
             var vault = new WindowsTokenVault(System.IO.Path.Combine(root, "vault.json"));
             vault.SaveRefreshToken(key, "synthetic-private-refresh");
@@ -129,7 +129,7 @@ internal static partial class AccountSessionRestoreTests
         System.IO.Directory.CreateDirectory(root);
         try
         {
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var key = options.AuthorityId + ":synthetic-original";
             var replacement = change == "same" ? key : options.AuthorityId + ":synthetic-replacement";
             var path = System.IO.Path.Combine(root, "vault.json");
@@ -186,7 +186,7 @@ internal static partial class AccountSessionRestoreTests
         System.IO.Directory.CreateDirectory(root);
         try
         {
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var key = options.AuthorityId + ":synthetic-owner";
             var vault = new WindowsTokenVault(System.IO.Path.Combine(root, "vault.json"));
             vault.SaveRefreshToken(key, "synthetic-refresh");
@@ -238,6 +238,17 @@ internal static partial class AccountSessionRestoreTests
             phase = "cancel";
             try { await oauth.TryRestoreSessionAsync(cancellation.Token); throw new Exception("Expected cancellation"); }
             catch (OperationCanceledException) { }
+            // Leaving the wait does not stop the shared restore. Observe its
+            // transport outcome before the next phase starts a different flight.
+            var cancelledWaiterFlight = oauth.PendingRestoreFlight ?? throw new Exception("Expected a restore flight");
+            try
+            {
+                await cancelledWaiterFlight.WaitAsync(TimeSpan.FromSeconds(5));
+                throw new Exception("Expected a temporary transport failure");
+            }
+            catch (ScmRefreshTemporarilyUnavailableException) { }
+            AssertEqual(ScmSessionRestoreOutcome.CredentialTemporarilyUnavailable, oauth.LastSessionRestoreOutcome,
+                "transport cancellation must leave recovery temporarily unavailable");
             AssertEqual<ScmOfflineDisplayOwner?>(null, oauth.ReadOfflineDisplayOwner(), "caller cancellation is not a completed network outage");
             AssertEqual(0, rejectedCredentials.Count, "outage, rotation or cancellation retired authorization");
             // The rotated refresh is retained while identity is unavailable

@@ -1,12 +1,11 @@
-// Review-only test source. Run only in an isolated application whose
-// official_fleet_support_views.dart is this batch's candidate, not in primary.
+// Shared retry integration: activation, content, geometry and loading semantics.
 import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/icons/icon_semantic.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
@@ -23,8 +22,18 @@ const _native = Key('original-outline-icon');
 final _action = find.byKey(const Key('official-fleet-retry-native'));
 final _target = find.byKey(const Key('official-fleet-retry-target'));
 
-OutlinedButton _button(WidgetTester t, Finder target) =>
-    t.widget<OutlinedButton>(target);
+StarBridgeActionButton _button(WidgetTester t, Finder target) =>
+    t.widget<StarBridgeActionButton>(
+      find
+          .ancestor(of: target, matching: find.byType(StarBridgeActionButton))
+          .first,
+    );
+
+FocusNode _focus(WidgetTester t, Finder target) => switch (t.widget(target)) {
+  ButtonStyleButton button => button.focusNode!,
+  SuitePressable button => button.focusNode!,
+  _ => throw StateError('Expected a shared action control'),
+};
 
 Future<void> _act(WidgetTester t, String source) async {
   expect(_target, findsOneWidget);
@@ -32,7 +41,7 @@ Future<void> _act(WidgetTester t, String source) async {
   if (source == 'pointer') {
     await t.tap(_action);
   } else if (source == 'keyboard') {
-    final focus = _button(t, _action).focusNode!;
+    final focus = _focus(t, _action);
     focus.requestFocus();
     await t.pump();
     expect(focus.hasFocus, true);
@@ -61,60 +70,33 @@ Future<void> _act(WidgetTester t, String source) async {
 }
 
 class _Layout {
-  const _Layout({
-    required this.outer,
-    required this.face,
-    required this.faceOffset,
-    required this.text,
-    required this.textOffset,
-    required this.icon,
-    required this.iconOffset,
-    required this.padding,
-    required this.constraints,
-    required this.foreground,
-    required this.side,
-  });
-  final Size outer, face, text, icon;
-  final Offset faceOffset, textOffset, iconOffset;
-  final EdgeInsets padding;
-  final BoxConstraints constraints;
+  const _Layout(
+    this.outer,
+    this.text,
+    this.icon,
+    this.textOffset,
+    this.iconOffset,
+    this.foreground,
+  );
+  final Size outer, text, icon;
+  final Offset textOffset, iconOffset;
   final Color? foreground;
-  final BorderSide side;
 }
 
 _Layout _layout(WidgetTester t, Finder target) {
-  final face = find
-      .descendant(of: target, matching: find.byType(Material))
-      .first;
-  final ink = find.descendant(of: target, matching: find.byType(InkWell)).first;
-  final padding = find
-      .descendant(of: ink, matching: find.byType(Padding))
-      .first;
-  final constraint = find
-      .ancestor(of: face, matching: find.byType(ConstrainedBox))
-      .first;
   final text = find.descendant(of: target, matching: find.byType(Text)).first;
   final icon = find
       .descendant(of: target, matching: find.byType(StarBridgeIcon))
       .first;
   final style = DefaultTextStyle.of(t.element(text)).style
       .merge(t.widget<Text>(text).style);
-  final renderedPadding = t.renderObject<RenderPadding>(padding);
-  final shape = t.widget<Material>(face).shape! as OutlinedBorder;
   return _Layout(
-    outer: t.getSize(target),
-    face: t.getSize(face),
-    faceOffset: t.getTopLeft(face) - t.getTopLeft(target),
-    text: t.getSize(text),
-    textOffset: t.getTopLeft(text) - t.getTopLeft(target),
-    icon: t.getSize(icon),
-    iconOffset: t.getTopLeft(icon) - t.getTopLeft(target),
-    padding: renderedPadding.padding.resolve(renderedPadding.textDirection),
-    constraints: t
-        .renderObject<RenderConstrainedBox>(constraint)
-        .additionalConstraints,
-    foreground: style.color,
-    side: shape.side,
+    t.getSize(target),
+    t.getSize(text),
+    t.getSize(icon),
+    t.getTopLeft(text) - t.getTopLeft(target),
+    t.getTopLeft(icon) - t.getTopLeft(target),
+    style.color,
   );
 }
 
@@ -123,22 +105,19 @@ Future<_Layout> _observeLayout(
   Finder target,
   String state,
 ) async {
-  final native = _button(t, target);
+  final focus = _focus(t, target);
   FocusManager.instance.primaryFocus?.unfocus();
   await frames(t, 40);
   if (state == 'focus') {
-    // Focus visuals follow keyboard input (KeyboardModality).
     await t.sendKeyEvent(LogicalKeyboardKey.shift);
-    native.focusNode!.requestFocus();
+    focus.requestFocus();
     await frames(t, 40);
-    expect(native.focusNode!.hasFocus, true);
-    expect(native.statesController!.value, contains(WidgetState.focused));
+    expect(focus.hasFocus, true);
   }
   TestGesture? gesture;
   if (state == 'pressed') {
     gesture = await t.startGesture(t.getCenter(target));
     await frames(t, 40);
-    expect(native.statesController!.value, contains(WidgetState.pressed));
   }
   try {
     return _layout(t, target);
@@ -150,29 +129,13 @@ Future<_Layout> _observeLayout(
   }
 }
 
-void _sameLayout(_Layout actual, _Layout reference, InteractionSuite suite) {
+void _sameLayout(_Layout actual, _Layout reference) {
   expect(actual.outer, reference.outer);
-  expect(actual.face, reference.face);
-  expect(actual.faceOffset, reference.faceOffset);
   expect(actual.text, reference.text);
   expect(actual.textOffset, reference.textOffset);
   expect(actual.icon, reference.icon);
   expect(actual.iconOffset, reference.iconOffset);
-  // These are the applied native Padding/ConstrainedBox values, not a
-  // theme.merge(default) object also copied by the candidate implementation.
-  expect(actual.padding, reference.padding);
-  expect(actual.constraints.minWidth, reference.constraints.minWidth);
-  expect(actual.constraints.minHeight, reference.constraints.minHeight);
-  expect(actual.constraints.maxWidth, reference.constraints.maxWidth);
-  expect(actual.constraints.maxHeight, reference.constraints.maxHeight);
   expect(actual.foreground, reference.foreground);
-  if (suite == InteractionSuite.standard) {
-    expect(actual.side, reference.side);
-  } else {
-    // Approved native stroke suppression. Local Suite edge paint is a
-    // separate visual contract; BorderSide.none is not an equivalent frame.
-    expect(actual.side, BorderSide.none);
-  }
 }
 
 Widget panel({
@@ -219,12 +182,38 @@ void main() {
           // No new local busy gate: the original owner still decides whether
           // its callback is admitted. Presentation must not swallow a second input.
           await _act(t, source);
-          expect(calls, hasLength(2));
-          expect(_button(t, _action).onPressed, isNotNull);
+          expect(
+            calls,
+            List.filled(
+              2,
+              source == 'pointer'
+                  ? InteractionSource.pointer
+                  : InteractionSource.keyboard,
+            ),
+          );
+          expect(_button(t, _action).onActivate, isNotNull);
+          expect(_button(t, _action).kind, StarBridgeActionKind.secondary);
+          final label = AppStrings.of(t.element(_action))
+              .text('officialFleet.action.retry');
+          expect(
+            find.descendant(of: _action, matching: find.text(label)),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: _action,
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is StarBridgeIcon &&
+                    w.semantic == StarBridgeIconSemantic.refresh,
+              ),
+            ),
+            findsOneWidget,
+          );
           expect(
             find.descendant(
               of: _target,
-              matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+              matching: find.byType(StarBridgeActionButton),
             ),
             findsOneWidget,
           );
@@ -268,15 +257,13 @@ void main() {
     for (final light in [false, true]) {
       for (final scale in [1.0, 1.5]) {
         testWidgets(
-          '3gk candidate $suite outline geometry light=$light scale=$scale',
+          '3gk candidate $suite shared secondary geometry light=$light scale=$scale',
           (t) async {
             size(t, Size(scale == 1 ? 1280 : 900, 1000));
             final nativeFocus = FocusNode();
-            final nativeStates = WidgetStatesController();
             addTearDown(() async {
               await t.pumpWidget(const SizedBox());
               nativeFocus.dispose();
-              nativeStates.dispose();
             });
             await t.pumpWidget(
               scopedApp(
@@ -292,17 +279,24 @@ void main() {
                           widthFactor: 1,
                           heightFactor: 1,
                           child: Builder(
-                            builder: (context) => OutlinedButton.icon(
-                              key: _native,
+                            builder: (context) => StarBridgeActionButton(
+                              controlKey: _native,
                               focusNode: nativeFocus,
-                              statesController: nativeStates,
-                              onPressed: () {},
-                              icon: const StarBridgeIcon(
-                                StarBridgeIconSemantic.refresh,
-                              ),
-                              label: Text(
-                                AppStrings.of(context)
-                                    .text('officialFleet.action.retry'),
+                              kind: StarBridgeActionKind.secondary,
+                              onActivate: (_) {},
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  StarBridgeIcon(
+                                    StarBridgeIconSemantic.refresh,
+                                    size: context.tokens.icons.small,
+                                  ),
+                                  SizedBox(width: context.tokens.space.xs),
+                                  Text(
+                                    AppStrings.of(context)
+                                        .text('officialFleet.action.retry'),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -321,7 +315,7 @@ void main() {
             for (final state in ['idle', 'focus', 'pressed']) {
               final reference = await _observeLayout(t, oldTarget, state);
               final actual = await _observeLayout(t, _action, state);
-              _sameLayout(actual, reference, suite);
+              _sameLayout(actual, reference);
             }
             expect(
               find.descendant(

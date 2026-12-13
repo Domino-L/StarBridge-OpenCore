@@ -10,9 +10,17 @@ abstract interface class OfficialFleetMembersPort {
   Future<void> close();
 }
 
+/// Reads additional roster pages without replacing the existing activity wait.
+abstract interface class OfficialFleetMembersSummaryPort {
+  Future<OfficialFleetMemberDirectorySnapshot> readSummaryPage(
+    OfficialFleetMemberDirectoryQuery query,
+  );
+}
+
 /// Optional reads owned by the existing activity scheduler, never a page timer.
 abstract interface class OfficialFleetMembersActivityPort {
   Stream<void> get runtimeChanges;
   Stream<void> get runtimeScopeInvalidations;
+  void setRuntimeActivityVisible(bool visible);
   void retireRuntimeActivity();
 }

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog_surface.dart';
 import 'package:starbridge_flutter/features/settings/application_support_models.dart';
 import 'package:starbridge_flutter/features/settings/application_support_module.dart';
 import 'package:starbridge_flutter/features/settings/application_support_motion.dart';
@@ -15,6 +14,7 @@ import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3df_test.dart' show SupportPort, supportSnapshot;
 import 'interaction_batch3cz_actions_test.dart' show fire;
 import 'interaction_batch3i_test.dart' show scopedApp;
+import 'snack_bar_test_support.dart' show snackBarSurface;
 
 class SupportFixture {
   final port = SupportPort();
@@ -201,11 +201,17 @@ void main() {
                 }),
                 findsOneWidget,
               );
-              final surface = find.byType(StarBridgeMeasuredSurface);
-              expect(surface, findsOneWidget);
+              // Style C (D41): the timed readout draws its own surface and
+              // moves through the toast transition, not the measured wrapper.
+              expect(snackBarSurface, findsOneWidget);
+              final transition = find.byWidgetPredicate(
+                (w) =>
+                    w is SuiteSurfaceTransition && w.kind == SurfaceKind.toast,
+              );
+              expect(transition, findsOneWidget);
               if (input != 'pointer') {
                 expect(
-                  t.widget<StarBridgeMeasuredSurface>(surface).animation.value,
+                  t.widget<SuiteSurfaceTransition>(transition).animation.value,
                   1,
                 );
               }

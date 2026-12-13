@@ -1,0 +1,48 @@
+{
+  "empty": {
+    "schemaVersion": 1,
+    "targetRef": "00000000000000000000000000000001",
+    "name": "Organization A",
+    "canDelete": false,
+    "type": "All",
+    "query": "",
+    "offset": 0,
+    "totalCount": 1,
+    "matchedCount": 1,
+    "items": [
+      {
+        "logRef": "00000000000000000000000000000001",
+        "timestamp": null,
+        "endTimestamp": null,
+        "type": "成员",
+        "title": "成员加入",
+        "detail": "Visible detail",
+        "occurrenceCount": 1
+      }
+    ],
+    "fetchedAt": "2026-09-07T00:00:00Z"
+  },
+  "filled": {
+    "schemaVersion": 1,
+    "targetRef": "00000000000000000000000000000001",
+    "name": "Organization A",
+    "canDelete": false,
+    "type": "All",
+    "query": "",
+    "offset": 0,
+    "totalCount": 1,
+    "matchedCount": 1,
+    "items": [
+      {
+        "logRef": "00000000000000000000000000000001",
+        "timestamp": "2026-09-06T12:00:00+00:00",
+        "endTimestamp": "2026-09-06T12:05:00+00:00",
+        "type": "成员",
+        "title": "成员加入",
+        "detail": "Visible detail",
+        "occurrenceCount": 1
+      }
+    ],
+    "fetchedAt": "2026-09-07T00:00:00Z"
+  }
+}

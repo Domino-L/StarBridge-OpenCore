@@ -120,7 +120,7 @@ void main() {
       expect(find.byKey(const Key('local-hangar-save-panel')), findsOneWidget);
       expect(find.textContaining('不会自动开启共享或更改共享范围'), findsOneWidget);
       expect(port.writes, 0);
-      await tester.tap(find.byKey(const Key('local-hangar-confirm')));
+      expect(find.byKey(const Key('local-hangar-confirm')), findsNothing);
       await tester.pump();
       await tester.tap(find.byKey(const Key('local-hangar-save')));
       await tester.pumpAndSettle();

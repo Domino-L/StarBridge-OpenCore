@@ -23,6 +23,7 @@ final class FirstUseOnboardingFlow {
   bool _disposed = false, _shown = false, _pending = false, _showing = false;
 
   bool get blocksOptionalPrompts => _pending || _showing;
+  bool get consumed => _shown;
 
   /// Result of the latest Host eligibility read: null before the first read,
   /// false after a failed read. Startup/close choices defer to setup while true.
@@ -46,13 +47,11 @@ final class FirstUseOnboardingFlow {
   }
 
   static bool eligible(OnboardingReply reply) =>
-      reply.facts.available &&
-      reply.facts.canSave &&
-      reply.facts.eligibility == OnboardingEligibility.firstUse &&
-      reply.completed == null;
+      reply.canOpenFirstUseSetup &&
+      reply.facts.eligibility == OnboardingEligibility.firstUse;
 
   Future<void> check() async {
-    if (_disposed || _shown || _showing) return;
+    if (_disposed || (_showing && !_shown)) return;
     final epoch = ++_epoch;
     _pending = false;
     queue.cancel(_key);
@@ -60,39 +59,48 @@ final class FirstUseOnboardingFlow {
       final reply = await port.read();
       if (_disposed || epoch != _epoch || !isCurrent()) return;
       lastEligible = eligible(reply);
-      if (!lastEligible!) return;
-      _pending = true;
-      queue.enqueue(
-        _key,
-        priority: 50,
-        eligible: () => !_disposed && epoch == _epoch && isCurrent() && ready(),
-        show: () async {
-          _pending = false;
-          _showing = true;
-          try {
-            // Recheck after foreground/manual-route deferral. Nothing is written.
-            final current = await port.read();
-            if (_disposed ||
-                epoch != _epoch ||
-                !isCurrent() ||
-                !ready() ||
-                queue.hasBlockingRoute ||
-                !eligible(current)) {
-              return;
-            }
-            _shown = true;
-            await show();
-          } on Object {
-            // Unknown/read failure does not become first-use eligibility.
-          } finally {
-            _showing = false;
-          }
-        },
-      );
+      if (!lastEligible! || _shown) return;
+      _offer(epoch, retry: true);
     } on Object {
       // Existing/unknown users are not forced into setup on a failed read.
       if (!_disposed && epoch == _epoch) lastEligible = false;
     }
+  }
+
+  void _offer(int epoch, {required bool retry}) {
+    bool current() => !_disposed && epoch == _epoch && isCurrent();
+    _pending = true;
+    queue.enqueue(
+      _key,
+      priority: 50,
+      eligible: () => current() && ready(),
+      show: () async {
+        _pending = false;
+        _showing = true;
+        try {
+          OnboardingReply reply;
+          try {
+            reply = await port.read();
+          } on Object {
+            // One fresh check after a transient failure. The queue still
+            // owns foreground and route ordering.
+            if (retry && current()) _offer(epoch, retry: false);
+            return;
+          }
+          if (!current() || !ready() || queue.hasBlockingRoute) return;
+          lastEligible = eligible(reply);
+          if (!lastEligible!) return;
+          _shown = true;
+          try {
+            await show();
+          } on Object {
+            // Route presentation is best effort after a fresh Host read.
+          }
+        } finally {
+          _showing = false;
+        }
+      },
+    );
   }
 
   void dispose() {

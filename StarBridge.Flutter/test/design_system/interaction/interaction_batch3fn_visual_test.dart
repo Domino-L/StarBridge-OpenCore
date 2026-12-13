@@ -128,7 +128,6 @@ class _Probe {
           UserInteractionScope(
             navigation: navigation,
             port: avatar,
-            messagePage: null,
             child: UserAvatarMenu(
               name: 'Original peer',
               target: actorTarget,
@@ -227,7 +226,11 @@ Finder _target(WidgetTester t, Finder owner) =>
     ? owner
     : find.descendant(of: owner, matching: find.byType(SuitePressable)).first;
 
-Future<void> _keyboard(WidgetTester t, Finder owner) async {
+Future<void> _keyboard(
+  WidgetTester t,
+  Finder owner, {
+  bool menuKey = false,
+}) async {
   final target = _target(t, owner);
   await t.ensureVisible(target);
   final node = menuFocus(t, target);
@@ -236,7 +239,14 @@ Future<void> _keyboard(WidgetTester t, Finder owner) async {
     await t.pump();
   }
   expect(node.hasPrimaryFocus, isTrue);
-  await t.sendKeyEvent(LogicalKeyboardKey.enter);
+  if (menuKey) {
+    // D565 (12-03): Enter on an avatar opens the profile; Shift+F10 its menu.
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
+    await t.sendKeyEvent(LogicalKeyboardKey.f10);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
+  } else {
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+  }
   await t.pump();
   await t.pump();
 }
@@ -285,7 +295,7 @@ Future<void> _avatarStage(WidgetTester t, _Probe p) async {
 
 Future<void> _openAvatar(WidgetTester t, String source) async {
   if (source == 'keyboard') {
-    await _keyboard(t, _key('user-avatar-menu-anchor'));
+    await _keyboard(t, _key('user-avatar-menu-anchor'), menuKey: true);
   } else {
     // The reused helper's pointer/reader paths perform actual input; its
     // requestFocus-based keyboard branch is deliberately not used here.

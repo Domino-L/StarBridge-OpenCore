@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -40,8 +41,15 @@ namespace StarBridge.Desktop;
 /// <summary>Builds the immutable frame state from the view model and publishes it to the render thread.</summary>
 internal sealed partial class OverlayCompositionHudWindow
 {
-    private void PublishStateToRenderer(bool forceEventPulse)
+    internal Task<bool> LastPublishedFrameDrawn { get; private set; } = Task.FromResult(false);
+
+    // False when this frame could not be handed to the render thread (no dispatcher, or shutting down):
+    // callers must not report a notice as shown then (12-03 review P1).
+    private bool PublishStateToRenderer(bool forceEventPulse)
     {
+        var frameDrawn = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        LastPublishedFrameDrawn = frameDrawn.Task;
+
         var state = BuildFrameState();
         var announcement = state.ShowNotice ? _viewModel.AnnouncementAwaitingScreen(state.FleetNoticeTitle, state.FleetNotice) : null;
         var viewport = CaptureCompositionViewport();
@@ -61,31 +69,21 @@ internal sealed partial class OverlayCompositionHudWindow
         if (dispatcher is null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
         {
             _state = state;
-            return;
+            frameDrawn.SetResult(false);
+            return false;
         }
 
-        dispatcher.BeginInvoke(() =>
+        var operation = dispatcher.BeginInvoke(() =>
         {
             if (_disposed || _renderThreadDisposed)
             {
+                frameDrawn.TrySetResult(false);
                 return;
             }
 
             ApplyCompositionViewport(viewport);
             var pulseChanged = forceEventPulse || state.EventPulse != _lastEventPulse;
             var previousState = _state;
-            if (state.ShowNotice)
-            {
-                _fleetNoticeExitState = null;
-                _fleetNoticeExitStartedAtUtc = DateTimeOffset.MinValue;
-            }
-            else if (previousState is { ShowNotice: true } &&
-                     (previousState.NightShadowStyle || previousState.VerdictStyle))
-            {
-                _fleetNoticeExitState = previousState;
-                _fleetNoticeExitStartedAtUtc = DateTimeOffset.UtcNow;
-            }
-
             _state = state;
             _announcementOnScreen = announcement;
             ObserveMemberFlip(previousState, state);
@@ -97,6 +95,11 @@ internal sealed partial class OverlayCompositionHudWindow
                 _eventSlideStartedAtUtc = DateTimeOffset.UtcNow;
             }
 
+            if (VisorTemporarilyHidden)
+            {
+                frameDrawn.TrySetResult(false);
+                return;
+            }
             var appearanceAnimation = ReadAppearanceAnimationState();
             if ((pulseChanged && state.EventRows.Count > 0) ||
                 IsContentRevealActive() ||
@@ -104,7 +107,6 @@ internal sealed partial class OverlayCompositionHudWindow
                 appearanceAnimation.EventFlowActive ||
                 appearanceAnimation.AmbientFlowActive ||
                 IsChatBarrageActive() ||
-                IsFleetNoticeExitActive() ||
                 IsMemberMotionActive() ||
                 IsCalmMotionActive())
             {
@@ -116,7 +118,16 @@ internal sealed partial class OverlayCompositionHudWindow
             }
 
             DrawFrame();
+            frameDrawn.TrySetResult(true);
         }, DispatcherPriority.Render);
+        if (operation.Status == DispatcherOperationStatus.Aborted)
+        {
+            // Aborted at once (shutdown raced the check): not handed over either (review P2).
+            frameDrawn.TrySetResult(false);
+            return false;
+        }
+
+        return true;
     }
 
     private OverlayCompositionFrameState BuildFrameState()
@@ -176,7 +187,6 @@ internal sealed partial class OverlayCompositionHudWindow
             chatStyle,
             ResolveModuleDrawOrder(),
             _settings.EventNotificationSide,
-            _settings.NightShadowBloom,
             _viewModel.FleetNoticeTitle,
             _viewModel.FleetNotice,
             _viewModel.NoticeTimerLabel,
@@ -223,15 +233,11 @@ internal sealed partial class OverlayCompositionHudWindow
           CommunicationAppearanceActivities = _viewModel.CommunicationAppearanceActivities,
           BarrageFrameRate = _viewModel.PreserveBarrageMotion ? _viewModel.PreviewBarrageFrameRate : _settings.AnimationFrameRate,
           SourceLabels = sourceLabels, EmptyStates = _viewModel.ModuleEmptyStates, MemberPaging = _viewModel.MemberPaging,
-          OverviewFacts = _viewModel.OverviewFacts, RealtimeStatusUnknown = _viewModel.RealtimeStatusUnknown,
+          OverviewFacts = _viewModel.OverviewFacts, RoomSameServerCount = _viewModel.RoomSameServerCount,
+          OfficialFleetSameServerSummary = _viewModel.OfficialFleetSameServerSummary,
+          RealtimeStatusUnknown = _viewModel.RealtimeStatusUnknown,
           EmptyNoticeTitle = VisorText("召集与提醒", "召集與提醒", "RALLIES & REMINDERS"),
           EmptyEventsTitle = VisorText("事件", "事件", "EVENTS") }));
-    }
-
-    private static bool IsNightShadowStyle(OverlayDisplaySettings settings)
-    {
-        return settings.Skin == OverlaySkin.NightShadow ||
-               settings.Theme == OverlayVisualTheme.NightShadow;
     }
 
     private void ApplyLayoutDependentViewModelState()

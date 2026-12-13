@@ -51,6 +51,7 @@ internal sealed partial class ScmAccountBridgeHost
 
     private void StartTradeChatWithRealtime(ScmOAuthSession session, BridgeAccountContext owner, long generation)
     {
+        if (UnifiedDirectEnabled) return;
         if (!session.Capabilities.Contains("trade.write", StringComparer.Ordinal)) return;
         try { EnsureTradeChat(owner, generation); }
         catch (AccountBridgeHostException) { }

@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace StarBridge.HostRuntime.Updates;
 
@@ -10,11 +12,50 @@ public static class FlutterReleaseUpdateSource
 {
     public const string MetadataKey = "StarBridgeFlutterInstallerManifestUrl";
     public const string MetadataKeyV2 = "StarBridgeFlutterInstallerManifestUrlsV2";
+    public const string MetadataKeyV3 = "StarBridgeFlutterInstallerManifestUrlsV3";
+
+    internal static FlutterUpdateMirror[] ReadManifestUrlsV3(Assembly releaseAssembly)
+    {
+        var values = releaseAssembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Where(attribute => attribute.Key == MetadataKeyV3).Select(attribute => attribute.Value).ToArray();
+        return FlutterUpdateMirror.ParseMetadata(values.Length == 1 ? values[0] : null);
+    }
+
+    internal static IReadOnlyDictionary<string, string> ReadTrustedKeysV3()
+    {
+        using var stream = typeof(FlutterReleaseUpdateSource).Assembly
+            .GetManifestResourceStream("StarBridge.Updates.update-signing-public-v2.xml")
+            ?? throw new InvalidDataException("Missing release trust root.");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var xml = reader.ReadToEnd();
+        ValidateTrustedKeyV3Xml(xml);
+        using var rsa = RSA.Create();
+        rsa.FromXmlString(xml);
+        if (rsa.KeySize < 2048) throw new InvalidDataException();
+        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(xml)))[..16].ToLowerInvariant();
+        return new Dictionary<string, string>(StringComparer.Ordinal) { [id] = xml };
+    }
+    internal static void ValidateTrustedKeyV3Xml(string xml)
+    {
+        XElement root;
+        try { root = XElement.Parse(xml); }
+        catch (XmlException error) { throw new InvalidDataException("Invalid release trust root XML.", error); }
+        var fields = root.Elements().ToArray();
+        if (root.Name != "RSAKeyValue" || fields.Length != 2 ||
+            fields.Any(field => field.HasElements) ||
+            fields.Count(field => field.Name == "Modulus") != 1 ||
+            fields.Count(field => field.Name == "Exponent") != 1)
+            throw new InvalidDataException("Invalid release trust root fields.");
+    }
+
     public static bool InstallationEnabled(Assembly assembly) => assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Where(a => a.Key == "StarBridgeEnableInstalledUpdates").Select(a => a.Value).SequenceEqual(new[] { "true" });
 
     public static IApplicationUpdateSource FromRelease(Assembly releaseAssembly, string? currentVersion, string platform,
-        string? dataRoot = null)
+        string? dataRoot = null) => FromRelease(releaseAssembly, currentVersion, platform, dataRoot, null);
+
+    internal static IApplicationUpdateSource FromRelease(Assembly releaseAssembly, string? currentVersion, string platform,
+        string? dataRoot, Func<HttpMessageHandler>? transport)
     {
         var urls = releaseAssembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Where(a => a.Key == MetadataKey).Select(a => a.Value).ToArray();
@@ -22,7 +63,7 @@ public static class FlutterReleaseUpdateSource
         var v2 = releaseAssembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Where(a => a.Key == MetadataKeyV2).Select(a => a.Value).ToArray();
         var mirrors = FlutterUpdateMirror.ParseMetadata(v2.Length == 1 ? v2[0] : null);
-        if (mirrors.Length == 0) return Create(v1, currentVersion, platform);
+        if (mirrors.Length == 0) return Create(v1, currentVersion, platform, transport);
         try
         {
             Uri? fallback = null;
@@ -32,21 +73,25 @@ public static class FlutterReleaseUpdateSource
                 if (fallback.IsLoopback) throw new InvalidDataException();
             }
             return new FlutterInstallerUpdateSource(fallback, mirrors, platform, currentVersion!, ReadTrustedKeys(),
-                new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false },
+                transport?.Invoke() ?? CreateTransport(),
                 () => dataRoot is null ? null : Auth.ScmRegionRouter.ReadCachedClassification(
                     Path.Combine(dataRoot, "scm-region-cache.json"), DateTimeOffset.UtcNow));
         }
         catch { return new FixedSource("configuration-invalid"); }
     }
 
-    internal static IApplicationUpdateSource Create(string? url, string? currentVersion, string platform)
+    internal static HttpClientHandler CreateTransport() => new() { AllowAutoRedirect = false, UseCookies = false };
+
+    internal static IApplicationUpdateSource Create(string? url, string? currentVersion, string platform,
+        Func<HttpMessageHandler>? transport = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return new FixedSource("channel-unconfigured");
         try
         {
             var uri = FlutterUpdateManifestVerifier.RequireHttps(url);
             if (uri.IsLoopback) throw new InvalidDataException("Release source must not be loopback.");
-            return new FlutterInstallerUpdateSource(uri, platform, currentVersion!, ReadTrustedKeys());
+            return new FlutterInstallerUpdateSource(uri, platform, currentVersion!, ReadTrustedKeys(),
+                transport?.Invoke() ?? CreateTransport());
         }
         catch { return new FixedSource("configuration-invalid"); }
     }

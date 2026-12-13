@@ -7,7 +7,7 @@ internal static partial class AccountSessionRestoreTests
     {
         foreach (var unconfirmed in new[] { false, true })
         {
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var vault = new RaceVault();
             var key = options.AuthorityId + ":subject-1";
             vault.SaveRefreshToken(key, "synthetic-refresh");
@@ -59,7 +59,7 @@ internal static partial class AccountSessionRestoreTests
         }
 
         // The first 401 can also arrive after a completed user logout.
-        var logoutOptions = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var logoutOptions = RelayTestOptions.From(CreateEnvironmentSettings());
         var logoutVault = new RaceVault();
         logoutVault.SaveRefreshToken(logoutOptions.AuthorityId + ":subject-1", "synthetic-refresh");
         using var logoutHandler = new ScriptedHandler(request => request.RequestUri == logoutOptions.TokenEndpoint
@@ -86,7 +86,7 @@ internal static partial class AccountSessionRestoreTests
 
     private static async Task Late401RejectsNewerExpiredCredential()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         vault.SaveRefreshToken(options.AuthorityId + ":subject-1", "synthetic-refresh");
         var refreshes = 0;

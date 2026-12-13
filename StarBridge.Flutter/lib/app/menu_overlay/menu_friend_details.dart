@@ -2,16 +2,22 @@ import '../localization/app_strings.dart';
 
 /// Bounded display data. No opaque account references or arbitrary shared fields.
 class MenuFriendDetails {
-  const MenuFriendDetails(this.values, this.labels);
+  const MenuFriendDetails(this.values, this.labels, {this.sameServer});
   static const fields = ['serverId', 'serverRegion', 'ship', 'location'];
   final Map<String, String> values;
   final Map<String, Map<String, String>> labels;
 
+  /// Same or other server than the viewer (11-27); null when not shared.
+  final bool? sameServer;
+
   static MenuFriendDetails? parse(Object? raw, Object? names) {
     if (raw == null) return null;
-    if (raw is! Map || raw.keys.any((key) => !fields.contains(key))) {
+    if (raw is! Map ||
+        raw.keys.any((key) => key != 'sameServer' && !fields.contains(key))) {
       throw const FormatException();
     }
+    final same = raw['sameServer'];
+    if (same != null && same is! bool) throw const FormatException();
     String checked(Object? value) {
       if (value is! String || value.length > 512 ||
           RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
@@ -19,7 +25,10 @@ class MenuFriendDetails {
       }
       return value;
     }
-    final values = {for (final entry in raw.entries) entry.key as String: checked(entry.value)};
+    final values = {
+      for (final entry in raw.entries)
+        if (entry.key != 'sameServer') entry.key as String: checked(entry.value),
+    };
     final labels = <String, Map<String, String>>{};
     if (names != null) {
       if (names is! Map || names.keys.any((key) => !const ['ship', 'location'].contains(key))) {
@@ -37,10 +46,20 @@ class MenuFriendDetails {
         }
       }
     }
-    return MenuFriendDetails(Map.unmodifiable(values), Map.unmodifiable(labels));
+    return MenuFriendDetails(
+      Map.unmodifiable(values),
+      Map.unmodifiable(labels),
+      sameServer: same as bool?,
+    );
   }
 
   List<String> localized(AppStrings strings) => [
+    if (sameServer != null)
+      strings.text(
+        sameServer!
+            ? 'settings.privacy.friends.sameServer'
+            : 'settings.privacy.friends.otherServer',
+      ),
     for (final key in fields)
       if (values[key]?.isNotEmpty == true) _localizedValue(key, strings),
   ];

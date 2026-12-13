@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../design_system/icons/standard_icon.dart';
@@ -9,6 +10,11 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../app/localization/app_strings.dart';
 import '../common/organization_communication.dart';
+import '../common/organization_settings_surface.dart';
+import '../common/organization_identity_card.dart';
+import 'official_fleet_identity_roles.dart';
+import 'official_fleet_activity_section.dart';
+import 'official_fleet_members_models.dart';
 import '../common/organization_governance_port.dart';
 import '../common/organization_governance_settings.dart';
 import '../common/organization_hangar_sharing.dart';
@@ -24,7 +30,7 @@ import 'official_fleet_governance_workspace.dart';
 import 'official_fleet_governance_copy.dart';
 
 String _text(BuildContext context, String key) {
-  if (const {'ranks', 'roles', 'audit'}.contains(key)) {
+  if (const {'ranks', 'roles', 'audit', 'activityPermissions'}.contains(key)) {
     return fleetGovernanceText(context, key);
   }
   const copy = <String, (String, String, String)>{
@@ -34,7 +40,6 @@ String _text(BuildContext context, String key) {
     'sharing': ('我的共享', '我的共享', 'My sharing'),
     'teamGroup': ('团队管理', '團隊管理', 'Team management'),
     'mineGroup': ('我自己', '我自己', 'For me'),
-    'privacy': ('隐私', '隱私', 'Privacy'),
     'notifications': ('通知', '通知', 'Notifications'),
     'fleet': ('舰队信息', '艦隊資訊', 'Fleet information'),
     'quickActions': ('常用管理', '常用管理', 'Quick actions'),
@@ -54,15 +59,25 @@ String _text(BuildContext context, String key) {
       'A rally is running. Its progress is at the top of the page.',
     ),
     'sharingHelp': (
-      '选择把哪些舰船共享给主舰队，只影响你自己的舰船。',
-      '選擇把哪些艦船共享給主艦隊，只影響你自己的艦船。',
+      '选择主舰队能看到你机库里的哪些舰船。',
+      '選擇主艦隊能看到你機庫裡的哪些艦船。',
       'Choose which of your ships the main fleet can see.',
     ),
-    'sharingOpen': ('管理我的共享舰船', '管理我的共享艦船', 'Manage my shared ships'),
+    'sharingOpen': ('管理', '管理', 'Manage'),
+    'sharingCount': (
+      '已共享 {shared} 艘，共 {total} 艘',
+      '已共享 {shared} 艘，共 {total} 艘',
+      '{shared} ships shared out of {total}',
+    ),
+    'overviewHelp': (
+      '查看舰队信息并打开常用设置。',
+      '查看艦隊資訊並開啟常用設定。',
+      'See fleet information and open frequently used settings.',
+    ),
     'permissionsHelp': (
-      '查看你在主舰队的角色和当前权限。',
-      '查看你在主艦隊的角色和目前權限。',
-      'See your role and current permissions in the main fleet.',
+      '查看你的等级、职位和能做的事。',
+      '查看你的等級、職位和能做的事。',
+      'See your rank, position, and what you can do.',
     ),
   };
   final value = copy[key]!;
@@ -79,7 +94,7 @@ String _text(BuildContext context, String key) {
 /// Only management this client can really complete: what lives on the RSI or
 /// SCM sites has no entry here. Each pane shows only for who may use it, and
 /// the relay and Host still decide every action.
-class OfficialFleetManageWorkspace extends StatelessWidget {
+class OfficialFleetManageWorkspace extends StatefulWidget {
   const OfficialFleetManageWorkspace({
     required this.fleet,
     required this.projection,
@@ -87,6 +102,7 @@ class OfficialFleetManageWorkspace extends StatelessWidget {
     required this.rally,
     required this.onBack,
     this.hangarSharingPort,
+    this.members,
     super.key,
   });
 
@@ -96,18 +112,42 @@ class OfficialFleetManageWorkspace extends StatelessWidget {
   final OfficialFleetRallyController rally;
   final Future<void> Function() onBack;
   final OrganizationHangarSharingPort? hangarSharingPort;
+  final ValueListenable<OfficialFleetMemberDirectoryProjection>? members;
+
+  @override
+  State<OfficialFleetManageWorkspace> createState() => _ManageWorkspaceState();
+}
+
+class _ManageWorkspaceState extends State<OfficialFleetManageWorkspace> {
+  final _notifications = GlobalKey<OrganizationNotificationPaneState>();
+  final _privacy = GlobalKey<OrganizationPrivacyPaneState>();
+  OfficialFleetSummary get fleet => widget.fleet;
+  OfficialFleetProjection get projection => widget.projection;
+  OrganizationCommunication get communication => widget.communication;
+  OfficialFleetRallyController get rally => widget.rally;
+  ValueListenable<OfficialFleetMemberDirectoryProjection>? get members =>
+      widget.members;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: rally,
+    listenable: Listenable.merge([rally, communication, ?members]),
     builder: (context, _) {
       final live = rally.current?.activeAt(rally.now()) == true;
+      final self = members?.value.members
+          .where((member) => member.isSelf)
+          .firstOrNull;
+      final rank = fleet.officialRankValue ?? self?.officialRankValue;
+      final roles = <OrganizationIdentityRole>[
+        if (fleet.profile?.starBridgeRoleName case final role?
+            when role.trim().isNotEmpty)
+          (name: role, color: context.tokens.domainColors.command.foreground),
+      ];
       final canAnnounce = communication.announcementManagementGranted;
       // A running rally stays in the page strip for everyone; this section is
       // only for who may start one (user 2026-10-31: revoking removes it).
       final canRally = rally.canStart;
-      final sharing = hangarSharingPort?.available == true
-          ? hangarSharingPort
+      final sharing = widget.hangarSharingPort?.available == true
+          ? widget.hangarSharingPort
           : null;
       final personal = OrganizationPersonalSettings.of(context);
       final privacy = personal?.privacy;
@@ -132,10 +172,27 @@ class OfficialFleetManageWorkspace extends StatelessWidget {
               port: communication.governance,
               sourceRef: fleet.sourceRef,
               name: fleet.name,
-              onBack: onBack,
+              onBack: widget.onBack,
               label: (key) => _text(context, key),
               initialPane: 'overview',
               permissionsGroup: 'mineGroup',
+              mainFleet: true,
+              identity: (
+                callsign: self?.callsign.trim().isNotEmpty == true
+                    ? self!.callsign.trim()
+                    : null,
+                stars: rank == null ? null : 6 - rank,
+                position: fleet.officialRankName ?? self?.officialRankName,
+                roles: roles,
+              ),
+              buildExtraRoles: self == null
+                  ? null
+                  : (authority) => OfficialFleetIdentityRoles(
+                      port: communication.governance,
+                      authority: authority,
+                      memberRef: self.memberRef,
+                      fallback: roles,
+                    ),
               // Enabling or revoking changes what this page may offer at once.
               onAuthorityRead: authorityRead,
               onAuthorityUnavailable: authorityUnavailable,
@@ -148,17 +205,80 @@ class OfficialFleetManageWorkspace extends StatelessWidget {
                     projection: projection,
                     canAnnounce: canAnnounce,
                     canRally: canRally,
-                    sharing: sharing != null,
+                    sharing: sharing != null || privacy != null,
                     select: select,
                   ),
                 ),
+              ],
+              panesAfter: [
+                if (privacy != null || sharing != null)
+                  OrganizationGovernancePane(
+                    id: 'sharing',
+                    icon: StandardIconSemantic.visibility,
+                    group: 'mineGroup',
+                    ownsScroll: privacy != null,
+                    confirmLeave: privacy == null
+                        ? null
+                        : () =>
+                              _privacy.currentState?.confirmLeave() ??
+                              Future.value(true),
+                    builder: (_) {
+                      final hangar = sharing == null
+                          ? null
+                          : _SharingPane(
+                              port: sharing,
+                              sourceRef: fleet.sourceRef,
+                            );
+                      return privacy != null
+                          ? OrganizationPrivacyPane(
+                              key: _privacy,
+                              controller: privacy,
+                              mainFleet: true,
+                              hangar: hangar,
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                OrganizationSettingsHeading(
+                                  _text(context, 'sharing'),
+                                  _text(context, 'sharingHelp'),
+                                ),
+                                hangar!,
+                              ],
+                            );
+                    },
+                  ),
+                if (notifications != null)
+                  OrganizationGovernancePane(
+                    id: 'notifications',
+                    icon: StandardIconSemantic.campaign,
+                    group: 'mineGroup',
+                    ownsScroll: true,
+                    confirmLeave: () =>
+                        _notifications.currentState?.confirmLeave() ??
+                        Future.value(true),
+                    builder: (_) => OrganizationNotificationPane(
+                      key: _notifications,
+                      create: notifications,
+                      mainFleet: true,
+                    ),
+                  ),
                 if (canAnnounce)
                   OrganizationGovernancePane(
                     id: 'announcements',
                     icon: StandardIconSemantic.campaign,
                     group: 'teamGroup',
-                    // The page frame already offers 公告处理结果 above this section.
-                    builder: (_) => communication.announcement(expanded: true),
+                    builder: (_) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        OrganizationSettingsHeading(
+                          _text(context, 'announcements'),
+                          _text(context, 'announcementsHelp'),
+                        ),
+                        officialFleetOwnAnnouncementOutcomes(communication),
+                        communication.announcement(expanded: true),
+                      ],
+                    ),
                   ),
                 if (canRally)
                   OrganizationGovernancePane(
@@ -168,32 +288,6 @@ class OfficialFleetManageWorkspace extends StatelessWidget {
                     builder: (_) => _RallyPane(rally: rally, live: live),
                   ),
                 ...governancePanes,
-              ],
-              panesAfter: [
-                if (sharing != null)
-                  OrganizationGovernancePane(
-                    id: 'sharing',
-                    icon: StandardIconSemantic.visibility,
-                    group: 'mineGroup',
-                    builder: (_) =>
-                        _SharingPane(port: sharing, sourceRef: fleet.sourceRef),
-                  ),
-                if (privacy != null)
-                  OrganizationGovernancePane(
-                    id: 'privacy',
-                    icon: StandardIconSemantic.verifiedUser,
-                    group: 'mineGroup',
-                    builder: (_) =>
-                        OrganizationPrivacyPane(controller: privacy),
-                  ),
-                if (notifications != null)
-                  OrganizationGovernancePane(
-                    id: 'notifications',
-                    icon: StandardIconSemantic.campaign,
-                    group: 'mineGroup',
-                    builder: (_) =>
-                        OrganizationNotificationPane(create: notifications),
-                  ),
               ],
             ),
       );
@@ -213,42 +307,131 @@ class _RallyPane extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(_text(context, live ? 'rallyRunning' : 'rallyHelp')),
-      const SizedBox(height: 16),
+      OrganizationSettingsHeading(
+        _text(context, 'rally'),
+        _text(context, live ? 'rallyRunning' : 'rallyHelp'),
+      ),
       OfficialFleetRallyStartButton(controller: rally),
     ],
   );
 }
 
-class _SharingPane extends StatelessWidget {
+class _SharingPane extends StatefulWidget {
   const _SharingPane({required this.port, required this.sourceRef});
 
   final OrganizationHangarSharingPort port;
   final String sourceRef;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(_text(context, 'sharingHelp')),
-      const SizedBox(height: 16),
-      StarBridgeActionButton(
-        controlKey: const Key('official-fleet-manage-sharing'),
-        kind: StarBridgeActionKind.primary,
-        // As from the ships page: a save in flight must not lose its result.
-        onActivate: (source) => showStarBridgeDialog<bool>(
-          context,
-          source: source,
-          useRootNavigator: false,
-          barrierDismissible: false,
-          builder: (_) => CommunityHangarSharingDialog.editor(
-            editor: port,
-            sourceRef: sourceRef,
+  State<_SharingPane> createState() => _SharingPaneState();
+}
+
+class _SharingPaneState extends State<_SharingPane> {
+  late Future<({int shared, int total})?> _summary = _read();
+  late StreamSubscription<void> _invalidations;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  void _bind() {
+    _invalidations = widget.port.invalidations.listen((_) {
+      if (mounted) setState(() => _summary = Future.value(null));
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_invalidations.cancel());
+    super.dispose();
+  }
+
+  Future<({int shared, int total})?> _read() async {
+    final port = widget.port, source = widget.sourceRef;
+    try {
+      final draft = await port.read(source);
+      if (draft.sourceRef != source ||
+          draft.state != 'available' ||
+          !draft.selectionKnown ||
+          draft.inventoryState != 'complete') {
+        return null;
+      }
+      final selected = draft.selectedRefs.toSet();
+      var page = draft.page;
+      var total = 0, shared = 0;
+      while (true) {
+        for (final ship in page.options.where((ship) => !ship.missing)) {
+          total++;
+          if (selected.contains(ship.reference)) shared++;
+        }
+        final next = page.next;
+        if (next == null) break;
+        if (next <= page.offset) return null;
+        if (!mounted || widget.port != port || widget.sourceRef != source) {
+          return null;
+        }
+        page = await port.page(draft.editRef, source, next);
+        if (page.offset != next ||
+            page.totalOptions != draft.page.totalOptions) {
+          return null;
+        }
+      }
+      return (shared: shared, total: total);
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(_SharingPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.port != widget.port ||
+        oldWidget.sourceRef != widget.sourceRef) {
+      unawaited(_invalidations.cancel());
+      _bind();
+      _summary = _read();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _summary,
+    builder: (context, snapshot) {
+      final summary = snapshot.connectionState == ConnectionState.done
+          ? snapshot.data
+          : null;
+      return OrganizationSettingsSurface(
+        child: OrganizationSettingsFieldRow(
+          title: summary != null
+              ? _text(context, 'sharingCount')
+                    .replaceAll('{shared}', '${summary.shared}')
+                    .replaceAll('{total}', '${summary.total}')
+              : null,
+          description: _text(context, 'sharingHelp'),
+          control: StarBridgeActionButton(
+            controlKey: const Key('official-fleet-manage-sharing'),
+            kind: StarBridgeActionKind.primary,
+            // As from the ships page: a save in flight must not lose its result.
+            onActivate: (source) async {
+              final saved = await showStarBridgeDialog<bool>(
+                context,
+                source: source,
+                useRootNavigator: false,
+                barrierDismissible: false,
+                builder: (_) => CommunityHangarSharingDialog.editor(
+                  editor: widget.port,
+                  sourceRef: widget.sourceRef,
+                ),
+              );
+              if (mounted && saved == true) setState(() => _summary = _read());
+            },
+            child: Text(_text(context, 'sharingOpen')),
           ),
         ),
-        child: Text(_text(context, 'sharingOpen')),
-      ),
-    ],
+      );
+    },
   );
 }
 
@@ -290,9 +473,8 @@ class _Overview extends StatelessWidget {
               help,
               style: TextStyle(color: tokens.colors.textSecondary),
             ),
-            shape: RoundedRectangleBorder(
-              side: BorderSide(color: tokens.surfaces.panel.border),
-              borderRadius: BorderRadius.circular(6),
+            shape: organizationSettingsShape(
+              border: tokens.surfaces.panel.border,
             ),
           ),
         ),
@@ -301,13 +483,17 @@ class _Overview extends StatelessWidget {
   }
 
   String _titleOf(BuildContext context, String id) => id == 'permissions'
-      ? organizationGovernanceText(context, 'permissions')
+      ? organizationGovernanceText(context, 'fleet.permissions')
       : _text(context, id);
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      OrganizationSettingsHeading(
+        _text(context, 'overview'),
+        _text(context, 'overviewHelp'),
+      ),
       Text(
         _text(context, 'quickActions'),
         style: Theme.of(context).textTheme.titleMedium,

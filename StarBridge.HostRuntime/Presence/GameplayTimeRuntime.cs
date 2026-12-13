@@ -162,7 +162,12 @@ public sealed partial class GameplayTimeRuntime : IDisposable
                 // Old snapshots with positive totals and no start date remain unknown; do not invent a cutoff.
                 if (entry.FirstRecordedAt is null && entry.Accumulator.PlayTimeSeconds == 0 && presence.State == "running")
                     entry.FirstRecordedAt = now;
-                entry.Accumulator.Observe(owner.Context, owner.Generation, presence, now);
+            var previous = entry.Accumulator.LastSample;
+            var previousSeconds = entry.Accumulator.PlayTimeSeconds;
+            entry.Accumulator.Observe(owner.Context, owner.Generation, presence, now);
+            if (owner.Context is { } account && previous is { } start)
+                LocalRecordsSample?.Invoke(account, owner.Generation, start, now, entry.Accumulator.PlayTimeSeconds - previousSeconds,
+                    !entry.Accumulator.IsRecording);
                 Persist(entry, () => RecordingOwnerIsCurrent(owner, work.Token));
             }
             catch (Exception e) { Fail(entry, e); }
@@ -391,7 +396,8 @@ public sealed partial class GameplayTimeRuntime : IDisposable
         if (temporary) { entry.Lease?.Dispose(); entry.Lease = null; }
         entry.RetryOwner = temporary ? Continuity() : null;
         entry.RetryOwnerProbe = error is Privacy.LocalPrivacyOwnerUnavailableException;
-        entry.Error = temporary ? "gameplay.unavailable" :
+        entry.Error = error is Privacy.LocalPrivacyOwnerUnavailableException ? "gameplay.ownerPending" :
+            temporary ? "gameplay.unavailable" :
             error is GameplayTimeException known ? known.Code : "gameplay.unavailable";
         if (entry.Error != "gameplay.account_changed")
         {

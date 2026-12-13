@@ -15,6 +15,10 @@ import '../common/organization_holo.dart';
 import '../common/social_read_activity.dart';
 import '../common/user_avatar_menu.dart';
 import '../common/organization_member_actions.dart';
+import '../common/organization_member_copy.dart';
+import '../common/chat_reply_widgets.dart';
+import 'community_chat_reply_support.dart' show CommunityChatTileActions;
+import '../common/chat_bubble_skin_source.dart';
 import '../direct_messages/chat_message_bubble.dart';
 import '../direct_messages/communication_time_formatter.dart';
 import 'community_chat_port.dart';
@@ -31,20 +35,31 @@ import 'community_preset_dialog.dart';
 import '../overlay_settings/overlay_shared_preset_card.dart';
 import '../overlay_settings/overlay_preset_transfer.dart';
 import '../../design_system/surfaces/light_visual_text.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 
 class CommunityChatMessageTile extends StatefulWidget {
   const CommunityChatMessageTile({
     required this.port,
     required this.targetRef,
     required this.message,
+    this.continued = false,
     this.mediaCache,
     this.authorIsCurrent,
     this.seenAuthors,
+    this.actions = CommunityChatTileActions.none,
     super.key,
   });
+
+  /// Todo 60: the quote box author (null shows the neutral member label),
+  /// jumping to the original (null: not allowed or not loaded), the hover
+  /// actions (null: that feature is off here) and the jump highlight.
+  final CommunityChatTileActions actions;
   final CommunityChatPort port;
   final String targetRef;
   final CommunityChatMessage message;
+
+  /// Same sender as the message above, within the group window (D203).
+  final bool continued;
   final CommunityChatMediaCache? mediaCache;
   final bool Function(CommunityChatMessage)? authorIsCurrent;
   final CommunityChatSeenAuthors? seenAuthors;
@@ -382,98 +397,191 @@ class _CommunityChatMessageTileState extends State<CommunityChatMessageTile> {
         ),
       ),
     );
-    return ChatMessageBubble(
-      senderExtra: holo ? role : null,
-      incoming: !message.isSelf,
-      sender: sender,
-      time: communicationTime(message.createdAt, AppStrings.of(context).locale),
-      avatarWidget: UserAvatarMenu(
-        name: sender,
-        avatarBytes: _shownAvatar,
-        isSelf: message.isSelf,
-        target: !organizationMemberActionsAvailable(widget.port)
-            ? null
-            : UserTarget.community(
+    return ChatBubbleSkinBinding(
+      senderRef: message.isSelf
+          ? ChatBubbleSkinSourceScope.selfOf(context) ?? message.senderRef
+          : message.senderRef,
+      builder: (context, skin) => ChatMessageBubble(
+        skin: skin,
+        sentAt: message.createdAt,
+        motionId: message.isSelf && message.localRequestId != null
+            ? ('community-local', message.localRequestId)
+            : ('community', widget.targetRef, message.messageRef),
+        senderExtra: holo ? role : null,
+        continued: widget.continued,
+        incoming: !message.isSelf,
+        sender: sender,
+        time: communicationTime(
+          message.createdAt,
+          AppStrings.of(context).locale,
+        ),
+        avatarWidget: UserAvatarMenu(
+          name: sender,
+          avatarBytes: _shownAvatar,
+          isSelf: message.isSelf,
+          target:
+              !organizationMemberActionsAvailable(widget.port) ||
+                  message.authorIdentity?.profileEntryAllowed == false
+              ? null
+              : UserTarget.community(
+                  widget.targetRef,
+                  message.senderRef,
+                  query: message.gameId,
+                ),
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: CommunityWorkspaceImage(
+              bytes: _shownAvatar,
+              loading: loading && _shownAvatar == null && !invalidated,
+              waiting: waiting(
+                'avatar',
+                16.2,
+                t('avatarActivityRead'),
+                stroke: 2,
+              ),
+              loadFailed: failed,
+              icon: StandardIconSemantic.person,
+              maxWidth: 96,
+              decoder: widget.mediaCache?.images.decode ?? decodeCommunityImage,
+            ),
+          ),
+        ),
+        child: _marked(
+          context,
+          message,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!holo) role,
+              if (message.replyTo case final reply?)
+                ChatReplyQuote(
+                  author: reply.isSelf
+                      ? chatReplyText(context, 'self')
+                      : widget.actions.replyAuthor ??
+                            chatReplyText(context, 'member'),
+                  excerpt: reply.excerpt,
+                  available: reply.available,
+                  onOpen: widget.actions.onOpenReply,
+                ),
+              if (message.text.isNotEmpty)
+                ChatMentionText(
+                  message.text,
+                  mentions: [
+                    for (final m in message.mentions)
+                      (start: m.start, length: m.length, isSelf: m.isSelf),
+                  ],
+                ),
+              if (message.hasAttachment)
+                if (card != null)
+                  OverlaySharedPresetCard(
+                    name: card['title'] as String,
+                    preview: preview,
+                    onInspectSource:
+                        !invalidated &&
+                            widget.port is CommunityPresetPort &&
+                            (widget.port as CommunityPresetPort)
+                                .communityPresetsAvailable
+                        ? (source) => showCommunityPresetDialog(
+                            context,
+                            source: source,
+                            port: widget.port as CommunityPresetPort,
+                            attachment: card,
+                          )
+                        : null,
+                  )
+                else
+                  SizedBox(
+                    height: 176,
+                    width: 360,
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Center(
+                          child: loading
+                              ? waiting(
+                                  'attachment',
+                                  36,
+                                  t('mediaActivityRead'),
+                                )
+                              : Text(t('mediaFailed')),
+                        ),
+                      ),
+                    ),
+                  ),
+              if (failed)
+                StarBridgeActionButton(
+                  controlKey: ValueKey((
+                    'community-chat-media-retry',
+                    message.messageRef,
+                  )),
+                  kind: StarBridgeActionKind.quiet,
+                  onActivate: invalidated ? null : (_) => _load(retry: true),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const StandardIcon(
+                        StandardIconSemantic.refresh,
+                        size: 14,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(t('retry')),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _marked(
+    BuildContext context,
+    CommunityChatMessage message,
+    Widget body,
+  ) {
+    Widget shown = ChatMentionFrame(
+      mentionsMe: message.mentionsMe,
+      child: body,
+    );
+    if (widget.actions.highlighted) {
+      shown = DecoratedBox(
+        key: const ValueKey('community-chat-reply-target'),
+        decoration: BoxDecoration(color: context.tokens.colors.accentSoft),
+        child: shown,
+      );
+    }
+    final memberActions =
+        !message.isSelf && organizationMemberActionsAvailable(widget.port);
+    final profileAllowed = message.authorIdentity?.profileEntryAllowed != false;
+    return ChatHoverActions(
+      onReply: widget.actions.onReply,
+      onMention: widget.actions.onMention,
+      copyText: message.text,
+      senderName: message.callsign.isNotEmpty
+          ? message.callsign
+          : message.gameId.isNotEmpty
+          ? message.gameId
+          : communityChatText(context, 'member'),
+      // The same profile the avatar menu opens; never for own messages.
+      profileDisabledReason:
+          memberActions &&
+              message.authorIdentity?.visible == true &&
+              !profileAllowed
+          ? memberBoardText(context, 'profileUnavailable')
+          : null,
+      onViewProfile: !memberActions || !profileAllowed
+          ? null
+          : userProfileOpener(
+              context,
+              UserTarget.community(
                 widget.targetRef,
                 message.senderRef,
                 query: message.gameId,
               ),
-        child: SizedBox(
-          width: 36,
-          height: 36,
-          child: CommunityWorkspaceImage(
-            bytes: _shownAvatar,
-            loading: loading && _shownAvatar == null && !invalidated,
-            waiting: waiting(
-              'avatar',
-              16.2,
-              t('avatarActivityRead'),
-              stroke: 2,
             ),
-            loadFailed: failed,
-            icon: StandardIconSemantic.person,
-            maxWidth: 96,
-            decoder: widget.mediaCache?.images.decode ?? decodeCommunityImage,
-          ),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!holo) role,
-          if (message.text.isNotEmpty) SelectableText(message.text),
-          if (message.hasAttachment)
-            if (card != null)
-              OverlaySharedPresetCard(
-                name: card['title'] as String,
-                preview: preview,
-                onInspectSource:
-                    !invalidated &&
-                        widget.port is CommunityPresetPort &&
-                        (widget.port as CommunityPresetPort)
-                            .communityPresetsAvailable
-                    ? (source) => showCommunityPresetDialog(
-                        context,
-                        source: source,
-                        port: widget.port as CommunityPresetPort,
-                        attachment: card,
-                      )
-                    : null,
-              )
-            else
-              SizedBox(
-                height: 176,
-                width: 360,
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Center(
-                      child: loading
-                          ? waiting('attachment', 36, t('mediaActivityRead'))
-                          : Text(t('mediaFailed')),
-                    ),
-                  ),
-                ),
-              ),
-          if (failed)
-            StarBridgeActionButton(
-              controlKey: ValueKey((
-                'community-chat-media-retry',
-                message.messageRef,
-              )),
-              kind: StarBridgeActionKind.quiet,
-              onActivate: invalidated ? null : (_) => _load(retry: true),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const StandardIcon(StandardIconSemantic.refresh, size: 14),
-                  const SizedBox(width: 8),
-                  Text(t('retry')),
-                ],
-              ),
-            ),
-        ],
-      ),
+      child: shown,
     );
   }
 }

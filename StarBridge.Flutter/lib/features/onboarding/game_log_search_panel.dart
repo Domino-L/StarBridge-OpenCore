@@ -20,6 +20,7 @@ class GameLogSearchPanel extends StatefulWidget {
     this.onEnter,
     this.searchEnabled = true,
     this.blocked = false,
+    this.logReady = false,
     required this.manualKey,
     required this.searchKey,
     this.extra = const [],
@@ -31,6 +32,7 @@ class GameLogSearchPanel extends StatefulWidget {
 
   /// The last search stopped on a slow disk: never shown as "nothing found".
   final bool blocked;
+  final bool logReady;
   final Future<void> Function(int) onSelect;
   final Future<void> Function() onManual, onSearch;
   final Future<void> Function()? onEnter;
@@ -75,6 +77,8 @@ class _GameLogSearchPanelState extends State<GameLogSearchPanel> {
                   ? 'logSearch.found'
                   : w.blocked
                   ? 'logSearch.blocked'
+                  : w.logReady && w.candidates == null
+                  ? 'logReady'
                   : w.candidates == null
                   ? 'notChecked'
                   : 'logSearch.empty',

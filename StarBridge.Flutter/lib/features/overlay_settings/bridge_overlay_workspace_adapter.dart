@@ -24,7 +24,8 @@ final class BridgeOverlayWorkspaceAdapter
         OverlayAppearanceLiveOwnerEvents,
         OverlayRuntimeChangePort,
         OverlayVisorEditorContentPort,
-        OverlayVisorNoticePort {
+        OverlayVisorNoticePort,
+        OverlayVerdictNoticePort {
   BridgeOverlayWorkspaceAdapter(this._session);
 
   final BridgeClientSession _session;
@@ -146,7 +147,11 @@ final class BridgeOverlayWorkspaceAdapter
   // malformed payload is skipped; the next read or push supplies the state.
   @override
   Stream<OverlayRuntimeSnapshot> get runtimeChanges => _session.events
-      .where((event) => event.name == 'overlay.runtime.changed')
+      .where(
+        (event) =>
+            event.name == 'overlay.runtime.changed' ||
+            event.name == 'overlay.workspace.appearancesChanged',
+      )
       .expand((event) {
         try {
           return [OverlayRuntimeSnapshot.fromMap(event.payload)];
@@ -240,9 +245,18 @@ final class BridgeOverlayWorkspaceAdapter
       );
     }
     try {
+      final payload = mutation.toPayload(expectedRevision);
+      const nightfallSave = 'overlay.nightfallSettings.save';
+      final nightfall =
+          payload['action'] == 'saveActive' &&
+          mutation.appearanceOptions?.profile(
+                OverlayAppearanceOptions.nightfallProfileId,
+              )?['version'] ==
+              1 &&
+          _session.hostCapabilities.contains(nightfallSave);
       final response = await _session.request(
-        'overlay.updateWorkspace',
-        payload: mutation.toPayload(expectedRevision),
+        nightfall ? nightfallSave : 'overlay.updateWorkspace',
+        payload: payload,
       );
       return OverlayWorkspaceWriteResult.completed(_parse(response.payload));
     } on Object catch (error) {
@@ -389,7 +403,33 @@ final class BridgeOverlayWorkspaceAdapter
       ),
       // Optional line; a malformed value only hides the hint.
       visorSwitchNotice: body['visorSwitchNotice'] == true,
+      nightShadowNotice: body['nightShadowNotice'] == true,
+      verdictNotice: body['verdictNotice'] == true,
     );
+  }
+
+  @override
+  Future<void> dismissNightShadowNotice() async {
+    final response = await _session.request(
+      'overlay.nightShadowNotice.dismiss',
+      payload: const {'schemaVersion': 1},
+    );
+    if (response.payload['schemaVersion'] != 1 ||
+        response.payload['dismissed'] != true) {
+      throw const FormatException('Unexpected notice receipt.');
+    }
+  }
+
+  @override
+  Future<void> dismissVerdictNotice() async {
+    final response = await _session.request(
+      'overlay.verdictNotice.dismiss',
+      payload: const {'schemaVersion': 1},
+    );
+    if (response.payload['schemaVersion'] != 1 ||
+        response.payload['dismissed'] != true) {
+      throw const FormatException('Unexpected notice receipt.');
+    }
   }
 
   @override

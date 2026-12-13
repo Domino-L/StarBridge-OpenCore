@@ -12,6 +12,7 @@ import 'menu_overlay_frame.dart';
 import 'menu_workspace_controller.dart';
 import 'menu_workspace_viewport.dart';
 import 'menu_panel_idle.dart';
+import 'menu_panel_geometry.dart';
 import 'menu_bridge_style.dart';
 
 @immutable
@@ -127,9 +128,13 @@ class MenuOverlayWorkspace extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final size = constraints.biggest;
-      if (!size.isFinite || size.width <= 0 || size.height < 48) {
+      if (!size.isFinite ||
+          size.width <= 0 ||
+          size.height < MenuPanelGeometry.titleBarHeight) {
+        controller.updateViewport(Size.zero);
         return const SizedBox.shrink();
       }
+      controller.updateViewport(size);
       // A small display is still a desktop, not a single-panel page.
       return MenuWorkspaceViewport(
         size: size,
@@ -315,6 +320,9 @@ class _PanelWindowState extends State<_PanelWindow> {
                 label:
                     '${resize ? widget.resizeLabel : widget.moveLabel}: ${widget.panel.title}',
                 onPressed: () => widget.controller.activate(widget.lease.id),
+                cursor: resize
+                    ? SystemMouseCursors.resizeDownRight
+                    : SystemMouseCursors.move,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
                   vertical: 4,
@@ -399,8 +407,23 @@ class _PanelWindowState extends State<_PanelWindow> {
                         maintainState: true,
                         maintainAnimation: true,
                         maintainSize: true,
-                        child: SizedBox(
-                          height: 48,
+                        // Feedback 14 (12-03): the bridge drag strip is
+                        // its own dark band and holds the window button.
+                        child: Container(
+                          key: widget.bridgeStyle
+                              ? ValueKey('menu-title-band-${widget.lease.id}')
+                              : null,
+                          height: MenuPanelGeometry.titleBarHeight,
+                          color: widget.bridgeStyle ? BridgeInk.ground : null,
+                          foregroundDecoration: widget.bridgeStyle
+                              ? const BoxDecoration(
+                                  border: Border(
+                                    bottom: BorderSide(
+                                      color: BridgeInk.divider,
+                                    ),
+                                  ),
+                                )
+                              : null,
                           child: Row(
                             children: [
                               Expanded(

@@ -1,3 +1,4 @@
+import 'marketplace_context_menus.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import 'marketplace_browser_copy.dart';
@@ -10,8 +11,11 @@ import 'marketplace_unified.dart';
 import 'marketplace_banner.dart' show MarketplaceSurfaceColors;
 
 import 'dart:async';
+import 'marketplace_hall_body.dart';
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 
 import 'package:flutter/material.dart';
+import 'marketplace_motion_collection.dart';
 import 'marketplace_display_copy.dart';
 import 'marketplace_display_rules.dart';
 import 'marketplace_filter_empty.dart';
@@ -153,6 +157,9 @@ class _MarketState extends State<MarketplaceMarketPage> {
     row,
     cards: cards,
     category: b.category,
+    menu: marketItemId(row) == null
+        ? const []
+        : marketItemMenu(context, widget.controller, row, marketItemId(row)!),
     open: marketItemId(row) == null
         ? null
         : () => widget.controller.openItem(marketItemId(row)!),
@@ -176,6 +183,7 @@ class _MarketState extends State<MarketplaceMarketPage> {
       location: c.locationLabel(row),
       best: best,
       watched: c.isWatched(row),
+      menu: marketListingMenu(context, c, row),
       open: () => _order(row),
       drawer: (drawer) => marketListingDrawer(
         drawer,
@@ -226,8 +234,11 @@ class _MarketState extends State<MarketplaceMarketPage> {
     );
   }
 
+  /// The order table is a framed panel: it keeps the hall's end margin and
+  /// its scrollbar stays inside the frame. Cards and item rows scroll on the
+  /// window's edge (D319).
   Widget _book(Widget child) => b.kind == 'orders' && b.layout == 'rows'
-      ? MarketSurface(child: child)
+      ? MarketHallBody.keepMargin(MarketSurface(child: child))
       : child;
   Widget _content(bool narrow) {
     final data = b.result;
@@ -253,7 +264,7 @@ class _MarketState extends State<MarketplaceMarketPage> {
     final sort = b.options[sortKey] ?? sorts.keys.first;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+      children: StarBridgeEdgeScroll.insetChildren([
         Row(
           children: [
             if (narrow) ...[
@@ -395,7 +406,7 @@ class _MarketState extends State<MarketplaceMarketPage> {
             child: marketTextAction(
               key: const Key('market-overview-retry'),
               onPressed: b.refreshOverview,
-              child: Text(marketText(context, 'retry')),
+              child: Text(marketText(context, 'retryMarketOverview')),
             ),
           ),
         const SizedBox(height: 12),
@@ -467,9 +478,11 @@ class _MarketState extends State<MarketplaceMarketPage> {
         const SizedBox(height: 8),
         if (b.failed)
           if (data != null)
-            MarketStale(data.readAt, retry: b.reload)
+            MarketStale(data.readAt, retry: b.reload,
+                retryLabel: marketText(context, 'retryMarketResults'))
           else
-            MarketNotice(marketText(context, 'unavailable'), retry: b.reload),
+            MarketNotice(marketText(context, 'unavailable'), retry: b.reload,
+                retryLabel: marketText(context, 'retryMarketResults')),
         if (b.loading && b.result == null)
           const LinearProgressIndicator(minHeight: 2),
         Expanded(
@@ -556,11 +569,19 @@ class _MarketState extends State<MarketplaceMarketPage> {
                           loading: b.loading,
                           failed: b.failed,
                           load: () => b.reload(more: true),
-                          child: CustomScrollView(
+                          child: MarketMotionCollection<MarketRow>(
+                            key: ValueKey(b.kind),
+                            rows: rows,
+                            identity: (row) => row['orderNumber'] ?? row['id'] ?? row,
+                            quiet: widget.controller.listingBatchQuiet,
+                            builder: (context, shown, motion) => CustomScrollView(
                             key: const ValueKey('market-results'),
                             controller: _scroll,
                             slivers: [
-                              if (rows.isEmpty)
+                              SliverPadding(
+                              padding: StarBridgeEdgeScroll.padding(context),
+                              sliver: SliverMainAxisGroup(slivers: [
+                              if (shown.isEmpty)
                                 SliverToBoxAdapter(
                                   child: b.category != 0 || b.keyword.isNotEmpty ||
                                       b.kind == 'items' && b.listed ||
@@ -573,7 +594,8 @@ class _MarketState extends State<MarketplaceMarketPage> {
                                 ),
                               if (b.layout == 'cards')
                                 SliverGrid.builder(
-                                  itemCount: rows.length,
+                                  itemCount: shown.length,
+                                  findChildIndexCallback: (key) => motion.index(key, shown),
                                   gridDelegate:
                                       const SliverGridDelegateWithMaxCrossAxisExtent(
                                         maxCrossAxisExtent: 250,
@@ -582,21 +604,22 @@ class _MarketState extends State<MarketplaceMarketPage> {
                                         crossAxisSpacing: 14,
                                         mainAxisSpacing: 14,
                                       ),
-                                  itemBuilder: (_, i) => b.kind == 'items'
-                                      ? _item(rows[i], true)
-                                      : _orderCard(rows[i], i),
+                                  itemBuilder: (_, i) => motion.wrap(shown[i], b.kind == 'items'
+                                      ? _item(shown[i], true)
+                                      : _orderCard(shown[i], i)),
                                 )
                               else
                                 SliverList.builder(
-                                  itemCount: rows.length,
-                                  itemBuilder: (_, i) => b.kind == 'items'
+                                  itemCount: shown.length,
+                                  findChildIndexCallback: (key) => motion.index(key, shown),
+                                  itemBuilder: (_, i) => motion.wrap(shown[i], b.kind == 'items'
                                       ? Padding(
                                           padding: const EdgeInsets.only(
                                             bottom: 8,
                                           ),
-                                          child: _item(rows[i], false),
+                                          child: _item(shown[i], false),
                                         )
-                                      : _orderRow(rows[i], narrow),
+                                      : _orderRow(shown[i], narrow)),
                                 ),
                               SliverToBoxAdapter(
                                 child: MarketPageStatus(
@@ -625,15 +648,17 @@ class _MarketState extends State<MarketplaceMarketPage> {
                                     ),
                                   ),
                                 ),
+                              ]),
+                              ),
                             ],
-                          ),
+                          )),
                         ),
                 ),
               ],
             ),
           ),
         ),
-      ],
+      ]),
     );
   }
 
@@ -677,7 +702,10 @@ class _MarketState extends State<MarketplaceMarketPage> {
     listenable: b,
     builder: (_, _) => LayoutBuilder(
       builder: (_, constraints) {
-        final narrow = constraints.maxWidth < 900;
+        // The hall's end margin is lent to the scrollbar lane, not to the
+        // layout: the breakpoint stays where it was (review P1).
+        final narrow =
+            constraints.maxWidth - StarBridgeEdgeScroll.endOf(context) < 900;
         return Theme(
           data: Theme.of(context).copyWith(
             visualDensity: VisualDensity.compact,
@@ -711,18 +739,16 @@ class _MarketState extends State<MarketplaceMarketPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!narrow) ...[
+                // The filters' scrollbar lane comes out of the gap, so the
+                // panels and the results keep their places (D319).
                 SizedBox(
-                  width: 220,
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context)
-                        .copyWith(scrollbars: false),
-                    child: MarketplaceMarketFilters(
-                      widget.controller,
-                      reset: _reset,
-                    ),
+                  width: 220 + StarBridgeEdgeScroll.laneOf(context),
+                  child: MarketplaceMarketFilters(
+                    widget.controller,
+                    reset: _reset,
                   ),
                 ),
-                const SizedBox(width: 20),
+                SizedBox(width: 20 - StarBridgeEdgeScroll.laneOf(context)),
               ],
               Expanded(child: _content(narrow)),
             ],

@@ -1,7 +1,10 @@
+import '../../shared/discarded_async_result.dart';
+
 import 'dart:async';
 import 'dart:math';
 
 import 'direct_messages_contract.dart';
+import '../../shared/draft_submission.dart';
 
 /// Where an outgoing private message is (2026-10-21 user choice "A2"): it is
 /// shown at once, a clock marks it while sending, failures keep the text and
@@ -14,9 +17,17 @@ final class DirectOutgoing {
     this.ref,
     this.conversationKey,
     this.text,
-    this.time,
-  );
+    this.time, {
+    this.replyToMessageId,
+    this.order,
+    this.tradeReply,
+  });
   final String id, text;
+
+  /// Todo 60: the original's message id when this message is a reply.
+  final String? replyToMessageId;
+  final DirectOrderContext? order;
+  final bool? tradeReply;
   String ref;
   final String? conversationKey;
   final DateTime time;
@@ -26,6 +37,8 @@ final class DirectOutgoing {
   /// unconfirmed after the automatic retries).
   String? error;
   int attempts = 0;
+  DraftSubmission? submission;
+  Future<void>? acceptance;
 
   bool belongsTo(Conversation row) =>
       row.ref == ref ||
@@ -46,6 +59,8 @@ final class DirectMessageSendQueue {
     required this.changed,
     required this.onResult,
     this.retryDelays = defaultRetryDelays,
+    this.prepare,
+    this.confirmed,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -65,9 +80,14 @@ final class DirectMessageSendQueue {
   final void Function(DirectOutgoing message, DirectSendResult result) onResult;
   final List<Duration> retryDelays;
   final DateTime Function() _now;
+  final Future<void>? Function(DirectOutgoing)? prepare;
+  final void Function(DirectOutgoing)? confirmed;
   final _entries = <DirectOutgoing>[];
   final _inFlight = <String>{};
+  final _preparations = <String, Future<bool>>{};
   final _retryTimers = <String, Timer>{};
+  final _pauseTimers = <String, Timer>{};
+  bool _paused = false;
   int _generation = 0;
   bool _disposed = false;
 
@@ -77,8 +97,18 @@ final class DirectMessageSendQueue {
 
   bool get hasPending =>
       _entries.any((entry) => entry.state == DirectOutgoingState.sending);
+  bool get hasUnconfirmed =>
+      _entries.any((entry) => entry.state != DirectOutgoingState.confirmed);
 
-  DirectOutgoing enqueue(Conversation row, String text) {
+  DirectOutgoing enqueue(
+    Conversation row,
+    String text, {
+    String? replyToMessageId,
+    DirectOrderContext? order,
+    bool? tradeReply,
+    void Function(DirectOutgoing)? created,
+    void Function()? accepted,
+  }) {
     final random = Random.secure();
     final id = List.generate(
       16,
@@ -90,23 +120,98 @@ final class DirectMessageSendQueue {
       row.conversationKey,
       text,
       _now(),
+      replyToMessageId: replyToMessageId,
+      order: order,
+      tradeReply: tradeReply,
     );
     _entries.add(message);
+    created?.call(message);
+    // Persistence starts at acceptance, even while an earlier network send
+    // owns this conversation. Delivery still waits for its serial turn.
+    final generation = _generation;
+    final preparation = prepare?.call(message);
+    if (preparation == null) {
+      accepted?.call();
+    } else {
+      final ready = preparation.then((_) {
+        if (!_disposed && generation == _generation) {
+          accepted?.call();
+          changed();
+        }
+        return true;
+      }, onError: (Object _) => false);
+      _preparations[message.id] = ready;
+      message.acceptance = ready.then<void>((_) {});
+    }
+    if (_paused) _expireWhilePaused(message);
     changed();
     _pump();
     return message;
   }
 
+  void restore(Conversation row, DraftSubmission token) {
+    if (_entries.any((e) => e.id == token.id)) return;
+    final value = token.value;
+    final message =
+        DirectOutgoing._(
+            token.id,
+            row.ref,
+            row.conversationKey,
+            (value['text'] as String).trim(),
+            _now(),
+            replyToMessageId:
+                value['tradeReply'] as String? ??
+                token.binding['replyToMessageId'] as String?,
+            order: DirectOrderContext.parse(value['order']),
+            tradeReply: value['tradeReply'] != null,
+          )
+          ..submission = token
+          ..state = DirectOutgoingState.failed
+          ..error = 'unknown';
+    _entries.add(message);
+    changed();
+  }
+
   /// User retry of a failed message: same id and text, fresh retry budget.
   void retry(String id) {
     final message = _entries.where((entry) => entry.id == id).firstOrNull;
-    if (_disposed || message == null) return;
+    if (_disposed || _paused || message == null) return;
     if (message.state != DirectOutgoingState.failed) return;
     message
       ..state = DirectOutgoingState.sending
       ..error = null
       ..attempts = 0;
     changed();
+    _pump();
+  }
+
+  void pause() {
+    if (_disposed || _paused) return;
+    _paused = true;
+    for (final entry in _entries) {
+      if (entry.state == DirectOutgoingState.sending) _expireWhilePaused(entry);
+    }
+  }
+
+  void _expireWhilePaused(DirectOutgoing entry) {
+    _pauseTimers[entry.id] = Timer(const Duration(minutes: 10), () {
+      _pauseTimers.remove(entry.id);
+      _fail(entry, 'identity_unavailable');
+    });
+  }
+
+  void _cancelPauseTimers() {
+    for (final timer in _pauseTimers.values) {
+      timer.cancel();
+    }
+    _pauseTimers.clear();
+  }
+
+  void resume() {
+    if (!_paused) return;
+    _paused = false;
+    _cancelPauseTimers();
+    connectionRestored();
     _pump();
   }
 
@@ -132,12 +237,15 @@ final class DirectMessageSendQueue {
   void reconcile(Iterable<DirectMessage> history) {
     final ids = {
       for (final message in history)
-        if (!message.incoming) message.id,
+        if (!message.incoming) message.clientMessageId ?? message.id,
     };
     final before = _entries.length;
     _entries.removeWhere((entry) {
       if (!ids.contains(entry.id)) return false;
+      entry.state = DirectOutgoingState.confirmed;
+      confirmed?.call(entry);
       _retryTimers.remove(entry.id)?.cancel();
+      _pauseTimers.remove(entry.id)?.cancel();
       return true;
     });
     if (_entries.length != before) {
@@ -149,11 +257,14 @@ final class DirectMessageSendQueue {
   /// Account or session boundary: nothing carries over.
   void clear() {
     _generation++;
+    _paused = false;
+    _cancelPauseTimers();
     for (final timer in _retryTimers.values) {
       timer.cancel();
     }
     _retryTimers.clear();
     _inFlight.clear();
+    _preparations.clear();
     _entries.clear();
   }
 
@@ -163,14 +274,16 @@ final class DirectMessageSendQueue {
   }
 
   void _pump() {
-    if (_disposed) return;
+    if (_disposed || _paused) return;
     // One message in flight per conversation keeps the order the user typed.
     final heads = <String, DirectOutgoing>{};
     for (final entry in _entries) {
       if (entry.state != DirectOutgoingState.sending) continue;
       heads.putIfAbsent(entry.conversationKey ?? entry.ref, () => entry);
     }
+    final generation = _generation;
     for (final head in heads.values) {
+      if (_paused || generation != _generation) return;
       if (_inFlight.contains(head.id) || _retryTimers.containsKey(head.id)) {
         continue;
       }
@@ -189,16 +302,68 @@ final class DirectMessageSendQueue {
     message.attempts++;
     DirectSendResult result;
     try {
-      result = await port.send(message.ref, message.text, message.id);
+      final preparation = _preparations.remove(message.id);
+      if (preparation != null) {
+        if (!await preparation) throw StateError('draft.pending_unavailable');
+      } else {
+        final retryPreparation = prepare?.call(message);
+        if (retryPreparation != null) await retryPreparation;
+      }
+      if (_disposed || generation != _generation) return;
+      if (_paused ||
+          message.state != DirectOutgoingState.sending ||
+          !_entries.contains(message)) {
+        _inFlight.remove(message.id);
+        return;
+      }
+      final reply = message.replyToMessageId;
+      result = (message.order != null || message.tradeReply == true)
+          ? port is DirectMessageTradePort
+                ? await (port as DirectMessageTradePort).sendTrade(
+                    message.ref,
+                    message.text,
+                    message.id,
+                    order: message.order,
+                    tradeReplyTo: message.tradeReply == true ? reply : null,
+                  )
+                : const DirectSendResult('rejected', error: 'unavailable')
+          : reply != null && port is DirectMessageReplyPort
+          ? await (port as DirectMessageReplyPort).sendReply(
+              message.ref,
+              message.text,
+              message.id,
+              reply,
+            )
+          : await port.send(message.ref, message.text, message.id);
+    } on DiscardedAsyncResult {
+      _inFlight.remove(message.id);
+      if (!_disposed &&
+          generation == _generation &&
+          _entries.contains(message)) {
+        _fail(message, 'unknown');
+        _pump();
+      }
+      return;
     } catch (_) {
       result = const DirectSendResult('unknown');
     }
     if (_disposed || generation != _generation) return;
     _inFlight.remove(message.id);
     if (!_entries.contains(message)) return;
-    if (confirmedDirectSend(result, message.id, message.text)) {
+    if (confirmedDirectSend(
+      result,
+      message.id,
+      message.text,
+      order: message.order,
+    )) {
       message.state = DirectOutgoingState.confirmed;
       onResult(message, result);
+    } else if (message.state == DirectOutgoingState.failed) {
+      return;
+    } else if (_paused &&
+        (result.status != 'rejected' ||
+            result.error == 'identity_unavailable')) {
+      // Keep the same id for an uncertain delivery when the account recovers.
     } else if (result.status == 'rejected') {
       _fail(message, result.error ?? 'rejected');
       onResult(message, result);
@@ -210,6 +375,9 @@ final class DirectMessageSendQueue {
       });
     } else {
       _fail(message, 'unknown');
+    }
+    if (message.state != DirectOutgoingState.sending) {
+      _pauseTimers.remove(message.id)?.cancel();
     }
     changed();
     _pump();

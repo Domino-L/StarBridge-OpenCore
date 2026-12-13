@@ -9,6 +9,7 @@ import '../../design_system/interaction/starbridge_switch.dart';
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -283,14 +284,20 @@ class _FloatingToolsState extends State<OverlayWorkspaceFloatingTools> {
             ),
             Divider(height: 1, color: tokens.surfaces.panel.border),
             ?widget.actions,
+            // The global scroll behavior keeps the scrollbar lane (D319).
             Expanded(
-              child: Scrollbar(
-                controller: _scroll,
-                thumbVisibility: true,
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: EdgeInsets.all(tokens.space.sm),
-                  child: widget.child,
+              child: StarBridgeEdgeScroll(
+                end: tokens.space.sm,
+                child: Builder(
+                  builder: (context) => SingleChildScrollView(
+                    controller: _scroll,
+                    padding: StarBridgeEdgeScroll.padding(
+                      context,
+                      top: tokens.space.sm,
+                      bottom: tokens.space.sm,
+                    ).add(EdgeInsetsDirectional.only(start: tokens.space.sm)),
+                    child: widget.child,
+                  ),
                 ),
               ),
             ),

@@ -50,28 +50,43 @@ public sealed class FlutterInstalledUpdateInstallation : IDisposable
         _registration.Require(_client.MainModule?.FileName ?? "", Environment.ProcessPath ?? "", _dataRoot);
     }
 
-    private async Task<string> StageAsync(string version, Action<FlutterUpdateProgress>? progress, CancellationToken cancellation)
+    private async Task<string> StageAsync(string version, Action<FlutterUpdateProgress>? progress, CancellationToken cancellation,
+        FlutterUpdatePreparationDiagnostics? diagnostics)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _lifetime.Token);
         var token = timeout.Token;
         if (!await _work.WaitAsync(0, token)) throw new InvalidOperationException("Update already active.");
         try {
+            if (diagnostics is not null) diagnostics.Step = "registration";
             RequireOriginal();
             if (_handedOff) throw new InvalidOperationException("Update handoff already accepted.");
+            if (diagnostics is not null) diagnostics.Step = "prune";
             ReleaseUnhandedAttempt();
             using var gate = AcquirePreparationGate(_registration.Directory);
-            PruneCompleted(_registration.Directory);
-            var root = Path.Combine(Path.GetDirectoryName(_registration.Directory)!, InstalledUpdateFiles.Prefix + Guid.NewGuid().ToString("N"));
-            InstalledUpdateFiles.RequireSibling(_registration.Directory, root);
-            if (Directory.Exists(root)) throw new IOException();
-            Directory.CreateDirectory(root); _root = root;
-            _download = await _source.DownloadAsync(root, version, progress, token);
+            var root = CreatePreparationWorkspace(_registration.Directory, diagnostics: diagnostics);
+            _root = root;
+            _download = await _source.DownloadAsync(root, version, progress, token, diagnostics);
             token.ThrowIfCancellationRequested();
+            if (diagnostics is not null) diagnostics.Step = "registration";
             RequireOriginal();
             return _download.Path;
         }
         catch { ReleaseUnhandedAttempt(); throw; }
         finally { _work.Release(); }
+    }
+
+    // Caller holds the preparation gate through workspace creation and download.
+    internal static string CreatePreparationWorkspace(string installation,
+        Func<InstalledUpdateRegistration>? readRegistration = null, FlutterUpdatePreparationDiagnostics? diagnostics = null)
+    {
+        if (diagnostics is not null) diagnostics.Step = "prune";
+        PruneCompleted(installation, readRegistration);
+        if (diagnostics is not null) diagnostics.Step = "staging";
+        var root = Path.Combine(Path.GetDirectoryName(installation)!, InstalledUpdateFiles.Prefix + Guid.NewGuid().ToString("N"));
+        InstalledUpdateFiles.RequireSibling(installation, root);
+        if (Directory.Exists(root)) throw new IOException();
+        Directory.CreateDirectory(root);
+        return root;
     }
 
     private async Task HandoffAsync(string artifact, CancellationToken cancellation)
@@ -155,18 +170,23 @@ public sealed class FlutterInstalledUpdateInstallation : IDisposable
             if (!File.Exists(statePath)) { RetireAbandoned(installation, directory); continue; }
             if (!hasPlan) throw new IOException("An incomplete update workspace needs inspection.");
             var plan = InstalledUpdateFiles.Read<InstalledUpdatePlan>(planPath, 16384);
+            plan.Validate(directory);
             var state = InstalledUpdateFiles.Read<InstalledUpdateTransaction.State>(statePath, 8192);
             var current = (readRegistration ?? InstalledUpdateRegistration.Read)();
             current.RequireShape();
             if (!InstalledUpdateRegistration.Same(current.Directory, installation) ||
-                state.SchemaVersion != 1 || state.Installation != installation)
+                !InstalledUpdateRegistration.Same(plan.Installation, installation) ||
+                state.SchemaVersion != 1 || state.Installation != installation ||
+                state.Nonce is not { Length: 64 } || state.Nonce.Any(c => !Uri.IsHexDigit(c)) ||
+                state.Phase is not ("prepared" or "not-started" or "applying" or "moving-old" or "installing" or
+                    "probing" or "committed" or "rolling-back" or "restored" or "rolled-back"))
                 throw new IOException("Previous update requires recovery.");
-            // A manual install of a third version supersedes this transaction,
-            // including interrupted work. Matching either endpoint still follows
-            // the normal recovery/completion rules below. No manifest is read here.
+            // A third version supersedes the transaction, as does reinstalling
+            // the original after a committed upgrade. No manifest is read here.
             var currentVersion = ApplicationUpdateVersion.Parse(current.Version);
-            if (currentVersion != ApplicationUpdateVersion.Parse(plan.CurrentVersion) &&
-                currentVersion != ApplicationUpdateVersion.Parse(state.Version)) {
+            var matchesOriginal = currentVersion == ApplicationUpdateVersion.Parse(plan.CurrentVersion);
+            var matchesTarget = currentVersion == ApplicationUpdateVersion.Parse(state.Version);
+            if (!matchesTarget && (!matchesOriginal || state.Phase == "committed")) {
                 using var idleArchive = AcquireGate(installation, "");
                 if (current != (readRegistration ?? InstalledUpdateRegistration.Read)())
                     throw new IOException("Installation registration changed.");
@@ -181,11 +201,11 @@ public sealed class FlutterInstalledUpdateInstallation : IDisposable
                 Auth.ScmAuthDiagnostics.Write("installed-update", "stale-transaction-retired", "completed");
                 continue;
             }
-            var final = state.Phase == "committed" && ApplicationUpdateVersion.Parse(state.Version) == ApplicationUpdateVersion.Parse(current.Version) ||
+            var final = state.Phase == "committed" && matchesTarget ||
                 state.Phase == "rolled-back" && current.Version == plan.CurrentVersion;
             var untouched = state.Phase is "prepared" or "not-started" && current.Version == plan.CurrentVersion &&
                 !Directory.Exists(Path.Combine(directory, "previous")) && !Directory.Exists(Path.Combine(directory, "failed"));
-            if (state.SchemaVersion != 1 || state.Installation != installation || !final && !untouched)
+            if (!final && !untouched)
                 throw new IOException("Previous update requires recovery.");
             // A live external helper retains this same named installation gate.
             using var idle = AcquireGate(installation, "");

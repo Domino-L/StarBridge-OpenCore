@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_ed
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_main_role.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_playstyle_editor.dart';
+import 'package:starbridge_flutter/features/personal_profile/personal_profile_side_rail.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_steam_header.dart';
 
 import 'local_personal_profile_test.dart' show Harness, edit;
@@ -148,53 +149,71 @@ void main() {
   });
 
   for (final visible in [true, false]) {
-    testWidgets('visitors see the main role only with the roles showcase '
-        '(shown: $visible)', (tester) async {
-      final h = Harness();
-      addTearDown(h.close);
-      h.connection
-        ..content = {
-          'callSign': 'Main role',
-          'introduction': '',
-          'avatarStyle': 0,
-          'wallpaperId': 'none',
-          'preserveEmptyFields': true,
-          'favoriteShipIds': <String>[],
-          'modules': [
-            {
-              'id': 'skilled-roles',
-              'span': 2,
-              'isVisible': visible,
-              'position': visible ? 0 : -1,
+    testWidgets(
+      'the side rail shows the main role only when Play style is visible '
+      '(shown: $visible)',
+      (tester) async {
+        final h = Harness();
+        addTearDown(h.close);
+        h.connection
+          ..content = {
+            'callSign': 'Main role',
+            'introduction': '',
+            'avatarStyle': 0,
+            'wallpaperId': 'none',
+            'preserveEmptyFields': true,
+            'favoriteShipIds': <String>[],
+            'modules': [
+              {
+                'id': 'skilled-roles',
+                'span': 2,
+                'isVisible': visible,
+                'position': visible ? 0 : -1,
+              },
+            ],
+            'playStyle': {
+              'roles': ['pilot', 'gunner'],
             },
-          ],
-          'playStyle': {
-            'roles': ['pilot', 'gunner'],
-          },
-          'mainRole': 'gunner',
-        }
-        ..revision = 1
-        ..operation = '0' * 32;
-      final page = await tester.runAsync(h.port.read);
-      final projection = PersonalProfileProjection.fromSnapshot(page!);
-      for (final owner in [true, false]) {
-        await tester.pumpWidget(
-          _app(
-            PersonalProfileSteamHeader(
-              projection: projection,
-              isSelf: owner,
-              showAchievementCount: owner,
+            'mainRole': 'gunner',
+          }
+          ..revision = 1
+          ..operation = '0' * 32;
+        final page = await tester.runAsync(h.port.read);
+        final projection = PersonalProfileProjection.fromSnapshot(page!);
+        for (final owner in [true, false]) {
+          await tester.pumpWidget(
+            _app(
+              SingleChildScrollView(
+                child: Column(
+                  children: [
+                    PersonalProfileSteamHeader(
+                      projection: projection,
+                      isSelf: owner,
+                      showAchievementCount: owner,
+                    ),
+                    PersonalProfileSideRail(
+                      projection: projection,
+                      isSelf: owner,
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const Key('profile-steam-main-role')),
-          owner || visible ? findsOneWidget : findsNothing,
-          reason: 'owner=$owner',
-        );
-      }
-    });
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('profile-steam-main-role')),
+            findsNothing,
+            reason: 'owner=$owner',
+          );
+          expect(
+            find.byKey(const Key('profile-play-style-main-role')),
+            visible ? findsOneWidget : findsNothing,
+            reason: 'owner=$owner',
+          );
+        }
+      },
+    );
   }
 
   test('an HK page without the field cannot set a main role', () {

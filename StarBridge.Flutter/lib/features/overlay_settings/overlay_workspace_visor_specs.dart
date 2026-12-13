@@ -3,7 +3,7 @@ import 'overlay_workspace_schema.dart';
 // Existing roster page cap (OverlayVisorDraw.MaxRows), shared by sizing UI.
 const overlayWorkspaceVisorMembersMaxRows = 20;
 
-/// The visor's settings fields, as the Host sends them (CSV 81..96).
+/// The visor's settings fields, as the Host sends them.
 const overlayWorkspaceVisorFields = {
   'visorSize',
   'visorHolidayGold',
@@ -21,6 +21,7 @@ const overlayWorkspaceVisorFields = {
   'visorChatWidth',
   'visorViewingDistance',
   'visorEventsX',
+  'visorModuleAtmosphere',
 };
 
 /// What a Host from before each visor setting means (its default).
@@ -43,6 +44,8 @@ const overlayWorkspaceVisorDefaults = <String, Object>{
   'visorViewingDistance': 1000.0,
   // 11-12: events at their screen edge, as before they could sit anywhere
   'visorEventsX': -1.0,
+  // 0.7.4 夜影's module atmosphere defaults to on (user 11-21)
+  'visorModuleAtmosphere': true,
 };
 
 /// The visor projection's settings (0.7.3), only used while the visor is the
@@ -156,6 +159,14 @@ const overlayWorkspaceVisorFieldSpecs = <OverlayWorkspaceFieldSpec>[
     'look.chat',
     OverlayWorkspaceFieldKind.toggle,
     '聊天底框',
+  ),
+  // 0.7.4 夜影 (effects spec 9): its module atmosphere switch in the
+  // appearance center; dimmed with a reason while another look is in use.
+  OverlayWorkspaceFieldSpec(
+    'visorModuleAtmosphere',
+    'appearance',
+    OverlayWorkspaceFieldKind.toggle,
+    '模块氛围',
   ),
   OverlayWorkspaceFieldSpec(
     'visorHolidayGold',

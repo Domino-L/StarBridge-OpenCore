@@ -9,6 +9,7 @@ import 'friend_sharing_controller.dart';
 import 'privacy_page_drafts.dart';
 import 'privacy_sharing_suggestion.dart';
 import 'sharing_settings_waiting.dart';
+import 'sharing_consent_view.dart';
 
 class FriendSharingSetting extends StatefulWidget {
   const FriendSharingSetting({
@@ -77,10 +78,16 @@ class _FriendSharingSettingState extends State<FriendSharingSetting> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: Listenable.merge([
+      controller,
+      if (sharingConsentViews[widget.session] case final view?) view.changes,
+    ]),
     builder: (context, _) {
       final strings = AppStrings.of(context), tokens = context.tokens;
       final c = controller;
+      final blockedKey =
+          sharingBlockedKey(c.error) ??
+          sharingConsentViews[widget.session]?.blockedKey;
       final drafts = _drafts;
       final draft = drafts?.value<int?>(_draftKey, null);
       final current = _readBasis();
@@ -95,7 +102,10 @@ class _FriendSharingSettingState extends State<FriendSharingSetting> {
           c.canEdit &&
           !(drafts?.saving ?? false) &&
           sameOwner &&
-          (basis == null || basis == current || matchesDraft);
+          (basis == null ||
+              basis == current ||
+              matchesDraft ||
+              sharingBlockedKey(c.error) != null);
 
       void edit(int next) {
         if (!canEdit || !c.canEdit || _readBasis() != current) return;
@@ -118,6 +128,9 @@ class _FriendSharingSettingState extends State<FriendSharingSetting> {
           checkConflict: (value) {
             if (!c.canEdit) return null;
             final live = _readBasis();
+            if (live.owner == owner && sharingBlockedKey(c.error) != null) {
+              return null;
+            }
             if (live.owner != owner ||
                 (live != current && !_matchesDraft(live, value))) {
               return PrivacyDraftConflict.savedElsewhere;
@@ -201,7 +214,7 @@ class _FriendSharingSettingState extends State<FriendSharingSetting> {
               if (firstUse)
                 PrivacySharingSuggestion(
                   adoptKey: const Key('friend-sharing-adopt-suggestion'),
-                  onAdopt: canEdit ? adopt : null,
+                  onAdopt: canEdit && blockedKey == null ? adopt : null,
                   onVisibilityChanged: widget.onSuggestionVisibilityChanged,
                 ),
               for (final item in _fieldLabels.entries)
@@ -210,7 +223,10 @@ class _FriendSharingSettingState extends State<FriendSharingSetting> {
                     controlKey: Key('friend-sharing-${item.value}'),
                     preserveNativeTile: true,
                     subtitle: fieldDescription(item.key),
-                    subtitleWidget: switch (fieldDescription(item.key)) {
+                    subtitleWidget: switch (blockedKey != null &&
+                            fields & item.key == 0
+                        ? strings.text(blockedKey)
+                        : fieldDescription(item.key)) {
                       final description? => Text(description),
                       null => null,
                     },
@@ -223,7 +239,10 @@ class _FriendSharingSettingState extends State<FriendSharingSetting> {
                         : ListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text(fieldLabel(item.value)),
-                            subtitle: switch (fieldDescription(item.key)) {
+                            subtitle: switch (blockedKey != null &&
+                                    fields & item.key == 0
+                                ? strings.text(blockedKey)
+                                : fieldDescription(item.key)) {
                               final description? => Text(description),
                               null => null,
                             },
@@ -231,7 +250,9 @@ class _FriendSharingSettingState extends State<FriendSharingSetting> {
                             trailing: control,
                           ),
                     value: fields & item.key != 0,
-                    onChanged: canEdit
+                    onChanged:
+                        canEdit &&
+                            (fields & item.key != 0 || blockedKey == null)
                         ? (value) {
                             if (drafts == null) {
                               c.change(item.key, value);

@@ -44,10 +44,12 @@ internal sealed partial class OverlayWorkspaceStore
     private const string VisorSidecar = "visor.json";
 
     /// <summary>Writes a v2 document that 0.7.2.1 still reads, plus its visor sidecar, in the same transaction.</summary>
-    private static void AddPresetDocument(IDictionary<string, string> writes, string id, OverlayPresetDocument document,
+    private void AddPresetDocument(IDictionary<string, string> writes, string id, OverlayPresetDocument document,
         bool visor = true)
     {
         var payload = document.Serialize();
+        // 0.7.4 W5: a preset the user writes keeps its visor appearance choice where 0.7.3 cannot drop it
+        if (_writingForUser) AddKeptAppearanceWrite(writes, id, document.Settings);
         writes[PresetFile(id, "workspace.json")] = payload;
         // Moving an older client's CSV to v2 writes no sidecar: that preset was not written by 0.7.3.
         if (visor) writes[PresetFile(id, VisorSidecar)] = document.SerializeVisor(payload);

@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_action_button.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_field_frame.dart';
@@ -606,10 +608,11 @@ class _ShipsPaginationState extends State<_ShipsPagination> {
       spacing: tokens.space.sm,
       runSpacing: tokens.space.sm,
       children: [
-        OutlinedButton(
-          key: const Key('official-fleet-ships-previous-page'),
-          onPressed: query.pageNumber > 1
-              ? () => widget.module.goToPage(query.pageNumber - 1)
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          controlKey: const Key('official-fleet-ships-previous-page'),
+          onActivate: query.pageNumber > 1
+              ? (_) => widget.module.goToPage(query.pageNumber - 1)
               : null,
           child: Text(strings.text('officialFleet.ships.previousPage')),
         ),
@@ -619,10 +622,11 @@ class _ShipsPaginationState extends State<_ShipsPagination> {
               .replaceAll('{page}', query.pageNumber.toString())
               .replaceAll('{total}', totalPages.toString()),
         ),
-        OutlinedButton(
-          key: const Key('official-fleet-ships-next-page'),
-          onPressed: query.pageNumber < totalPages
-              ? () => widget.module.goToPage(query.pageNumber + 1)
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          controlKey: const Key('official-fleet-ships-next-page'),
+          onActivate: query.pageNumber < totalPages
+              ? (_) => widget.module.goToPage(query.pageNumber + 1)
               : null,
           child: Text(strings.text('officialFleet.ships.nextPage')),
         ),
@@ -640,12 +644,14 @@ class _ShipsPaginationState extends State<_ShipsPagination> {
                 hintText: strings.text('officialFleet.ships.pageNumber'),
               ),
               onSubmitted: (_) => _jump(),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
         ),
-        OutlinedButton(
-          key: const Key('official-fleet-ships-jump'),
-          onPressed: _jump,
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          controlKey: const Key('official-fleet-ships-jump'),
+          onActivate: (_) => _jump(),
           child: Text(strings.text('officialFleet.ships.jump')),
         ),
       ],

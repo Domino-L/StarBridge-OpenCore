@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/social_windows/window_draft_store.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/bridge_account_adapter.dart';
@@ -10,6 +12,28 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  test('Host logout followed by offline readback keeps local drafts', () async {
+    final harness = _LifecycleAccountHostHarness(logoutReadbackOffline: true);
+    addTearDown(harness.close);
+    await harness.adapter.read();
+    await harness.adapter.execute(const BeginAccountLogin());
+    final root = Directory('.dart_tool/cx-d637/r12a-bridge')
+      ..createSync(recursive: true);
+    addTearDown(() => root.deleteSync(recursive: true));
+    final store = WindowDraftStore(root);
+    store.write('fixture-owner', 'dm:one', {'text': 'kept'});
+    store.flush();
+    final file = root.listSync().whereType<File>().single;
+    final bytes = file.readAsBytesSync();
+    final result = await harness.adapter.execute(const LogoutAccount());
+    expect(result.outcome, AccountActionOutcome.failed);
+    expect(file.readAsBytesSync(), bytes);
+    expect(
+      WindowDraftStore(root).read('fixture-owner', 'dm:one')['text'],
+      'kept',
+    );
+  });
+
   test('retired legacy login keeps SCM generation unchanged', () async {
     final host = _AccountHostHarness(
       legacyLoginAvailable: true,
@@ -520,24 +544,35 @@ void main() {
     );
   });
 
-  test('proof service outage has actionable copy and retains SCM sign-in', () async {
-    final harness = _AccountHostHarness(
-      linkAvailable: true,
-      linkError: 'account.legacy_proof_unavailable',
-    );
-    addTearDown(harness.close);
-    await harness.adapter.read();
-    final result = await harness.adapter.execute(
-      const LinkLegacyAccount(credential: LegacyAccountCredential(
-        accountName: 'synthetic', password: 'synthetic',
-      )),
-    );
-    expect(result.failure?.messageKey, 'account.error.legacyProofUnavailable');
-    final refreshed = await harness.adapter.read();
-    expect(refreshed.snapshot?.sessionState, AccountSessionState.signedIn);
-    expect(refreshed.snapshot?.compatibility.identityState,
-        AccountCompatibilityIdentityState.unlinked);
-  });
+  test(
+    'proof service outage has actionable copy and retains SCM sign-in',
+    () async {
+      final harness = _AccountHostHarness(
+        linkAvailable: true,
+        linkError: 'account.legacy_proof_unavailable',
+      );
+      addTearDown(harness.close);
+      await harness.adapter.read();
+      final result = await harness.adapter.execute(
+        const LinkLegacyAccount(
+          credential: LegacyAccountCredential(
+            accountName: 'synthetic',
+            password: 'synthetic',
+          ),
+        ),
+      );
+      expect(
+        result.failure?.messageKey,
+        'account.error.legacyProofUnavailable',
+      );
+      final refreshed = await harness.adapter.read();
+      expect(refreshed.snapshot?.sessionState, AccountSessionState.signedIn);
+      expect(
+        refreshed.snapshot?.compatibility.identityState,
+        AccountCompatibilityIdentityState.unlinked,
+      );
+    },
+  );
   for (final failure in <String, String>{
     'account.compatibility_conflict': 'account.error.compatibilityConflict',
     'account.compatibility_proof_rejected':
@@ -1504,7 +1539,11 @@ final class _AccountHostHarness {
 }
 
 final class _LifecycleAccountHostHarness {
-  _LifecycleAccountHostHarness({this.loginErrorCode, this.legacy = false}) {
+  _LifecycleAccountHostHarness({
+    this.loginErrorCode,
+    this.legacy = false,
+    this.logoutReadbackOffline = false,
+  }) {
     final pair = InMemoryBridgeConnection.createPair();
     _host = pair.host;
     _session = BridgeClientSession(
@@ -1529,6 +1568,7 @@ final class _LifecycleAccountHostHarness {
   final List<BridgeEnvelope> requests = [];
   final String? loginErrorCode;
   final bool legacy;
+  final bool logoutReadbackOffline;
   bool _signedIn = false;
 
   List<String> get requestNames => requests.map((item) => item.name).toList();
@@ -1600,6 +1640,25 @@ final class _LifecycleAccountHostHarness {
           ),
         );
       case 'account.getCurrent':
+        if (logoutReadbackOffline && requestNames.contains('account.logout')) {
+          await _host.send(
+            BridgeEnvelope(
+              protocolVersion: 1,
+              messageType: 'response',
+              name: request.name,
+              correlationId: request.correlationId,
+              sessionGeneration: request.sessionGeneration,
+              payload: const {},
+              status: 'error',
+              error: const BridgeErrorBody(
+                code: 'bridge.disconnected',
+                message: 'fixture offline',
+                retryable: true,
+              ),
+            ),
+          );
+          return;
+        }
         await _sendResponse(request, <String, Object?>{
           'schemaVersion': 1,
           'state': _signedIn

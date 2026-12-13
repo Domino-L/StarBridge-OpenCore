@@ -4,12 +4,13 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using StarBridge.Core.ShipMedia;
 using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Privacy;
 
 namespace StarBridge.HostRuntime.Hangar;
 
 /// <summary>Host-only media transport. Callers supply authenticated ownership and
 /// an explicit prepared image, never a path or bearer received from Flutter.</summary>
-internal sealed class HangarMediaClient : IDisposable
+internal sealed partial class HangarMediaClient : IDisposable
 {
     private readonly HttpClient _http;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -38,17 +39,17 @@ internal sealed class HangarMediaClient : IDisposable
     }
 
     internal async Task<ShipMediaSummaryContract> UploadAsync(string bearer, string owner, ShipMediaUploadRequestContract image,
-        Action current, CancellationToken token)
-        => await Execute(true, current, token, async deadline => await UploadCoreAsync(bearer, owner, image, current, deadline));
+        Action current, CancellationToken token, PositivePublicationSend? sendPositive = null)
+        => await Execute(true, current, token, deadline => UploadCoreAsync(bearer, owner, image, current, deadline, sendPositive));
 
     private async Task<ShipMediaSummaryContract> UploadCoreAsync(string bearer, string owner, ShipMediaUploadRequestContract image,
-        Action current, CancellationToken token)
+        Action current, CancellationToken token, PositivePublicationSend? sendPositive)
     {
         if (!Guid.TryParseExact(image.ClientRequestId, "N", out _) || string.IsNullOrWhiteSpace(image.ShipInstanceId) ||
             image.ShipInstanceId.Length > 128 || string.IsNullOrWhiteSpace(image.ShipCode) || image.ShipCode.Length > 160 ||
             image.ImageBase64.Length > ((ShipMediaPolicy.MaximumImageBytes + 2) / 3 * 4))
             throw new AccountBridgeHostException("hangar.invalid_request");
-        using var response = await Send(HttpMethod.Post, "/api/ship-media", bearer, image, current, token);
+        using var response = await Send(HttpMethod.Post, "/api/ship-media", bearer, image, current, token, sendPositive);
         using var json = await LegacyPasswordRecoveryClient.ReadBoundedJsonAsync(response.Content, token, 32 * 1024);
         var result = json.RootElement.Deserialize<ShipMediaUploadResponseContract>(Json);
         if (result is null || result.Status is not ("uploaded" or "unchanged") || !Valid(result.Media, owner) ||
@@ -87,13 +88,15 @@ internal sealed class HangarMediaClient : IDisposable
         }
     }
 
-    private async Task<HttpResponseMessage> Send(HttpMethod method, string path, string bearer, object? body, Action current, CancellationToken token)
+    private async Task<HttpResponseMessage> Send(HttpMethod method, string path, string bearer, object? body, Action current,
+        CancellationToken token, PositivePublicationSend? sendPositive = null)
     {
         current(); token.ThrowIfCancellationRequested();
         using var request = new HttpRequestMessage(method, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         if (body is not null) request.Content = JsonContent.Create(body);
-        var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        Task<HttpResponseMessage> SendRequest() => _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        var response = await (sendPositive is null ? SendRequest() : sendPositive(SendRequest, token));
         if (response.IsSuccessStatusCode) return response;
         var status = response.StatusCode;
         response.Dispose();

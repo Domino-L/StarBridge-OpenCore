@@ -25,7 +25,7 @@ class PersonalProfileSideRail extends StatelessWidget {
     this.publicOnly = false,
     this.gameplayHours,
     this.ownerFacts,
-    this.tradeIncludesFacts = false,
+    this.tradeIncludesSummary = false,
     super.key,
   });
 
@@ -40,25 +40,28 @@ class PersonalProfileSideRail extends StatelessWidget {
   final PersonalProfilePublicFacts? ownerFacts;
 
   /// The owner/preview composition already appends facts to its async strip.
-  final bool tradeIncludesFacts;
+  final bool tradeIncludesSummary;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     String copy(String key) => profileShowcaseCopy(context, key);
     final numbers = MaterialLocalizations.of(context);
-    final trade = this.trade;
-    final hasTradeReputation =
-        trade is ProfileTradeStrip &&
-        trade.data?.reputation?.isNotEmpty == true;
-    final facts = publicOnly ? null : projection.publicFacts;
+    final rawTrade = this.trade;
+    final existingReputation = !publicOnly && rawTrade is ProfileTradeStrip
+        ? rawTrade.data?.reputation
+        : null;
+    final trade = rawTrade is ProfileTradeStrip && existingReputation != null
+        ? ProfileTradeStrip(
+            data: rawTrade.data,
+            isSelf: rawTrade.isSelf,
+            onEdit: rawTrade.onEdit,
+            showReputation: false,
+          )
+        : rawTrade;
+    final facts = projection.publicFacts;
     final hangar = projection.hangarSummary;
-    final labels = personalProfilePublicFactLabels(context);
     final stats = <(String, String)>[
-      if (facts?.sellOrders case final value?)
-        (labels.sellOrders, numbers.formatDecimal(value)),
-      if (facts?.buyOrders case final value?)
-        (labels.buyOrders, numbers.formatDecimal(value)),
       if (!publicOnly && projection.favoriteShips.isNotEmpty)
         (copy('favoriteCount'), '${projection.favoriteShips.length}'),
       if (!publicOnly && hangar.isAvailable && hangar.manufacturerCount > 0)
@@ -67,39 +70,49 @@ class PersonalProfileSideRail extends StatelessWidget {
           numbers.formatDecimal(hangar.manufacturerCount),
         ),
     ];
-    final lastOnline = facts?.lastOnlineDay;
+    final lastOnline = publicOnly ? null : facts?.lastOnlineDay;
     final accountFacts = publicOnly
-        ? null
+        ? (projection.restricted ? facts : ownerFacts)
         : ownerFacts ?? projection.accountFacts;
     final showAccount =
         accountFacts != null && personalProfileHasAccountFacts(accountFacts);
-    // Trade first, then the account facts, in one band: the owner and every
-    // visitor see the same order and look (user 11-08).
-    final Widget? tradeSection = accountFacts == null
-        ? trade
-        : !personalProfileHasTradeFacts(accountFacts)
+    final tradeFacts = accountFacts ?? (publicOnly ? null : facts);
+    final showTradeFacts =
+        tradeFacts != null && personalProfileHasTradeFacts(tradeFacts);
+    final Widget? tradeSection = trade == null && !showTradeFacts
+        ? null
+        : publicOnly && !showTradeFacts
         ? trade
         : ProfileOwnerTradeFactsScope(
-            facts: accountFacts,
-            child: isSelf || tradeIncludesFacts
-                ? trade ??
-                      Builder(
-                        builder: (context) =>
-                            ProfileOwnerTradeFactsScope.supplement(context),
-                      )
-                : Column(
-                    children: [
-                      ?trade,
-                      Builder(
-                        builder: (context) =>
-                            ProfileOwnerTradeFactsScope.supplement(
-                              context,
-                              hasReputation: hasTradeReputation,
-                            ),
-                      ),
-                    ],
+            facts: tradeFacts,
+            child:
+                tradeIncludesSummary &&
+                    trade != null &&
+                    rawTrade is! ProfileTradeStrip
+                ? trade
+                : Builder(
+                    builder: (context) =>
+                        ProfileOwnerTradeFactsScope.supplement(
+                          context,
+                          strip: trade,
+                          formattedReputation: existingReputation,
+                        ),
                   ),
           );
+    final showPlayStyle =
+        !publicOnly &&
+        projection.moduleLayout.any(
+          (item) =>
+              item.moduleId == PersonalProfileModuleIds.skilledRoles &&
+              item.isVisible,
+        );
+    final playStyle = showPlayStyle
+        ? buildProfilePlayStyleBand(
+            context,
+            projection: projection,
+            isSelf: isSelf,
+          )
+        : null;
     final sections = <Widget>[
       // User 11-11: playtime lives at the top of the rail, the same for the
       // owner and every visitor who may see the whole page.
@@ -107,6 +120,7 @@ class PersonalProfileSideRail extends StatelessWidget {
         ProfileGameplayShowcase(
           projection: projection,
           accountHours: gameplayHours,
+          showLocalRecords: isSelf,
         ),
       if (presence != null)
         ProfileShowcaseBand(
@@ -143,13 +157,13 @@ class PersonalProfileSideRail extends StatelessWidget {
             ),
           ),
         ),
-      if (trade != null ||
-          accountFacts != null &&
-              (personalProfileHasTradeFacts(accountFacts) || showAccount))
+      if (trade != null || showTradeFacts || showAccount)
         ProfileShowcaseBand(
           key: const Key('profile-rail-trade'),
-          title: copy('tradeHours'),
-          trailing: Text(copy('alwaysPublic')),
+          title: copy('tradeTitle'),
+          trailing: !publicOnly || showTradeFacts || showAccount
+              ? Text(copy('fromScm'))
+              : null,
           child: personalProfileTradeThenAccount(
             context,
             trade: tradeSection,
@@ -166,11 +180,16 @@ class PersonalProfileSideRail extends StatelessWidget {
                 : null,
           ),
         ),
-      ProfileShowcaseBand(
-        key: const Key('profile-rail-organizations'),
-        title: copy('orgTitle'),
-        child: ProfileOrganizationList(projection: projection, isSelf: isSelf),
-      ),
+      ?playStyle,
+      if (!publicOnly)
+        ProfileShowcaseBand(
+          key: const Key('profile-rail-organizations'),
+          title: copy('orgTitle'),
+          child: ProfileOrganizationList(
+            projection: projection,
+            isSelf: isSelf,
+          ),
+        ),
       if (stats.isNotEmpty)
         ProfileShowcaseBand(
           key: const Key('profile-rail-stats'),

@@ -8,8 +8,15 @@ import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.d
 
 class _Fixture {
   _Fixture() {
-    session.acceptHostCapabilities(['notificationInbox.read']);
+    session.acceptHostCapabilities([
+      'notificationInbox.read',
+      'notificationInbox.markRead',
+    ]);
     host = pair.host.incoming.listen((request) {
+      if (request.name == 'notificationInbox.markRead') {
+        marks.add((request.payload['references'] as List).cast<String>());
+        if (!failMark && !partialMark) read = true;
+      }
       if (request.name == 'notificationInbox.read') {
         reads++;
         requests.add(request.payload);
@@ -35,7 +42,12 @@ class _Fixture {
   late final StreamSubscription<BridgeEnvelope> host;
   int reads = 0, sequence = 0;
   bool hold = false, read = false;
+  bool failMark = false, paginated = false, malformedRow = false;
+  bool partialSource = false, partialMark = false, secondRow = false;
+  String reference = 'a' * 32;
+  final marks = <List<String>>[];
   bool? healthy = true;
+  bool hallReady = false;
   final requests = <Map<String, Object?>>[];
   BridgeEnvelope? pending;
   Future<void> answer(BridgeEnvelope request) => pair.host.send(
@@ -49,14 +61,39 @@ class _Fixture {
       status: 'ok',
       payload: request.name == 'account.getCurrent'
           ? {'schemaVersion': 1, 'state': 'legacySignedIn'}
+          : request.name == 'notificationInbox.markRead'
+          ? {
+              'schemaVersion': 1,
+              'confirmed': !failMark && !partialMark,
+              if (partialMark && request.payload['includeResults'] == true)
+                'results': [
+                  for (final ref in (request.payload['references'] as List))
+                    {'reference': ref, 'confirmed': ref == reference},
+                ],
+            }
           : {
               'schemaVersion': 1,
+              if (request.payload['includeSources'] == true &&
+                  (paginated || partialSource))
+                'sources': {
+                  'scm': {
+                    'ok': !partialSource,
+                    'count': partialSource ? 0 : 1,
+                    'hasMore': paginated && request.payload['scmPage'] != 2,
+                    'snapshot': 'e' * 32,
+                    'page': request.payload['scmPage'] ?? 1,
+                  },
+                },
               if (healthy != null) 'scmPushHealthy': healthy,
-              'unreadCount': read ? 0 : 1,
+              'hallInboxReady': hallReady,
+              'unreadCount': read ? 0 : (secondRow ? 2 : 1),
               'items': [
                 {
-                  'reference': 'a' * 32,
-                  'category': 'trade',
+                  'reference': reference,
+                  'eventKey': 'b' * 64,
+                  // D579: trade progress is a record (no bell); count a kind
+                  // the inbox owns.
+                  'category': 'fleet',
                   'priority': 'normal',
                   'title': 'Shipped',
                   'body': 'Fixture',
@@ -66,6 +103,21 @@ class _Fixture {
                   'actionTarget': 'marketplace_trade',
                   'actionLabel': '',
                 },
+                if (secondRow)
+                  {
+                    'reference': 'd' * 32,
+                    'eventKey': 'f' * 64,
+                    'category': 'system',
+                    'priority': 'normal',
+                    'title': 'Second',
+                    'body': '',
+                    'createdAt': '2026-10-29T00:00:00Z',
+                    'read': read,
+                    'isAvailable': true,
+                    'actionTarget': '',
+                    'actionLabel': '',
+                  },
+                if (malformedRow) {'reference': 'invalid', 'read': false},
               ],
             },
     ),
@@ -84,6 +136,20 @@ class _Fixture {
       payload: payload ?? {'schemaVersion': 1, 'scmPushHealthy': healthy},
     ),
   );
+  Future<void> hall(int connection) => pair.host.send(
+    BridgeEnvelope(
+      protocolVersion: 1,
+      messageType: 'event',
+      name: 'marketplace.realtime',
+      sessionGeneration: 1,
+      sequence: ++sequence,
+      payload: {
+        'schemaVersion': 1,
+        'push': {'kind': 'inboxHealth', 'connection': connection},
+      },
+    ),
+  );
+
   bool _controllerDisposed = false;
   // Synchronous: cancels the periodic timer before the pending-timer check.
   void disposeController() {
@@ -104,46 +170,163 @@ class _Fixture {
 }
 
 void main() {
+  testWidgets(
+    'BUILD128 queues a busy click, remaps its reference and retries a failed write',
+    (tester) async {
+      final f = _Fixture()..failMark = true;
+      addTearDown(f.close);
+      final c = f.controller;
+      expect(await c.refresh(), isTrue);
+      final selected = c.items.single;
+      f.hold = true;
+      final reload = c.refresh();
+      await tester.pump();
+      final mark = c.markRead([selected]);
+      expect(c.items.single.read, isTrue);
+      expect(f.marks, isEmpty);
+      f.hold = false;
+      f.reference = 'c' * 32;
+      await f.answer(f.pending!);
+      expect(await reload, isTrue);
+      expect(await mark, isFalse);
+      expect(f.marks, [
+        ['c' * 32],
+      ]);
+      expect(c.items.single.read, isFalse);
+      expect(c.error, 'write');
+
+      f.failMark = false;
+      expect(await c.markRead([c.items.single]), isTrue);
+      await tester.pump();
+      expect(f.marks, [
+        ['c' * 32],
+        ['c' * 32],
+      ]);
+      expect(c.items.single.read, isTrue);
+    },
+  );
+
+  testWidgets('BUILD128 requests SCM page two and skips one malformed row', (
+    tester,
+  ) async {
+    final f = _Fixture()..paginated = true;
+    addTearDown(f.close);
+    final c = f.controller;
+    expect(await c.refresh(), isTrue);
+    expect(c.scmHasMore, isTrue);
+    f.malformedRow = true;
+    expect(await c.loadMore(), isTrue);
+    expect(f.requests.last['scmPage'], 2);
+    expect(f.requests.last['scmSnapshot'], 'e' * 32);
+    expect(f.requests.last.containsKey('allowScmCache'), isFalse);
+    expect(c.items.single.title, 'Shipped');
+    expect(c.skippedItems, 1);
+    expect(c.scmHasMore, isFalse);
+    f.malformedRow = false;
+    await f.push();
+    await tester.pump();
+    expect(f.requests.last['scmPage'], 2);
+    expect(f.requests.last['scmSnapshot'], 'e' * 32);
+    expect(f.requests.last.containsKey('allowScmCache'), isFalse);
+  });
+  testWidgets('BUILD128 FIX3 normal first read negotiates partial sources', (
+    tester,
+  ) async {
+    final f = _Fixture()..partialSource = true;
+    addTearDown(f.close);
+    expect(await f.controller.refresh(), isTrue);
+    expect(f.requests.single, {'schemaVersion': 1, 'includeSources': true});
+    expect(f.controller.scmPartial, isTrue);
+    expect(f.controller.scmHasMore, isFalse);
+  });
+
+  testWidgets('BUILD128 FIX3 only failed read receipts are sent again', (
+    tester,
+  ) async {
+    final f = _Fixture()
+      ..secondRow = true
+      ..partialMark = true;
+    addTearDown(f.close);
+    final c = f.controller;
+    expect(await c.refresh(), isTrue);
+    expect(await c.markRead(c.items), isFalse);
+    expect(c.items.map((item) => item.read), [true, false]);
+    expect(c.unread.value, 1);
+    expect(await c.refresh(), isTrue); // Fixture still reports both unread.
+    expect(c.items.map((item) => item.read), [true, false]);
+    f.partialMark = false;
+    expect(await c.markRead(c.items), isTrue);
+    expect(f.marks, [
+      ['a' * 32, 'd' * 32],
+      ['d' * 32],
+    ]);
+  });
+
   testWidgets('late healthy response cannot undo a disconnect cache bypass', (
     tester,
   ) async {
-    final f = _Fixture();
+    final f = _Fixture()..hallReady = true;
     addTearDown(f.close);
     expect(await f.controller.refresh(), isTrue);
     f.hold = true;
-    await f.push();
+    await f.hall(1);
     await tester.pump();
-    expect(f.requests.last, {'schemaVersion': 1, 'allowScmCache': true});
-    await f.push(healthy: false);
+    expect(f.requests.last, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
+    f.hallReady = false;
+    await f.hall(0);
     await tester.pump();
     f.hold = false;
     await f.answer(f.pending!);
     await tester.pump();
     expect(f.reads, 3);
-    expect(f.requests.last, {'schemaVersion': 1});
+    expect(f.requests.last, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
   });
 
-  testWidgets('healthy new Host permits only automatic cache requests', (
+  testWidgets('presence and hall push arrivals force authoritative readback', (
     tester,
   ) async {
     final f = _Fixture();
     addTearDown(f.close);
     expect(await f.controller.refresh(), isTrue);
-    expect(f.requests.single, {'schemaVersion': 1});
+    expect(f.requests.single, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
     await f.push();
     await tester.pump();
-    expect(f.requests.last, {'schemaVersion': 1, 'allowScmCache': true});
+    expect(f.requests.last, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
     expect(await f.controller.refresh(), isTrue);
-    expect(f.requests.last, {'schemaVersion': 1});
+    expect(f.requests.last, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
     expect(await f.controller.refresh(quiet: true), isTrue);
-    expect(f.requests.last, {'schemaVersion': 1});
+    expect(f.requests.last, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
     f.healthy = false;
     await f.push(healthy: false);
     await tester.pump();
-    expect(f.requests.last, {'schemaVersion': 1});
+    expect(f.requests.last, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
     await f.push(healthy: false);
     await tester.pump();
-    expect(f.requests.last, {'schemaVersion': 1});
+    expect(f.requests.last, {
+      'schemaVersion': 1,
+      'includeSources': true,
+    }); // BUILD128 FIX3
   });
 
   testWidgets('old Host without health never receives cache permission', (
@@ -157,7 +340,11 @@ void main() {
       await tester.pump(const Duration(seconds: 60));
       expect(f.reads, 2);
       expect(await f.controller.refresh(), isTrue);
-      expect(f.requests, everyElement({'schemaVersion': 1}));
+      // BUILD128 FIX3
+      expect(
+        f.requests,
+        everyElement({'schemaVersion': 1, 'includeSources': true}),
+      );
     } finally {
       f.disposeController();
     }
@@ -173,12 +360,29 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 60));
       expect(f.reads, 2);
-      expect(f.requests, everyElement({'schemaVersion': 1}));
-      f.healthy = true;
+      // BUILD128 FIX3
+      expect(
+        f.requests,
+        everyElement({'schemaVersion': 1, 'includeSources': true}),
+      );
+      f.hallReady = true;
+      await f.hall(1);
+      await tester.pump();
+      expect(f.reads, 3);
+      expect(f.requests.last, {
+        'schemaVersion': 1,
+        'includeSources': true,
+      }); // BUILD128 FIX3
       await tester.pump(const Duration(seconds: 60));
-      expect(f.requests.last, {'schemaVersion': 1});
-      await tester.pump(const Duration(seconds: 60));
-      expect(f.requests.last, {'schemaVersion': 1, 'allowScmCache': true});
+      expect(f.reads, 3);
+      f.hallReady = false;
+      await f.hall(0);
+      await tester.pump();
+      final afterDisconnect = f.reads;
+      await tester.pump(const Duration(seconds: 59));
+      expect(f.reads, afterDisconnect);
+      await tester.pump(const Duration(seconds: 1));
+      expect(f.reads, afterDisconnect + 1);
     } finally {
       f.disposeController();
     }

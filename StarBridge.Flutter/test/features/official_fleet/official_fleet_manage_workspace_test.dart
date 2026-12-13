@@ -1,4 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:starbridge_flutter/features/common/organization_announcement_management_port.dart';
+import 'package:starbridge_flutter/features/common/organization_communication.dart';
+import 'package:starbridge_flutter/features/common/organization_communication_port.dart';
+import 'package:starbridge_flutter/features/common/organization_hangar_sharing.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_manage_workspace.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_models.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_rally.dart';
+import 'package:starbridge_flutter/features/settings/organization_personal_settings.dart';
+
+import '../common/organization_announcement_management_session_test.dart'
+    show FixtureManagementPort;
+import '../communities/community_announcements_controller_test.dart'
+    show AnnouncementsFake;
+import '../friends/social_layout_test.dart' show app, size;
+import 'official_fleet_governance_management_test.dart'
+    show AuthorityFake, ManagementFake, sample;
+
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
@@ -60,11 +77,197 @@ OrganizationGovernancePane _pane(String id) => OrganizationGovernancePane(
   ),
 );
 
+class _WorkspaceAuthority extends AuthorityFake {
+  _WorkspaceAuthority(super.management) : super(delegate: true, audit: true);
+
+  @override
+  Future<OrganizationGovernanceContext> read(String source) async {
+    final value = await super.read(source);
+    return OrganizationGovernanceContext.parse({
+      ...sample('context-never-activated.bridge'),
+      'capabilities': [
+        for (final decision in value.capabilities)
+          {
+            'capability': decision.key,
+            'state': decision.key == 'announcements.manage'
+                ? 'allowed'
+                : decision.state.name,
+            'reason': decision.key == 'announcements.manage'
+                ? 'explicitRootControl'
+                : decision.reason,
+          },
+      ],
+      'rootAuthority': {
+        'providerState': value.rootProviderState,
+        'controls': [
+          for (final decision in value.rootControls)
+            {
+              'action': decision.key,
+              'state': decision.state.name,
+              'reason': decision.reason,
+            },
+        ],
+      },
+    }, source);
+  }
+}
+
+class _WorkspaceAnnouncements extends AnnouncementsFake
+    implements OrganizationCommunicationPort {
+  @override
+  bool get chatAvailable => false;
+  @override
+  bool get announcementsAvailable => true;
+  @override
+  Future<OrganizationCommunicationContext> open() async =>
+      OrganizationCommunicationContext('a' * 32, 'Fleet');
+  @override
+  Future<void> close() => changes.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _AnnouncementManagement extends FixtureManagementPort {
+  @override
+  Future<OrganizationAnnouncementEditor> readEditor(String sourceRef) async =>
+      OrganizationAnnouncementEditor.parse({
+        'schemaVersion': 1,
+        'state': 'available',
+        'sourceRef': sourceRef,
+        'editRef': 'e' * 32,
+        'revision': 30,
+        'allowedActions': ['publish'],
+        'current': null,
+      }, sourceRef);
+}
+
+class _WorkspaceRally extends Fake implements OfficialFleetRallyPort {
+  @override
+  bool get available => true;
+  @override
+  Future<OfficialFleetRallySnapshot> read(
+    String sourceRef, {
+    required bool online,
+  }) async => const OfficialFleetRallySnapshot(onlineCount: 1, rally: null);
+  @override
+  Future<OfficialFleetRallyEligibility> eligibility(String sourceRef) async =>
+      const OfficialFleetRallyEligibility(
+        canStart: true,
+        onlineCount: 1,
+        remainingThisHour: 2,
+      );
+}
+
+class _Hangar extends Fake implements OrganizationHangarSharingPort {
+  @override
+  bool get available => true;
+}
+
 void main() {
   Finder nav(String id) =>
       find.byKey(ValueKey('official-fleet-settings-nav-$id'));
   final permissions = find.byKey(
     const Key('official-fleet-governance-content'),
+  );
+
+  testWidgets(
+    'main fleet settings groups personal and authorized team panes in order',
+    (tester) async {
+      size(tester, const Size(1440, 1000));
+      const source = 'officialFleet:7';
+      const fleet = OfficialFleetSummary(
+        sourceRef: source,
+        sid: 'TEST',
+        name: 'Fleet',
+        officialRankName: 'Commander',
+        officialRankValue: 1,
+      );
+      final projection = OfficialFleetProjection.fromSnapshot(
+        OfficialFleetSnapshot.available(
+          fleet: fleet,
+          freshness: OfficialFleetFreshness.live,
+          resourceVersion: 1,
+          observedAtUtc: DateTime.utc(2026),
+        ),
+      );
+      final management = ManagementFake();
+      final announcementPort = _AnnouncementManagement();
+      final communication =
+          OrganizationCommunication((_) => _WorkspaceAnnouncements())
+            ..configureGovernance(
+              owner: management,
+              create: () => _WorkspaceAuthority(management),
+            )
+            ..configureAnnouncementManagement(
+              owner: announcementPort,
+              create: () => announcementPort,
+            );
+      final rally = OfficialFleetRallyController(
+        _WorkspaceRally(),
+        countedOnline: () => true,
+      );
+      addTearDown(management.changes.close);
+      addTearDown(communication.dispose);
+      addTearDown(rally.dispose);
+      rally.bind(source);
+      await communication.open(source);
+      await rally.refresh(eligibility: true);
+      await tester.pumpWidget(
+        app(
+          OrganizationPersonalSettings(
+            privacy: null,
+            notificationSources: () =>
+                throw StateError('The notification pane is not selected'),
+            child: OfficialFleetManageWorkspace(
+              fleet: fleet,
+              projection: projection,
+              communication: communication,
+              rally: rally,
+              hangarSharingPort: _Hangar(),
+              onBack: () async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final order = [
+        nav('overview'),
+        find.text('我自己'),
+        nav('permissions'),
+        nav('sharing'),
+        nav('notifications'),
+        find.text('团队管理'),
+        nav('announcements'),
+        nav('rally'),
+        nav('roles'),
+        nav('ranks'),
+        nav('audit'),
+      ];
+      for (final item in order) {
+        expect(item, findsOneWidget);
+      }
+      final positions = order
+          .map((item) => tester.getTopLeft(item).dy)
+          .toList();
+      expect(positions, orderedEquals(positions.toList()..sort()));
+      expect(positions.toSet(), hasLength(order.length));
+      expect(nav('privacy'), findsNothing);
+      expect(
+        find.byKey(const Key('organization-personal-result')),
+        findsNothing,
+      );
+      final outcomes = find.byKey(
+        const Key('official-fleet-announcement-outcomes'),
+      );
+      expect(outcomes, findsNothing);
+      await tester.tap(nav('announcements'));
+      await tester.pumpAndSettle();
+      expect(outcomes, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      rally.bind(null);
+    },
   );
 
   testWidgets('a narrow layout offers the sections in a list', (tester) async {

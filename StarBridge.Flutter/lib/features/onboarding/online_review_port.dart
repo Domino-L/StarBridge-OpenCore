@@ -141,6 +141,12 @@ abstract interface class OnlineReviewGameIdentitySource {
   GameIdentityVerificationPort get gameIdentity;
 }
 
+/// Recovery commands used by the online restore dialog.
+abstract interface class OnlineReviewRecoveryPort {
+  Future<OnlineReviewSnapshot> realignAndRead();
+  Future<OnlineReviewSnapshot> cancelPending();
+}
+
 abstract interface class OnlineReviewPort {
   Stream<void> get invalidations;
   Future<OnlineReviewSnapshot> read();

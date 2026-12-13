@@ -181,7 +181,7 @@ internal static partial class S2CompatibilityReadTests
             else pending.SetResult(Coordinator.LinkedProjection);
             var outcomes = await Task.WhenAll(calls.Select(CaptureRead073));
             Check(fixture.Coordinator.Reads == 1, "Three concurrent callers must issue only one compatibility request");
-            Check(!entries.Any(e => e.Stage == "owner-observe" && e.Code == "code=stale") &&
+            Check(!entries.Any(e => e.Stage == "owner-observe" && e.Code.StartsWith("code=stale", StringComparison.Ordinal)) &&
                 entries.Count(e => e.Stage == "owner-compat") == (fail ? 1 : 0) &&
                 fixture.Relay.Calls == (fail ? 0 : 1) && fixture.Relay.Resets == (fail ? 1 : 0),
                 "Joined callers must not duplicate relay work, resets, failure logs or stale observations");
@@ -258,7 +258,7 @@ internal static partial class S2CompatibilityReadTests
 
         internal OwnerFixture073()
         {
-            Host = new(new OAuthPkceClient(new ScmHttpClient(new OfflineScm()), new Vault(), ScmOAuthOptions.CreateDefault()),
+            Host = new(new OAuthPkceClient(new ScmHttpClient(new OfflineScm()), new Vault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(_root), "development", () => null, initialSession: Session,
                 compatibilityReader: new(Coordinator, Relay), legacyPasswordLogin: _legacy) { LocalDataOwnerClock = Clock };
         }

@@ -277,6 +277,7 @@ class _PasswordRecoveryDialogState extends State<PasswordRecoveryDialog> {
                           keyboardType: TextInputType.emailAddress,
                           autocorrect: false,
                           decoration: InputDecoration(labelText: text('email')),
+                          contextMenuBuilder: starBridgeTextContextMenu,
                         ),
                       ),
                       SizedBox(height: tokens.space.sm),
@@ -306,6 +307,7 @@ class _PasswordRecoveryDialogState extends State<PasswordRecoveryDialog> {
                             LengthLimitingTextInputFormatter(6),
                           ],
                           decoration: InputDecoration(labelText: text('code')),
+                          contextMenuBuilder: starBridgeTextContextMenu,
                         ),
                       ),
                       SizedBox(height: tokens.space.sm),
@@ -326,6 +328,7 @@ class _PasswordRecoveryDialogState extends State<PasswordRecoveryDialog> {
                             labelText: text('password'),
                             helperText: text('passwordHint'),
                           ),
+                          contextMenuBuilder: starBridgeTextContextMenu,
                         ),
                       ),
                       SizedBox(height: tokens.space.sm),
@@ -343,6 +346,7 @@ class _PasswordRecoveryDialogState extends State<PasswordRecoveryDialog> {
                           decoration: InputDecoration(
                             labelText: text('confirmPassword'),
                           ),
+                          contextMenuBuilder: starBridgeTextContextMenu,
                         ),
                       ),
                       if (_busy) ...[

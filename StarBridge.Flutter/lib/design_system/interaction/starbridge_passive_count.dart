@@ -11,12 +11,17 @@ class StarBridgePassiveCount extends StatelessWidget {
     this.style,
     this.valueKey,
     this.unknown = '—',
+    this.markerOverlay = false,
     super.key,
   });
   final int? value;
   final TextStyle? style;
   final Key? valueKey;
   final String unknown;
+
+  /// Scan's ▲/▼ is overlaid instead of laid out (0.7.4 TODO 42): labels
+  /// next to the number never move.
+  final bool markerOverlay;
 
   @override
   Widget build(BuildContext context) => StarBridgeInteractionRegion(
@@ -36,6 +41,7 @@ class StarBridgePassiveCount extends StatelessWidget {
           style: style,
           coalesceDataUpdates: true,
           source: InteractionSource.programmatic,
+          markerOverlay: markerOverlay,
         );
       },
     ),

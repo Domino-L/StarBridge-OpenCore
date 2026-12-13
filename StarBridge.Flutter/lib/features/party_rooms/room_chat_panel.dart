@@ -1,9 +1,14 @@
 import 'dart:async';
 
-import '../common/user_interaction.dart';
+import '../common/chat_bubble_skin_source.dart';
+import '../common/chat_message_grouping.dart';
+
+import '../common/chat_reply_widgets.dart';
+import '../common/user_avatar_menu.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
@@ -26,6 +31,14 @@ import '../direct_messages/chat_message_bubble.dart';
 import 'room_chat_composer.dart';
 import '../direct_messages/communication_time_formatter.dart';
 import '../communities/community_invitation_card.dart';
+
+ChatMessageGroupEntry? _groupEntry(RoomChatMessage message, String? selfRef) {
+  final senderRef = message.isSelf ? selfRef : message.userRef;
+  if (message.kind != 'player' || (!message.isSelf && senderRef == null)) {
+    return null;
+  }
+  return (senderRef: senderRef, isSelf: message.isSelf, time: message.time);
+}
 
 class RoomChatPanel extends StatefulWidget {
   const RoomChatPanel({
@@ -240,81 +253,136 @@ class _RoomChatPanelState extends State<RoomChatPanel> {
                             time: message.time,
                           );
                         }
-                        return ChatMessageBubble(
-                          key: ValueKey(message.id),
-                          incoming: !message.isSelf,
-                          sender: message.sender,
-                          avatar: message.avatar,
-                          userTarget: message.userRef == null
-                              ? null
-                              : UserTarget(
-                                  'room',
-                                  message.userRef!,
-                                  query: message.gameId,
-                                ),
-                          time: time,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (message.text.isNotEmpty)
-                                SelectableText(message.text),
-                              if (message.communityInvitation
-                                  case final invitation?)
-                                CommunityInvitationCard(
-                                  value: invitation,
-                                  busy: _openingInvite,
-                                  onOpen: widget.openCommunityInvite == null
-                                      ? null
-                                      : () => unawaited(
-                                          _openInvitation(
-                                            invitation.inviteCode,
-                                          ),
-                                        ),
-                                )
-                              else if (message.attachment
-                                  case final attachment?)
-                                Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Text(
-                                        attachment['title'] as String? ?? '',
-                                      ),
-                                      Text(
-                                        attachment['summary'] as String? ?? '',
-                                      ),
-                                      if (attachment['kind'] ==
-                                              'overlay_preset' &&
-                                          module.presetsAvailable)
-                                        Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: StarBridgeActionButton(
-                                            kind: StarBridgeActionKind.quiet,
-                                            onActivate: (source) =>
-                                                roomPresetDialog(
-                                                  context,
-                                                  module,
-                                                  message: message,
-                                                  source: source,
-                                                ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                const StarBridgeIcon(
-                                                  StarBridgeIconSemantic.add,
-                                                ),
-                                                const SizedBox(width: 8),
-                                                Text(t('importPreset')),
-                                              ],
+                        final previous = index == 0
+                            ? null
+                            : module.messages[index - 1];
+                        final selfRef = ChatBubbleSkinSourceScope.selfOf(
+                          context,
+                        );
+                        final current = _groupEntry(message, selfRef);
+                        final firstUnread = module.firstUnreadSequence;
+                        final continued =
+                            current != null &&
+                            chatMessageContinues(
+                              previous == null
+                                  ? null
+                                  : _groupEntry(previous, selfRef),
+                              current,
+                              breakBefore:
+                                  chatMessageNewDay(
+                                    previous?.time,
+                                    message.time,
+                                  ) ||
+                                  (firstUnread != null &&
+                                      previous != null &&
+                                      previous.sequence < firstUnread &&
+                                      message.sequence >= firstUnread),
+                            );
+                        return ChatBubbleSkinBinding(
+                          key: ValueKey(('room-bubble', message.id)),
+                          senderRef: message.isSelf
+                              ? selfRef ?? message.userRef
+                              : message.userRef,
+                          builder: (context, skin) => ChatMessageBubble(
+                            skin: skin,
+                            sentAt: message.time,
+                            motionId: ('room', module.roomId, message.id),
+                            key: ValueKey(message.id),
+                            incoming: !message.isSelf,
+                            continued: continued,
+                            sender: message.sender,
+                            avatar: message.avatar,
+                            userTarget: message.userRef == null
+                                ? null
+                                : UserTarget(
+                                    'room',
+                                    message.userRef!,
+                                    query: message.gameId,
+                                  ),
+                            time: time,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // Right-click: copy (or the selection) and,
+                                // for others' messages, their profile.
+                                if (message.text.isNotEmpty)
+                                  ChatHoverActions(
+                                    onReply: null,
+                                    copyText: message.text,
+                                    senderName: message.sender,
+                                    onViewProfile:
+                                        message.isSelf ||
+                                            message.userRef == null
+                                        ? null
+                                        : userProfileOpener(
+                                            context,
+                                            UserTarget(
+                                              'room',
+                                              message.userRef!,
+                                              query: message.gameId,
                                             ),
                                           ),
-                                        ),
-                                    ],
+                                    child: ChatMentionText(message.text),
                                   ),
-                                ),
-                            ],
+                                if (message.communityInvitation
+                                    case final invitation?)
+                                  CommunityInvitationCard(
+                                    value: invitation,
+                                    busy: _openingInvite,
+                                    onOpen: widget.openCommunityInvite == null
+                                        ? null
+                                        : () => unawaited(
+                                            _openInvitation(
+                                              invitation.inviteCode,
+                                            ),
+                                          ),
+                                  )
+                                else if (message.attachment
+                                    case final attachment?)
+                                  Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Text(
+                                          attachment['title'] as String? ?? '',
+                                        ),
+                                        Text(
+                                          attachment['summary'] as String? ??
+                                              '',
+                                        ),
+                                        if (attachment['kind'] ==
+                                                'overlay_preset' &&
+                                            module.presetsAvailable)
+                                          Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: StarBridgeActionButton(
+                                              kind: StarBridgeActionKind.quiet,
+                                              onActivate: (source) =>
+                                                  roomPresetDialog(
+                                                    context,
+                                                    module,
+                                                    message: message,
+                                                    source: source,
+                                                  ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const StarBridgeIcon(
+                                                    StarBridgeIconSemantic.add,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(t('importPreset')),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         );
                       },

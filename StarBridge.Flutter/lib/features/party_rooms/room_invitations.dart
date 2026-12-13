@@ -1,3 +1,5 @@
+import '../common/optional_user_reference.dart';
+
 final class RoomInvitation {
   const RoomInvitation({
     required this.id,
@@ -6,8 +8,12 @@ final class RoomInvitation {
     required this.inviter,
     required this.recipient,
     required this.expiresAt,
+    this.inviterRef,
+    this.inviterGameId = '',
   });
   final String id, roomId, title, inviter, recipient;
+  final String? inviterRef;
+  final String inviterGameId;
   final DateTime expiresAt;
 }
 
@@ -16,8 +22,9 @@ final class RoomInviteTarget {
     this.reference,
     this.name, {
     this.alreadyInvited = false,
+    this.gameId = '',
   });
-  final String reference, name;
+  final String reference, name, gameId;
   final bool alreadyInvited;
 }
 
@@ -45,14 +52,14 @@ List<RoomInvitation> parseInvitations(Object? raw) {
     final item = value as Map;
     final id = text(item, 'invitationId');
     if (id.isEmpty || !seen.add(id)) throw const FormatException();
+    final inviterGameId = text(item, 'inviterGameId');
     return RoomInvitation(
       id: id,
       roomId: text(item, 'roomId'),
       title: text(item, 'roomTitle'),
-      inviter: roomPersonName(
-        text(item, 'inviterCallsign'),
-        text(item, 'inviterGameId'),
-      ),
+      inviter: roomPersonName(text(item, 'inviterCallsign'), inviterGameId),
+      inviterRef: optionalUserReference(item['inviterRef']),
+      inviterGameId: inviterGameId,
       recipient: roomPersonName(
         text(item, 'recipientCallsign'),
         text(item, 'recipientGameId'),

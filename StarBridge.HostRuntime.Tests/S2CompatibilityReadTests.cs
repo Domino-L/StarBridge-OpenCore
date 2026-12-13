@@ -52,7 +52,7 @@ internal static partial class S2CompatibilityReadTests
             var coordinator = new Coordinator();
             var ownershipClock = new OwnershipClock();
             using var reader = new S2CompatibilityReader(coordinator, new Relay());
-            using var host = new ScmAccountBridgeHost(new OAuthPkceClient(new ScmHttpClient(new OfflineScm()), new Vault(), ScmOAuthOptions.CreateDefault()),
+            using var host = new ScmAccountBridgeHost(new OAuthPkceClient(new ScmHttpClient(new OfflineScm()), new Vault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(), "development", () => null, initialSession: session,
                 compatibilityReader: reader, legacyPasswordLogin: legacy) { LocalDataOwnerClock = ownershipClock };
             using var runtime = new AccountBridgeRuntime(host,
@@ -265,7 +265,7 @@ internal static partial class S2CompatibilityReadTests
                 var coordinator = new Coordinator { Failure = true };
                 using var reader = new S2CompatibilityReader(coordinator, new Relay());
                 using var host = new ScmAccountBridgeHost(new OAuthPkceClient(new ScmHttpClient(new OfflineScm()),
-                    new Vault(), ScmOAuthOptions.CreateDefault()), new ScmProfileCacheStore(), "development", () => null,
+                    new Vault(), RelayTestOptions.Create()), new ScmProfileCacheStore(), "development", () => null,
                     initialSession: session, compatibilityReader: reader, legacyPasswordLogin: legacy);
                 store.ResolveOwner = host.ResolveLocalDataOwner;
                 var sent = new List<System.Text.Json.JsonElement>();
@@ -396,7 +396,7 @@ internal static partial class S2CompatibilityReadTests
         }
     }
     private static ScmAccountBridgeHost Host(ScmOAuthSession session, S2CompatibilityReader reader) => new(
-        new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+        new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
         new ScmProfileCacheStore(), "development", () => null, initialSession: session, compatibilityReader: reader);
     private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
     private sealed class Vault : ITokenVault

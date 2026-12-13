@@ -42,6 +42,7 @@ internal sealed partial class CommunityClient
                 var announcements = await NotificationAnnouncements(bearer, code, false, false, current, token, announcementBudget.Token);
                 sources[i] = sources[i] with { Announcements = announcements,
                     AnnouncementIdentity = "community:" + code.ToUpperInvariant(),
+                    OrganizationCode = code,
                     AnnouncementSource = announcements == null ? null : NotificationAnnouncementTarget(code, scope, sources[i].Name) };
             }
             current(); token.ThrowIfCancellationRequested();

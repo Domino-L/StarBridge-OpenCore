@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -8,26 +9,29 @@ import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/icons/starbridge_icon.dart';
-import '../../design_system/interaction/starbridge_native_icon_action.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import '../../design_system/interaction/starbridge_refresh_action.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../account/account_models.dart';
-import '../common/social_read_activity.dart';
-import 'achievement_collection_view.dart';
 import 'achievement_sources.dart';
 import 'achievement_catalog.dart';
 import 'achievement_collection_controller.dart';
 import 'achievement_collection_session.dart';
 import 'achievement_collection_port.dart';
 import 'achievement_detail.dart';
+import 'achievement_points.dart';
+import 'achievement_hall_scene.dart';
+import 'achievement_hall_toolbar.dart';
+import 'achievement_order_control.dart';
+import 'achievement_hall_view.dart';
+import '../../design_system/styles/achievement_hall_palette.dart';
 import 'swift_leaderboard.dart';
 import 'achievement_idea_form.dart';
 import 'achievement_ideas_port.dart';
+import 'achievement_status_lines.dart';
 import '../onboarding/connection_mode_port.dart';
 
 class AchievementsPage extends StatefulWidget {
@@ -81,14 +85,16 @@ class _AchievementsPageState extends State<AchievementsPage> {
     if (mounted) setState(() {});
   }
 
-  late final ScrollController _scroll;
+  // User 12-04: the hall is the only view.
+  final _hallScroll = ScrollController(keepScrollOffset: false);
+  late int _generation;
   bool _ownsCollection = true;
   int _viewEpoch = 0;
   int _refreshPhase = 0;
   InteractionSource _refreshSource = InteractionSource.programmatic;
   InteractionSource? _admittingRefreshSource;
-  bool _restoringScroll = false;
-  final _focusNodes = <String, FocusNode>{};
+  final _hallFocusNodes = <String, FocusNode>{};
+  String? _hallReach;
   final _ownedRoutes = <StarBridgeDialogRoute<dynamic>>{};
   final _ideaRoutes = <StarBridgeDialogRoute<dynamic>>{};
   final _detailRoutes = <StarBridgeDialogRoute<dynamic>>{};
@@ -102,15 +108,13 @@ class _AchievementsPageState extends State<AchievementsPage> {
   @override
   void initState() {
     super.initState();
-    _scroll = ScrollController(
-      initialScrollOffset: widget.session?.scrollOffset ?? 0,
-    );
-    _scroll.addListener(_rememberScroll);
+    _generation = widget.account.value.generation;
     _connect();
     widget.account.addListener(_onAccountChanged);
   }
 
   void _connect() {
+    _hallReach = null;
     _refreshPhase++;
     _refreshSource = InteractionSource.programmatic;
     _ownsCollection = widget.session == null;
@@ -138,12 +142,6 @@ class _AchievementsPageState extends State<AchievementsPage> {
     unawaited(widget.session?.activate());
   }
 
-  void _rememberScroll() {
-    if (!_restoringScroll && _scroll.hasClients) {
-      widget.session?.rememberScroll(_scroll.offset, expectedEpoch: _viewEpoch);
-    }
-  }
-
   @override
   void didUpdateWidget(AchievementsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -162,7 +160,7 @@ class _AchievementsPageState extends State<AchievementsPage> {
       _collection.removeListener(_onCollectionChanged);
       if (_ownsCollection) _collection.dispose();
       _connect();
-      _restoreScroll();
+      _generation = widget.account.value.generation;
     }
   }
 
@@ -192,6 +190,13 @@ class _AchievementsPageState extends State<AchievementsPage> {
   }
 
   void _onAccountChanged() {
+    final current = widget.account.value.generation;
+    if (_generation != current) {
+      setState(() {
+        _generation = current;
+        _hallReach = null;
+      });
+    }
     if (_ideaRoutes.isNotEmpty &&
         (widget.account.value.generation != _ideaGeneration ||
             widget.account.value.sessionState !=
@@ -254,10 +259,8 @@ class _AchievementsPageState extends State<AchievementsPage> {
           _admittingRefreshSource ?? InteractionSource.programmatic;
     }
     final epoch = widget.session?.viewEpoch ?? 0;
-    if (epoch != _viewEpoch) {
-      _viewEpoch = epoch;
-      _restoreScroll();
-    }
+    if (_viewEpoch != epoch) _hallReach = null;
+    _viewEpoch = epoch;
     if (widget.mode != null && !widget.mode!.allowsOnlineTraffic) {
       _dismissIdea();
     }
@@ -288,30 +291,11 @@ class _AchievementsPageState extends State<AchievementsPage> {
     final previous = _admittingRefreshSource;
     _admittingRefreshSource = source;
     try {
-      unawaited(_collection.refresh());
-      unawaited(_scm?.refresh());
+      unawaited(_collection.refresh(user: true));
+      unawaited(_scm?.refresh(user: true));
     } finally {
       _admittingRefreshSource = previous;
     }
-  }
-
-  void _restoreScroll() {
-    final epoch = _viewEpoch;
-    final offset = widget.session?.scrollOffset ?? 0;
-    _restoringScroll = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && epoch == _viewEpoch && _scroll.hasClients) {
-        _scroll.jumpTo(offset.clamp(0.0, _scroll.position.maxScrollExtent));
-        _restoringScroll = false;
-        _rememberScroll();
-      }
-    });
-  }
-
-  String _syncTime(BuildContext context, DateTime at) {
-    final local = at.toLocal();
-    final labels = MaterialLocalizations.of(context);
-    return '${labels.formatShortDate(local)} ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
   }
 
   Future<void> _inspect(
@@ -319,11 +303,16 @@ class _AchievementsPageState extends State<AchievementsPage> {
     List<AchievementDefinition> order,
   ) async {
     if (_detailRoute != null) return;
+    // Clearing reach reparents its eager rows, so do it while opening details,
+    // never while restoring focus to an offscreen card after closing them.
+    setState(() => _hallReach = null);
     final collection = _state;
     final selected = ValueNotifier(definition);
     _detailSelectedId = definition.id;
     selected.addListener(() => _detailSelectedId = selected.value.id);
-    final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+    final scroll = _hallScroll;
+    final focusNodes = _hallFocusNodes;
+    final offset = scroll.hasClients ? scroll.offset : 0.0;
     final epoch = _viewEpoch;
     final route = StarBridgeDialogRoute<void>(
       data:
@@ -378,15 +367,28 @@ class _AchievementsPageState extends State<AchievementsPage> {
     unawaited(route.completed.then((_) => selected.dispose()));
     if (!mounted) return;
     if (identical(_detailRoute, route)) _detailRoute = null;
-    if (_collection.value.generation == collection.generation &&
+    if (widget.account.value.generation == collection.generation &&
+        _collection.value.generation == collection.generation &&
         epoch == _viewEpoch) {
-      _focusNodes[lastId]?.requestFocus();
+      // Cards far out of view are not built; build the one that takes focus.
+      if (focusNodes[lastId]?.context == null) {
+        setState(() => _hallReach = lastId);
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted ||
+            widget.account.value.generation != collection.generation ||
+            _collection.value.generation != collection.generation ||
+            epoch != _viewEpoch) {
+          return;
+        }
+      }
+      focusNodes[lastId]?.requestFocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
+            widget.account.value.generation == collection.generation &&
             _collection.value.generation == collection.generation &&
             epoch == _viewEpoch &&
-            _scroll.hasClients) {
-          _scroll.jumpTo(offset.clamp(0.0, _scroll.position.maxScrollExtent));
+            scroll.hasClients) {
+          scroll.jumpTo(offset.clamp(0.0, scroll.position.maxScrollExtent));
         }
       });
     }
@@ -405,10 +407,9 @@ class _AchievementsPageState extends State<AchievementsPage> {
     widget.account.removeListener(_onAccountChanged);
     _disconnectScm();
     _collection.removeListener(_onCollectionChanged);
-    _rememberScroll();
     if (_ownsCollection) _collection.dispose();
-    _scroll.dispose();
-    for (final node in _focusNodes.values) {
+    _hallScroll.dispose();
+    for (final node in _hallFocusNodes.values) {
       node.dispose();
     }
     super.dispose();
@@ -422,19 +423,6 @@ class _AchievementsPageState extends State<AchievementsPage> {
       listenable: Listenable.merge([widget.account, _collection, ?_scm]),
       builder: (context, _) {
         final state = _state;
-        final earned = _catalog.where((d) => state.isEarned(d.id)).toList();
-        final earnedCount = state.isReady && state.unknownIds.isEmpty
-            ? '${earned.length}'
-            : '—';
-        final content = AchievementCollectionView(
-          catalog: _catalog,
-          collection: state,
-          header: _header(context, state, earnedCount),
-          scrollController: _scroll,
-          focusNodes: _focusNodes,
-          scope: widget.account.value.generation,
-          onInspect: _inspect,
-        );
         return LoadingContentProbe(
           route: '/achievements',
           status: switch (state.status) {
@@ -448,208 +436,155 @@ class _AchievementsPageState extends State<AchievementsPage> {
               LoadingContentStatus.unavailable,
           },
           items: state.isReady ? _catalog.length : 0,
-          child: content,
+          // User 12-04: the star chart runs behind the whole page, toolbar
+          // included.
+          child: CustomPaint(
+            painter: AchievementHallScenePainter(
+              AchievementHallPalette(light: !context.tokens.isDark),
+              journey: true,
+              framed: false,
+            ),
+            child: SizedBox.expand(
+              child: AchievementHallView(
+                key: ValueKey(_generation),
+                catalog: _catalog,
+                collection: state,
+                scrollController: _hallScroll,
+                focusNodes: _hallFocusNodes,
+                reachId: _hallReach,
+                onViewChanged: () => setState(() => _hallReach = null),
+                onInspect: _inspect,
+                actions: (shown) => _toolbarActions(context, state, shown),
+                notices: buildAchievementStatusLines(
+                  context,
+                  state,
+                  account: widget.account,
+                  mode: widget.mode,
+                  onSignIn: widget.onSignIn,
+                  collection: _collection,
+                  scm: _scm,
+                  refreshPhase: _refreshPhase,
+                  refreshSource: _refreshSource,
+                  onRefresh: _refresh,
+                ),
+              ),
+            ),
+          ),
         );
       },
     ),
   );
 
-  Widget _header(
-    BuildContext context,
-    AchievementCollection state,
-    String earnedCount,
-  ) {
-    final strings = AppStrings.of(context), tokens = context.tokens;
-    final summary = strings
-        .text('achievements.summary')
-        .replaceAll('{total}', '${_catalog.length}')
-        .split('{earned}');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 24,
-          runSpacing: 12,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  strings.text('navigation.achievements'),
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  strings.text('achievements.intro'),
-                  style: TextStyle(color: tokens.colors.textSecondary),
-                ),
-              ],
+  Widget _refreshAction(BuildContext context, AchievementCollection state) {
+    final strings = AppStrings.of(context);
+    final signedOut =
+        widget.mode?.snapshot.state == ConnectionModeState.local ||
+        widget.account.value.sessionState == AccountSessionState.signedOut ||
+        widget.account.value.sessionState ==
+            AccountSessionState.reauthorizationRequired;
+    return StarBridgeRefreshAction(
+      controlKey: const Key('achievement-refresh'),
+      label: strings.text('achievements.refresh'),
+      refreshing: state.isRefreshing,
+      refreshingLabel: strings.text('achievements.syncing'),
+      unavailableReason: _collection.canRefresh
+          ? null
+          : strings.text(
+              signedOut ? 'achievements.signedOut' : 'achievements.unavailable',
             ),
-            Wrap(
-              spacing: 16,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: summary.first),
-                      TextSpan(
-                        text: earnedCount,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: tokens.colors.textPrimary,
-                        ),
-                      ),
-                      TextSpan(text: summary.last),
-                    ],
-                  ),
-                  key: const Key('achievement-summary'),
-                  style: TextStyle(color: tokens.colors.textSecondary),
-                ),
-                StarBridgeNativeIconAction(
-                  controlKey: const Key('achievement-refresh'),
-                  label: strings.text('achievements.refresh'),
-                  constraints: const BoxConstraints.tightFor(
-                    width: 34,
-                    height: 34,
-                  ),
-                  padding: EdgeInsets.zero,
-                  onActivate: state.isRefreshing || !_collection.canRefresh
-                      ? null
-                      : _refresh,
-                  icon: const StarBridgeIcon(
-                    StarBridgeIconSemantic.refresh,
-                    size: 20,
-                  ),
-                ),
-                StarBridgeActionButton(
-                  controlKey: const Key('achievement-contribute'),
-                  onActivate:
-                      (widget.mode == null ||
-                              widget.mode!.allowsOnlineTraffic) &&
-                          (widget.account.value.sessionState ==
-                                  AccountSessionState.signedIn ||
-                              widget.onSignIn != null)
-                      ? (_) => _contribute()
-                      : null,
-                  child: Text(strings.text('achievements.idea.title')),
-                ),
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        Divider(height: 1, color: tokens.surfaces.panel.border),
-        if (state.isRefreshing) ...[
-          const SizedBox(height: 12),
-          if (resolveStarBridgeInteraction(context).reduceMotion)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                strings.text('achievements.syncing'),
-                key: const Key('achievement-refresh-static'),
-              ),
-            )
-          else
-            SocialReadActivity(
-              key: ValueKey(('achievement-refresh-wait', _refreshPhase)),
-              source: _refreshSource,
-              opening: false,
-              label: strings.text('achievements.syncing'),
-              height: 2,
-            ),
-        ],
-        if (state.refreshFailed && state.synchronizedAtUtc != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            strings
-                .text('achievements.syncFailedAt')
-                .replaceAll(
-                  '{time}',
-                  _syncTime(context, state.synchronizedAtUtc!),
-                ),
-            key: const Key('achievement-sync-failed'),
-            style: TextStyle(color: tokens.colors.warning),
-          ),
-        ],
-        if (state.cachedAtUtc case final at?) ...[
-          const SizedBox(height: 16),
-          Text(
-            strings
-                .text('achievements.offlineSnapshot')
-                .replaceAll('{time}', at.toLocal().toString()),
-            key: const Key('achievement-offline-notice'),
-          ),
-        ],
-        if (!state.isReady) ...[
-          const SizedBox(height: 16),
-          _RecordNotice(
-            status: state.status,
-            onSignIn:
-                widget.account.value.canLogin &&
-                    (widget.mode == null || widget.mode!.allowsOnlineTraffic)
-                ? widget.onSignIn
-                : null,
-          ),
-        ],
-        if (_scm != null && widget.account.value.isSignedIn) ...[
-          if (!_scm!.value.isReady || _scm!.value.refreshFailed) ...[
-            const SizedBox(height: 12),
-            Text(
-              'SCM · ${strings.text(_scm!.value.status == AchievementCollectionStatus.loading
-                  ? 'achievements.loading'
-                  : _scm!.value.isReady
-                  ? 'achievements.sourceSyncFailed'
-                  : 'achievements.unavailable')}',
-              key: const Key('achievement-scm-notice'),
-              style: TextStyle(color: tokens.colors.textSecondary),
-            ),
-          ],
-          if (state.isReady && !_collection.value.isReady) ...[
-            const SizedBox(height: 12),
-            Text(
-              '${strings.text('achievements.sourceBridge')} · ${strings.text(_collection.value.status == AchievementCollectionStatus.loading ? 'achievements.loading' : 'achievements.unavailable')}',
-              key: const Key('achievement-bridge-notice'),
-            ),
-          ],
-        ],
-        const SizedBox(height: 24),
-      ],
+      onRefresh: _refresh,
     );
   }
-}
 
-class _RecordNotice extends StatelessWidget {
-  const _RecordNotice({required this.status, this.onSignIn});
-  final AchievementCollectionStatus status;
-  final VoidCallback? onSignIn;
+  String _pointsSummary(
+    AppStrings strings,
+    AchievementCollection state,
+    List<AchievementDefinition> shown,
+  ) {
+    final total = shown.fold(0, (n, d) => n + achievementTotalPoints(d));
+    final known = shown.every((d) => state.isConfirmed(d.id));
+    final earned = shown.fold(
+      0,
+      (n, d) => n + achievementEarnedPoints(d, earned: state.isEarned(d.id)),
+    );
+    return strings
+        .text('achievements.points.group')
+        .replaceAll('{earned}', known ? '$earned' : '—')
+        .replaceAll('{total}', '$total');
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 12,
-      runSpacing: 8,
-      children: [
-        Text(
-          strings.text(switch (status) {
-            AchievementCollectionStatus.signedOut => 'achievements.signedOut',
-            AchievementCollectionStatus.loading => 'achievements.loading',
-            _ => 'achievements.unavailable',
-          }),
-          style: TextStyle(color: context.tokens.colors.textSecondary),
+  /// The right end of the toolbar row: totals, refresh, idea button.
+  AchievementToolbarActions _toolbarActions(
+    BuildContext context,
+    AchievementCollection state,
+    List<AchievementDefinition> shown,
+  ) {
+    final strings = AppStrings.of(context), tokens = context.tokens;
+    final theme = Theme.of(context).textTheme;
+    // Only what is shown has to be read; another source may still be out.
+    final known = shown.every((d) => state.isConfirmed(d.id));
+    final count = known
+        ? '${shown.where((d) => state.isEarned(d.id)).length}'
+        : '—';
+    final summary = strings
+        .text('achievements.summary')
+        .replaceAll('{total}', '${shown.length}')
+        .split('{earned}');
+    final points = _pointsSummary(strings, state, shown);
+    final idea = strings.text('achievements.idea.title');
+    double measure(String text, TextStyle? style) =>
+        AchievementOrderControl.textWidth(context, text, style);
+    final totals = math.max(
+      measure('${summary.first}$count${summary.last}', theme.bodyMedium),
+      measure(points, theme.bodySmall),
+    );
+    return AchievementToolbarActions(
+      // Totals, the 34 px refresh icon, the button with its padding.
+      width: totals + 34 + measure(idea, theme.labelLarge) + 40 + 2 * 12,
+      items: [
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: summary.first),
+                  TextSpan(
+                    text: count,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: tokens.colors.textPrimary,
+                    ),
+                  ),
+                  TextSpan(text: summary.last),
+                ],
+              ),
+              key: const Key('achievement-summary'),
+              style: theme.bodyMedium?.copyWith(
+                color: tokens.colors.textSecondary,
+              ),
+            ),
+            Text(
+              points,
+              key: const Key('achievement-total-points'),
+              style: theme.bodySmall?.copyWith(
+                color: tokens.colors.textSecondary,
+              ),
+            ),
+          ],
         ),
-        if (status == AchievementCollectionStatus.signedOut && onSignIn != null)
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
-            controlKey: const Key('achievement-sign-in'),
-            onActivate: onSignIn == null ? null : (_) => onSignIn!(),
-            child: Text(strings.text('achievements.signIn')),
-          ),
+        _refreshAction(context, state),
+        StarBridgeActionButton(
+          controlKey: const Key('achievement-contribute'),
+          onActivate:
+              (widget.mode == null || widget.mode!.allowsOnlineTraffic) &&
+                  (widget.account.value.sessionState ==
+                          AccountSessionState.signedIn ||
+                      widget.onSignIn != null)
+              ? (_) => _contribute()
+              : null,
+          child: Text(idea),
+        ),
       ],
     );
   }

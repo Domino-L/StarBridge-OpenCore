@@ -1,8 +1,19 @@
 import 'dart:convert';
 
+import '../../features/common/last_online_days.dart';
 import '../../platform/window/menu_read_feedback.dart';
 
 import 'menu_feature_view.dart';
+
+/// Reasons a restricted conversation view may carry (0.7.4 TODO 29).
+const menuRestrictedReasons = {
+  'confirming',
+  'recovering',
+  'expired',
+  'notOpened',
+  'signedOut',
+  'notFound',
+};
 
 typedef MenuConversation = ({
   String key,
@@ -26,6 +37,7 @@ final class MenuCommsView {
     this.name,
     this.avatar,
     this.ownAvatar,
+    this.bubbleItem,
     this.refreshing = false,
     this.readFeedback,
     this.profileKey,
@@ -46,17 +58,26 @@ final class MenuCommsView {
     this.notice = '',
     this.busy = false,
     this.conversationState = '',
+    this.presence,
+    this.lastOnlineDays,
     this.pageKey = '',
     this.attachments = const {},
     this.attachmentKeys = const {},
     this.invitation,
     this.inviteAvailable = false,
     this.archiveAvailable = false,
+    this.reason = '',
   });
   final String state;
+
+  /// Why a restricted view is restricted (0.7.4 TODO 29); empty = generic.
+  final String reason;
   final List<MenuConversation> rows;
   final String? name, avatar, profileKey;
   final String? ownAvatar;
+
+  /// D394: the signed-in user's equipped chat bubble item, drawn static.
+  final String? bubbleItem;
   final bool refreshing;
   final MenuReadFeedback? readFeedback;
   final bool request, hasOlder, olderPage;
@@ -73,7 +94,19 @@ final class MenuCommsView {
   final bool inviteAvailable;
   final bool archiveAvailable;
   final String notice, conversationState, pageKey;
+
+  /// A friend's status for the conversation header (11-27).
+  final String? presence;
+  final int? lastOnlineDays;
   final bool busy;
+
+  static String? _presence(Object? value) {
+    if (value == null) return null;
+    if (!const {'online', 'away', 'inGame', 'offline'}.contains(value)) {
+      throw const FormatException();
+    }
+    return value as String;
+  }
 
   static MenuCommsView parse(Object? wire) {
     try {
@@ -95,6 +128,9 @@ final class MenuCommsView {
         return MenuCommsView(
           data['state'] as String,
           readFeedback: MenuReadFeedback.parse(data['readFeedback']),
+          reason: menuRestrictedReasons.contains(data['reason'])
+              ? data['reason'] as String
+              : '',
         );
       }
       final rows = data['rows'] ?? const [];
@@ -222,6 +258,11 @@ final class MenuCommsView {
         notice: notice,
         refreshing: data['refreshing'] == true,
         ownAvatar: ownAvatar as String?,
+        bubbleItem: switch (data['bubbleItem']) {
+          final String id when id.startsWith('bubble.') && id.length <= 64 =>
+            id,
+          _ => null,
+        },
         busy: data['busy'] == true,
         attachments: attachments,
         attachmentKeys: attachmentKeys,
@@ -236,6 +277,8 @@ final class MenuCommsView {
           64,
         ),
         pageKey: _text({'value': data['pageKey'] ?? ''}, 'value', 64),
+        presence: _presence(data['presence']),
+        lastOnlineDays: readLastOnlineDays(data['lastOnlineDays']),
         receipts: Map.unmodifiable(receipts),
         readStatus: data['readStatus'] as String? ?? '',
         compose: data['compose'] == true,

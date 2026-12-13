@@ -216,17 +216,28 @@ public sealed partial class OAuthPkceClient
         }
     }
 
-    private static string SafeNotificationText(JsonElement row, string text)
-    {
-        var order = row.TryGetProperty("orderInfo", out var info) && info.ValueKind == JsonValueKind.Object ? info : default;
-        var legacy = TradeNotificationEvent.JavaStationText(row, MarketplaceTradePolicy.Number(row, "subType") ?? 0,
-            MarketplaceTradePolicy.Number(row, "type") == 0 && TradeNotificationEvent.TextField(row, "title") == "收货提醒");
-        foreach (var id in new[] { TradeNotificationEvent.TextField(row, "transactionId"),
-            TradeNotificationEvent.TextField(order, "transactionId"), legacy.Number,
+    private static JsonElement NotificationOrder(JsonElement row) =>
+        row.TryGetProperty("orderInfo", out var info) && info.ValueKind == JsonValueKind.Object ? info : default;
+
+    private static IEnumerable<string> NotificationIdentifiers(JsonElement row, JsonElement order, string templateNumber) =>
+        new[] { TradeNotificationEvent.TextField(row, "transactionId"),
+            TradeNotificationEvent.TextField(order, "transactionId"), templateNumber,
             TradeNotificationEvent.TextField(order, "orderNumber"),
             MarketplaceChat.Id(row, "userId").ToString(), MarketplaceChat.Id(row, "senderId").ToString(),
-            MarketplaceChat.Id(order, "traderId").ToString() }.Where(v => v.Length > 0 && v != "0"))
+            MarketplaceChat.Id(order, "traderId").ToString() }.Where(v => v.Length > 0 && v != "0");
+
+    private static string ReplaceNotificationIdentifiers(string text, IEnumerable<string> identifiers)
+    {
+        foreach (var id in identifiers)
             text = text.Replace(id, "…", StringComparison.OrdinalIgnoreCase);
-        return TradeNotificationEvent.SafeText(text);
+        return text;
+    }
+
+    private static string SafeNotificationText(JsonElement row, string text)
+    {
+        var order = NotificationOrder(row);
+        var legacy = TradeNotificationEvent.JavaStationText(row, MarketplaceTradePolicy.Number(row, "subType") ?? 0,
+            MarketplaceTradePolicy.Number(row, "type") == 0 && TradeNotificationEvent.TextField(row, "title") == "收货提醒");
+        return TradeNotificationEvent.SafeText(ReplaceNotificationIdentifiers(text, NotificationIdentifiers(row, order, legacy.Number)));
     }
 }

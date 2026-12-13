@@ -8,7 +8,7 @@ internal sealed partial class CommunityClient
     // The selected announcement surface has one old record. Other observed batches
     // remain bounded without N+1 requests or a second authorization cache.
     private async Task<OfficialAnnouncementRead> ReauthorizeOfficialAnnouncement(string bearer, Target target,
-        OfficialAnnouncementRead read, CancellationToken token)
+        OfficialAnnouncementRead read, long displayEpoch, Action current, CancellationToken token)
     {
         if (read.Updates.Length != 1 || !read.Updates[0].Found) return read;
         var observed = read.Updates[0]; var timeline = AnnouncementRevision(read.Page, "revision");
@@ -19,6 +19,7 @@ internal sealed partial class CommunityClient
         var record = observed.Address.Record; var source = "officialFleet:" + target.Code["OFFICIALFLEET:".Length..];
         // Optional identities may fail; this exact detail's original content admission
         // must succeed. Do not swallow membership/source/read errors as profile failure.
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var root = await OfficialAuthorJson(bearer, "/api/official-fleets/announcements/read", new
         {
             schemaVersion = 2,
@@ -40,6 +41,8 @@ internal sealed partial class CommunityClient
         foreach (var id in new[] { record.Author.AccountId, record.Editor.AccountId }) if (OfficialBid(id)) ids.Add(id);
         var hintValid = TryAuthorRefresh(root, out var upstreamRefresh);
         var fresh = hintValid ? AuthorIdentities(root, ids, detail: true) : new Dictionary<string, OfficialAuthorObservation>();
+        current(); token.ThrowIfCancellationRequested();
+        RecordRevokedOfficialChatAuthors(target.Scope, displayEpoch, started, fresh);
         var retained = read.Identities.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         foreach (var id in ids)
         {

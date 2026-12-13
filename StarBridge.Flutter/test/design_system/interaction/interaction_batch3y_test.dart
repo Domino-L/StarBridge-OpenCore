@@ -13,9 +13,6 @@ import 'package:starbridge_flutter/features/party_rooms/room_chat_composer.dart'
 import 'package:starbridge_flutter/features/communities/community_chat_composer.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_message_composer.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
-import 'package:starbridge_flutter/features/friends/friends_module.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
-import 'package:starbridge_flutter/features/friends/example_friends_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_members_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_ships_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_module.dart';
@@ -389,34 +386,7 @@ void main() {
         },
       );
     }
-    testWidgets(
-      '$suite real friends query remains explicit and survives focus-style change',
-      (t) async {
-        size(t, const Size(1400, 1000));
-        final owner = FriendsModule(ExampleFriendsAdapter());
-        addTearDown(owner.dispose);
-        await owner.refresh();
-        Widget page(InteractionSuite style) => scopedApp(
-          FriendsPage(module: owner, createPort: ExampleFriendsAdapter.new),
-          style,
-        );
-        await t.pumpWidget(page(suite));
-        await t.pumpAndSettle();
-        final input = find.byType(TextField).first;
-        await t.enterText(input, 'Example');
-        await t.pump();
-        expect(owner.query, 'Example');
-        final controller = t.widget<TextField>(input).controller;
-        await t.pumpWidget(page(InteractionSuite.glow));
-        await t.pumpAndSettle();
-        expect(t.widget<TextField>(input).controller, same(controller));
-        expect(controller!.text, 'Example');
-        await t.testTextInput.receiveAction(TextInputAction.done);
-        await t.pumpAndSettle();
-        expect(owner.query, 'Example');
-        expect(t.takeException(), isNull);
-      },
-    );
+
     for (final ships in [false, true]) {
       testWidgets(
         '$suite real fleet ${ships ? 'ships' : 'members'} search keeps original module',

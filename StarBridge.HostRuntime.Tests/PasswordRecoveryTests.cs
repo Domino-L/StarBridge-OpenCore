@@ -13,7 +13,7 @@ internal static class PasswordRecoveryTests
         using var client = new LegacyPasswordRecoveryClient(new Uri("http://127.0.0.1:5058/"), transport);
         var send = BridgePayload.From(new { schemaVersion = 1, email = " old@example.invalid " });
         var confirm = BridgePayload.From(new { schemaVersion = 1, email = "old@example.invalid", verificationCode = " 123456 ", newPassword = " synthetic-new-password " });
-        using var host = new ScmAccountBridgeHost(new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+        using var host = new ScmAccountBridgeHost(new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
             new ScmProfileCacheStore(), "development", () => null, passwordRecovery: client);
         using var runtime = new AccountBridgeRuntime(host);
         transport.Body = "{\"sent\":true,\"expiresInMinutes\":10}";

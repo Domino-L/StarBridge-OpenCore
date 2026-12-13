@@ -1,8 +1,11 @@
+import 'marketplace_control_label.dart';
 import 'dart:async';
 
 import '../../shared/guide/guide_scope.dart';
 
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
+import 'marketplace_banner_stat.dart';
 
 import '../../app/runtime/frame_governor.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
@@ -106,7 +109,7 @@ class _BannerState extends State<_Banner> {
             : marketTradeTime(context, profile);
         final stats = <Widget>[
           if (c.trades.supported)
-            _Stat(
+            MarketBannerStat(
               label: marketText(context, 'bannerTodo'),
               value: !c.trades.listLoaded || c.trades.listFailed ? '—' : c.trades.todoCountLabel,
               valueColor: !c.trades.listLoaded || c.trades.listFailed || c.trades.todo.isEmpty
@@ -115,7 +118,7 @@ class _BannerState extends State<_Banner> {
               note: !c.trades.listLoaded || c.trades.listFailed ? null : marketTextN(context, 'bannerActive', c.trades.activeCountLabel),
             ),
           if (c.myListingsSupported)
-            _Stat(
+            MarketBannerStat(
               label: marketText(context, 'myListings'),
               value: c.myListingsLoaded && c.myListingsError == null ? '${visible ?? '—'}' : '—',
               suffix: limit == null ? null : ' / $limit',
@@ -124,7 +127,7 @@ class _BannerState extends State<_Banner> {
                   : null,
             ),
           if (c.favorites.isNotEmpty)
-            _Stat(
+            MarketBannerStat(
               label: marketText(context, 'watchTab'),
               value: '${c.favorites.length}',
               note: c.watchChanged > 0
@@ -132,7 +135,7 @@ class _BannerState extends State<_Banner> {
                   : null,
             ),
           if (medium)
-            _Stat(
+            MarketBannerStat(
               label: marketText(context, 'bannerReputation'),
               value: point == null ? '—' : '★ $point',
               note: done == null
@@ -141,7 +144,7 @@ class _BannerState extends State<_Banner> {
             ),
           if (wide) ...[
             if (profile != null)
-              _Stat(
+              MarketBannerStat(
                 label: marketText(context, 'bannerWindow'),
                 value: open == null
                     ? (zonesKnown ? marketText(context, 'tradeWindowUnset') : '—')
@@ -342,84 +345,6 @@ abstract final class MarketplaceSurfaceColors {
   static const gold = MarketplacePalette.gold;
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat({
-    required this.label,
-    required this.value,
-    this.suffix,
-    this.note,
-    this.valueColor,
-    this.dot,
-    this.small = false,
-  });
-  final String label, value;
-  final String? suffix, note;
-  final Color? valueColor;
-  final bool? dot;
-  final bool small;
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final open = dot == true;
-    final color = dot == null
-        ? valueColor ?? t.colors.textPrimary
-        : open
-        ? t.colors.success
-        : t.colors.textSecondary;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(fontSize: 11.5, color: t.colors.textSecondary),
-          ),
-          const SizedBox(height: 3),
-          Text.rich(
-            TextSpan(
-              children: [
-                if (dot != null) TextSpan(text: open ? '● ' : '○ '),
-                TextSpan(text: value),
-                if (suffix != null)
-                  TextSpan(
-                    text: suffix,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: t.colors.textSecondary,
-                    ),
-                  ),
-              ],
-            ),
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: small ? 15 : 20,
-              height: 1.1,
-              fontWeight: FontWeight.w600,
-              fontFamily: small ? null : t.typography.monoFamily,
-              color: color,
-            ),
-          ),
-          if (note != null) ...[
-            const SizedBox(height: 3),
-            Text(
-              note!,
-              maxLines: 1,
-              overflow: fadeOverflow(context),
-              softWrap: false,
-              style: TextStyle(
-                fontSize: 11,
-                color: t.colors.textSecondary.withValues(alpha: .8),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 class _TabsBar extends StatelessWidget {
   const _TabsBar(this.c, {required this.search, required this.onRefresh});
   final MarketplaceController c;
@@ -477,7 +402,7 @@ class _TabsBar extends StatelessWidget {
         const SizedBox(width: 8),
         StarBridgeNativeIconAction(
           controlKey: const Key('market-refresh'),
-          label: marketText(context, 'refresh'),
+          label: marketText(context, onRefresh == null ? 'refreshing' : 'refresh'),
           constraints: const BoxConstraints.tightFor(width: 34, height: 34),
           style: IconButton.styleFrom(
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -485,6 +410,14 @@ class _TabsBar extends StatelessWidget {
           padding: EdgeInsets.zero,
           onActivate: onRefresh == null ? null : (_) => onRefresh!(),
           icon: const StarBridgeIcon(StarBridgeIconSemantic.refresh),
+        ),
+        // The icon already announces the busy state. Keep its visible reason
+        // and reserved width without exposing a second "Refreshing" node.
+        ExcludeSemantics(
+          child: MarketControlLabel(
+            onRefresh == null ? marketText(context, 'refreshing') : '',
+            reserve: [marketText(context, 'refreshing')],
+          ),
         ),
       ],
       const SizedBox(width: 4),
@@ -622,8 +555,8 @@ class _TabState extends State<_Tab> {
                         color: MarketplaceSurfaceColors.gold,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: Text(
-                        '$badge',
+                      child: MarketChangeText(
+                        '$badge', numeric: true,
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,

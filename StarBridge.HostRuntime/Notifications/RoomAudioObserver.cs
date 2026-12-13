@@ -5,21 +5,21 @@ using StarBridge.NativeBridge;
 
 // Observes only validated, successful domain reads. Never fetches data, keeps
 // message content, changes room state or retries a sound after a quiet period.
-internal sealed class RoomAudioObserver(TimeProvider? time = null)
+internal sealed class RoomAudioObserver(TimeProvider? time = null) : IRoomReminderSource
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private string? _owner, _hostRoom;
     private long _generation, _received;
     private DateTimeOffset? _serverTime;
     private HashSet<string> _ids = [];
-    internal int FreshInvitations { get; private set; }
-    internal int FreshApplications { get; private set; }
-    internal IReadOnlyList<string> FreshIds { get; private set; } = [];
-    internal TimeSpan FreshLifetime { get; private set; } = TimeSpan.Zero;
-    internal bool ContainsAll(IEnumerable<string> ids) => ids.All(_ids.Contains);
-    internal void Reset() { _owner = null; _serverTime = null; _ids.Clear(); _hostRoom = null; FreshIds = []; }
+    public int FreshInvitations { get; private set; }
+    public int FreshApplications { get; private set; }
+    public IReadOnlyList<string> FreshIds { get; private set; } = [];
+    public TimeSpan FreshLifetime { get; private set; } = TimeSpan.Zero;
+    public bool ContainsAll(IEnumerable<string> ids) => ids.All(_ids.Contains);
+    public void Reset() { _owner = null; _serverTime = null; _ids.Clear(); _hostRoom = null; FreshIds = []; }
 
-    internal bool Observe(BridgeEnvelope request, BridgeEnvelope response, long generation)
+    public bool Observe(BridgeEnvelope request, BridgeEnvelope response, long generation)
     {
         FreshInvitations = FreshApplications = 0;
         FreshIds = [];

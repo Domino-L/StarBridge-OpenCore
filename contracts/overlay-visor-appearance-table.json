@@ -1,0 +1,54 @@
+[
+  {
+    "id": "Visor",
+    "itemId": "visor.default",
+    "entitlement": null,
+    "savedSkin": "Visor",
+    "renderKind": "Default",
+    "cardImage": "Visor.png",
+    "hoverAnimation": null,
+    "noticeKey": null,
+    "hasAppearanceSettings": false,
+    "locksTheme": false,
+    "mediaOptional": false
+  },
+  {
+    "id": "NightShadow",
+    "itemId": "visor.nightshade-v2",
+    "entitlement": "overlay.skin.night-shadow",
+    "savedSkin": "NightShadow",
+    "renderKind": "Alternate",
+    "cardImage": null,
+    "hoverAnimation": null,
+    "noticeKey": "overlay.workspace.nightShadowNotice",
+    "hasAppearanceSettings": true,
+    "locksTheme": true,
+    "mediaOptional": false
+  },
+  {
+    "id": "Verdict",
+    "itemId": "visor.verdict-v2",
+    "entitlement": "overlay.skin.verdict",
+    "savedSkin": "Verdict",
+    "renderKind": "Alternate2",
+    "cardImage": "Verdict.png",
+    "hoverAnimation": "Verdict-transition.gif",
+    "noticeKey": "overlay.workspace.verdictNotice.body",
+    "hasAppearanceSettings": false,
+    "locksTheme": true,
+    "mediaOptional": true
+  },
+  {
+    "id": "NightfallSignal",
+    "itemId": "visor.nightfall-signal",
+    "entitlement": "overlay.skin.nightfall-signal",
+    "savedSkin": "NightfallSignal",
+    "renderKind": "Alternate3",
+    "cardImage": "NightfallSignal.png",
+    "hoverAnimation": null,
+    "noticeKey": null,
+    "hasAppearanceSettings": false,
+    "locksTheme": true,
+    "mediaOptional": true
+  }
+]

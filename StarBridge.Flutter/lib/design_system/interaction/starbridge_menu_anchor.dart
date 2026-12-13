@@ -4,30 +4,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../scrolling/starbridge_scroll_behavior.dart';
 import '../tokens/starbridge_tokens.dart';
+import 'menu_key_repeat_guard.dart';
 import 'starbridge_interaction_theme.dart';
+import 'starbridge_menu_entry.dart';
+import 'starbridge_menu_focus_return.dart';
+import 'starbridge_menu_layout.dart';
 
-/// A flat action menu row. Identity survives insertion/reordering; the caller
-/// owns enabled/selected values and the business result, including failures.
-@immutable
-class StarBridgeMenuEntry {
-  const StarBridgeMenuEntry({
-    required this.id,
-    required this.label,
-    required this.child,
-    this.onActivate,
-    this.selected,
-    this.controlKey,
-  });
-  final Object id;
-  final String label;
-  final Widget child;
-  final ValueChanged<InteractionSource>? onActivate;
-  final bool? selected;
-
-  /// Optional original render identity; the stable action/focus id stays [id].
-  final Key? controlKey;
-}
+export 'starbridge_menu_entry.dart';
 
 /// Approved floating-surface motion on the SDK's real overlay lifecycle.
 /// This is deliberately a flat menu, not a replacement for cascading menus.
@@ -43,6 +28,8 @@ class StarBridgeMenuAnchor extends StatelessWidget {
     this.retainExitContent = true,
     this.matchAnchorWidth = false,
     this.consumeOutsideTaps = false,
+    this.closeOnWindowDeactivate = false,
+    this.mergeContextSemantics = true,
     this.onOpen,
     this.onOpenWithSource,
     this.onClose,
@@ -72,6 +59,15 @@ class StarBridgeMenuAnchor extends StatelessWidget {
   /// underlying control or parent dialog barrier. Ordinary menus retain
   /// their existing pass-through policy unless the caller opts in.
   final bool consumeOutsideTaps;
+
+  /// Close an open menu at once when this window stops being the active one
+  /// (for example the game comes to the front). Right-click menus in the
+  /// main window opt in; overlay menus keep their native-viewport handling.
+  final bool closeOnWindowDeactivate;
+
+  /// False for rows with their own buttons (member rows): a container node
+  /// carries the menu action and the buttons stay separate reader nodes.
+  final bool mergeContextSemantics;
   final VoidCallback? onOpen;
 
   /// Presentation provenance for this actual open, after [onOpen]. This does
@@ -123,6 +119,24 @@ bool dismissStarBridgeMenus(BuildContext context) {
   return retired;
 }
 
+/// Lets a right-click wrapper inside a context menu's builder open the menu
+/// at the pointer. Only provided while [StarBridgeMenuAnchor.contextMenu].
+class StarBridgeContextMenuScope extends InheritedWidget {
+  const StarBridgeContextMenuScope._({
+    required this.openAt,
+    required super.child,
+  });
+
+  /// Opens the menu at a global pointer position; an open menu moves there.
+  final void Function(Offset globalPosition) openAt;
+
+  static StarBridgeContextMenuScope? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<StarBridgeContextMenuScope>();
+
+  @override
+  bool updateShouldNotify(StarBridgeContextMenuScope oldWidget) => false;
+}
+
 class _MenuCore extends StatefulWidget {
   const _MenuCore({required this.configuration});
   final StarBridgeMenuAnchor configuration;
@@ -131,10 +145,12 @@ class _MenuCore extends StatefulWidget {
 }
 
 class _MenuCoreState extends State<_MenuCore>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final _controller = MenuController();
   final _anchor = FocusNode(debugLabel: 'StarBridge-menu-anchor');
   final _rows = <Object, FocusNode>{};
+  final _focusBack = StarBridgeMenuFocusReturn();
+  bool get _refocus => config.contextMenu && config.closeOnWindowDeactivate;
   late final _animation = AnimationController(vsync: this)
     ..addStatusListener((status) {
       if (status == AnimationStatus.dismissed) _finishExit();
@@ -143,13 +159,14 @@ class _MenuCoreState extends State<_MenuCore>
   InteractionSource? _requestedOpenSource;
   InteractionSource _openingSource = InteractionSource.programmatic;
   VoidCallback? _hide;
-  bool _closing = false;
+  bool _closing = false, _placementScheduled = false, _observing = false;
   List<StarBridgeMenuEntry>? _exitEntries;
   Widget? _exitHeader;
-  int _generation = 0;
+  int _generation = 0, _placementGeneration = 0;
   bool? _menuAbove, _pendingAbove;
-  bool _placementScheduled = false;
-  int _placementGeneration = 0;
+  // Right-click point (anchor-local) and anchor size, scaled like the overlay.
+  Offset? _point;
+  Size? _pointSize;
 
   // The actual laid-out content (including metadata and large text) chooses
   // the side. Relay that side to the approved transition on the next frame;
@@ -186,6 +203,43 @@ class _MenuCoreState extends State<_MenuCore>
     super.initState();
     _anchor.addListener(_refresh);
     _syncRows();
+    _syncObserver();
+  }
+
+  // Only deactivation-closing menus watch the window, via one plain observer.
+  void _syncObserver() {
+    final want = config.closeOnWindowDeactivate;
+    if (want == _observing) return;
+    _observing = want;
+    if (want) {
+      WidgetsBinding.instance.addObserver(this);
+    } else {
+      WidgetsBinding.instance.removeObserver(this);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted ||
+        !config.closeOnWindowDeactivate ||
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.detached) {
+      return;
+    }
+    if (_controller.isOpen && !_closing) _close(InteractionSource.keyboard);
+  }
+
+  /// A right-click always opens (or moves) the menu; it never closes it.
+  void _openAtPointer(Offset globalPosition) {
+    if (!config.enabled) return;
+    final box = context.findRenderObject();
+    final local = box is RenderBox && box.attached && box.hasSize
+        ? box.globalToLocal(globalPosition)
+        : null;
+    _pointSize = local == null ? null : (box as RenderBox).size;
+    _source = InteractionSource.pointer;
+    _requestedOpenSource = InteractionSource.pointer;
+    _controller.open(position: local);
   }
 
   void _refresh() {
@@ -222,7 +276,7 @@ class _MenuCoreState extends State<_MenuCore>
     }
     if (repair) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _controller.isOpen && !_closing) _focusFirst();
+        if (mounted && _controller.isOpen && !_closing) _focusEntry();
       });
     }
   }
@@ -231,6 +285,7 @@ class _MenuCoreState extends State<_MenuCore>
   void didUpdateWidget(_MenuCore oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncRows();
+    _syncObserver();
     if (_controller.isOpen &&
         ((!config.enabled && !_closing) || !config.retainExitContent)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -279,10 +334,26 @@ class _MenuCoreState extends State<_MenuCore>
     _exitEntries = null;
     _exitHeader = null;
     _menuAbove = null;
+    // A right-click elsewhere only moves the open menu ([_point]): no close or
+    // open callbacks, no native viewport lease flicker (R1 P2-1).
+    _point = config.contextMenu ? position : null;
     _syncRows();
+    // One open menu per right-click row: the row's or a button's (step 3).
+    if (config.contextMenu) {
+      _controller.closeChildren();
+    } else {
+      // At once: a later exit of the row menu would close this child too.
+      final row = context.findAncestorStateOfType<_MenuCoreState>();
+      if (row != null && row.config.contextMenu && row._controller.isOpen) {
+        row._close(InteractionSource.keyboard);
+      }
+    }
     // Calling show again would make RawMenuAnchor tear down an already-open
     // overlay. Reverse the same controller instead; no stale exit can hide it.
+    if (_refocus && !_controller.isOpen) _focusBack.remember(_anchor);
     if (!_controller.isOpen) show();
+    // The SDK only focuses root anchors; menus in a right-click row are not.
+    if (!_anchor.hasFocus) _anchor.requestFocus();
     final data = InteractionScope.of(context);
     if (_source == InteractionSource.keyboard || !data.animates) {
       _animation.value = 1;
@@ -291,7 +362,9 @@ class _MenuCoreState extends State<_MenuCore>
     }
     if (_source == InteractionSource.keyboard) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _controller.isOpen && !_closing) _focusFirst();
+        if (mounted && _controller.isOpen && !_closing) {
+          _focusEntry(preferSelected: true);
+        }
       });
     }
     _source = InteractionSource.pointer;
@@ -338,6 +411,7 @@ class _MenuCoreState extends State<_MenuCore>
       if (!mounted || generation != _generation || _hide != hide) return;
       _hide = null;
       hide();
+      if (_refocus) _focusBack.giveBack(_anchor);
       _closing = false;
       _exitEntries = null;
       _exitHeader = null;
@@ -353,14 +427,14 @@ class _MenuCoreState extends State<_MenuCore>
     }
   }
 
-  void _focusFirst() {
-    for (final entry in config.entries) {
-      if (entry.onActivate != null) {
-        _focusRow(entry.id);
-        return;
-      }
-    }
-    _anchor.requestFocus();
+  void _focusEntry({bool preferSelected = false}) {
+    final enabled = config.entries.where((entry) => entry.onActivate != null);
+    final selected = preferSelected
+        ? enabled.where((entry) => entry.selected == true).firstOrNull
+        : null;
+    final target = selected ?? enabled.firstOrNull;
+    if (target == null) return _anchor.requestFocus();
+    _focusRow(target.id);
   }
 
   void _focusRow(Object id) {
@@ -403,6 +477,7 @@ class _MenuCoreState extends State<_MenuCore>
   void dispose() {
     _generation++;
     _hide = null;
+    if (_observing) WidgetsBinding.instance.removeObserver(this);
     _animation.dispose();
     _anchor.dispose();
     for (final node in _rows.values) {
@@ -411,29 +486,36 @@ class _MenuCoreState extends State<_MenuCore>
     super.dispose();
   }
 
-  Widget _contextAnchor(BuildContext context, MenuController controller) =>
-      MergeSemantics(
-        child: Semantics(
-          customSemanticsActions: config.enabled
-              ? {
-                  CustomSemanticsAction(label: config.semanticLabel): () =>
-                      _toggle(InteractionSource.keyboard),
-                }
-              : null,
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.contextMenu): () =>
+  Widget _contextAnchor(BuildContext context, MenuController controller) {
+    final annotated = Semantics(
+      container: !config.mergeContextSemantics,
+      explicitChildNodes: !config.mergeContextSemantics,
+      customSemanticsActions: config.enabled
+          ? {
+              CustomSemanticsAction(label: config.semanticLabel): () =>
                   _toggle(InteractionSource.keyboard),
-              const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
-                  _toggle(InteractionSource.keyboard),
-              if (controller.isOpen)
-                const SingleActivator(LogicalKeyboardKey.escape): () =>
-                    _close(InteractionSource.keyboard),
-            },
-            child: config.builder(context, controller, _anchor, _toggle),
-          ),
+            }
+          : null,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.contextMenu): () =>
+              _toggle(InteractionSource.keyboard),
+          const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
+              _toggle(InteractionSource.keyboard),
+          if (controller.isOpen)
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                _close(InteractionSource.keyboard),
+        },
+        child: StarBridgeContextMenuScope._(
+          openAt: _openAtPointer,
+          child: config.builder(context, controller, _anchor, _toggle),
         ),
-      );
+      ),
+    );
+    return config.mergeContextSemantics
+        ? MergeSemantics(child: annotated)
+        : annotated;
+  }
 
   @override
   Widget build(BuildContext context) => RawMenuAnchor(
@@ -481,17 +563,34 @@ class _MenuCoreState extends State<_MenuCore>
       final data = InteractionScope.of(context);
       final tokens = Theme.of(context).extension<StarBridgeTokens>();
       final radius = tokens?.shape.radiusSmall ?? 6;
-      final belowSpace = (info.overlaySize.height - info.anchorRect.bottom - 14)
+      // A right-click passes its point; the menu then hangs from that point.
+      final point = _point;
+      final size = _pointSize;
+      final scaleX = size == null || size.width <= 0
+          ? 1.0
+          : info.anchorRect.width / size.width;
+      final scaleY = size == null || size.height <= 0
+          ? 1.0
+          : info.anchorRect.height / size.height;
+      final anchorRect = point == null
+          ? info.anchorRect
+          : Rect.fromLTWH(
+              info.anchorRect.left + point.dx * scaleX,
+              info.anchorRect.top + point.dy * scaleY,
+              0,
+              0,
+            );
+      final belowSpace = (info.overlaySize.height - anchorRect.bottom - 14)
           .clamp(0.0, double.infinity);
-      final aboveSpace = (info.anchorRect.top - 14).clamp(0.0, double.infinity);
+      final aboveSpace = (anchorRect.top - 14).clamp(0.0, double.infinity);
       final above =
-          belowSpace < _displayEntries.length * 40 + 8 &&
+          belowSpace < _displayEntries.length * 40 + _dividerCount * 9 + 8 &&
           aboveSpace > belowSpace;
       final rtl = Directionality.of(context) == TextDirection.rtl;
       return Positioned.fill(
         child: CustomSingleChildLayout(
-          delegate: _MenuLayout(
-            info.anchorRect,
+          delegate: StarBridgeMenuLayout(
+            anchorRect,
             above: above,
             onPlacement: _reportPlacement,
             rtl: rtl,
@@ -542,10 +641,9 @@ class _MenuCoreState extends State<_MenuCore>
                         ),
                         elevation:
                             config.surfaceStyle?.elevation?.resolve({}) ?? 8,
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(4),
+                        child: StarBridgeMenuScrollView(
                           child: IntrinsicWidth(
-                            child: FocusScope(
+                            child: MenuKeyRepeatGuard(
                               child: FocusTraversalGroup(
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
@@ -553,8 +651,7 @@ class _MenuCoreState extends State<_MenuCore>
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     ?_displayHeader,
-                                    for (final entry in _displayEntries)
-                                      _row(entry, data),
+                                    ..._menuRows(data),
                                   ],
                                 ),
                               ),
@@ -573,9 +670,71 @@ class _MenuCoreState extends State<_MenuCore>
     },
   );
 
+  int get _dividerCount {
+    var count = 0;
+    for (var i = 1; i < _displayEntries.length; i++) {
+      if (_displayEntries[i].group != _displayEntries[i - 1].group) count++;
+    }
+    return count;
+  }
+
+  /// Rows with a divider wherever the group changes (none by default).
+  List<Widget> _menuRows(InteractionData data) => [
+    for (var i = 0; i < _displayEntries.length; i++) ...[
+      if (i > 0 && _displayEntries[i].group != _displayEntries[i - 1].group)
+        ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: SizedBox(
+              key: ValueKey('starbridge-menu-divider-$i'),
+              height: 1,
+              child: ColoredBox(color: data.palette.border),
+            ),
+          ),
+        ),
+      _row(_displayEntries[i], data),
+    ],
+  ];
+
+  Widget _label(StarBridgeMenuEntry entry, bool enabled, InteractionData data) {
+    if (!enabled || entry.tone != StarBridgeMenuTone.danger) return entry.child;
+    final color = data.palette.danger;
+    return IconTheme.merge(
+      data: IconThemeData(color: color),
+      child: DefaultTextStyle.merge(
+        style: TextStyle(color: color),
+        child: entry.child,
+      ),
+    );
+  }
+
+  Widget? _trailing(
+    StarBridgeMenuEntry entry,
+    bool enabled,
+    InteractionData data,
+  ) {
+    final text = enabled
+        ? entry.shortcut
+        : (entry.disabledReason ?? entry.shortcut);
+    if (text == null) return null;
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: 12,
+        color: enabled ? data.palette.textSecondary : data.palette.textDisabled,
+      ),
+    );
+  }
+
   Widget _row(StarBridgeMenuEntry entry, InteractionData data) {
     final node = _rows[entry.id]!;
     final enabled = config.enabled && entry.onActivate != null;
+    final label = _label(entry, enabled, data);
+    final trailing = _trailing(entry, enabled, data);
+    final reason = entry.disabledReason;
+    final semanticLabel = enabled || reason == null
+        ? entry.label
+        : '${entry.label}, $reason';
     final Widget row;
     if (data.suite == InteractionSuite.standard) {
       row = Semantics(
@@ -583,7 +742,7 @@ class _MenuCoreState extends State<_MenuCore>
         enabled: enabled,
         focused: node.hasFocus,
         selected: entry.selected,
-        label: entry.label,
+        label: semanticLabel,
         excludeSemantics: true,
         onTap: enabled
             ? () => _activate(entry.id, InteractionSource.keyboard)
@@ -606,7 +765,8 @@ class _MenuCoreState extends State<_MenuCore>
             onPressed: enabled
                 ? () => _activate(entry.id, InteractionSource.pointer)
                 : null,
-            child: entry.child,
+            trailingIcon: trailing,
+            child: label,
           ),
         ),
       );
@@ -615,87 +775,26 @@ class _MenuCoreState extends State<_MenuCore>
         key: entry.controlKey ?? ValueKey(entry.id),
         kind: PressableKind.menuItem,
         focusNode: node,
-        semanticLabel: entry.label,
+        semanticLabel: semanticLabel,
         semanticSelected: entry.selected,
         minHeight: 40,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         onActivate: enabled ? (source) => _activate(entry.id, source) : null,
-        child: ExcludeSemantics(child: entry.child),
+        child: ExcludeSemantics(
+          child: trailing == null
+              ? starBridgeMenuRowLabel(label)
+              : Row(
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: 24),
+                    trailing,
+                  ],
+                ),
+        ),
       );
     }
     return enabled
         ? MouseRegion(onHover: (_) => node.requestFocus(), child: row)
         : IgnorePointer(child: ExcludeFocus(child: row));
   }
-}
-
-class _MenuLayout extends SingleChildLayoutDelegate {
-  const _MenuLayout(
-    this.anchor, {
-    required this.above,
-    required this.onPlacement,
-    required this.rtl,
-    required this.availableHeight,
-    required this.matchAnchorWidth,
-    this.maximumSize,
-  });
-  final Rect anchor;
-  final bool above, rtl;
-  final ValueChanged<bool> onPlacement;
-  final double availableHeight;
-  final bool matchAnchorWidth;
-  final Size? maximumSize;
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints(
-        minWidth: matchAnchorWidth
-            ? anchor.width.clamp(
-                0,
-                (constraints.maxWidth - 16).clamp(0, double.infinity),
-              )
-            : 0,
-        maxWidth: matchAnchorWidth
-            ? anchor.width.clamp(
-                0,
-                (constraints.maxWidth - 16).clamp(0, double.infinity),
-              )
-            : (constraints.maxWidth - 16).clamp(0, maximumSize?.width ?? 340),
-        maxHeight: availableHeight.clamp(
-          0,
-          (constraints.maxHeight - 16).clamp(
-            0,
-            maximumSize?.height ?? double.infinity,
-          ),
-        ),
-      );
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final x = rtl ? anchor.right - childSize.width : anchor.left;
-    final belowSpace = (size.height - anchor.bottom - 14).clamp(
-      0.0,
-      double.infinity,
-    );
-    final aboveSpace = (anchor.top - 14).clamp(0.0, double.infinity);
-    final placeAbove = childSize.height > belowSpace && aboveSpace > belowSpace;
-    onPlacement(placeAbove);
-    final y = placeAbove
-        ? anchor.top - 6 - childSize.height
-        : anchor.bottom + 6;
-    return Offset(
-      x.clamp(8, (size.width - childSize.width - 8).clamp(8, double.infinity)),
-      y.clamp(
-        8,
-        (size.height - childSize.height - 8).clamp(8, double.infinity),
-      ),
-    );
-  }
-
-  @override
-  bool shouldRelayout(_MenuLayout old) =>
-      old.anchor != anchor ||
-      old.above != above ||
-      old.rtl != rtl ||
-      old.matchAnchorWidth != matchAnchorWidth ||
-      old.maximumSize != maximumSize ||
-      old.availableHeight != availableHeight;
 }

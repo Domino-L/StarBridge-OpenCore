@@ -15,7 +15,13 @@ bool communityShipMatchesFilter(CommunitySharedShip ship, String filter) =>
         CommunityShipStatistics.size(ship).replaceFirst('ground-', '') == size,
     };
 
-bool communityShipMatchesText(CommunitySharedShip ship, String text) =>
+/// [label] turns a role or size key into the words the card shows (地面战斗,
+/// Ground combat), so a search for what is on screen finds the ship.
+bool communityShipMatchesText(
+  CommunitySharedShip ship,
+  String text, {
+  String Function(String? value)? label,
+}) =>
     text.isEmpty ||
     [
       ship.displayName,
@@ -23,22 +29,84 @@ bool communityShipMatchesText(CommunitySharedShip ship, String text) =>
       ship.ownerCallsign,
       ship.ownerGameName,
       ship.displayRole ?? '',
+      ship.displaySpec ?? '',
+      if (label != null) label(ship.displayRole),
+      if (label != null) label(ship.displaySpec),
+      ship.catalogRole ?? '',
       ship.manufacturer ?? '',
       ship.englishName ?? '',
     ].any((value) => value.toLowerCase().contains(text));
 
+/// The library grid, the owner view and the filter chips all use this one
+/// rule set over the complete inventory, so a chip's number is always the
+/// number of ships it shows (build113: the server matched an older catalog).
 List<CommunitySharedShip> communityShipsFiltered(
   CommunityShipStatistics statistics,
   String filter,
-  String search,
-) {
+  String search, {
+  String Function(String? value)? label,
+}) {
   final text = search.trim().toLowerCase();
   return [
     for (final ship in statistics.ships)
       if (communityShipMatchesFilter(ship, filter) &&
-          communityShipMatchesText(ship, text))
+          communityShipMatchesText(ship, text, label: label))
         ship,
   ];
+}
+
+/// Client order for the library grid: the same sort keys the server takes,
+/// read from the same display fields as the chips. Ties: name, code, ref.
+List<CommunitySharedShip> communityShipsSorted(
+  List<CommunitySharedShip> ships,
+  String sort,
+  bool descending,
+) {
+  String owner(CommunitySharedShip s) =>
+      s.ownerCallsign.isNotEmpty ? s.ownerCallsign : s.ownerGameName;
+  int statusRank(CommunitySharedShip s) => CommunityShipStatistics.concept(s)
+      ? (descending ? 0 : 1)
+      : CommunityShipStatistics.flyable(s)
+      ? (descending ? 1 : 0)
+      : 2;
+  int text(String? a, String? b) {
+    final x = a?.trim() ?? '', y = b?.trim() ?? '';
+    if (x.isEmpty != y.isEmpty) return x.isEmpty ? 1 : -1;
+    final order = x.toLowerCase().compareTo(y.toLowerCase());
+    return descending ? -order : order;
+  }
+
+  int primary(CommunitySharedShip a, CommunitySharedShip b) => switch (sort) {
+    'price' => () {
+      final x = CommunityShipStatistics.price(a);
+      final y = CommunityShipStatistics.price(b);
+      if ((x == null) != (y == null)) return x == null ? 1 : -1;
+      if (x == null) return 0;
+      return descending ? y!.compareTo(x) : x.compareTo(y!);
+    }(),
+    'spec' => () {
+      final x = CommunityShipStatistics.sizeRank(a);
+      final y = CommunityShipStatistics.sizeRank(b);
+      // Unknown sizes last in both directions.
+      if ((x == 0) != (y == 0)) return x == 0 ? 1 : -1;
+      return descending ? y.compareTo(x) : x.compareTo(y);
+    }(),
+    'status' => statusRank(a).compareTo(statusRank(b)),
+    'name' => text(a.displayName, b.displayName),
+    'role' => text(a.displayRole, b.displayRole),
+    _ => text(owner(a), owner(b)),
+  };
+
+  return [...ships]..sort((a, b) {
+    final first = primary(a, b);
+    if (first != 0) return first;
+    final name = a.displayName.toLowerCase().compareTo(
+      b.displayName.toLowerCase(),
+    );
+    if (name != 0) return name;
+    final code = a.code.toLowerCase().compareTo(b.code.toLowerCase());
+    return code != 0 ? code : a.shipRef.compareTo(b.shipRef);
+  });
 }
 
 /// Per filter key, for the chip labels.

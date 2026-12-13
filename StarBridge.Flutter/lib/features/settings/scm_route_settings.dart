@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_segmented_control.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../platform/bridge/bridge_client_session.dart';
 import 'scm_route_port.dart';
 
 String scmRouteCopy(BuildContext context, String key) {
@@ -18,9 +22,9 @@ String scmRouteCopy(BuildContext context, String key) {
 const _copy = <String, (String, String, String)>{
   'panel': ('网络线路', '網路線路', 'Network route'),
   'panelHint': (
-    '在中国大陆网络下自动走国内线，连不上时自动换回海外线。',
-    '在中國大陸網路下自動走國內線，連不上時自動換回海外線。',
-    'Uses the mainland China route automatically there, and falls back to the overseas route when it cannot connect.',
+    '自动模式下，在中国大陆网络使用国内线路，连不上时切换到海外线路。',
+    '自動模式下，在中國大陸網路使用國內線路，連不上時切換到海外線路。',
+    'Automatic mode uses the mainland China route there and falls back to the overseas route if it cannot connect.',
   ),
   'title': ('SCM 线路', 'SCM 線路', 'SCM route'),
   'description': (
@@ -55,6 +59,7 @@ const _copy = <String, (String, String, String)>{
   ),
   'loading': ('正在读取当前线路…', '正在讀取目前線路…', 'Reading the current route…'),
   'failed': ('暂时读不到线路状态。', '暫時讀不到線路狀態。', 'Could not read the route status.'),
+  'signInRequired': ('登录后可用', '登入後可用', 'Available after sign-in'),
   'saveFailed': ('没能保存，请再试一次。', '沒能儲存，請再試一次。', 'Could not save. Try again.'),
   'retry': ('重试', '重試', 'Retry'),
 };
@@ -72,36 +77,131 @@ class ScmRouteSettings extends StatefulWidget {
 class _ScmRouteSettingsState extends State<ScmRouteSettings> {
   ScmRouteStatus? _status;
   bool _failed = false, _saving = false, _saveFailed = false;
+  bool _detecting = false;
+  ScmRouteRedetection? _detection;
+  Object? _detectionError;
+  bool _localMode = false;
+  int _revision = 0;
+  StreamSubscription<void>? _invalidationSubscription;
+
+  void _listen() {
+    if (widget.port case final ScmRouteInvalidationPort port) {
+      _invalidationSubscription = port.invalidations.listen((_) => _load());
+    }
+  }
+
+  ScmRouteRedetectionPort? get _redetection => switch (widget.port) {
+    final ScmRouteRedetectionPort port when port.supportsRedetection => port,
+    _ => null,
+  };
 
   @override
   void initState() {
     super.initState();
+    _listen();
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant ScmRouteSettings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.port != widget.port) {
+      _invalidationSubscription?.cancel();
+      _listen();
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _revision++;
+    _invalidationSubscription?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
-    setState(() => _failed = false);
+    final revision = ++_revision;
+    setState(() {
+      _failed = false;
+      _status = null;
+      _detection = null;
+      _detectionError = null;
+      _saveFailed = false;
+      _saving = false;
+      _detecting = false;
+    });
     try {
       final status = await widget.port.read();
-      if (mounted) setState(() => _status = status);
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && revision == _revision) {
+        setState(() {
+          _status = status;
+          _localMode = false;
+        });
+      }
+    } catch (error) {
+      if (mounted && revision == _revision) {
+        setState(() {
+          _localMode =
+              error is BridgeClientException &&
+              error.code == 'account.local_mode';
+          _failed = !_localMode;
+        });
+      }
     }
   }
 
   Future<void> _save(ScmRouteMode mode) async {
-    if (_saving || _status?.mode == mode) return;
+    if (_localMode ||
+        _status == null ||
+        _saving ||
+        _detecting ||
+        _status?.mode == mode) {
+      return;
+    }
+    final revision = _revision;
     setState(() {
       _saving = true;
       _saveFailed = false;
     });
     try {
       final status = await widget.port.save(mode);
-      if (mounted) setState(() => _status = status);
+      if (mounted && revision == _revision) {
+        setState(() {
+          _status = status;
+          _detection = null;
+          _detectionError = null;
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() => _saveFailed = true);
+      if (mounted && revision == _revision) setState(() => _saveFailed = true);
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted && revision == _revision) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _redetect(ScmRouteRedetectionPort port) async {
+    if (_localMode || _status == null || _saving || _detecting) return;
+    final revision = _revision;
+    setState(() {
+      _detecting = true;
+      _detection = null;
+      _detectionError = null;
+      _saveFailed = false;
+    });
+    try {
+      final result = await port.redetect();
+      if (mounted && revision == _revision) {
+        setState(() {
+          _detection = result;
+          _status = result.status;
+        });
+      }
+    } catch (error) {
+      if (mounted && revision == _revision) {
+        setState(() => _detectionError = error);
+      }
+    } finally {
+      if (mounted && revision == _revision) setState(() => _detecting = false);
     }
   }
 
@@ -110,6 +210,8 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
     final tokens = context.tokens;
     final theme = Theme.of(context);
     final status = _status;
+    final redetection = _redetection;
+    final strings = AppStrings.of(context);
     final control = StarBridgeSegmentedControl<ScmRouteMode>(
       controlKey: const Key('settings-scm-route-mode'),
       segments: [
@@ -117,25 +219,36 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
           value: ScmRouteMode.auto,
           label: scmRouteCopy(context, 'auto'),
         ),
+        if (redetection != null || status?.mode == ScmRouteMode.domestic)
+          StarBridgeSegment(
+            value: ScmRouteMode.domestic,
+            label: strings.text('settings.scmRoute.domestic'),
+          ),
         StarBridgeSegment(
           value: ScmRouteMode.overseas,
           label: scmRouteCopy(context, 'overseas'),
         ),
       ],
       value: status?.mode ?? ScmRouteMode.auto,
-      onChanged: status == null || _saving ? null : _save,
+      onChanged: _localMode || status == null || _saving || _detecting
+          ? null
+          : _save,
     );
     final copy = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           scmRouteCopy(context, 'title'),
-          style: theme.textTheme.titleMedium,
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: _localMode ? tokens.colors.textSecondary : null,
+          ),
         ),
         SizedBox(height: tokens.space.xxs),
         Text(
-          scmRouteCopy(context, 'description'),
-          style: theme.textTheme.bodySmall,
+          scmRouteCopy(context, _localMode ? 'signInRequired' : 'description'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: _localMode ? tokens.colors.textSecondary : null,
+          ),
         ),
       ],
     );
@@ -165,7 +278,9 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
                 ),
         ),
         SizedBox(height: tokens.space.sm),
-        if (status != null)
+        if (_localMode)
+          const SizedBox.shrink()
+        else if (status != null)
           _StatusLine(status: status)
         else if (_failed)
           Row(
@@ -191,7 +306,7 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
             scmRouteCopy(context, 'loading'),
             style: theme.textTheme.bodySmall,
           ),
-        if (status?.restartRequired ?? false) ...[
+        if ((status?.restartRequired ?? false) && _detection == null) ...[
           SizedBox(height: tokens.space.xxs),
           Text(
             scmRouteCopy(context, 'restart'),
@@ -199,6 +314,24 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
             style: theme.textTheme.bodySmall?.copyWith(
               color: tokens.colors.warning,
             ),
+          ),
+        ],
+        if (redetection != null) ...[
+          SizedBox(height: tokens.space.sm),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: StarBridgeActionButton(
+              controlKey: const Key('settings-scm-route-redetect'),
+              onActivate: _localMode || status == null || _saving || _detecting
+                  ? null
+                  : (_) => _redetect(redetection),
+              child: Text(strings.text('settings.scmRoute.redetect')),
+            ),
+          ),
+          ScmRouteDetectionFeedback(
+            detecting: _detecting,
+            result: _detection,
+            error: _detectionError,
           ),
         ],
         if (_saveFailed) ...[
@@ -212,6 +345,85 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
           ),
         ],
       ],
+    );
+  }
+}
+
+class ScmRouteDetectionFeedback extends StatelessWidget {
+  const ScmRouteDetectionFeedback({
+    required this.detecting,
+    required this.result,
+    required this.error,
+    super.key,
+  });
+
+  final bool detecting;
+  final ScmRouteRedetection? result;
+  final Object? error;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final detection = result;
+    final messageKey = switch ((detecting, error, detection)) {
+      (true, _, _) => 'settings.scmRoute.detecting',
+      (_, BridgeClientException(code: 'account.operation_in_progress'), _) =>
+        'settings.scmRoute.loginBusy',
+      (_, Object(), _) => 'settings.scmRoute.redetectFailed',
+      (
+        _,
+        _,
+        ScmRouteRedetection(
+          isDomestic: true,
+          status: ScmRouteStatus(mode: ScmRouteMode.domestic),
+        ),
+      ) =>
+        'settings.scmRoute.fixedDomestic',
+      (
+        _,
+        _,
+        ScmRouteRedetection(
+          isDomestic: true,
+          status: ScmRouteStatus(mode: ScmRouteMode.overseas),
+        ),
+      ) =>
+        'settings.scmRoute.fixedOverseas',
+      (_, _, ScmRouteRedetection(domesticPreflightFailed: true)) =>
+        'settings.scmRoute.detectedDomesticUnavailable',
+      (_, _, ScmRouteRedetection(isDomestic: true)) =>
+        'settings.scmRoute.detectedDomestic',
+      (_, _, ScmRouteRedetection(isDomestic: false)) =>
+        'settings.scmRoute.detectedOverseas',
+      // Overseas mode keeps the overseas route whatever the region (R2 P2).
+      (
+        _,
+        _,
+        ScmRouteRedetection(
+          status: ScmRouteStatus(mode: ScmRouteMode.overseas),
+        ),
+      ) =>
+        'settings.scmRoute.unknownOverseas',
+      (_, _, ScmRouteRedetection()) => 'settings.scmRoute.detectedUnknown',
+      _ => null,
+    };
+    if (messageKey == null) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(top: context.tokens.space.xxs),
+      child: Semantics(
+        liveRegion: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(strings.text(messageKey)),
+            if (detection != null)
+              Text(
+                detection.status.restartRequired
+                    ? scmRouteCopy(context, 'restart')
+                    : strings.text('settings.scmRoute.noRestart'),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -264,7 +476,10 @@ class _StatusLine extends StatelessWidget {
         ),
         if (status.reason case final ScmRouteReason reason)
           Text(
-            scmRouteCopy(context, reason.name),
+            reason == ScmRouteReason.forcedDomesticUnavailable
+                ? AppStrings.of(context)
+                      .text('account.error.domesticRouteUnreachable')
+                : scmRouteCopy(context, reason.name),
             key: const Key('settings-scm-route-reason'),
             style: theme.textTheme.bodySmall?.copyWith(
               color: tokens.colors.textSecondary,

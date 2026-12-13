@@ -144,22 +144,21 @@ Future<PersonalProfileModule> _show(
   if (trade) {
     page = ProfileTradeStripScope(
       builder: (_, view) => Builder(
-        builder: (context) => Column(
-          children: [
-            ProfileTradeStrip(
-              data: const ProfileTradeStripData(
-                localDays: [true, true, true, true, true, false, false],
-                localWindow: '19:30–23:00',
-                reputation: '★ 999',
-              ),
-              isSelf: view == ProfileTradeStripView.owner,
+        builder: (context) {
+          final strip = ProfileTradeStrip(
+            data: const ProfileTradeStripData(
+              localDays: [true, true, true, true, true, false, false],
+              localWindow: '19:30–23:00',
             ),
-            ProfileOwnerTradeFactsScope.supplement(
-              context,
-              hasReputation: true,
-            ),
-          ],
-        ),
+            isSelf: view == ProfileTradeStripView.owner,
+          );
+          if (view == ProfileTradeStripView.restrictedVisitor) return strip;
+          return ProfileOwnerTradeFactsScope.supplement(
+            context,
+            strip: strip,
+            formattedReputation: '★ 999',
+          );
+        },
       ),
       child: page,
     );
@@ -260,7 +259,7 @@ void main() {
       '出售订单',
       '求购订单',
       '已成交',
-      '★ 128',
+      '128',
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
@@ -277,7 +276,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        tester.getTopLeft(find.text('交易资料')).dy,
+        tester.getTopLeft(find.text('SCM 信誉')).dy,
         lessThan(tester.getTopLeft(find.text('账号资料')).dy),
       );
     }
@@ -304,22 +303,25 @@ void main() {
             'callSign': 'Visitor',
             'defaulted': true,
             'facts': _visitorFacts,
+            'tradeWindow': {
+              'days': [1, 0, 0, 0, 0, 0, 0],
+              'start': '19:30',
+              'end': '23:00',
+            },
           },
         }, visitorAccountFactsSupported: true),
       visitor: true,
     );
     final band = find.byKey(const Key('profile-rail-trade'));
+    expect(band, findsOneWidget);
     expect(
-      find.descendant(
-        of: band,
-        matching: find.byKey(const Key('profile-public-facts')),
-      ),
+      find.descendant(of: band, matching: find.byType(ProfileTradeStrip)),
       findsOneWidget,
     );
-    expect(
-      tester.getTopLeft(find.text('交易资料')).dy,
-      lessThan(tester.getTopLeft(find.text('账号资料')).dy),
-    );
+    expectOneBand('profile-visitor-account-facts');
+    expect(find.byKey(const Key('profile-trade-summary')), findsOneWidget);
+    expect(find.text('SCM 信誉'), findsOneWidget);
+    expect(find.text('账号资料'), findsOneWidget);
   });
   testWidgets('old Host full visitor has no optional account block', (
     tester,
@@ -354,7 +356,7 @@ void main() {
       ),
     );
     expect(find.text('★ 999'), findsOneWidget);
-    expect(find.text('★ 128'), findsNothing);
+    expect(find.text('128'), findsNothing);
     expect(find.text('出售订单'), findsOneWidget);
     expect(find.text('已成交'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -378,9 +380,14 @@ void main() {
       expect(snapshot.accountFacts, isNull);
       expect(snapshot.publicFacts?.language, defaulted ? 'en' : null);
       await _show(tester, _Port()..snapshot = snapshot, visitor: true);
-      expect(find.text('账号资料'), defaulted ? findsOneWidget : findsNothing);
+      final publicAccount = defaulted ? findsOneWidget : findsNothing;
+      expect(
+        find.byKey(const Key('profile-visitor-account-facts')),
+        publicAccount,
+      );
+      expect(find.text('账号资料'), publicAccount);
       expect(find.text('中文'), findsNothing);
-      expect(find.text('英文'), defaulted ? findsOneWidget : findsNothing);
+      expect(find.text('英文'), publicAccount);
       expect(find.text('出售订单'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -452,7 +459,7 @@ void main() {
       '出售订单',
       '求购订单',
       '已成交',
-      '★ 128',
+      '128',
       '31',
       '5',
       '3',
@@ -528,13 +535,21 @@ void main() {
         (profile['identity']! as Map<String, Object?>)['gameHandle'] =
             'Synthetic';
         final port = _Port()..snapshot = parsePersonalProfileSnapshot(payload);
-        await _show(tester, port);
+        await _show(tester, port, trade: true);
         expect(find.text('账号资料'), findsOneWidget);
         await tester.ensureVisible(find.byKey(const Key('profile-preview')));
         await tester.tap(find.byKey(const Key('profile-preview')));
         await tester.pumpAndSettle();
-        expect(find.text('账号资料'), defaulted ? findsOneWidget : findsNothing);
-        expect(find.text('出售订单'), defaulted ? findsOneWidget : findsNothing);
+        final publicFacts = defaulted ? findsOneWidget : findsNothing;
+        expect(
+          find.byKey(const Key('profile-visitor-account-facts')),
+          publicFacts,
+        );
+        expect(find.byKey(const Key('profile-trade-summary')), publicFacts);
+        expect(find.text('出售订单'), publicFacts);
+        expect(find.text('128'), publicFacts);
+        expect(find.textContaining('★ 999'), findsNothing);
+        expect(find.text('始终公开'), findsOneWidget);
         expect(port.factsReads, 1);
         expect(tester.takeException(), isNull);
       },
@@ -548,7 +563,7 @@ void main() {
       await tester.tap(find.byKey(const Key('profile-preview')));
       await tester.pumpAndSettle();
       expect(find.textContaining('★ 999'), findsOneWidget);
-      expect(find.text('★ 128'), findsNothing);
+      expect(find.text('128'), findsNothing);
       expect(find.text('出售订单'), findsOneWidget);
       expect(find.text('已成交'), findsOneWidget);
     },
@@ -582,7 +597,7 @@ void main() {
   ) async {
     await _show(tester, _Port(), trade: true);
     expect(find.textContaining('★ 999'), findsOneWidget);
-    expect(find.text('★ 128'), findsNothing);
+    expect(find.text('128'), findsNothing);
     expect(find.text('出售订单'), findsOneWidget);
     expect(find.text('已成交'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -45,6 +45,64 @@ Map<String, Object?> history() => {
 };
 
 void main() {
+  test('Core order cards retain the canonical ID and acknowledge their client intent', () {
+    final payload = history()
+      ..['state'] = 'trade'
+      ..['messages'] = [
+        {
+          'sequence': 1,
+          'messageId': '9007199254740993',
+          'clientMessageId': reference,
+          'incoming': false,
+          'text': '订单',
+          'createdAt': '2026-11-25T00:00:00Z',
+          'attachmentKind': 'trade_order',
+          'tradeContext': {
+            'kind': 'ORDER',
+            'reference': 'ORDER-42',
+            'label': '示例',
+          },
+        },
+      ];
+    final page = parseDirectPage(payload);
+    final message = page.messages.single;
+    expect(page.state, 'trade');
+    expect(message.id, '9007199254740993');
+    expect(message.tradeContext?.summary, '示例 · #ORDER-42');
+    final result = DirectSendResult('sent', message: message);
+    expect(
+      confirmedDirectSend(result, reference, '订单', order: message.tradeContext),
+      isTrue,
+    );
+    expect(
+      confirmedDirectSend(
+        result,
+        reference,
+        '订单',
+        order: const DirectOrderContext('DIFFERENT', ''),
+      ),
+      isFalse,
+    );
+  });
+
+  test('Core ignores legacy-signed-in Relay identity', () async {
+    final legacy = Harness(coreEnabled: true, legacySignedIn: true);
+    addTearDown(legacy.close);
+    await expectLater(
+      legacy.adapter.directory(),
+      throwsA(
+        isA<DirectReadFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'identity_unavailable',
+        ),
+      ),
+    );
+    expect(legacy.requests.map((request) => request.name), [
+      'account.getCurrent',
+    ]);
+  });
+
   test('directory keeps callsign and game ID separate for presentation', () {
     final row = parseConversations(directory()).single;
     expect(row.name, '呼号');
@@ -257,11 +315,13 @@ void main() {
 class Harness {
   Harness({
     bool capability = true,
+    bool coreEnabled = false,
     bool sendCapability = false,
     bool receiptCapability = false,
     this.receiptFault,
     this.sendFault,
     this.signedIn = true,
+    this.legacySignedIn = false,
     this.error,
     this.hold = false,
   }) {
@@ -273,6 +333,7 @@ class Harness {
     );
     session.acceptHostCapabilities([
       if (capability) 'directMessages.read',
+      if (coreEnabled) 'directMessages.core',
       if (sendCapability) 'directMessages.send',
       if (receiptCapability) 'directMessages.markRead',
     ]);
@@ -287,7 +348,7 @@ class Harness {
       unawaited(reply(r));
     });
   }
-  final bool signedIn, hold;
+  final bool signedIn, legacySignedIn, hold;
   final String? error;
   final String? sendFault;
   final String? receiptFault;
@@ -305,9 +366,9 @@ class Harness {
       correlationId: r.correlationId,
       sessionGeneration: r.sessionGeneration,
       accountContext: signedIn
-          ? const BridgeAccountContext(
+          ? BridgeAccountContext(
               environment: 'test',
-              authority: 'scm',
+              authority: legacySignedIn ? 'starbridge-relay-test' : 'scm',
               subject: 'test-subject',
             )
           : null,
@@ -320,7 +381,14 @@ class Harness {
             )
           : null,
       payload: r.name == 'account.getCurrent'
-          ? {'schemaVersion': 1, 'state': signedIn ? 'signedIn' : 'signedOut'}
+          ? {
+              'schemaVersion': 1,
+              'state': legacySignedIn
+                  ? 'legacySignedIn'
+                  : signedIn
+                  ? 'signedIn'
+                  : 'signedOut',
+            }
           : r.name == 'directMessages.markRead'
           ? {
               'schemaVersion': 1,

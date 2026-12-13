@@ -64,6 +64,20 @@ FriendsSnapshot parseFriendsSnapshot(
           (approved.isNotEmpty && reference == null)) {
         throw const FormatException();
       }
+      if (item['identityUnavailable'] == true) {
+        if (relation != 'friend' ||
+            reference != null ||
+            chatReference != null) {
+          throw const FormatException();
+        }
+        return FriendRow(
+          '—',
+          '',
+          relation,
+          DateTime.parse(item['updatedAt'] as String),
+          identityUnavailable: true,
+        );
+      }
       return FriendRow(
         text(item['callsign'], 512),
         text(item['gameId'], 512),

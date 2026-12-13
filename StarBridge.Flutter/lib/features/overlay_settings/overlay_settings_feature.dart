@@ -10,24 +10,34 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../game_log/game_log_controller.dart';
 import 'overlay_settings_module.dart';
+import 'overlay_workspace_appearance_entry.dart';
 import 'overlay_settings_page.dart';
 import 'menu_additional_settings_editors.dart';
 
 FeatureDescriptor createOverlaySettingsFeature(
   OverlaySettingsModule module, {
   ValueListenable<GameLogView>? gameLog,
-}) => FeatureDescriptor(
-  id: 'overlay-settings',
-  route: '/overlay',
-  labelKey: 'navigation.overlay',
-  descriptionKey: 'navigation.overlay.description',
-  icon: StarBridgeIconSemantic.overlay,
-  navigationRegion: NavigationRegion.personal,
-  order: 20,
-  buildDestination: (_) =>
-      OverlaySettingsPage(module: module, gameLog: gameLog),
-  confirmLeave: (context) => confirmOverlayWorkspaceLeave(context, module),
-);
+}) {
+  final appearanceRequest = OverlayAppearanceRequest();
+  return FeatureDescriptor(
+    id: 'overlay-settings',
+    route: '/overlay',
+    labelKey: 'navigation.overlay',
+    descriptionKey: 'navigation.overlay.description',
+    icon: StarBridgeIconSemantic.overlay,
+    navigationRegion: NavigationRegion.personal,
+    order: 20,
+    buildDestination: (_) => OverlayAppearanceEntryRequest(
+      notifier: appearanceRequest,
+      child: OverlaySettingsPage(module: module, gameLog: gameLog),
+    ),
+    openSection: (section) {
+      if (section == 'appearance') appearanceRequest.ask();
+    },
+    onDispose: appearanceRequest.dispose,
+    confirmLeave: (context) => confirmOverlayWorkspaceLeave(context, module),
+  );
+}
 
 enum _OverlayWorkspaceLeaveChoice { save, discard, cancel }
 

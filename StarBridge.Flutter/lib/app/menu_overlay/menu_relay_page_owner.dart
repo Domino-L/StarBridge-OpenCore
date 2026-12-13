@@ -16,8 +16,8 @@ import '../../shared/remote_image.dart';
 import '../../shared/remote_image_loader.dart';
 import '../localization/app_strings.dart';
 import 'menu_client_only_notice.dart';
-import 'menu_loading.dart';
 import 'menu_page_relay.dart';
+import 'menu_relay_waiting.dart';
 
 /// What one client page owns in the menu engine for one relayed session.
 abstract interface class MenuRelayPageContent {
@@ -54,12 +54,16 @@ abstract class MenuRelayPageOwner<T extends MenuRelayPageContent>
   /// Builds the page's modules on a session that greeted this opening.
   T create(BridgeClientSession session, RemoteImageLoader images);
 
+  void pageVerified(T page) {}
+  void pageVerificationCancelled() {}
+
   T? _content;
   RemoteImageLoader? _images;
   BridgeClientSession? _session;
   final _inlineImages = InlineImageCache();
   Timer? _release;
-  bool _wasWanted = false, _failed = false, _disposed = false;
+  bool _wasWanted = false, _failed = false, _invalid = false, _disposed = false;
+  String? _problem;
   bool _verified = false;
   int _shown = 0, _context = 0, _navigation = 0, _starts = 0;
 
@@ -81,6 +85,16 @@ abstract class MenuRelayPageOwner<T extends MenuRelayPageContent>
 
   void _changed() {
     if (_disposed) return;
+    // Repaint only for a new greeting problem (shown while retrying), not
+    // for every relay change (feedback 15).
+    // Stopping after five minutes repaints too (12-04).
+    final problem = relay.greetingStopped
+        ? 'stopped.${relay.greetingProblem}'
+        : relay.greetingProblem;
+    if (problem != _problem) {
+      _problem = problem;
+      if (_shown > 0) scheduleMicrotask(_notify);
+    }
     if (!relay.enabled) {
       _wasWanted = false;
       _release?.cancel();
@@ -93,6 +107,7 @@ abstract class MenuRelayPageOwner<T extends MenuRelayPageContent>
       unawaited(_start());
     } else if (!wanted && _wasWanted) {
       _verified = false;
+      pageVerificationCancelled();
       _release = Timer(releaseAfter, _letGo);
     }
     _wasWanted = wanted;
@@ -115,10 +130,23 @@ abstract class MenuRelayPageOwner<T extends MenuRelayPageContent>
   Future<void> _start() async {
     final start = ++_starts;
     _failed = false;
-    final session = await relay.connect(holder: this);
+    _invalid = false;
+    final BridgeClientSession? session;
+    try {
+      session = await relay.connect(holder: this);
+    } catch (_) {
+      // An unreadable hello reply used to escape here and leave the page
+      // loading forever (feedback 15); it is shown as a failure instead.
+      if (_disposed || !_wanted || start != _starts) return;
+      _failed = _invalid = true;
+      pageVerificationCancelled();
+      notifyListeners();
+      return;
+    }
     if (_disposed || !_wanted || start != _starts) return;
     if (session == null) {
       _failed = true;
+      pageVerificationCancelled();
       notifyListeners();
       return;
     }
@@ -126,22 +154,21 @@ abstract class MenuRelayPageOwner<T extends MenuRelayPageContent>
     if (existing != null && identical(session, _session)) {
       if (_context != relay.contextRevision) _clearContext();
       existing.refresh();
-      _verified = true;
-      notifyListeners();
-      return;
+    } else {
+      if (existing != null) _dropOwned();
+      _session = session;
+      _context = relay.contextRevision;
+      final images = _images = RemoteImageLoader(
+        diskCache: NativeRemoteImageDiskCache.forSession(session),
+        mode: relay,
+        session: session,
+        // The session's own mode change pauses this loader; nothing to re-read.
+        reconcileMode: () async {},
+      );
+      _content = create(session, images);
     }
-    if (existing != null) _dropOwned();
-    _session = session;
-    _context = relay.contextRevision;
-    final images = _images = RemoteImageLoader(
-      diskCache: NativeRemoteImageDiskCache.forSession(session),
-      mode: relay,
-      session: session,
-      // The session's own mode change pauses this loader; nothing to re-read.
-      reconcileMode: () async {},
-    );
-    _content = create(session, images);
     _verified = true;
+    pageVerified(_content!);
     notifyListeners();
   }
 
@@ -160,6 +187,7 @@ abstract class MenuRelayPageOwner<T extends MenuRelayPageContent>
   }
 
   void _letGo() {
+    pageVerificationCancelled();
     _dropOwned();
     unawaited(relay.releaseFor(this));
   }
@@ -267,10 +295,17 @@ class _MenuRelayPageState<T extends MenuRelayPageContent>
     final owner = widget.owner;
     final content = owner.content, images = owner._images;
     if (content == null || images == null) {
+      final strings = AppStrings.of(context);
       return Center(
         child: owner._failed
-            ? Text(AppStrings.of(context).text(widget.unavailableKey))
-            : const MenuLoading(),
+            ? Text(
+                strings.text(
+                  owner._invalid
+                      ? 'menu.overlay.relay.invalid'
+                      : widget.unavailableKey,
+                ),
+              )
+            : MenuRelayWaiting(relay: owner.relay),
       );
     }
     return LayoutBuilder(

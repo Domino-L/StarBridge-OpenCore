@@ -20,6 +20,7 @@ final class OfficialRuntimePrivacyModule {
   /// The audience draft; only meaningful when the scope supports audiences.
   int? draftAudience;
   bool cancelSavedScope = false, failed = false, reading = false;
+  bool ownerPending = false;
   bool _explicitChoice = false;
   int epoch = 0;
   OfficialPrivacySaveStage stage = OfficialPrivacySaveStage.idle;
@@ -60,6 +61,7 @@ final class OfficialRuntimePrivacyModule {
     scope = null;
     draftFields = draftAudience = null;
     cancelSavedScope = failed = reading = false;
+    ownerPending = false;
     _explicitChoice = false;
     stage = saving
         ? OfficialPrivacySaveStage.unknown
@@ -89,10 +91,13 @@ final class OfficialRuntimePrivacyModule {
       }
       scope = next;
       failed = false;
+      ownerPending = false;
       return OfficialPrivacyRefreshResult.ready;
-    } catch (_) {
+    } catch (error) {
       if (ownerEpoch != epoch) return OfficialPrivacyRefreshResult.retired;
       _clearFailed();
+      ownerPending = error is BridgeClientException &&
+          error.code == 'privacy_local.owner_unavailable';
       return OfficialPrivacyRefreshResult.unavailable;
     } finally {
       if (ownerEpoch == epoch) reading = false;
@@ -104,6 +109,7 @@ final class OfficialRuntimePrivacyModule {
     draftFields = draftAudience = null;
     cancelSavedScope = false;
     failed = true;
+    ownerPending = false;
   }
 
   void edit(int fields) {
@@ -147,6 +153,7 @@ final class OfficialRuntimePrivacyModule {
     draftFields = next.fields;
     draftAudience = next.maximumRankValue;
     cancelSavedScope = failed = false;
+    ownerPending = false;
   }
 
   void completeSave(PrivacyPublicationView? confirmed, int revision) {

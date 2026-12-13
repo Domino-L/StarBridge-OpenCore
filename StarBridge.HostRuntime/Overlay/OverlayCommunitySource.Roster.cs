@@ -79,10 +79,16 @@ internal sealed partial class OverlayCommunitySource
                 return (false, code);
             case OverlaySourceMode.Auto when _room() is not null:
                 return (true, null);
-            case OverlaySourceMode.Auto when _pageFleet:
-                return (false, null);
-            case OverlaySourceMode.Auto when _focusedModuleCommunity is { } focused:
-                return (false, focused);
+            case OverlaySourceMode.Auto when PeekResolutionContext(owner, _scope.Generation, _moduleRoomLease()) is { } context:
+                var resolved = OverlayModuleSourceResolver.Resolve(new(OverlaySourceBinding.Automatic), context,
+                    activeModules: []).PresetSource;
+                return resolved.Mode switch
+                {
+                    OverlaySourceMode.Room => (true, null),
+                    OverlaySourceMode.Fleet => (false, null),
+                    OverlaySourceMode.Community => (false, resolved.Id),
+                    _ => null
+                };
             default:
                 return null;
         }

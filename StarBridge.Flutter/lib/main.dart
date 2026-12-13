@@ -5,8 +5,11 @@ import 'app/product_features.dart';
 import 'app/friends_window/friends_window_app.dart';
 import 'app/social_windows/social_window_app.dart';
 
-void main() {
-  bootstrapStarBridge();
+void main(List<String> arguments) {
+  bootstrapStarBridge(
+    initialNativeLoading: arguments.contains('--native-loading-window'),
+    nativeLoadingAvailable: arguments.contains('--native-loading-available'),
+  );
 }
 
 @pragma('vm:entry-point')

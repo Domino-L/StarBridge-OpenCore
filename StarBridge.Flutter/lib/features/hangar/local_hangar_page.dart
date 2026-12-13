@@ -231,7 +231,8 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
       }
       _snapshot = display.snapshot;
       final loading =
-          display.refreshing || _snapshot == null && !display.failed;
+          display.refreshing ||
+          _snapshot == null && !display.failed && display.waitReason == null;
       // An owner-driven background read is a new passive phase, not a replay
       // of the previous refresh button's input source.
       if (loading && !_loading && _readFeedbackRequest == null) {
@@ -453,19 +454,21 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
         [
           ...?_snapshot?.ships,
           ...?_snapshot?.formerShips,
-        ].any((candidate) => candidate.id == ship.id);
+        ].any((candidate) => candidate.id == ship.id && !candidate.fromLog);
     Widget buildDetails(BuildContext context, [Widget? child]) {
       // A live scope can rebuild the route in the same frame as owner
       // replacement, before Navigator is allowed to retire it.
       if (!current()) return const SizedBox.shrink();
       final currentShip =
-          [
-            ...?_snapshot?.ships,
-            ...?_snapshot?.formerShips,
-          ].where((candidate) => candidate.id == ship.id).firstOrNull ??
+          [...?_snapshot?.ships, ...?_snapshot?.formerShips]
+              .where(
+                (candidate) => candidate.id == ship.id && !candidate.fromLog,
+              )
+              .firstOrNull ??
           ship;
       final images =
-          source is LocalHangarImageProvider &&
+          !currentShip.fromLog &&
+              source is LocalHangarImageProvider &&
               _snapshot?.fromLegacyProfile != true
           ? (source as LocalHangarImageProvider).imageFor(
               ship.id,
@@ -483,14 +486,16 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
           instanceIndex: peers.indexWhere((s) => s.id == ship.id) + 1,
           instanceCount: peers.length,
           onEditPersonalData:
-              source is LocalHangarPersonalDataPort &&
+              !currentShip.fromLog &&
+                  source is LocalHangarPersonalDataPort &&
                   (source as LocalHangarPersonalDataPort)
                       .personalDataAvailable &&
                   _snapshot?.fromLegacyProfile != true
               ? () => _editPersonalData(ship.id)
               : null,
           refreshImages:
-              source is LocalHangarImageProvider &&
+              !currentShip.fromLog &&
+                  source is LocalHangarImageProvider &&
                   _snapshot?.fromLegacyProfile != true
               ? () => (source as LocalHangarImageProvider).imageFor(
                   ship.id,
@@ -501,7 +506,8 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
               ? source as ShipSpecificationsProvider
               : null,
           onFavorite:
-              source is LocalHangarFavoritesPort &&
+              !currentShip.fromLog &&
+                  source is LocalHangarFavoritesPort &&
                   (source as LocalHangarFavoritesPort).favoritesAvailable &&
                   _snapshot?.fromLegacyProfile != true
               ? () async {
@@ -568,7 +574,7 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
 
   List<LocalHangarShip> _peers(LocalHangarShip ship) =>
       (_former ? _snapshot?.formerInstances : _snapshot?.ships)
-          ?.where((s) => s.modelKey == ship.modelKey)
+          ?.where((s) => !s.fromLog && s.modelKey == ship.modelKey)
           .toList() ??
       [ship];
 
@@ -584,11 +590,10 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
   @override
   Widget build(BuildContext context) {
     final c = LocalHangarCopy(context);
-    final source =
-        (_former ? _snapshot?.formerInstances : _snapshot?.ships) ??
-        const <LocalHangarShip>[];
     final inventory = LocalHangarInventoryProjection(
-      source: source,
+      source:
+          (_former ? _snapshot?.formerInstances : _snapshot?.ships) ??
+          const <LocalHangarShip>[],
       copy: c,
       query: _query,
       favoritesOnly: _favoritesOnly,
@@ -597,6 +602,7 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
       status: _status,
       sort: _sort,
     );
+    final source = inventory.source;
     final ships = inventory.ships;
     final favoritesAvailable =
         widget.port is LocalHangarFavoritesPort &&
@@ -639,16 +645,30 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
       onFavorite: favoritesAvailable && !_loading && !_favoriteBusy
           ? (ship) => unawaited(_setFavorite(ship))
           : null,
+      // Right-click (context menu step 5): the detail sheet's own actions.
+      onDetails: _details,
+      onEdit:
+          widget.port is LocalHangarPersonalDataPort &&
+              (widget.port as LocalHangarPersonalDataPort)
+                  .personalDataAvailable &&
+              _snapshot?.fromLegacyProfile != true &&
+              !_loading &&
+              !_favoriteBusy
+          ? (ship) => unawaited(_editPersonalData(ship.id))
+          : null,
     );
+    final waitReason = _display?.waitReason;
+    Future<void> refresh() => _refresh(
+      refreshImages: true,
+      source: currentStarBridgeActivationSource,
+    );
+
     final header = LocalHangarPageHeader(
       showRead: widget.onRead != null,
       onRead: _favoriteBusy ? null : widget.onRead,
-      onRefresh: _loading || _favoriteBusy
+      onRefresh: _loading || _favoriteBusy || waitReason != null
           ? null
-          : () => _refresh(
-              refreshImages: true,
-              source: currentStarBridgeActivationSource,
-            ),
+          : refresh,
       extraAction: widget.extraAction,
       search: _search,
       searchFocus: _searchFocus,
@@ -680,6 +700,8 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
       guided: guided,
       loading: _loading,
       failed: _failed,
+      waitNotice: c.waitNotice(waitReason),
+      failureMessage: c.failureFor(_display?.failureCode),
       favoriteBusy: _favoriteBusy,
       favoriteFailed: _favoriteFailed,
       readSource: _readSource,
@@ -687,10 +709,7 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
       inheritReadOpeningSource: _readInheritsOpening,
       favoriteSource: _favoriteSource,
       favoritePhase: _favoritePhase,
-      onRetry: () => _refresh(
-        refreshImages: true,
-        source: currentStarBridgeActivationSource,
-      ),
+      onRetry: waitReason == null ? refresh : null,
       category: _category,
       status: _status,
       size: _size,
@@ -747,7 +766,7 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
             onBack: () => setState(() => _stageShipId = null),
             onDetails: _details,
             onFavorite: tiles.onFavorite,
-            favoritesAvailable: favoritesAvailable,
+            favoritesAvailable: favoritesAvailable && !stageShip.fromLog,
             favoriteBusy: _favoriteBusy,
             favoriteFailed: _favoriteFailed,
           ),

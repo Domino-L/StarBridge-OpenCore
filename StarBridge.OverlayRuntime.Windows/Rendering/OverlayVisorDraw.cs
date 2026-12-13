@@ -7,8 +7,105 @@ namespace StarBridge.Desktop;
 /// Draws one visor group in its own box, 0..Width wide (design units, scaled by the renderer).
 /// A group on the right edge mirrors: name and ship hug the screen edge, the place faces the middle.
 /// </summary>
-internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle st, bool right, double now, float width = OverlayVisorDraw.Width)
+internal sealed partial class OverlayVisorDraw
 {
+    private readonly OverlayVisorPainter p;
+    private readonly OverlayVisorStyle st;
+    private readonly bool right;
+    private readonly float width;
+    private readonly double _now;
+
+    public OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle st, bool right, double now, float width = Width)
+    {
+        this.p = p;
+        this.st = st;
+        this.right = right;
+        this.width = width;
+        _now = now;
+    }
+
+    /// <param name="MotionSpan">How long (seconds) the appearance animates the module after its rows change
+    /// or a chat line arrives; 0 for none.</param>
+    /// <param name="Group">The group the chrome is for, so a seam that is not told the group can tell the band from a side module.</param>
+    /// <param name="SceneHold">How long (seconds) the old content stays when the members' title source changes (squad or
+    /// command, whose information), so the appearance can fold it away before the new one is drawn; 0: drawn at once.</param>
+    internal sealed record ModuleChrome(string Code, int PageSquares, int ActiveSquare, string PageText,
+        bool ReplaceMemberCounts, bool ShowPageFooter, float PlateOpacity, bool Atmosphere,
+        float Visibility, DateTimeOffset? RefreshAt, float MotionSpan = 0, string Group = "", float SceneHold = 0,
+        bool ReservePageFooterSpace = true, bool UseDefaultNoticeFade = false, bool ComposeMotion = false,
+        float Bloom = 0, float SharedParts = 1, object? AppearanceOptions = null);
+    // Bloom (0.7.4 夜幕之声): above 0 the module's light really glows (a tight and a wide blur added over the shapes, and the
+    // text's own glow); 0 composes as before. SharedParts (0..1): how much of the shared parts (the member status marks and
+    // the row rules) the plain drawing shows, so an appearance's opening can hold them back until its own parts arrive.
+
+    internal ModuleChrome? Chrome { get; init; }
+    private float SharedParts => Math.Clamp(Chrome?.SharedParts ?? 1, 0, 1);
+    /// <summary>
+    /// The camera used to draw and compose this layer (layer pixels), or null for a flat group.
+    /// </summary>
+    internal OverlayVisorCamera? Camera { get; init; }
+    internal OverlayVisorMusic? Music { get; init; }
+    /// <summary>How far the appearance's own opening has got (0..1; 1 settled). Only 夜幕之声 draws from it (N6).</summary>
+    internal float Intro { get; init; } = 1;
+    internal OverlayVisorScene? PlateScene { get; init; }
+    internal List<(OverlayVisorRun Run, float X, float Y)>? UnshadowedText { get; private set; }
+
+    /// <summary>Outside readouts join the text composite after its shadow has been drawn.</summary>
+    private void DrawUnshadowedText(OverlayVisorRun run, float x, float y)
+    {
+        if (p.Pass == OverlayVisorPass.Text) (UnshadowedText ??= []).Add((run, x, y));
+        else if (p.Pass == OverlayVisorPass.All) p.Draw(run, x, y);
+    }
+
+    internal OverlayVisorStyle? StatusStyle { get; init; }
+    /// <summary>The module's motion inputs for this frame (<see cref="OverlayVisorModuleMotion.None"/> when settled).</summary>
+    internal OverlayVisorModuleMotion Motion { get; init; } = OverlayVisorModuleMotion.None;
+
+    internal static ModuleChrome? DescribeModule(OverlayVisorScene scene, string id, DateTimeOffset localTime)
+    {
+        ModuleChrome? chrome = null;
+        DescribeAppearanceModule(scene, id, localTime, ref chrome);
+        return chrome;
+    }
+
+    internal static OverlayVisorStyle ModuleStyle(OverlayVisorStyle style, ModuleChrome? chrome)
+    {
+        if (chrome is not null) ApplyAppearancePalette(ref style);
+        return style;
+    }
+
+    static partial void DescribeAppearanceModule(OverlayVisorScene scene, string id, DateTimeOffset localTime, ref ModuleChrome? chrome);
+    static partial void ApplyAppearancePalette(ref OverlayVisorStyle style);
+    partial void DrawAppearanceFrame(string id, float height, ModuleChrome chrome);
+    partial void DrawAppearanceOutside(string id, float height, ModuleChrome chrome);
+    partial void DrawAppearancePlate(float height, ModuleChrome chrome, ref bool handled);
+    partial void DrawAppearanceMemberMark(OverlayVisorMember member, float x, float y, Color4 color, ref bool handled);
+    partial void DrawAppearanceMemberRule(float y, float span, ref bool handled);
+    partial void DrawAppearanceEvents(OverlayVisorScene scene, ref float height, ref bool handled);
+    partial void DrawAppearanceChat(OverlayVisorScene scene, ref float height, ref bool handled);
+    partial void DrawAppearanceBanner(OverlayVisorScene scene, double age, ref float height, ref bool handled);
+    /// <summary>Behind a member row (its top and spacing), before the row's own marks and text.</summary>
+    partial void DrawAppearanceMemberRow(OverlayVisorMember member, float top, float pitch);
+    /// <summary>The mark beside one event row when the visor's own event layout is kept; handled skips the default bar.</summary>
+    partial void DrawAppearanceEventMark(int row, float y, OverlayVisorEvent e, ref bool handled);
+
+    internal void FinishModule(string id, float height)
+    {
+        if (Chrome is { } chrome)
+        {
+            if (!Bare) DrawAppearanceFrame(id, height, chrome);
+            if (!Bare) DrawAppearanceOutside(id, height, chrome);
+        }
+        else if (id is "team" or "events" or "chat") Ticks(height);
+    }
+
+    internal bool PaintPlate(float height)
+    {
+        var handled = Bare;
+        if (Chrome is { } chrome && !Bare) DrawAppearancePlate(height, chrome, ref handled);
+        return handled;
+    }
+
     public const float Width = 480, TopWidth = 1100;
     private static float Ease(double x) => 1 - MathF.Pow(1 - (float)Math.Clamp(x, 0, 1), 3);
 
@@ -25,7 +122,12 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     private void Rule(float y, float w = -1)
     {
         w = w < 0 ? width : w;
-        var on = new Color4(st.Deco.R, st.Deco.G, st.Deco.B, 0.85f); var off = new Color4(st.Deco.R, st.Deco.G, st.Deco.B, 0);
+        var handled = false;
+        if (Chrome is not null) DrawAppearanceMemberRule(y, w, ref handled);
+        if (handled) return;
+        var shared = SharedParts;
+        if (shared <= 0) return;
+        var on = new Color4(st.Deco.R, st.Deco.G, st.Deco.B, 0.85f * shared); var off = new Color4(st.Deco.R, st.Deco.G, st.Deco.B, 0);
         if (right) p.Gradient(width - w, y, w, 1.2f, off, on); else p.Gradient(0, y, w, 1.2f, on, off);
     }
 
@@ -70,12 +172,12 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     }
 
     // ---------------- team ----------------
-    private Color4 Dot(OverlayVisorMember m) => m.State switch
+    internal static Color4 MemberStatusColor(OverlayVisorStyle style, OverlayVisorMember m) => m.State switch
     {
-        OverlayVisorMemberState.AppOnly => st.Accent,
-        OverlayVisorMemberState.Away => st.Warn,
-        OverlayVisorMemberState.Offline or OverlayVisorMemberState.Unknown => st.Dim,
-        _ => m.SameServer ? st.Ok : st.Accent,
+        OverlayVisorMemberState.AppOnly => style.Accent,
+        OverlayVisorMemberState.Away => style.Warn,
+        OverlayVisorMemberState.Offline or OverlayVisorMemberState.Unknown => style.Dim,
+        _ => m.SameServer ? style.Ok : style.Accent,
     };
 
     /// <summary>
@@ -94,6 +196,7 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     public bool Narrowing { get; init; }
     /// <summary>A fixed members height (height not adaptive); 0 follows the content.</summary>
     public float FixedHeight { get; init; }
+    internal float TeamPlateHeight { get; private set; }
 
     /// <summary>
     /// The members header (the title line with "you are at", the counts and the rule), the page line under the rows, and
@@ -126,10 +229,21 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     {
         var hollow = m.State is OverlayVisorMemberState.AppOnly or OverlayVisorMemberState.Offline or OverlayVisorMemberState.Unknown;
         var x = right ? width - 5 : 5;
-        p.Diamond(x, y + 10, 6, Dot(m), hollow);
+        var color = Dot(m);
+        var handled = false;
+        if (Chrome is not null) DrawAppearanceMemberMark(m, x, y + 10, color, ref handled);
+        if (!handled && SharedParts > 0)
+        {
+            var alpha = p.Alpha;
+            p.Alpha = alpha * SharedParts;
+            p.Diamond(x, y + 10, 6, color, hollow);
+            p.Alpha = alpha;
+        }
         if (p.Pass == OverlayVisorPass.Shapes) Rings.Add(new(m.Name, x, y + ShipLine + 8, m));
         else if (p.Pass == OverlayVisorPass.All) HealthRing(p, st, x, y + ShipLine + 8, HealthLook.Settled(m));
     }
+
+    internal Color4 Dot(OverlayVisorMember member) => MemberStatusColor(StatusStyle ?? st, member);
 
     internal const float HealthRingRadius = 4.2f;
 
@@ -202,9 +316,9 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     internal const float DenseRowHeight = 35, LooseRowHeight = 60;
 
     /// <summary>The row spacing for <paramref name="rows"/> rows in a members box of <paramref name="height"/> (0: not fixed).</summary>
-    internal static float RowPitch(float height, int rows, bool paged, bool pinnedGap) =>
+    internal static float RowPitch(float height, int rows, bool reservePageFooter, bool pinnedGap) =>
         height <= 0 || rows <= 0 ? RowHeight
-            : Math.Clamp((height - TeamHeader - (paged ? PageLine : 0) - (pinnedGap ? PinnedGap : 0)) / rows, DenseRowHeight, LooseRowHeight);
+            : Math.Clamp((height - TeamHeader - (reservePageFooter ? PageLine : 0) - (pinnedGap ? PinnedGap : 0)) / rows, DenseRowHeight, LooseRowHeight);
 
     private (OverlayVisorRun Name, OverlayVisorRun Ship, OverlayVisorRun Place) RowRuns(OverlayVisorMember m)
     {
@@ -234,9 +348,17 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     }
 
     /// <summary>The narrowest the members group can be: its title, counts and "you are at" line.</summary>
-    public float HeaderWidth(OverlayVisorScene s) => MathF.Max(
-        p.Width(TitleRun(s.TeamHeading)) + (s.YouAt.Length > 0 ? TitleGap + YouAt(s).Sum(p.Width) : 0),
-        Counts(s).Sum(p.Width));
+    public float HeaderWidth(OverlayVisorScene s)
+    {
+        var w = MathF.Max(
+            p.Width(TitleRun(s.TeamHeading)) + (s.YouAt.Length > 0 ? TitleGap + YouAt(s).Sum(p.Width) : 0),
+            Chrome?.ReplaceMemberCounts == true ? 0 : Counts(s).Sum(p.Width));
+        // an appearance whose header carries more than the title (夜幕之声's head unit and hologram) may ask for more room
+        if (Chrome is not null) DescribeAppearanceHeaderWidth(s, ref w);
+        return w;
+    }
+
+    partial void DescribeAppearanceHeaderWidth(OverlayVisorScene scene, ref float width);
 
     private const float TitleGap = 14;
 
@@ -244,16 +366,32 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     public static float TeamWidth(float[] columns) => RowInset + columns.Sum() + ColumnGap * (columns.Length - 1);
 
     /// <summary>A text field too long for its fixed width; the renderer scrolls it inside that width.</summary>
-    public readonly record struct ScrollField(int Row, int Order, float X, float Y, float W, OverlayVisorRun Run, float TextW);
+    public readonly record struct ScrollField(int Row, int Order, float X, float Y, float W, OverlayVisorRun Run, float TextW)
+    {
+        internal float Alpha { get; init; } = 1;
+        internal Action<OverlayVisorDraw, OverlayVisorRun, float, float>? Paint { get; init; }
+    }
     public List<ScrollField> Scrolls { get; } = [];
+    internal List<(int Row, int Order, string Text)>? ScrollContent { get; init; }
     private int _row;
 
     /// <summary>A fixed-width field: drawn in place when it fits (hugging the screen edge), otherwise left to scroll.</summary>
-    private void Field(int order, float dx, float y, float w, OverlayVisorRun run, bool? alignLeft = null, bool cut = false)
+    private void Field(int order, float dx, float y, float w, OverlayVisorRun run, bool? alignLeft = null, bool cut = false, bool dots = false)
     {
+        ScrollContent?.Add((_row, order, run.Text));
         var tw = p.Width(run);
         var x = At(dx, w);
         if (tw <= w + 0.5f) { p.Draw(run, (alignLeft ?? !right) ? x : x + w - tw, y); return; }
+        if (dots)
+        {
+            // 11-22: a name too long for its field ends in "…" instead of losing its last letter at the edge
+            var text = run.Text;
+            while (text.Length > 1 && p.Width(run with { Text = text + "…" }) > w + 0.5f)
+                text = text[..(char.IsLowSurrogate(text[^1]) && text.Length > 2 ? ^2 : ^1)];
+            var shortRun = run with { Text = text + "…" };
+            p.Draw(shortRun, (alignLeft ?? !right) ? x : x + w - p.Width(shortRun), y);
+            return;
+        }
         if (Narrowing || cut)
         {
             // while the columns ease narrower, or a line fades in or out: cut at the field instead of scrolling
@@ -273,6 +411,7 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     {
         float lead = Columns[0], placeW = Columns[1];
         var top = y;
+        if (Chrome is not null) DrawAppearanceMemberRow(m, top, pitch);
         // the row's text sits in the middle of its spacing
         y += (pitch - RowHeight) / 2;
         StatusAndHealth(m, y);
@@ -290,12 +429,18 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     /// The counts on one compact line: "8 在线  7 游戏中  5 同服"; when no member's state is known (the read went stale),
     /// "实时状态未知" instead, as the classic overview (11-14).
     /// </summary>
-    private OverlayVisorRun[] Counts(OverlayVisorScene s) => s.RealtimeUnknown.Length > 0
-        ? [new(s.RealtimeUnknown, false, FontWeight.Medium, 13, st.Dim)]
+    private OverlayVisorRun[] Counts(OverlayVisorScene s) => s.TeamStatusText.Length > 0
+        ? [new(s.TeamStatusText, false, FontWeight.Medium, 13, st.Dim)]
         : [
         new(s.Online.ToString(), true, FontWeight.SemiBold, 16, st.Ink), new(s.CountLabels[0], false, FontWeight.Medium, 12, st.Dim, 1, 4),
         new(s.InGame.ToString(), true, FontWeight.SemiBold, 16, st.Accent, 0, 12), new(s.CountLabels[1], false, FontWeight.Medium, 12, st.Dim, 1, 4),
-        new(s.SameServer.ToString(), true, FontWeight.SemiBold, 16, st.Ok, 0, 12), new(s.CountLabels[2], false, FontWeight.Medium, 12, st.Dim, 1, 4),
+        .. (s.OfficialFleetSameServerSummary is { Length: > 0 } sameServer
+            ? new OverlayVisorRun[] { new(sameServer, false, FontWeight.Medium, 12, st.Dim, 0, 12) }
+            : new OverlayVisorRun[]
+            {
+                new(s.SameServer.ToString(), true, FontWeight.SemiBold, 16, st.Ok, 0, 12),
+                new(s.CountLabels[2], false, FontWeight.Medium, 12, st.Dim, 1, 4)
+            }),
     ];
 
     /// <summary>"你在 美服 #001" as a short mark at the far end of the title line (user, 11-07: "youat可以").</summary>
@@ -329,19 +474,26 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
             Field(11, right ? width - dw - (markW - dw) : markX + dw, 0, MathF.Max(1, markW - dw), mark[1] with { Gap = 0 }, alignLeft: true);
         }
         var y = 20f;
-        p.Dc.PushAxisAlignedClip(new Rect(0, y - 4, width, 32), Vortice.Direct2D1.AntialiasMode.Aliased);
-        Seq(0, y, Counts(s));
-        p.Dc.PopAxisAlignedClip();
+        if (Chrome?.ReplaceMemberCounts != true)
+        {
+            p.Dc.PushAxisAlignedClip(new Rect(0, y - 4, width, 32), Vortice.Direct2D1.AntialiasMode.Aliased);
+            var counts = Counts(s);
+            if (s.MembersLocalReason.Length > 0) Field(12, 0, y, width, counts[0]);
+            else Seq(0, y, counts);
+            p.Dc.PopAxisAlignedClip();
+        }
         y += 24;
         Rule(y); y += 7;
         _row = 0;
         var pinnedDone = false;
         var rowsTop = y;
-        var pitch = RowPitch(FixedHeight, s.Members.Count, s.PageLabel.Length > 0,
+        var reservePageFooter = s.PageLabel.Length > 0 && Chrome?.ReservePageFooterSpace != false;
+        var pitch = RowPitch(FixedHeight, s.Members.Count, reservePageFooter,
             s.Members.Any(x => x.Pinned) && s.Members.Any(x => !x.Pinned));
         foreach (var m in s.Members)
         {
             if (!m.Pinned && !pinnedDone && s.Members.Any(x => x.Pinned)) { y += PinnedGap; pinnedDone = true; Rule(y - 2, width * 0.6f); }
+            else if (Chrome is not null && _row > 0) Rule(y, width * 0.85f);
             y = Row(m, y, pitch);
         }
         if (s.Members.Count > 0)
@@ -351,10 +503,18 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
             var lx = right ? width - dx : dx;
             p.Line(lx, rowsTop - 2, lx, y - 6, st.Deco, 0.22f, 1f);
         }
-        if (s.PageLabel.Length > 0) { Seq(0, y + 1, new OverlayVisorRun(s.PageLabel, false, FontWeight.Normal, 12, st.Dim)); y += PageLine; }
-        // a fixed height keeps the outline at that height whatever the number of rows
-        if (FixedHeight > 0) y = MathF.Max(y, FixedHeight);
-        Ticks(y);
+        var showPageFooter = s.PageLabel.Length > 0 && Chrome?.ShowPageFooter != false;
+        if (showPageFooter)
+            Seq(0, y + 1, new OverlayVisorRun(s.PageLabel, false, FontWeight.Normal, 12, st.Dim));
+        // Exclude the loose half-gap below the final row, up to the divider's bottom.
+        var rowsBottom = s.Members.Count == 0 ? y : MathF.Max(y - 6, y - MathF.Max(0, (pitch - RowHeight) / 2));
+        TeamPlateHeight = showPageFooter ? y + PageLine : rowsBottom;
+        if (reservePageFooter) y += PageLine;
+        // a fixed height keeps the module's box, its plate and its frame at that height whatever the number of rows
+        // (11-10 user: "就要固定上下高度"; 11-29 again: "怎么浮层高度又开始自适应了"). D361's "底板贴合内容" applies
+        // only when the height is not fixed.
+        if (FixedHeight > 0) TeamPlateHeight = y = MathF.Max(y, FixedHeight);
+        FinishModule("team", TeamPlateHeight);
         return y;
     }
 
@@ -372,19 +532,26 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
         .Append(p.Width(new OverlayVisorRun(s.EventsTitle, false, FontWeight.Medium, 13, st.Dim))).Max();
 
     /// <summary>How wide the chat group would need to be for its widest line (before the width setting).</summary>
-    public float ChatNaturalWidth(OverlayVisorScene s) => s.Chat.Select(c => p.Width(ChatWho(c)) + ChatWhoGap + p.Width(ChatText(c)))
+    public float ChatNaturalWidth(OverlayVisorScene s) => s.Chat.Select(c => (c.Who.Length > 0 ? p.Width(ChatWho(c)) + ChatWhoGap : 0) + p.Width(ChatText(c)))
         .Append(p.Width(new OverlayVisorRun(s.ChatTitle, false, FontWeight.Medium, 13, st.Dim))).Max();
 
     // the title in its kind's status colour (11-12); the chat names stay the fixed cyan
     private OverlayVisorRun EventTitle(OverlayVisorEvent e) => new(e.Title, false, FontWeight.SemiBold, 16, st.Tone(e.Tone));
     private OverlayVisorRun EventTime(OverlayVisorEvent e) => new(e.Time, true, FontWeight.Medium, 13, st.Dim);
     private OverlayVisorRun EventDetail(OverlayVisorEvent e) => new(e.Detail, false, FontWeight.Medium, 15, st.Ink);
-    private OverlayVisorRun ChatWho(OverlayVisorChatLine c) => new(c.Who, true, FontWeight.SemiBold, 16, st.Accent);
+    private OverlayVisorRun ChatWho(OverlayVisorChatLine c) => new(c.Who, true, FontWeight.SemiBold, 16, c.SourceColor ?? st.Accent);
     private OverlayVisorRun ChatText(OverlayVisorChatLine c) => new(c.Text, false, FontWeight.Medium, 15, st.Ink);
 
     // ---------------- events ----------------
     public float Events(OverlayVisorScene s)
     {
+        if (Chrome is not null)
+        {
+            float height = 0;
+            var handled = false;
+            DrawAppearanceEvents(s, ref height, ref handled);
+            if (handled) return height;
+        }
         var y = Label(s.EventsTitle, 0);
         var rule = MathF.Min(300, width);
         _row = 0;
@@ -413,10 +580,13 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
                 Seq(tw + EventTimeGap, y + 3, EventTime(e));
                 p.Dc.PopAxisAlignedClip();
                 Field(1, 0, y + 24, width, EventDetail(e), cut: moving || e.Opacity < 0.999f);
-                p.Fill(bar, y + 2, 2.5f, 46, st.Deco, 0.3f);
+                var marked = false;
+                if (Chrome is not null) DrawAppearanceEventMark(_row, y, e, ref marked);
+                if (!marked) p.Fill(bar, y + 2, 2.5f, 46, st.Deco, 0.3f);
                 Rule(y + 54, rule);
                 if (moving) p.Dc.PopAxisAlignedClip();
             }
+            else ScrollContent?.Add((_row, 1, e.Detail));
             if (line > 0.01f)
             {
                 // the bright line at the inner end of the opening, with a faint afterglow on the opened side
@@ -431,7 +601,7 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
             _row++;
             y += EventLine * room;
         }
-        Ticks(y);
+        FinishModule("events", y);
         return y;
     }
 
@@ -464,6 +634,13 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     // ---------------- chat ----------------
     public float Chat(OverlayVisorScene s)
     {
+        if (Chrome is not null)
+        {
+            var drawn = false;
+            var height = 0f;
+            DrawAppearanceChat(s, ref height, ref drawn);
+            if (drawn) return height;
+        }
         var y = Label(s.ChatTitle, 0);
         _row = 0;
         foreach (var c in s.Chat)
@@ -471,38 +648,106 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
             p.Alpha = c.Opacity;
             // the name, then the message in the rest of the width; a long message scrolls there (it used to run past the
             // group's edge)
+            // The name keeps at least half the width, and takes whatever a short message leaves (user 11-27: an adaptive
+            // card sized to "name + 1" cut the name to one letter).
             var who = ChatWho(c);
-            var ww = MathF.Min(p.Width(who), width / 2);
-            Field(0, 0, y, ww, who, cut: true);
-            Field(1, ww + ChatWhoGap, y, MathF.Max(1, width - ww - ChatWhoGap), ChatText(c), alignLeft: !right, cut: c.Opacity < 0.999f);
+            var text = ChatText(c);
+            // an unnamed main fleet line (D289) is the message alone
+            var named = c.Who.Length > 0;
+            var ww = named ? MathF.Min(p.Width(who), MathF.Max(width / 2, width - ChatWhoGap - p.Width(text))) : 0;
+            var gap = named ? ChatWhoGap : 0;
+            if (named) Field(0, 0, y, ww, who, cut: true, dots: true);
+            Field(1, ww + gap, y, MathF.Max(1, width - ww - gap), text, alignLeft: !right, cut: c.Opacity < 0.999f);
             _row++;
             y += ChatLine;
         }
         p.Alpha = 1;
-        Ticks(y);
+        FinishModule("chat", y);
         return y;
     }
 
     // ---------------- top: rally or fleet notice ----------------
     public float Top(OverlayVisorScene s, double noticeAge)
     {
+        if (!s.ModuleMotion) noticeAge = double.PositiveInfinity;
+        if (st.Appearance != OverlayVisorAppearance.Default)
+        {
+            float height = 0;
+            var handled = false;
+            DrawAppearanceBanner(s, noticeAge, ref height, ref handled);
+            if (handled) return height;
+        }
         const float cx = TopWidth / 2, ry = 60;
         var color = s.NoticeIsRally ? st.Warn : st.Accent;
-        p.Alpha = Ease(noticeAge / 0.35);
+        p.Alpha = NoticeFade(noticeAge);
         var pulse = MathF.Max(0, 1 - (float)noticeAge / 0.8f);
         if (pulse > 0) p.Stroke(cx - 300 - pulse * 30, ry - 8 - pulse * 8, 600 + pulse * 60, 120 + pulse * 16, color, pulse * 0.6f, 1.5f);
         var head = s.NoticeTimer.Length > 0 ? $"{s.NoticeTitle}  ·  {s.NoticeTimer}" : s.NoticeTitle;
         Center(head, cx, ry, false, FontWeight.SemiBold, 14, color);
-        Center(TopBody(s.NoticeBody), cx, ry + 22, false, FontWeight.SemiBold, s.NoticeIsRally ? 30 : 24, st.Warm);
-        if (s.NoticeHint.Length > 0) Center(s.NoticeHint, cx, ry + 74, false, FontWeight.Medium, 14, st.Dim);
-        var bw = 560f; var bx = cx - bw / 2; var by = ry + 104;
-        p.Gradient(bx, by + 0.5f, bw, 1.4f, new Color4(color.R, color.G, color.B, 0), new Color4(color.R, color.G, color.B, 0.5f));
-        if (noticeAge < 2.4) { var hx = bx + bw * Ease(noticeAge / 1.6); p.Gradient(hx - 70, by - 1, 72, 4.5f, new Color4(1, 0.95f, 0.85f, 0), new Color4(1, 0.97f, 0.9f, 1)); }
+        NoticeField(0, cx, ry + 22, NoticePlateWidth, new(TopBody(s.NoticeBody), false, FontWeight.SemiBold, s.NoticeIsRally ? 30 : 24, st.Warm));
+        if (s.NoticeHint.Length > 0)
+            NoticeField(1, cx, ry + 74, NoticePlateWidth, new(s.NoticeHint, false, FontWeight.Medium, 14, st.Dim));
+        // A look that falls back here keeps no notice motion running (renderer _topPulse), so it gets the settled line.
+        NoticeLine(cx, ry + 104, color, st.Appearance == OverlayVisorAppearance.Default ? noticeAge : double.PositiveInfinity);
         p.Alpha = 1;
         return 180;
     }
 
-    public static bool TopAnimating(double noticeAge) => noticeAge is >= 0 and < 2.4;
+    internal const float NoticePlateWidth = 480;
+
+    private void NoticeField(int order, float cx, float y, float available, OverlayVisorRun run,
+        Func<string, float, float>? measure = null, Action<OverlayVisorDraw, OverlayVisorRun, float, float>? paint = null)
+    {
+        ScrollContent?.Add((0, order, run.Text));
+        var (size, measured) = p.FitNotice(run, available, order == 0 ? 20 : 12, measure);
+        run = run with { Size = size };
+        if (measured <= available)
+        {
+            if (paint is null) p.Draw(run, cx - measured / 2, y);
+            else paint(this, run, cx - measured / 2, y);
+        }
+        else if (p.Pass != OverlayVisorPass.Shapes)
+        {
+            Scrolls.Add(new(0, order, cx - available / 2, y, available, run, measured) { Alpha = p.Alpha, Paint = paint });
+        }
+    }
+
+    // The line under the notice (user 11-24 中心展开): it grows from the middle to both sides with both ends fading out,
+    // and one soft light runs from the middle to each end, dimming as it goes; it never stops or cuts off at an end.
+    internal const double NoticeLineGrow = 0.45, NoticeBeamStart = 0.08, NoticeBeamTravel = 1.1;
+    private const float NoticeLineHalf = 280, NoticeBeamLength = 110, NoticeBeamHead = 16;
+
+    private void NoticeLine(float cx, float by, Color4 color, double noticeAge)
+    {
+        var half = NoticeLineHalf * Ease(noticeAge / NoticeLineGrow);
+        var solid = new Color4(color.R, color.G, color.B, 0.5f);
+        var clear = new Color4(color.R, color.G, color.B, 0);
+        if (half > 0.5f)
+        {
+            p.Gradient(cx - half, by + 0.5f, half, 1.4f, clear, solid);
+            p.Gradient(cx, by + 0.5f, half, 1.4f, solid, clear);
+        }
+        var run = (noticeAge - NoticeBeamStart) / NoticeBeamTravel;
+        if (run is <= 0 or >= 1) return;
+        var reach = NoticeLineHalf * Ease(run);
+        var glow = (float)Math.Min(1, run * 8) * (1 - (float)run) * 0.85f;
+        var hot = new Color4(1, 0.97f, 0.9f, glow);
+        var none = new Color4(1, 0.97f, 0.9f, 0);
+        var tail = MathF.Min(NoticeBeamLength, reach);
+        // the soft head never passes the line's end (R1 P2: 280 + 16 used to draw past it near the end)
+        var headLength = MathF.Min(NoticeBeamHead, MathF.Max(0, half - reach));
+        const float y = -0.55f, h = 3.5f;
+        // right light: tail toward the middle, soft head outward; the left one mirrors it
+        p.Gradient(cx + reach - tail, by + y, tail, h, none, hot);
+        p.Gradient(cx - reach, by + y, tail, h, hot, none);
+        if (headLength < 0.5f) return;
+        p.Gradient(cx + reach, by + y, headLength, h, hot, none);
+        p.Gradient(cx - reach - headLength, by + y, headLength, h, none, hot);
+    }
+
+    public static bool TopAnimating(double noticeAge) => noticeAge is >= 0 and < NoticeBeamStart + NoticeBeamTravel;
+    internal const double NoticeFadeSpan = 0.35;
+    internal static float NoticeFade(double age) => Ease(age / NoticeFadeSpan);
 
     /// <summary>
     /// The top line's body as drawn. A rally's body comes already quoted for its language
@@ -528,3 +773,10 @@ internal sealed class OverlayVisorDraw(OverlayVisorPainter p, OverlayVisorStyle 
     private void Center(string text, float cx, float y, bool numeric, FontWeight weight, float size, Color4 color) =>
         p.Text(text, cx - p.Measure(text, numeric, weight, size) / 2, y, numeric, weight, size, color);
 }
+
+/// <summary>
+/// A side group's camera as the renderer placed it (layer pixels): the perspective depth, its origin, the hinge height, the
+/// turn in degrees, the layer's scale (pixels per design unit) and where the content's corner sits in the layer.
+/// </summary>
+internal readonly record struct OverlayVisorCamera(float Depth, float OriginX, float OriginY, float Hinge, float RotationDegrees,
+    float Scale, float OffsetX, float OffsetY);

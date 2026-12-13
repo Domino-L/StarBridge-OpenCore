@@ -31,6 +31,7 @@ public sealed partial class AccountBridgeRuntime
                 catalog = await _host.ReadScmAchievementsAsync(owner, token).ConfigureAwait(false);
                 if (!Current()) return Error("scmAchievements.account_changed");
                 catalog.Validate();
+                RecordScmAchievements(owner, catalog, Current);
                 try { if (_scmAchievementUnlocks is { } unlocks) await unlocks.ObserveAsync(owner, generation, catalog).ConfigureAwait(false); }
                 catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException or OperationCanceledException) { }
                 _scmAchievementUnlocks?.Wake();

@@ -13,6 +13,37 @@ import 'wheel_direction_guard.dart';
 /// remain owned by the feature (including chat history and read receipts).
 class StarBridgeScrollBehavior extends MaterialScrollBehavior {
   const StarBridgeScrollBehavior();
+
+  /// Desktop vertical scrollbars get their own lane on the end edge instead
+  /// of painting over the content (user 11-27: "滚动条…会挡东西"). The lane is
+  /// kept whether or not the content can scroll, so layouts never jump.
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    final material = super.buildScrollbar(context, child, details);
+    final controller = details.controller;
+    if (identical(material, child) ||
+        controller == null ||
+        (controller.positions.length == 1 &&
+            !controller.position.physics.allowUserScrolling)) {
+      return material;
+    }
+    return Scrollbar(
+      controller: controller,
+      child: _LaneWheel(
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            end: starBridgeScrollbarGutter(context),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget buildOverscrollIndicator(
     BuildContext context,
@@ -20,6 +51,90 @@ class StarBridgeScrollBehavior extends MaterialScrollBehavior {
     ScrollableDetails details,
   ) => _WheelSurface(details: details, child: child);
 }
+
+/// The in-game windows: the same wheel policy, and their popups keep the
+/// fixed scrollbar lane they have always had.
+class StarBridgeOverlayScrollBehavior extends StarBridgeScrollBehavior {
+  const StarBridgeOverlayScrollBehavior();
+}
+
+/// The scroll view of a popup menu or mini card. A menu that fits keeps equal
+/// insets on both sides (the card picture must reach both edges); only one
+/// that overflows gives the scrollbar its lane.
+class StarBridgeMenuScrollView extends StatelessWidget {
+  const StarBridgeMenuScrollView({required this.child, super.key});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final view = SingleChildScrollView(
+      padding: const EdgeInsets.all(4),
+      child: child,
+    );
+    // The in-game windows keep their own, as do surfaces without the app's
+    // behaviour (they may not carry the app theme it reads).
+    final ambient = ScrollConfiguration.of(context);
+    return ambient is StarBridgeScrollBehavior &&
+            ambient is! StarBridgeOverlayScrollBehavior
+        ? ScrollConfiguration(
+            behavior: const _MenuScrollBehavior(),
+            child: view,
+          )
+        : view;
+  }
+}
+
+class _MenuScrollBehavior extends StarBridgeScrollBehavior {
+  const _MenuScrollBehavior();
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    final built = super.buildScrollbar(context, child, details);
+    // Touch platforms and horizontal views add no lane in the first place.
+    if (built is! Scrollbar) return built;
+    return Scrollbar(
+      controller: details.controller,
+      child: _LaneWheel(child: _OverflowLane(child: child)),
+    );
+  }
+}
+
+class _OverflowLane extends StatefulWidget {
+  const _OverflowLane({required this.child});
+  final Widget child;
+  @override
+  State<_OverflowLane> createState() => _OverflowLaneState();
+}
+
+class _OverflowLaneState extends State<_OverflowLane> {
+  bool _overflows = false;
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) {
+          final overflows = notification.metrics.maxScrollExtent > 0;
+          if (notification.depth == 0 && overflows != _overflows) {
+            setState(() => _overflows = overflows);
+          }
+          return false;
+        },
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            end: _overflows ? starBridgeScrollbarGutter(context) : 0,
+          ),
+          child: widget.child,
+        ),
+      );
+}
+
+/// Width of the scrollbar lane: the theme's thickness plus Material's 2 px
+/// margin on each side.
+double starBridgeScrollbarGutter(BuildContext context) =>
+    (ScrollbarTheme.of(context).thickness?.resolve(const <WidgetState>{}) ??
+        8) +
+    2 * (ScrollbarTheme.of(context).crossAxisMargin ?? 2);
 
 class _WheelSurface extends StatefulWidget {
   const _WheelSurface({required this.details, required this.child});
@@ -220,5 +335,49 @@ class _WheelRender extends RenderProxyBox {
         return;
       }
     }
+  }
+}
+
+/// The scrollbar lane sits outside the scroll view, so a wheel over it would
+/// reach nothing. Hand those wheel signals to this scroll view's own surface
+/// (review P3, 11-27); clicks and drags in the lane stay with the scrollbar.
+class _LaneWheel extends SingleChildRenderObjectWidget {
+  const _LaneWheel({required super.child});
+  @override
+  _LaneWheelRender createRenderObject(BuildContext context) =>
+      _LaneWheelRender();
+}
+
+class _LaneWheelRender extends RenderProxyBox {
+  bool lane = false;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!size.contains(position)) return false;
+    final start = result.path.length;
+    hitTestChildren(result, position: position);
+    lane = !result.path.skip(start).any((e) => e.target is _WheelRender);
+    if (lane) result.add(BoxHitTestEntry(this, position));
+    return true;
+  }
+
+  @override
+  void handleEvent(PointerEvent event, covariant BoxHitTestEntry entry) {
+    if (!lane || event is! PointerScrollEvent) return;
+    final surface = _firstWheel(this)?.surface;
+    if (surface != null && surface.canHandle(event)) {
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (_) => surface.wheel(event),
+      );
+    }
+  }
+
+  static _WheelRender? _firstWheel(RenderObject node) {
+    _WheelRender? found;
+    node.visitChildren((child) {
+      found ??= child is _WheelRender ? child : _firstWheel(child);
+    });
+    return found;
   }
 }

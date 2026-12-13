@@ -6,6 +6,66 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  test('close notifies listeners synchronously and only once', () async {
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(
+      connection: pair.client,
+      sessionGeneration: 1,
+    );
+    final changes = session.closedChanged;
+    var notifications = 0;
+    Future<void>? nestedClose;
+    changes.addListener(() {
+      expect(changes.value, isTrue);
+      expect(session.isClosed, isTrue);
+      notifications++;
+      nestedClose = session.close();
+    });
+
+    expect(changes.value, isFalse);
+    final closing = session.close();
+    expect(notifications, 1);
+    expect(nestedClose, same(closing));
+    await closing;
+    await session.close();
+    expect(notifications, 1);
+    await pair.host.close();
+  });
+
+  for (final transportEnds in [false, true]) {
+    test('capability notifier is disposed when transportEnds=$transportEnds', () async {
+      final pair = InMemoryBridgeConnection.createPair();
+      final session = BridgeClientSession(
+        connection: pair.client,
+        sessionGeneration: 1,
+      );
+      final changes = session.hostCapabilityChanges;
+      var notifications = 0;
+      void onChange() => notifications++;
+      changes.addListener(onChange);
+      session.acceptHostCapabilities(['organizationActivities.setScope']);
+      expect(notifications, 1);
+      final revision = session.hostCapabilityRevision;
+
+      final done = session.events.drain<void>();
+      if (transportEnds) {
+        await pair.client.close();
+      } else {
+        await session.close();
+      }
+      await done;
+      expect(session.isClosed, isTrue);
+      expect(session.hostCapabilityRevision, revision);
+      expect(() => changes.addListener(() {}), throwsFlutterError);
+      changes.removeListener(onChange);
+      session.acceptHostCapabilities([]);
+      expect(notifications, 1);
+      expect(session.hostCapabilityRevision, revision);
+      await session.close();
+      await pair.host.close();
+    });
+  }
+
   test('read-only cached data preserves the pending shared account root', () async {
     final pair = InMemoryBridgeConnection.createPair();
     final session = BridgeClientSession(connection: pair.client, sessionGeneration: 0);

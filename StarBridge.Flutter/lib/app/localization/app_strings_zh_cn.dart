@@ -1,4 +1,7 @@
+import 'page_state_strings.dart';
+import 'account_header_strings.dart';
 import 'leaderboard_strings.dart';
+import 'points_strings.dart';
 import 'menu_overlay_strings.dart';
 import 'room_tag_strings.dart';
 import 'community_tag_strings.dart';
@@ -8,6 +11,7 @@ import 'notification_audio_strings.dart';
 import 'profile_settings_strings.dart';
 import 'official_fleet_strings.dart';
 import 'official_fleet_rally_strings.dart';
+import 'organization_activity_strings_zh_cn.dart';
 import 'party_rooms_strings.dart';
 import 'friends_strings.dart';
 import 'communities_strings.dart';
@@ -20,6 +24,7 @@ import 'local_profile_strings.dart';
 import 'startup_strings.dart';
 import 'account_migration_strings.dart';
 import 'gameplay_time_strings.dart';
+import 'local_records_strings.dart';
 import 'game_log_strings.dart';
 import 'help_support_strings.dart';
 import 'overlay_settings_strings.dart';
@@ -31,10 +36,17 @@ import 'exec_hangar_strings.dart';
 import 'key_bindings_strings.dart';
 import 'catalog_strings.dart';
 import 'mission_records_strings.dart';
+import 'contract_collaboration_strings.dart';
 import 'terminal_strings.dart';
+import 'social_spaces_strings.dart';
+import 'lobby_strings.dart';
 
 const simplifiedAppStrings = <String, String>{
+  ...pageStateZhCn,
   ...leaderboardZhCn,
+  ...spacesZhCn,
+  ...lobbyZhCn,
+  ...pointsZhCn,
   ...menuOverlayZhCn,
   'account.error.compatibilityProofRejected': '关联证明无效或已过期，请重新发起账号关联。',
   'account.legacyLogin.retired': '此旧账号已迁入 SCM，请使用 SCM 账号登录。',
@@ -42,6 +54,7 @@ const simplifiedAppStrings = <String, String>{
   ...keyBindingsZhCn,
   ...catalogZhCn,
   ...missionRecordsZhCn,
+  ...contractCollaborationCn,
   ...terminalZhCn,
   ...achievementsZhCn,
   ...handleMismatchZhCn,
@@ -80,12 +93,18 @@ const simplifiedAppStrings = <String, String>{
   'navigation.achievements': '成就中心',
   'navigation.achievements.description': '收藏成就与星海旅程',
   'navigation.personal': '个人空间',
+  'navigation.collapse': '收起侧栏',
+  'settings.sidebarHoverPeek': '悬停时展开侧栏',
+  'navigation.expand': '展开侧栏',
+  'common.text.expand': '展开全文',
+  'common.text.collapse': '收起',
+  'navigation.collapse.narrow': '窗口较窄，侧栏已自动收起',
   'deferredFeature.title': '即将推出',
   'comingSoon.body': '{feature}正在开发中，上线后会在这里提供。',
   'comingSoon.section': '{feature}即将推出。',
   'deferredFeature.marketplace.body': '交易与服务功能正在开发中，上线后会在这里提供。',
   'deferredFeature.tools.body': '个人辅助工具正在开发中，上线后会在这里提供。',
-  'top.overlayScene': '信息来源',
+  'top.overlayScene': '浮层信息来源',
   'top.friends': '好友',
   'top.notifications': '通知',
   'top.account': '账号',
@@ -104,6 +123,7 @@ const simplifiedAppStrings = <String, String>{
   ...simplifiedPrivacyScopeSettingsStrings,
   ...simplifiedOfficialFleetStrings,
   ...simplifiedOfficialFleetRallyStrings,
+  ...simplifiedOrganizationActivityStrings,
   ...simplifiedPartyRoomsStrings,
   ...simplifiedRoomTagStrings,
   ...simplifiedCommunityTagStrings,
@@ -113,15 +133,24 @@ const simplifiedAppStrings = <String, String>{
   ...simplifiedLocalProfileStrings,
   ...simplifiedStartupStrings,
   ...gameplayTimeZhCn,
+  ...localRecordsSimplified,
   ...accountMigrationZhCn,
   ...gameLogZhCn,
+  ...accountHeaderZhCn,
   ...helpSupportZhCn,
   ...overlaySettingsZhCn,
   ...homeZhCn,
   'account.notSignedIn': '未登录',
+  'account.menu.signedOutNote': '登录后显示你的资料、好友和通知。其他工具不登录也能用。',
+  'account.menu.recoveringNote': '账号连接正在恢复，恢复后才能切换。',
+  'account.menu.invisibleNote': '好友列表里你显示为离线，仍可收发私信。',
+  'account.menu.onlineNote': '游戏中会自动显示，不用手动切换。',
   'account.connectionPending': '账号待确认',
-  'account.offlineMode': '离线模式',
+  'account.offlineMode': '离线',
   'account.loading': '正在读取账号状态…',
+  'account.menu.signingIn': '正在浏览器中登录…',
+  'account.menu.signingOut': '正在退出登录…',
+  'account.menu.signedOutStatus': '未登录 · 好友、聊天等登录后可用',
   'account.signedOut.title': '使用 SCM 账号继续',
   'account.signedOut.body': '授权在系统浏览器中完成。登录凭据由本机账号服务安全保管，不会进入界面页面。',
   'account.credentialUnavailable.title': 'SCM 暂时不可用',
@@ -137,6 +166,7 @@ const simplifiedAppStrings = <String, String>{
   'account.login.menu': '登录',
   'account.login.waiting': '请在浏览器中完成授权；返回应用后会自动继续。',
   'account.login.cancel': '取消登录',
+  'account.accountChanged.restart': '账号信息有变化，请重启星海舰桥。',
   'account.login.cancelling': '正在取消登录…',
   'account.login.cancelled': '登录已取消，可以随时重试。',
   'account.login.success': 'SCM 账号已连接。',
@@ -185,6 +215,9 @@ const simplifiedAppStrings = <String, String>{
   'account.cache.clearing': '正在清除缓存…',
   'account.cache.cleared': '当前账号的本机资料缓存已清除。',
   'account.logout.action': '退出账号',
+  'draft.exit.saveFailed': '草稿未能保存。请重试，或选择仍然退出。',
+  'draft.exit.saving': '正在保存草稿…',
+  'draft.exit.quitAnyway': '仍然退出',
   'account.logout.signingOut': '正在退出…',
   'account.logout.success': '已完全退出 SCM 账号。',
   'account.compatibility.title': '旧数据兼容',
@@ -268,6 +301,24 @@ const simplifiedAppStrings = <String, String>{
       '这是新用户使用旧舰队、好友、聊天等兼容能力所需的内部档案，不能找回任何旧账号历史。',
   'account.compatibility.createDialog.confirm': '创建兼容档案',
   'account.error.hostUnavailable': '本机账号服务暂时不可用，无法读取账号状态。',
+  'account.error.overseasRouteUnreachable': '当前使用海外线路，连接 SCM 失败。如果你在国内，请关闭代理或加速器，在“设置 › SCM 线路”选择“自动”或“国内”，再点“重新检测线路”。',
+  'account.error.domesticRouteUnreachable':
+      '国内线路连不上。可以在“设置 › SCM 线路”改成“自动”或“海外”再试。',
+  'settings.scmRoute.domestic': '国内',
+  'settings.scmRoute.redetect': '重新检测线路',
+  'settings.scmRoute.detecting': '正在重新检测线路…',
+  'settings.scmRoute.detectedDomestic': '检测结果：国内线路。',
+  'settings.scmRoute.detectedDomesticUnavailable': '你在国内，但国内线路暂时连不上，所以选用海外线路。',
+  'settings.scmRoute.detectedOverseas': '检测结果：海外线路。',
+  'settings.scmRoute.detectedUnknown': '暂时无法判断所在地区，请稍后再试。',
+  'settings.scmRoute.unknownOverseas': '暂时无法判断所在地区，仍按海外线路。',
+  'settings.scmRoute.redetectFailed': '重新检测线路失败，请重试。',
+  'settings.scmRoute.loginBusy': '登录结束后再重新检测线路。',
+  'settings.scmRoute.noRestart': '无需重启应用。',
+  'settings.scmRoute.fixedDomestic': '已选择国内线路。',
+  'settings.scmRoute.fixedOverseas': '已选择海外线路。',
+  'account.error.authorizationExpired': '授权已失效，请重新登录。',
+  'account.error.authorizationIncomplete': '没有收到完整的授权结果，请重新登录。',
   'account.error.timeout': '操作超时，请刷新状态后重试。',
   'account.error.sessionChanged': '账号会话已经变化，旧操作结果已丢弃。',
   'account.error.environmentNotEnabled': '当前客户端仅开放本地联调环境，尚不能连接正式 SCM 网页。',
@@ -275,11 +326,19 @@ const simplifiedAppStrings = <String, String>{
   'account.error.logoutIncomplete': '退出未完成：本机保存的登录还没清除，请重试。',
   'account.error.writeForbidden': '当前账号没有资料修改权限。',
   'account.error.profileReadForbidden': '当前账号资料读取被拒绝，请检查账号授权。',
+  'account.login.browserFallback': "没能自动打开浏览器。复制下面的链接，在任意浏览器里打开即可完成登录。",
+  'account.login.copyLink': "复制链接",
+  'account.login.linkCopied': "已复制",
+  'account.error.writeUnavailable': '暂时连不上 SCM 服务，资料还没有保存。请检查网络后重试。',
   'account.error.writeConflict': '资料已在其它位置更新，请重新载入后再保存。',
   'account.error.directoryUnavailable': '暂时无法读取 SCM 时区目录，资料没有被修改。',
   'account.error.invalidResponse': '本机账号服务返回了不兼容的资料，已安全停止处理。',
   'account.error.writeRejected': '当前资料更改不合法，未发送。',
-  'account.error.localMode': '现在是本机模式，不能登录。',
+  'account.error.localMode': '登录后可用',
+  'profile.publicRsi.lookup': '查找 RSI 公开资料',
+  'profile.publicRsi.organization': '查找 RSI 公开组织',
+  'profile.publicRsi.mutualFriends': '共同好友',
+  'profile.publicRsi.relationship': '好友关系',
   'account.error.unavailable': '账号资料暂时不可用，请稍后重试。',
   'account.error.compatibilityUnavailable': '暂时无法读取旧数据兼容状态。',
   'account.error.compatibilityWriteUnavailable': '暂时无法完成旧数据兼容操作，未知结果没有被当成成功。',
@@ -330,16 +389,14 @@ const simplifiedAppStrings = <String, String>{
   'connection.account.limited.title': '部分同步暂时不可用',
   'connection.account.limited.detail': '当前操作未完成，应用会保留已有资料并允许重试。',
   'connection.account.actionFailed.title': '账号操作需要处理',
+  'connection.account.readSlow.title': '读取账号状态超时',
+  'connection.account.readSlow.detail': '账号服务暂时没有回应。可以先登录，或稍后重试。',
   'connection.relay.unavailable.title': '旧数据兼容服务暂不可用',
   'connection.relay.unavailable.detail': 'SCM 账号及已迁移功能仍可使用；依赖旧服务的数据与在线协作暂时不可用。',
   'connection.action.retryNow': '立即重试',
-  'connection.account.restorePending.title': '恢复在线尚未完成',
-  'connection.account.restorePending.detail': '上次恢复在线没有完成，账号读取仍暂停。请继续恢复。',
-  'connection.action.restoreOnline': '继续恢复在线',
-  'startup.onlineRecoveryRequired': '需要恢复在线',
-  'startup.onlineRecovery.detail': '先进入应用，再点击“继续恢复在线”。现有账号资料未被清除。',
   'connection.action.retrying': '正在重试…',
   'window.minimize': '最小化',
+  'window.openInMain': '在主窗口打开',
   'window.maximize': '最大化',
   'window.restore': '还原',
   'window.close': '关闭',
@@ -347,5 +404,9 @@ const simplifiedAppStrings = <String, String>{
   'socialWindow.chatTitle': '聊天',
   'socialWindow.actionUnconfirmed': '操作未确认，请刷新列表核对后再试。',
   'socialWindow.actionFailed': '暂时无法完成操作，请重新打开窗口核对。',
+  'socialWindow.unavailable': '窗口暂时打不开，请稍后再试',
+  'socialWindow.chatSignInRequired': '登录后可以聊天',
+  'socialWindow.signInRequired': '登录后可用，其他工具不受影响',
+  'socialWindow.windowsOnly': '仅 Windows 版提供独立窗口',
   'friendsWindow.openRecentChat': '打开最近聊天',
 };

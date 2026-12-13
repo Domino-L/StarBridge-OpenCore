@@ -39,32 +39,20 @@ internal sealed partial class CommunityClient
             var path = CommunicationPath(target, "/announcements?fleetCode=") + Uri.EscapeDataString(target.Code)
                 + "&view=client&offset=" + offset.ToString(CultureInfo.InvariantCulture)
                 + (expected is null ? "" : "&expectedRevision=" + expected.Value.ToString(CultureInfo.InvariantCulture));
-            var authors = withAuthors ? await ReadOfficialAnnouncementAuthors(bearer, target, body, scope, offset, expected, token) : null;
+            var authors = withAuthors ? await ReadOfficialAnnouncementAuthors(bearer, target, body, scope, offset, expected, current, token) : null;
             var root = authors is not null ? authors.Page : target.WpfS2ViewerId is not null
                 ? await WpfS2AnnouncementPage(bearer, target, offset, expected, null, token)
                 : await AnnouncementJsonAsync(bearer, path, token, 400 * 1024);
             current(); token.ThrowIfCancellationRequested();
-            CheckAnnouncementRoot(root, target.Code, target.WpfS2ViewerId is null ? 2 : 1);
-            var revision = AnnouncementRevision(root, "revision");
-            if (expected is not null && revision != expected || Number(root, "offset", 0, 100) != offset) throw Invalid();
+            var (revision, total, next, refreshedAt, active, history) =
+                DecodeAnnouncementPage(root, target.Code, target.WpfS2ViewerId is null ? 2 : 1, offset, expected);
             var canManage = !target.OfficialFleet && root.GetProperty("canManage").GetBoolean();
-            var total = Number(root, "totalHistoryCount", 0, 100);
-            var next = root.GetProperty("next").ValueKind == JsonValueKind.Null ? (int?)null : Number(root, "next", 0, 100);
-            var refreshedAt = Timestamp(root, "refreshedAt") ?? throw Invalid();
-            var active = root.GetProperty("current").ValueKind == JsonValueKind.Null ? null : Announcement(root.GetProperty("current"), target.Code, false);
-            var history = Rows(root, "history", 20).Select(row => Announcement(row, target.Code, false)).ToArray();
-            if (target.OfficialFleet) { active = active is null ? null : NeutralOfficialAnnouncement(active); history = history.Select(NeutralOfficialAnnouncement).ToArray(); }
-            if (offset > total || history.Length != Math.Min(20, total - offset)
-                || next != (offset + history.Length < total ? offset + history.Length : null)
-                || active is not null && (active.State != "published" || total > 99)
-                || history.Any(item => item.State == "published")) throw Invalid();
-            var records = active is null ? history : [active, .. history];
-            if (records.Select(item => item.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != records.Length
-                || records.Any(item => item.Revision > revision)) throw Invalid();
-            for (var i = 1; i < history.Length; i++)
-                if (DateTimeOffset.Parse(history[i - 1].UpdatedAt) < DateTimeOffset.Parse(history[i].UpdatedAt)
-                    || DateTimeOffset.Parse(history[i - 1].UpdatedAt) == DateTimeOffset.Parse(history[i].UpdatedAt)
-                    && StringComparer.Ordinal.Compare(history[i - 1].Id, history[i].Id) >= 0) throw Invalid();
+            if (target.OfficialFleet)
+            {
+                active = active is null ? null : NeutralOfficialAnnouncement(active);
+                history = history.Select(NeutralOfficialAnnouncement).ToArray();
+            }
+
 
             var pending = new Dictionary<string, AnnouncementTarget>();
             var members = new Dictionary<string, MemberTarget>();
@@ -195,6 +183,35 @@ internal sealed partial class CommunityClient
         catch (AccountBridgeHostException e) when (e.Code == "communities.mediaChanged")
         { throw new AccountBridgeHostException("communities.announcementsChanged"); }
     }
+
+    private sealed record AnnouncementPage(long Revision, int Total, int? Next, string RefreshedAt,
+        AnnouncementRecord? Current, AnnouncementRecord[] History);
+
+    private static AnnouncementPage DecodeAnnouncementPage(JsonElement root, string code, int membershipVersion,
+        int offset, long? expected)
+    {
+        CheckAnnouncementRoot(root, code, membershipVersion);
+        var revision = AnnouncementRevision(root, "revision");
+        if (expected is not null && revision != expected || Number(root, "offset", 0, 100) != offset) throw Invalid();
+        var total = Number(root, "totalHistoryCount", 0, 100);
+        var next = root.GetProperty("next").ValueKind == JsonValueKind.Null ? (int?)null : Number(root, "next", 0, 100);
+        var refreshedAt = Timestamp(root, "refreshedAt") ?? throw Invalid();
+        var active = root.GetProperty("current").ValueKind == JsonValueKind.Null ? null : Announcement(root.GetProperty("current"), code, false);
+        var history = Rows(root, "history", 20).Select(row => Announcement(row, code, false)).ToArray();
+        if (offset > total || history.Length != Math.Min(20, total - offset)
+            || next != (offset + history.Length < total ? offset + history.Length : null)
+            || active is not null && (active.State != "published" || total > 99)
+            || history.Any(item => item.State == "published")) throw Invalid();
+        var records = active is null ? history : [active, .. history];
+        if (records.Select(item => item.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != records.Length
+            || records.Any(item => item.Revision > revision)) throw Invalid();
+        for (var i = 1; i < history.Length; i++)
+            if (DateTimeOffset.Parse(history[i - 1].UpdatedAt) < DateTimeOffset.Parse(history[i].UpdatedAt)
+                || DateTimeOffset.Parse(history[i - 1].UpdatedAt) == DateTimeOffset.Parse(history[i].UpdatedAt)
+                && StringComparer.Ordinal.Compare(history[i - 1].Id, history[i].Id) >= 0) throw Invalid();
+        return new(revision, total, next, refreshedAt, active, history);
+    }
+
 
     private static void CheckAnnouncementRoot(JsonElement root, string code, int membershipVersion = 2)
     {

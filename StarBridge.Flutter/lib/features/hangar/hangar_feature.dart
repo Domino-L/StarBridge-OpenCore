@@ -71,8 +71,9 @@ FeatureDescriptor createHangarFeature(
     labelKey: 'navigation.hangar',
     descriptionKey: 'navigation.hangar.description',
     icon: StarBridgeIconSemantic.hangar,
-    navigationRegion: NavigationRegion.personal,
-    order: 10,
+    // 12-06 用户定：个人机库从侧栏移到账号菜单，排在个人主页后面。
+    navigationRegion: NavigationRegion.accountMenu,
+    order: 12,
     onDispose: display?.dispose,
     prefetch: localFactory == null
         ? null

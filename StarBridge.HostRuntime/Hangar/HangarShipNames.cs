@@ -54,13 +54,23 @@ internal static class HangarShipNames
     internal static object PresentProfile(StarBridge.Core.Profiles.PersonalProfileHangarShipContract ship)
     {
         var name = Lookup(ship.Code);
-        if (name.CatalogId is null) name = Lookup(ship.DisplayName);
+        if (name.CatalogId is null && !string.IsNullOrWhiteSpace(ship.DisplayName))
+            name = Lookup(ship.DisplayName);
+        var displayName = ship.DisplayName?.Trim();
+        // An anonymous object keeps the bridge's WhenWritingNull rule: a row without the HK swap 12 flag
+        // serializes exactly as before (a dictionary would write null entries).
         return new { ship.Code, ship.DisplayName, ship.ImportedAt, ship.SyncedAt, ship.IsInventoryEntry,
             roleCategory = name.Category ?? ship.RoleCategory,
-            presentation = new { title = name.EnglishName ?? ship.DisplayName, display = name.Display,
+            formerlyOwned = ship.FormerlyOwned == true ? true : (bool?)null,
+            presentation = new
+            {
+                title = string.IsNullOrEmpty(displayName) ? name.EnglishName ?? ship.Code : displayName,
+                display = name.Display,
                 catalogId = name.CatalogId,
                 cn = name.ChineseName, tw = name.TraditionalChineseName,
                 category = name.Category, sizeClass = name.SizeClass, deliveryStatus = name.DeliveryStatus, priceUsd = name.PriceUsd,
-                imageAsset = Image(name.ImageKey), thumbnailAsset = Thumbnail(name.ImageKey) } };
+                manufacturer = name.Manufacturer,
+                imageAsset = Image(name.ImageKey), thumbnailAsset = Thumbnail(name.ImageKey)
+            } };
     }
 }

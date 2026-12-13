@@ -1,0 +1,16 @@
+{
+  "empty": {
+    "schemaVersion": 1,
+    "state": "empty",
+    "resetId": null,
+    "seconds": 0,
+    "historicalSeconds": 0
+  },
+  "filled": {
+    "schemaVersion": 1,
+    "state": "ready",
+    "resetId": "00000000000000000000000000000001",
+    "seconds": 3605,
+    "historicalSeconds": 3600
+  }
+}

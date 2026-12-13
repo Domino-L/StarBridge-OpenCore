@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/hangar/bridge_local_hangar.dart';
+import 'package:starbridge_flutter/features/hangar/local_hangar_image_scope_port.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
@@ -19,7 +20,9 @@ void main() {
       addTearDown(session.close);
       final port = BridgeLocalHangar(session);
       await port.read();
-      final groups = await port.previewRemovals('scan', 1);
+      final preview = await port.previewRemovals('scan', 1);
+      final groups = preview.groups;
+      expect(preview.movesToFormer, isTrue);
       expect(groups, hasLength(1));
       expect(groups.single.shipIds, hasLength(201));
       expect(groups.single.requiredCount, 200);
@@ -127,6 +130,25 @@ void main() {
     await expectLater(port.read(), throwsA(isA<LocalHangarFailure>()));
     expect(connection.requests.length, count);
   });
+  test('image scope shows only when the Host reports relay support', () async {
+    for (final supported in [false, true]) {
+      final connection = LocalConnection()..imageScopeSupported = supported;
+      final session = BridgeClientSession(
+        connection: connection,
+        sessionGeneration: 7,
+      )..acceptHostCapabilities(['hangar.localImages']);
+      addTearDown(session.close);
+      final port = BridgeLocalHangar(session);
+      final result = await port.read();
+      final images = port.imageFor(result.ships.first.id, result.revision);
+      expect(images, isA<LocalHangarImageScopePort>());
+      expect(
+        (images! as LocalHangarImageScopePort).imageScopeAvailable,
+        supported,
+      );
+    }
+  });
+
   test('offline inventory reads original pages without login, sharing or write authority', () async {
     final connection = LocalConnection()..history = true;
     final session = BridgeClientSession(
@@ -508,7 +530,10 @@ class LocalConnection implements BridgeConnection {
   String? nickname, notes;
   bool legacy = false, profileHasHangar = true;
   bool history = false;
+  bool imageScopeSupported = false;
   bool removalPages = false, badRemovalRevision = false;
+  bool singleShipScan = false;
+  bool? singleShipMovesToFormer;
   int? emptyRevision;
   Map<String, Object?>? profilePayload;
   String profileSubject = 'owner';
@@ -572,6 +597,35 @@ class LocalConnection implements BridgeConnection {
               },
             ),
           };
+    if (singleShipScan &&
+        (request.name == 'hangarReader.inventory' ||
+            request.name == 'hangarReader.save')) {
+      final replaced = operation != null && singleShipMovesToFormer == null;
+      payload = {
+        'schemaVersion': 1,
+        'revision': operation == null ? 1 : 2,
+        'operationId': operation,
+        'total': 1,
+        'ships': [
+          {
+            'id': replaced ? 'b' : 'a',
+            'title': replaced ? 'Pledge B' : 'Pledge A',
+          },
+        ],
+        'nextOffset': null,
+      };
+    }
+    if (singleShipScan && request.name == 'hangarReader.removals') {
+      payload = {
+        'schemaVersion': 1,
+        'revision': 1,
+        'operationId': 'scan',
+        'total': 0,
+        'rows': [],
+        'nextOffset': null,
+        'movesToFormer': ?singleShipMovesToFormer,
+      };
+    }
     if (request.name == 'hangarReader.inventory' && emptyRevision != null) {
       payload = {
         'schemaVersion': 1,
@@ -581,12 +635,16 @@ class LocalConnection implements BridgeConnection {
         'nextOffset': null,
       };
     }
+    if (request.name == 'hangarReader.inventory' && imageScopeSupported) {
+      payload = {...payload, 'imageScopeSupported': true};
+    }
     if (request.name == 'hangarReader.removals' && removalPages) {
       payload = {
         'schemaVersion': 1,
         'operationId': 'scan',
         'revision': badRemovalRevision && offset == 200 ? 2 : 1,
         'total': 201,
+        'movesToFormer': true,
         'nextOffset': offset == 0 ? 200 : null,
         'rows': List.generate(
           offset == 0 ? 200 : 1,

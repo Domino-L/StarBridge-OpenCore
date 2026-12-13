@@ -1,5 +1,4 @@
 using System.Globalization;
-using StarBridge.Core.Achievements;
 
 namespace StarBridge.HostRuntime.Achievements;
 
@@ -29,7 +28,8 @@ public sealed record ContractAchievementRecord(string? DisplayName, DateTimeOffs
     public ContractRecordLines? Lines(string id)
     {
         Validate();
-        if (!ContractAchievementPolicy.IsAward(id)) return null;
+        if (id is not ("contract-first" or "contract-tsg-lead" or "contract-tsg-complete" or "contract-tsg-swift" or "contract-tsg-deathless"))
+            return null;
         string Duration(TimeSpan duration, string locale)
         {
             var total = (long)duration.TotalMinutes;

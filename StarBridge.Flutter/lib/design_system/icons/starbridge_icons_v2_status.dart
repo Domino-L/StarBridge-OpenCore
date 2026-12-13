@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'starbridge_icons_v2_spec.dart';
 
 final List<IconSpec> statusIconsV2 = [
@@ -43,6 +45,22 @@ final List<IconSpec> statusIconsV2 = [
       if (g.fine) g.fp([12, 16.2, 15, 19.4, 9, 19.4]);
     },
   ),
+  IconSpec('quiet', '免打扰', iconGroups[6], ['SB.quiet'], (g) {
+    // 弯月：外弧和内弧共用上下两个尖。
+    g.path(
+      Path()
+        ..moveTo(16, 4.5)
+        ..arcToPoint(
+          const Offset(16, 19.5),
+          radius: const Radius.circular(8.5),
+          largeArc: true,
+          clockwise: false,
+        )
+        ..arcToPoint(const Offset(16, 4.5), radius: const Radius.circular(7.8))
+        ..close(),
+    );
+    if (g.fine) g.dot(19.6, 12, 1.1);
+  }, note: '弯月'),
   IconSpec('info', '说明', iconGroups[6], ['Std.info'], (g) {
     g.oct(12, 12, 9);
     g.dot(12, 7.9, 1.35);

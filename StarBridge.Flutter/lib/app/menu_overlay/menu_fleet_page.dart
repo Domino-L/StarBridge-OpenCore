@@ -11,11 +11,13 @@ import '../../features/official_fleet/bridge_official_fleet_shared_ships.dart';
 import '../../features/official_fleet/unavailable_official_fleet_overview_adapter.dart';
 import '../../features/official_fleet/unavailable_official_fleet_ships_adapter.dart';
 import '../../features/official_fleet/official_fleet_module.dart';
+import '../../features/official_fleet/official_fleet_activity_section.dart';
 import '../../features/official_fleet/official_fleet_page.dart';
 import '../../features/official_fleet/official_fleet_rally.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../shared/remote_image_loader.dart';
 import 'menu_relay_page_owner.dart';
+import 'menu_relay_read_retry.dart';
 
 /// The client's main fleet modules, built on the relayed session exactly as
 /// the client builds them. Rally hotkeys stay with the client; the first
@@ -23,12 +25,21 @@ import 'menu_relay_page_owner.dart';
 /// The page is not "entered" here, so the automatic governance activation
 /// runs only from the client.
 final class MenuFleetContent implements MenuRelayPageContent {
-  MenuFleetContent(BridgeClientSession session, MenuFleetOwner owner) {
+  MenuFleetContent(BridgeClientSession session, this.owner) {
     final relay = owner.relay;
+    _retry = MenuRelayReadRetry(
+      relay,
+      needed: () => _adapter.menuReadNeedsRetry,
+      retry: () => refreshMenuFleet(module),
+    );
+    _adapter = BridgeOfficialFleetAdapter(
+      session,
+      captureMenuReadScope: _retry.captureScope,
+    );
     final members = BridgeOfficialFleetMembersAdapter(session)
       ..bindConnectionMode(relay.hostMode);
     module = createOfficialFleetModule(
-      BridgeOfficialFleetAdapter(session),
+      _adapter,
       UnavailableOfficialFleetOverviewAdapter(),
       members,
       UnavailableOfficialFleetShipsAdapter(),
@@ -59,24 +70,66 @@ final class MenuFleetContent implements MenuRelayPageContent {
       session,
       connectionMode: relay.hostMode,
     );
-    unawaited(module.initialize());
+    module.projection.addListener(_retry.sync);
+    relay.addListener(_syncRetention);
+    _syncRetention();
+    // The owner verifies visibility synchronously after constructing content.
+    initialized = Future<void>.microtask(module.initialize);
+  }
+
+  final MenuFleetOwner owner;
+  final visibility = ValueNotifier(false);
+  bool _visible = false;
+  bool _hasShown = false;
+  bool _disposed = false;
+  void setVisible(bool value) {
+    _visible = value;
+    _retry.setVisible(value);
+    _syncRetention();
+  }
+
+  void _syncRetention() {
+    final active =
+        _visible && owner.relay.active && owner.relay.allowsOnlineTraffic;
+    final resumed = active && !visibility.value && _hasShown;
+    module.communication.setSurfaceActive(active);
+    if (!active) setMenuFleetRetentionActive(module, false);
+    visibility.value = active;
+    _hasShown |= active;
+    if (resumed) {
+      scheduleMicrotask(() {
+        if (!_disposed && visibility.value) unawaited(refreshMenuFleet(module));
+      });
+    }
   }
 
   late final OfficialFleetModule module;
+  late final BridgeOfficialFleetAdapter _adapter;
+  late final MenuRelayReadRetry _retry;
+  bool get retryPending => _retry.pending;
+  late final Future<void> initialized;
   late final BridgeOfficialFleetSharedShips sharedShips;
   late final BridgeOfficialFleetHangarSharing hangarSharing;
 
   @override
-  void refresh() => unawaited(module.refresh());
+  void refresh() => unawaited(Future<void>.microtask(module.refresh));
 
   /// The module follows `account.changed` itself; the owner's navigator change
   /// closes the old account's dialogs.
   @override
-  void contextChanged() {}
+  void contextChanged() {
+    _adapter.menuReadNeedsRetry = false;
+    _retry.reset();
+  }
 
   @override
   void dispose() {
+    _disposed = true;
+    _retry.dispose();
+    owner.relay.removeListener(_syncRetention);
+    module.projection.removeListener(_retry.sync);
     module.dispose();
+    visibility.dispose();
     unawaited(sharedShips.close());
     unawaited(hangarSharing.close());
   }
@@ -84,6 +137,42 @@ final class MenuFleetContent implements MenuRelayPageContent {
 
 final class MenuFleetOwner extends MenuRelayPageOwner<MenuFleetContent> {
   MenuFleetOwner(super.relay);
+
+  bool Function()? _pendingOpen;
+  int _explicitRevision = 0;
+  MenuFleetContent? _visibleContent;
+
+  void explicitOpen(bool Function() current) {
+    final revision = ++_explicitRevision;
+    final currentSession = relay.captureActivityOpen();
+    _pendingOpen = currentSession == null
+        ? null
+        : () => _explicitRevision == revision && current() && currentSession();
+    if (content case final page?) pageVerified(page);
+  }
+
+  @override
+  void pageVerificationCancelled() {
+    _visibleContent?.setVisible(false);
+    _visibleContent = null;
+    _pendingOpen = null;
+    _explicitRevision++;
+  }
+
+  @override
+  void pageVerified(MenuFleetContent page) {
+    if (!identical(_visibleContent, page)) {
+      _visibleContent?.setVisible(false);
+      _visibleContent = page;
+    }
+    page.setVisible(true);
+    final current = _pendingOpen;
+    _pendingOpen = null;
+    if (current == null || !current()) return;
+    final probe = prepareFleetActivityReprobe(page.module);
+    if (probe == null) return;
+    unawaited(page.initialized.then((_) => probe(current)));
+  }
 
   @override
   String get clientPage => 'openFleetPage';
@@ -111,6 +200,7 @@ class MenuFleetPage extends StatelessWidget {
     build: (context, content) => ClassicFontScope(
       child: OfficialFleetPage(
         module: content.module,
+        visibility: content.visibility,
         sharedShipsPort: content.sharedShips,
         hangarSharingPort: content.hangarSharing,
       ),

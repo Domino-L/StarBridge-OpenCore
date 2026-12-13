@@ -2,6 +2,7 @@ import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import 'marketplace_listing_copy.dart';
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 import 'marketplace_numbers.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_port.dart';
@@ -201,13 +202,15 @@ class ListingListingStatus extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       widthFactor: 1,
-      child: Container(
+      child: AnimatedContainer(
+        duration: marketAnimateChanges(context) ? const Duration(milliseconds: 200) : Duration.zero,
+        curve: context.tokens.motion.enterCurve,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
           color: color.withValues(alpha: .13),
           borderRadius: BorderRadius.circular(20),
         ),
-        child: Text(
+        child: MarketChangeText(
           expired
               ? listingText(context, '已过期')
               : visible

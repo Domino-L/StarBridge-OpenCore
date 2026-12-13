@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/runtime/frame_governor.dart';
 
+import '../support/data_root_fixture.dart';
+
 FramePressure pressure({
   bool game = false,
   bool front = false,
@@ -16,6 +18,37 @@ FramePressure pressure({
 }) => (gameRunning: game, gameInFront: front, ownForeground: own);
 
 void main() {
+  test(
+    'governor log follows the current data root and carries its marker',
+    () async {
+      final f = DataRootFixture();
+      addTearDown(f.dispose);
+      f.oldDirectory('Diagnostics').createSync();
+      final marker = f.oldFile('Diagnostics/frame-pace.on')
+        ..writeAsStringSync('1');
+      final governor = FrameGovernor(surface: FrameSurface.main);
+      final log = FrameGovernorLog(
+        governor,
+        f.oldFile('Diagnostics/frame-governor-main.jsonl'),
+        marker,
+        dataRoot: f.resolver,
+      );
+      f.select();
+      governor.frameStarted();
+      await log.tick();
+      expect(
+        f.newFile('Diagnostics/frame-governor-main.jsonl').readAsLinesSync(),
+        hasLength(1),
+      );
+      expect(
+        f.oldFile('Diagnostics/frame-governor-main.jsonl').existsSync(),
+        isFalse,
+      );
+      expect(marker.existsSync(), isTrue);
+      governor.dispose();
+    },
+  );
+
   test('mode follows who is in front and whether a game runs', () {
     expect(frameModeFor(null), FrameMode.open);
     expect(frameModeFor(pressure(own: true)), FrameMode.open);
@@ -35,7 +68,10 @@ void main() {
   test('decoration runs only in front and without a game', () {
     expect(decorativeMotionAllowedFor(null), isTrue);
     expect(decorativeMotionAllowedFor(pressure(own: true)), isTrue);
-    expect(decorativeMotionAllowedFor(pressure(own: true, game: true)), isFalse);
+    expect(
+      decorativeMotionAllowedFor(pressure(own: true, game: true)),
+      isFalse,
+    );
     expect(decorativeMotionAllowedFor(pressure()), isFalse);
     expect(decorativeMotionAllowedFor(pressure(front: true)), isFalse);
   });
@@ -59,7 +95,10 @@ void main() {
     // Performance mode (user setting, off by default) gates the light look.
     final game = pressure(game: true, own: true);
     expect(lightVisualsFor(game, performanceMode: true), isTrue);
-    expect(lightVisualsFor(pressure(own: true), performanceMode: true), isFalse);
+    expect(
+      lightVisualsFor(pressure(own: true), performanceMode: true),
+      isFalse,
+    );
     expect(lightVisualsFor(game, performanceMode: false), isFalse);
   });
 
@@ -301,30 +340,41 @@ void main() {
       });
     });
 
-    test('performance mode switches the light look live; the frame cap stays', () {
-      fakeAsync((async) {
-        clockOwner = async;
-        final mode = ValueNotifier(true);
-        final g = FrameGovernor(
-          surface: FrameSurface.main,
-          clock: () => async.elapsed,
-          readPressure: () async => pressure(game: true, own: true),
-          performanceMode: mode,
-        );
-        g.request(schedule);
-        async.flushMicrotasks();
-        expect(g.lightVisuals.value, isTrue, reason: 'on + game: light');
-        mode.value = false;
-        expect(g.lightVisuals.value, isFalse, reason: 'off + game: full look');
-        expect(g.mode, FrameMode.focusedWithGame, reason: 'A keeps working');
-        mode.value = true;
-        expect(g.lightVisuals.value, isTrue);
-        g.dispose();
-        mode.value = false;
-        expect(g.lightVisuals.value, isTrue, reason: 'no updates after dispose');
-        mode.dispose();
-      });
-    });
+    test(
+      'performance mode switches the light look live; the frame cap stays',
+      () {
+        fakeAsync((async) {
+          clockOwner = async;
+          final mode = ValueNotifier(true);
+          final g = FrameGovernor(
+            surface: FrameSurface.main,
+            clock: () => async.elapsed,
+            readPressure: () async => pressure(game: true, own: true),
+            performanceMode: mode,
+          );
+          g.request(schedule);
+          async.flushMicrotasks();
+          expect(g.lightVisuals.value, isTrue, reason: 'on + game: light');
+          mode.value = false;
+          expect(
+            g.lightVisuals.value,
+            isFalse,
+            reason: 'off + game: full look',
+          );
+          expect(g.mode, FrameMode.focusedWithGame, reason: 'A keeps working');
+          mode.value = true;
+          expect(g.lightVisuals.value, isTrue);
+          g.dispose();
+          mode.value = false;
+          expect(
+            g.lightVisuals.value,
+            isTrue,
+            reason: 'no updates after dispose',
+          );
+          mode.dispose();
+        });
+      },
+    );
 
     // Review P2-3: the probe recovers decoration even when nothing asks for
     // a frame (the paused animation was the last frame source).
@@ -380,9 +430,9 @@ void main() {
       pressure(game: true, own: true),
     );
     expect(frameModeFor(parseFramePressure({})), FrameMode.open);
-    final native = File(
-      'windows/runner/frame_pressure_channel.h',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final native = File('windows/runner/frame_pressure_channel.h')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
     expect(native, contains('if (!pressure.valid)'));
     expect(native, contains('TryStarCitizenProcessIds'));
     // Reviews 3 and 4 (no native test harness; structure checks scoped to the
@@ -401,34 +451,74 @@ void main() {
         .allMatches(read)
         .map((m) => m.start)
         .toList();
-    expect(valids, hasLength(5), reason: 'own, hidden, shell, game, fullscreen check');
-    expect(valids.every((i) => i > pid), isTrue,
-        reason: 'nothing is valid before the foreground process is known');
+    expect(
+      valids,
+      hasLength(5),
+      reason: 'own, hidden, shell, game, fullscreen check',
+    );
+    expect(
+      valids.every((i) => i > pid),
+      isTrue,
+      reason: 'nothing is valid before the foreground process is known',
+    );
     // Review 5: a window destroyed mid-read is "not visible"; that is unknown.
-    expect(read, contains('if (!IsWindowVisible(foreground)) {\n    return pressure;\n  }'));
-    final unknown = read.indexOf('SurfaceKind::kUnknown) {\n    return pressure;');
-    final shell = read.indexOf('SurfaceKind::kShell) {\n    pressure.valid = true;');
+    expect(
+      read,
+      contains(
+        'if (!IsWindowVisible(foreground)) {\n    return pressure;\n  }',
+      ),
+    );
+    final unknown = read.indexOf(
+      'SurfaceKind::kUnknown) {\n    return pressure;',
+    );
+    final shell = read.indexOf(
+      'SurfaceKind::kShell) {\n    pressure.valid = true;',
+    );
     expect(unknown, isNonNegative, reason: 'an unreadable class is unknown');
     expect(shell, greaterThan(unknown));
-    final monitorFailure = read.indexOf('!GetMonitorInfoW(handle, &monitor)) {\n    return pressure;');
+    final monitorFailure = read.indexOf(
+      '!GetMonitorInfoW(handle, &monitor)) {\n    return pressure;',
+    );
     final covers = read.indexOf('CoversMonitor(window, monitor.rcMonitor)');
-    expect(monitorFailure, isNonNegative, reason: 'a failed monitor query is unknown');
+    expect(
+      monitorFailure,
+      isNonNegative,
+      reason: 'a failed monitor query is unknown',
+    );
     expect(covers, greaterThan(monitorFailure));
-    expect(valids.last, greaterThan(covers), reason: 'the last valid follows the fullscreen check');
+    expect(
+      valids.last,
+      greaterThan(covers),
+      reason: 'the last valid follows the fullscreen check',
+    );
     final probe = File('windows/runner/game_activity_probe.h')
         .readAsStringSync()
         .replaceAll('\r\n', '\n');
     final walk = body(probe, 'inline bool TryStarCitizenProcessIds');
     final first = walk.indexOf('Process32FirstW(snapshot, &entry);');
-    expect(walk.indexOf('DWORD end = more ? ERROR_SUCCESS : GetLastError();'), greaterThan(first),
-        reason: 'the code is captured right after First');
+    expect(
+      walk.indexOf('DWORD end = more ? ERROR_SUCCESS : GetLastError();'),
+      greaterThan(first),
+      reason: 'the code is captured right after First',
+    );
     final next = walk.indexOf('more = Process32NextW(snapshot, &entry);');
-    expect(walk.indexOf('if (!more) end = GetLastError();'), greaterThan(next),
-        reason: 'and right after Next');
-    expect(walk, contains('return end == ERROR_NO_MORE_FILES;'),
-        reason: 'a partial process walk is unknown, not "no game"');
+    expect(
+      walk.indexOf('if (!more) end = GetLastError();'),
+      greaterThan(next),
+      reason: 'and right after Next',
+    );
+    expect(
+      walk,
+      contains('return end == ERROR_NO_MORE_FILES;'),
+      reason: 'a partial process walk is unknown, not "no game"',
+    );
     final classify = body(probe, 'inline SurfaceKind ClassifySurface');
-    expect(classify, contains('GetClassNameW(window, name, 32) == 0) return SurfaceKind::kUnknown;'));
+    expect(
+      classify,
+      contains(
+        'GetClassNameW(window, name, 32) == 0) return SurfaceKind::kUnknown;',
+      ),
+    );
   });
 
   // Review P2-4: the log follows the settings switch at run time.
@@ -462,9 +552,8 @@ void main() {
   });
 
   test('every engine goes through the governed binding', () {
-    final diagnostics = File(
-      'lib/app/diagnostics/loading_diagnostics.dart',
-    ).readAsStringSync();
+    final diagnostics = File('lib/app/diagnostics/loading_diagnostics.dart')
+        .readAsStringSync();
     expect(
       'StarBridgeBinding.ensureInitialized(_frameSurface(auxiliarySurface))'
           .allMatches(diagnostics)
@@ -480,9 +569,9 @@ void main() {
         .whereType<File>()
         .where((f) => f.path.endsWith('.dart'))
         .where(
-          (f) => f
-              .readAsStringSync()
-              .contains('WidgetsFlutterBinding.ensureInitialized('),
+          (f) => f.readAsStringSync().contains(
+            'WidgetsFlutterBinding.ensureInitialized(',
+          ),
         )
         .map((f) => f.path)
         .toList();

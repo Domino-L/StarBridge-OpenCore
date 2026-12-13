@@ -4,9 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 /// Whether focus visuals belong on screen: the user is driving the UI with
-/// the keyboard. Set by any key press, cleared by any pointer press; before
-/// any pointer press (a fresh start, an autofocused dialog) focus shows as
-/// native controls show it.
+/// the keyboard. Set by a key press (never a modifier alone or Alt+Tab),
+/// cleared by any pointer press;
+/// before any pointer press (a fresh start, an autofocused dialog) focus
+/// shows as native controls show it.
 ///
 /// Desktop [FocusHighlightMode] stays "traditional" for mouse users too, so
 /// it cannot tell keyboard focus from a menu or dialog handing focus back to
@@ -46,7 +47,41 @@ abstract final class KeyboardModality {
   }
 
   static bool _key(KeyEvent event) {
-    if (event is KeyDownEvent) _active.value = true;
+    if (event is KeyDownEvent && _navigates(event.logicalKey)) {
+      _active.value = true;
+    }
     return false;
   }
+
+  /// Any key turns focus visuals on (a shortcut may move focus too), except a
+  /// modifier pressed on its own and Tab while Alt/Meta is held (Windows
+  /// window switching): pressing Alt used to frame whatever a click had
+  /// focused (12-03 feedback 2/6/10).
+  static bool _navigates(LogicalKeyboardKey key) {
+    if (key == LogicalKeyboardKey.tab) {
+      final keyboard = HardwareKeyboard.instance;
+      return !keyboard.isAltPressed && !keyboard.isMetaPressed;
+    }
+    return !_modifiers.contains(key);
+  }
+
+  static final Set<LogicalKeyboardKey> _modifiers = {
+    LogicalKeyboardKey.alt,
+    LogicalKeyboardKey.altLeft,
+    LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.control,
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight,
+    LogicalKeyboardKey.shift,
+    LogicalKeyboardKey.shiftLeft,
+    LogicalKeyboardKey.shiftRight,
+    LogicalKeyboardKey.meta,
+    LogicalKeyboardKey.metaLeft,
+    LogicalKeyboardKey.metaRight,
+    LogicalKeyboardKey.capsLock,
+    LogicalKeyboardKey.numLock,
+    LogicalKeyboardKey.fn,
+    LogicalKeyboardKey.fnLock,
+    LogicalKeyboardKey.altGraph,
+  };
 }

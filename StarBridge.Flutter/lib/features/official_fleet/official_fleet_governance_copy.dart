@@ -1,8 +1,11 @@
 import 'package:flutter/widgets.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../common/organization_activity_copy.dart';
 
 String fleetGovernanceText(BuildContext context, String key) {
+  if (key == 'polls.create') return activityText(context, 'createPoll');
+  if (key == 'events.create') return activityText(context, 'createEvent');
   final value = _copy[key] ?? _copy['unavailable']!;
   final locale = AppStrings.of(context).locale;
   return locale.languageCode != 'zh'
@@ -15,7 +18,65 @@ String fleetGovernanceText(BuildContext context, String key) {
 }
 
 const _copy = <String, (String, String, String)>{
+  'activityPermissions': ('活动权限设置', '活動權限設定', 'Activity permissions'),
+  'activityPermissionsHelp': (
+    '勾选的职级可以在舰队活动里发起投票和日程。所有舰员都能查看、投票和报名。',
+    '勾選的職級可以在艦隊活動中發起投票和日程。所有艦員都能查看、投票和報名。',
+    'Selected ranks can start polls and create events in fleet activities. All fleet members can view, vote, and sign up.',
+  ),
+  'roleDisplay': ('显示', '顯示', 'Display'),
+  'rolePermissions': ('权限', '權限', 'Permissions'),
+  'roleColor': ('角色颜色', '角色顏色', 'Role color'),
+  'roleColorHelp': ('用颜色区分角色。', '用顏色區分角色。', 'Use color to distinguish roles.'),
+  'rolePermissionRequired': (
+    '请至少选择一项权限。',
+    '請至少選擇一項權限。',
+    'Select at least one permission.',
+  ),
+  'roleNeedsConfirmation': ('需要重新确认', '需要重新確認', 'Needs reconfirmation'),
+  'roleMembersCount': ('{count} 位成员', '{count} 位成員', 'Members ({count})'),
+  'roleMembersPartial': (
+    '已确认 {count} 位成员',
+    '已確認 {count} 位成員',
+    'Confirmed members ({count})',
+  ),
+  'roleMembersUnknown': ('人数待读取', '人數待讀取', 'Member count pending'),
+  'roleReadMembers': ('读取本页成员角色', '讀取本頁成員角色', 'Check roles for loaded members'),
+  'roleOtherMembers': ('设置其他成员的角色', '設定其他成員的角色', 'Set roles for other members'),
+  'roleDeleteImpact': (
+    '{count} 位成员将失去此角色的授权。',
+    '{count} 位成員將失去此角色的授權。',
+    'Members who will lose their grants from this role ({count}).',
+  ),
+  'roleImpactPermissions': (
+    '此角色提供的权限包括{permissions}。读不到每位成员实际获得的权限。',
+    '此角色提供的權限包括{permissions}。讀不到每位成員實際取得的權限。',
+    'This role provides {permissions}. The permissions granted to each member could not be read.',
+  ),
+  'roleImpactUnknown': (
+    '读不到影响范围。',
+    '讀不到影響範圍。',
+    'Impact could not be determined.',
+  ),
+  'roleUnsaved': ('有未保存的角色修改', '有未儲存的角色修改', 'Unsaved role changes'),
+  'roleStay': ('继续编辑', '繼續編輯', 'Keep editing'),
+  'roleClose': ('结束编辑', '結束編輯', 'Close editor'),
+  'roleRevokeStale': ('撤销旧指派', '撤銷舊指派', 'Revoke outdated grant'),
+  'roleOnline': ('在线', '在線', 'Online'),
+  'roleOffline': ('离线', '離線', 'Offline'),
   'ranks': ('星级权限', '星級權限', 'Star permissions'),
+  'rankColumn': ('星级', '星級', 'Star rank'),
+  'ranksHelp': (
+    '设置各星级成员可以做的事。',
+    '設定各星級成員可以做的事。',
+    'Set what members can do at each star rank.',
+  ),
+  'rolesHelp': (
+    '查看和管理成员的额外角色。',
+    '查看和管理成員的額外角色。',
+    'View and manage members’ extra roles.',
+  ),
+  'auditHelp': ('查看舰队的管理操作。', '查看艦隊的管理操作。', 'Review fleet management actions.'),
   'roles': ('成员角色', '成員角色', 'Member roles'),
   'audit': ('操作记录', '操作記錄', 'Activity record'),
   'announcements.manage': ('公告', '公告', 'Announcements'),
@@ -46,6 +107,12 @@ const _copy = <String, (String, String, String)>{
   'save': ('保存', '儲存', 'Save'),
   'discard': ('放弃修改', '放棄修改', 'Discard changes'),
   'retry': ('重试原操作', '重試原操作', 'Retry original operation'),
+  'ranksUnavailable': (
+    '暂时读不到星级权限，可能是网络不稳或服务器繁忙。',
+    '暫時讀不到星級權限，可能是網路不穩或伺服器忙碌。',
+    'Star permissions could not be read right now (network or server busy).',
+  ),
+  'reload': ('重新加载', '重新載入', 'Reload'),
   'refresh': ('重新读取', '重新讀取', 'Read again'),
   'load': ('加载更多', '載入更多', 'Load more'),
   'read': ('查看角色', '檢視角色', 'View roles'),

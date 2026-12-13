@@ -11,6 +11,9 @@ import 'marketplace_unified.dart';
 import 'marketplace_details.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_port.dart' show MarketRow;
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_copy.dart';
 import 'marketplace_hall_mine.dart';
@@ -18,6 +21,7 @@ import 'marketplace_item_quality.dart';
 import 'marketplace_trend.dart';
 import 'marketplace_widgets.dart';
 import 'marketplace_item_page.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 extension MarketItemOffers on MarketplaceItemPage {
   Widget offerSection(BuildContext context) {
@@ -73,6 +77,7 @@ extension MarketItemOffers on MarketplaceItemPage {
                 SelectableText(
                   (row[hant ? 'descriptionHant' : 'description'] ?? '')
                       .toString(),
+                      contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ],
             ),
@@ -85,8 +90,14 @@ extension MarketItemOffers on MarketplaceItemPage {
     final sorted = c.sortedOffers(key == 'buy'
         ? marketBuyQualityRows(read.rows, c.offerFilters) : read.rows);
     // Every quality at once, in price order: grouped by tier (2026-10-23).
+    return MarketMotionCollection<MarketRow>(
+      key: ValueKey((c.itemId, key)),
+      rows: sorted,
+      identity: (row) => row['orderNumber'] ?? row['id'] ?? row,
+      quiet: c.listingBatchQuiet,
+      builder: (context, shown, motion) {
     final entries = marketOfferEntries(
-      sorted,
+      shown,
       group:
           key == 'sell' &&
           qualityColumn &&
@@ -105,6 +116,12 @@ extension MarketItemOffers on MarketplaceItemPage {
       child: ListView.builder(
         key: PageStorageKey((c.itemId, key)),
         itemCount: entries.length + 1,
+        findChildIndexCallback: (key) {
+          final index = motion.index(key, shown);
+          if (index == null) return null;
+          final entry = entries.indexWhere((entry) => identical(entry.row, shown[index]));
+          return entry < 0 ? null : entry;
+        },
         itemBuilder: (context, index) {
           if (index == entries.length) {
             return MarketPageStatus(
@@ -122,7 +139,7 @@ extension MarketItemOffers on MarketplaceItemPage {
             );
           }
           final row = entries[index].row!;
-          return StarBridgeActionRow(
+          return motion.wrap(row, StarBridgeActionRow(
             inheritContentStyle: true,
             controlKey: ValueKey((
               'market-offer-row',
@@ -170,10 +187,11 @@ extension MarketItemOffers on MarketplaceItemPage {
                     ),
                   ),
                   MarketQualityBadge(row, inColumn: true),
-                  Text(
+                  MarketChangeText(
                     row['availableQuantity']?.toString() ??
                         row['remainingQuantity']?.toString() ??
                         '—',
+                    numeric: true,
                     textAlign: TextAlign.right,
                     style: TextStyle(
                       fontFamily: context.tokens.typography.monoFamily,
@@ -235,9 +253,11 @@ extension MarketItemOffers on MarketplaceItemPage {
                 ],
               ),
             ),
-          );
+          ));
         },
       ),
+    );
+      },
     );
   }
 

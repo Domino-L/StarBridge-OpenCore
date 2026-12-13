@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:math';
 
 /// One backdrop owns its video, still fallback and caption together.
@@ -49,7 +50,25 @@ abstract final class HomeScenes {
 
   /// Lazily choose once per application isolate, never on a page rebuild,
   /// account refresh or return to Home. Only the selected video is initialized.
-  static final forLaunch = choose();
+  /// The native loading window picks the scene first and hands its id over in
+  /// this process's environment, so Home opens on the poster it just showed.
+  static final forLaunch = resolveLaunch([
+    if (Platform.environment['STARBRIDGE_HOME_SCENE'] case final id?)
+      '--home-scene=$id',
+  ]);
+
+  static HomeScene resolveLaunch(Iterable<String> arguments, [Random? random]) {
+    const prefix = '--home-scene=';
+    for (final argument in arguments.toList().reversed) {
+      if (!argument.startsWith(prefix)) continue;
+      final id = argument.substring(prefix.length);
+      for (final scene in values) {
+        if (scene.id == id) return scene;
+      }
+      break;
+    }
+    return choose(random);
+  }
 
   static HomeScene choose([Random? random]) =>
       values[(random ?? Random()).nextInt(values.length)];

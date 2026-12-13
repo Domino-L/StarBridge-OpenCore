@@ -12,6 +12,12 @@ internal static class OverlayAppearanceOptionsTests
         var options = OverlayAppearanceOptions.Parse(input);
         if (options.Profile("example")!.Value.GetProperty("version").GetInt32() != 7 || OverlayAppearanceOptions.Parse(options.Json) != options)
             throw new InvalidOperationException("Unknown private schemas are preserved structurally, not executed");
+        // D441 adds a stable saved visor request for Nightfall Signal.
+        var nightfall = OverlayDisplaySettings.Default with { Skin = OverlaySkin.Visor, RequestedSkin = OverlaySkin.NightfallSignal };
+        var roundTrip = OverlayDisplaySettings.Parse(nightfall.Serialize());
+        if (roundTrip.Skin != OverlaySkin.Visor || roundTrip.RequestedSkin != OverlaySkin.NightfallSignal || (int)OverlaySkin.NightfallSignal != 6)
+            throw new InvalidOperationException("Nightfall Signal must round-trip as a saved visor request");
+
         var csv = OverlayDisplaySettings.Default.Serialize();
         var installedIdentity = OverlayDisplaySettings.Default with { Skin = OverlaySkin.HajiCitizen, RequestedSkin = OverlaySkin.HajiCitizen };
         var reopenedIdentity = OverlayDisplaySettings.Parse(installedIdentity.Serialize());

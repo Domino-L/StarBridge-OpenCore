@@ -1,7 +1,5 @@
 import 'dart:io';
 
-import 'package:starbridge_flutter/app/shell/widgets/attention_badge.dart';
-
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -13,11 +11,11 @@ import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
-import 'package:starbridge_flutter/features/friends/example_friends_adapter.dart';
-import 'package:starbridge_flutter/features/direct_messages/example_direct_messages.dart';
-import 'package:starbridge_flutter/features/direct_messages/direct_messages_page.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_message_bubble.dart';
+import 'package:starbridge_flutter/features/direct_messages/direct_messages_page.dart';
+import 'package:starbridge_flutter/features/direct_messages/example_direct_messages.dart';
+import 'package:starbridge_flutter/features/common/chat_bubble_skin.dart';
+import 'package:starbridge_flutter/features/common/chat_bubble_skin_source.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_avatar.dart';
 import 'package:starbridge_flutter/features/party_rooms/room_chat_module.dart';
 import 'package:starbridge_flutter/features/party_rooms/room_chat_panel.dart';
@@ -51,6 +49,14 @@ void size(WidgetTester tester, Size size) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+File chatVisualFile(String fallback) {
+  final root = Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'];
+  if (root == null || root.isEmpty) return File(fallback);
+  const menu = bool.fromEnvironment('STARBRIDGE_ENABLE_MENU_OVERLAY');
+  final mode = menu ? 'menu-on' : 'menu-off';
+  return File('$root/$mode/${fallback.split('/').last}');
+}
+
 Future<void> capture(WidgetTester tester, GlobalKey key, String name) async {
   if (Platform.environment['STARBRIDGE_CAPTURE_SOCIAL'] != '1') return;
   await tester.pumpAndSettle();
@@ -59,9 +65,9 @@ Future<void> capture(WidgetTester tester, GlobalKey key, String name) async {
         await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary)
             .toImage();
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    await Directory('build/reviews').create(recursive: true);
-    await File('build/reviews/$name.png')
-        .writeAsBytes(data!.buffer.asUint8List());
+    final file = chatVisualFile('build/reviews/$name.png');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(data!.buffer.asUint8List());
     image.dispose();
   });
 }
@@ -78,12 +84,93 @@ Future<void> loadFonts() async {
   }
 }
 
+const fixtureChatSkin = ChatBubbleSkin(
+  ownFill: Color(0xff123456),
+  ownBorder: Color(0xff234567),
+  otherFill: Color(0xff345678),
+  otherBorder: Color(0xff456789),
+  timeColor: Color(0xffbcddef),
+);
+
+ChatBubbleSkinSource fixtureSkinSource(String senderRef) =>
+    ChatBubbleSkinSource(
+      lookup: (refs) async => {
+        if (refs.contains(senderRef))
+          senderRef: (itemId: 'fixture-skin', version: 1),
+      },
+      resolve: (id, _) => id == 'fixture-skin' ? fixtureChatSkin : null,
+    );
+
+void expectMessageSkin(
+  WidgetTester tester,
+  String text,
+  ChatBubbleSkin? expected,
+) {
+  final finder = find.ancestor(
+    of: find.text(text),
+    matching: find.byType(ChatMessageBubble),
+  );
+  final bubble = tester.widget<ChatMessageBubble>(finder);
+  expect(bubble.skin, expected);
+  final skin = expected ?? ChatBubbleSkin.of(tester.element(finder));
+  final decoration = skin.decoration(
+    mine: !bubble.incoming,
+    first: !bubble.continued,
+  );
+  expect(
+    find.descendant(
+      of: finder,
+      matching: find.byWidgetPredicate(
+        (w) => w is Container && w.decoration == decoration,
+      ),
+    ),
+    findsOneWidget,
+  );
+}
+
 void main() {
   setUpAll(() async {
     if (Platform.environment['STARBRIDGE_CAPTURE_SOCIAL'] == '1') {
       await loadFonts();
     }
   });
+  testWidgets('direct conversation preserves received and own bubble skins', (
+    tester,
+  ) async {
+    size(tester, const Size(880, 720));
+    final port = ExampleDirectMessages();
+    final peer = (await port.directory()).first;
+    final source = fixtureSkinSource(peer.ref);
+    addTearDown(source.dispose);
+    await tester.pumpWidget(
+      app(
+        ChatBubbleSkinSourceScope(
+          source: source,
+          selfRef: 'fixture-direct-self',
+          child: DirectMessagesPage(
+            createPort: () => port,
+            initialConversation: peer,
+            onBack: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(DirectMessagesPage), findsOneWidget);
+    expect(find.byType(ChatMessageBubble), findsWidgets);
+    expect(
+      find.descendant(
+        of: find.byType(ChatMessageBubble),
+        matching: find.text('这是会话历史示例 60'),
+      ),
+      findsOneWidget,
+    );
+    expectMessageSkin(tester, '这是会话历史示例 59', fixtureChatSkin);
+    expectMessageSkin(tester, '这是会话历史示例 60', null);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'notification actions stay inside cards at desktop and narrow widths',
     (tester) async {
@@ -124,76 +211,7 @@ void main() {
       module.dispose();
     },
   );
-  testWidgets('friends left navigation, framed rows and direct open action', (
-    tester,
-  ) async {
-    size(tester, const Size(1280, 720));
-    final key = GlobalKey();
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: key,
-        child: app(
-          FriendsPage(
-            createPort: ExampleFriendsAdapter.new,
-            createChatPort: ExampleDirectMessages.new,
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final nav = find.byKey(const Key('friends-nav-friends')),
-        card = find.byKey(const Key('friend-card-0'));
-    expect(tester.getTopLeft(nav).dx, lessThan(tester.getTopLeft(card).dx));
-    expect(
-      (tester.widget<Container>(card).decoration! as BoxDecoration).border,
-      isNotNull,
-    );
-    final message = find.byKey(const Key('friend-message-0'));
-    expect(message.hitTestable(), findsOneWidget);
-    expect(
-      tester.getTopLeft(message).dx,
-      greaterThan(tester.getTopRight(find.text('示例好友  @Example')).dx),
-    );
-    final unread = find.descendant(
-      of: message,
-      matching: find.byType(AttentionCount),
-    );
-    expect(tester.widget<AttentionCount>(unread).count, 2);
-    expect(tester.getRect(message).contains(tester.getCenter(unread)), isTrue);
-    final incoming = find.byKey(const Key('friends-nav-incoming'));
-    expect(
-      tester
-          .widget<AttentionCount>(
-            find.descendant(
-              of: incoming,
-              matching: find.byType(AttentionCount),
-            ),
-          )
-          .count,
-      1,
-    );
-    final outgoing = find.byKey(const Key('friends-nav-outgoing'));
-    expect(
-      find.descendant(of: outgoing, matching: find.byType(AttentionCount)),
-      findsNothing,
-    );
-    await capture(tester, key, 'friends-blue-layout');
-    await tester.tap(find.byType(ChatAvatar).first);
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(MenuItemButton, '查看资料'), findsOneWidget);
-    expect(find.widgetWithText(MenuItemButton, '删除好友'), findsOneWidget);
-    await capture(tester, key, 'friend-avatar-menu');
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    await tester.tap(message);
-    await tester.pumpAndSettle();
-    expect(find.byType(DirectMessagesPage), findsOneWidget);
-    expect(find.byType(ChatMessageBubble), findsWidgets);
-    expect(find.descendant(of: find.byType(ChatMessageBubble),
-      matching: find.text('这是会话历史示例 60')), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+
   testWidgets(
     'room chat shares private bubbles with avatar sides and attachment action',
     (tester) async {
@@ -203,11 +221,19 @@ void main() {
         interval: const Duration(hours: 1),
       );
       module.setRoom('example');
+      final source = fixtureSkinSource('fixture-room-self');
+      addTearDown(source.dispose);
       final key = GlobalKey();
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: app(RoomChatPanel(module: module)),
+          child: app(
+            ChatBubbleSkinSourceScope(
+              source: source,
+              selfRef: 'fixture-room-self',
+              child: RoomChatPanel(module: module),
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -215,6 +241,8 @@ void main() {
           .widgetList<ChatMessageBubble>(find.byType(ChatMessageBubble))
           .toList();
       expect(bubbles.map((b) => b.incoming), [true, false]);
+      expectMessageSkin(tester, '欢迎加入房间，出发前请确认路线。', null);
+      expectMessageSkin(tester, '收到，准备好后在这里回复。', fixtureChatSkin);
       for (final b in bubbles) {
         final bubble = find.byKey(b.key!);
         final avatar = find.descendant(

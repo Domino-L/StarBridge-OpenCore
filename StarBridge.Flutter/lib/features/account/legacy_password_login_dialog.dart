@@ -257,6 +257,7 @@ class _LegacyPasswordLoginDialogState extends State<LegacyPasswordLoginDialog> {
                         decoration: InputDecoration(
                           labelText: strings.text('account.recovery.email'),
                         ),
+                        contextMenuBuilder: starBridgeTextContextMenu,
                       ),
                     ),
                     SizedBox(height: tokens.space.sm),
@@ -278,6 +279,7 @@ class _LegacyPasswordLoginDialogState extends State<LegacyPasswordLoginDialog> {
                         decoration: InputDecoration(
                           labelText: text('password'),
                         ),
+                        contextMenuBuilder: starBridgeTextContextMenu,
                       ),
                     ),
                     if (widget.recovery case final recovery?)

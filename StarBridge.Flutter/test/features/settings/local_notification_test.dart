@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/global_quiet/global_quiet_source.dart';
 import 'package:starbridge_flutter/app/composition/local_notification_listener.dart';
 import 'package:starbridge_flutter/features/party_rooms/bridge_party_rooms_adapter.dart';
 import 'package:starbridge_flutter/features/party_rooms/party_rooms_module.dart';
@@ -131,6 +132,39 @@ class Fixture {
 }
 
 void main() {
+  testWidgets('global quiet discards in-app notices without replay', (
+    tester,
+  ) async {
+    final fixture = Fixture();
+    await fixture.start();
+    addTearDown(fixture.close);
+    final events = StreamController<LocalRoomReminder?>.broadcast(sync: true);
+    final quiet = ValueNotifier(const GlobalQuietState(active: true));
+    await tester.pumpWidget(app(LocalNotificationListener(
+      events: events.stream,
+      settings: fixture.module,
+      quiet: quiet,
+      child: const SizedBox(),
+    )));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    const event = LocalRoomReminder(
+      0, 0, 0, kind: 'direct', senderName: 'Quiet Fixture Sender',
+    );
+    final notice = find.textContaining('Quiet Fixture Sender');
+    events.add(event);
+    await tester.pumpAndSettle();
+    expect(notice, findsNothing);
+    quiet.value = const GlobalQuietState();
+    await tester.pumpAndSettle();
+    expect(notice, findsNothing);
+    events.add(event);
+    await tester.pumpAndSettle();
+    expect(notice, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await events.close();
+    quiet.dispose();
+  });
+
   testWidgets(
     'same visible conversation suppresses toast but other conversations still notify',
     (tester) async {

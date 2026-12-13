@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -19,12 +21,37 @@ internal sealed class ClientWebSocketChatTransport : IScmChatTransport
     private readonly ClientWebSocket _socket = new();
     internal System.Net.HttpStatusCode HttpStatusCode => _socket.HttpStatusCode;
     private readonly bool _realtime;
-    internal ClientWebSocketChatTransport(bool realtime = false) {
+    private readonly bool _hall;
+    private readonly HttpMessageInvoker? _hallInvoker;
+    internal ClientWebSocketChatTransport(bool realtime = false, bool hall = false, HttpMessageInvoker? hallInvoker = null) {
         _realtime = realtime;
-        if (realtime) ScmSessionProbeDiagnostics.Configure(_socket);
+        _hall = hall;
+        if (realtime || hall) ScmSessionProbeDiagnostics.Configure(_socket);
+        if (hall)
+        {
+            _hallInvoker = hallInvoker;
+            _socket.Options.CollectHttpResponseDetails = true;
+            _socket.Options.KeepAliveInterval = TimeSpan.Zero;
+        }
     }
 
-    public Task ConnectAsync(Uri endpoint, CancellationToken token) => _socket.ConnectAsync(endpoint, token);
+    public Task ConnectAsync(Uri endpoint, CancellationToken token) =>
+        _hall ? ConnectHallAsync(endpoint, token) : _socket.ConnectAsync(endpoint, token);
+
+    private async Task ConnectHallAsync(Uri endpoint, CancellationToken token)
+    {
+        try
+        {
+            if (_hallInvoker is null) await _socket.ConnectAsync(endpoint, token).ConfigureAwait(false);
+            else await _socket.ConnectAsync(endpoint, _hallInvoker, token).ConfigureAwait(false);
+        }
+        catch (WebSocketException) when (HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            // The status rides along so the refusal diagnostic can name it.
+            throw new Account.AccountBridgeHostException(HttpStatusCode == HttpStatusCode.Unauthorized
+                ? "marketplace.sign_in_required" : "marketplace.forbidden", httpStatus: HttpStatusCode);
+        }
+    }
 
     public Task SendAsync(string text, CancellationToken token) =>
         _socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, token);
@@ -38,6 +65,8 @@ internal sealed class ClientWebSocketChatTransport : IScmChatTransport
         {
             var result = await _socket.ReceiveAsync(buffer, token);
             if (result.MessageType == WebSocketMessageType.Close) return null;
+            if (_hall && (result.MessageType != WebSocketMessageType.Text || message.Length + result.Count > 65536))
+                discarded = true;
             if (_realtime && message.Length + result.Count > 65536) discarded = true;
             if (!discarded)
             {
@@ -47,6 +76,7 @@ internal sealed class ClientWebSocketChatTransport : IScmChatTransport
             if (result.EndOfMessage)
             {
                 if (!discarded) return Encoding.UTF8.GetString(message.ToArray());
+                if (_hall) return string.Empty;
                 ScmAuthDiagnostics.Write("realtime", "presence-websocket", "frame-discarded", "oversizedFrame=true");
                 message.SetLength(0);
                 discarded = false;
@@ -70,7 +100,7 @@ internal sealed record ScmChatPush(string Kind, JsonElement Content);
 internal sealed record ScmChatSendResult(string Status, JsonElement Message, string? Reason);
 
 /// <summary>SCM trade-message socket (0.7.2 G9): <c>/infra/ws/chat?ticket=</c> with a one-time
-/// ticket, <c>chat-subscribe</c> for the open conversation, <c>chat-heartbeat</c>, reconnect with
+/// ticket, <c>chat-subscribe</c> for message push only, <c>chat-heartbeat</c>, reconnect with
 /// backoff. Pushes carry the message itself so the client shows it at once; REST reads only reconcile.
 /// Stays connected for the whole signed-in session. A send goes out once and is never replayed.</summary>
 internal sealed class ScmChatConnection : IAsyncDisposable
@@ -87,7 +117,6 @@ internal sealed class ScmChatConnection : IAsyncDisposable
     private readonly Dictionary<string, TaskCompletionSource<ScmChatSendResult>> _pending = new(StringComparer.Ordinal);
     private TaskCompletionSource<IScmChatTransport> _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _run;
-    private long? _focus;
     private Action<ScmChatPush> _pushed;
 
     internal ScmChatConnection(Uri endpoint, Func<CancellationToken, Task<string>> issueTicket,
@@ -116,12 +145,11 @@ internal sealed class ScmChatConnection : IAsyncDisposable
     private static string Frame(string type, object content) =>
         JsonSerializer.Serialize(new { type, content = JsonSerializer.Serialize(content) });
 
-    /// <summary>Which conversation is open. SCM marks incoming messages from that member read.</summary>
+    /// <summary>Compatibility focus op. Read receipts are explicit, never socket subscriptions.</summary>
     internal async Task FocusAsync(long? peer, CancellationToken token)
     {
-        lock (_gate) _focus = peer;
         var socket = await WaitOpenAsync(token);
-        await socket.SendAsync(Frame("chat-subscribe", new { otherUserId = peer }), token);
+        await socket.SendAsync(Frame("chat-subscribe", new { otherUserId = (long?)null }), token);
     }
 
     internal static void ValidateClientMessageId(string? id)
@@ -206,9 +234,7 @@ internal sealed class ScmChatConnection : IAsyncDisposable
                 using var connect = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
                 connect.CancelAfter(ReplyTimeout);
                 await transport.ConnectAsync(builder.Uri, connect.Token);
-                long? focus;
-                lock (_gate) focus = _focus;
-                await transport.SendAsync(Frame("chat-subscribe", new { otherUserId = focus }), lifetime);
+                await transport.SendAsync(Frame("chat-subscribe", new { otherUserId = (long?)null }), lifetime);
                 attempt = 0;
                 lock (_gate) _open.TrySetResult(transport);
                 // Messages may have arrived while disconnected.

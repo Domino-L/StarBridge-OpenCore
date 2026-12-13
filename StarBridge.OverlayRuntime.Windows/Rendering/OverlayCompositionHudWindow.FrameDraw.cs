@@ -42,15 +42,18 @@ internal sealed partial class OverlayCompositionHudWindow
 {
     private void DrawFrame()
     {
+        if (VisorTemporarilyHidden) return;
+        _drawFrameCalls++;
         if (_surface is null || _d2dFactory is null || _compositionDevice is null)
         {
             return;
         }
 
         var frameStartedTicks = Stopwatch.GetTimestamp();
+        var hideVersion = _visorHideVersion;
+        var retainedVisorScene = hideVersion != 0 && _visorLastScene is not null && _state is { VisorStyle: true };
 
-        // The glow mask and core pass must resolve moving elements from the
-        // same instant, otherwise they periodically separate at pixel edges.
+        // All passes share the same frame timestamp.
         _frameNowUtc = _frameClockStartedAtUtc + _frameClock.Elapsed;
 
         RawRect frameRect = new RectI(0, 0, _pixelWidth, _pixelHeight);
@@ -74,7 +77,9 @@ internal sealed partial class OverlayCompositionHudWindow
                 }
                 catch (Exception exception)
                 {
+                    OverlayBarrageAppearances.ReleaseTarget(_d2dDeviceContext);
                     _glowDevicePathDisabled = true;
+                    ScheduleVisorRefresh(null);
                     DesktopRuntimeDiagnostics.WriteDiagnosticLog($"overlay-d2d-device-context fallback=legacy error={exception.GetType().Name} message={exception.Message}");
                 }
             }
@@ -88,12 +93,16 @@ internal sealed partial class OverlayCompositionHudWindow
             dxgiSurface?.Dispose();
             _surface.EndDraw().CheckError();
             _compositionDevice.Commit().CheckError();
+            _committedFrameCount++;
             // Historical commit observation, not current rendering health or
             // a user/device acceptance receipt. Failed commits never set it.
             Volatile.Write(ref _firstFrameCommitted, 1);
-            if (drawn) ConfirmAnnouncementOnScreen();
+            if (drawn && !retainedVisorScene && (_nativeWindowDispatcher is null || NativeWindowIsVisible))
+                ConfirmAnnouncementOnScreen();
             RecordExtendedAppearanceFrameCommit();
             ReportFrameTiming(frameStartedTicks);
+            if (_visorHideFrameFinished && hideVersion != 0)
+                RequestNativeHide(hideVersion, _visorHideRequestedAt, NativeHideReason.FoldCompleted);
         }
     }
 
@@ -118,18 +127,25 @@ internal sealed partial class OverlayCompositionHudWindow
             RenderTargetUsage.None,
             Vortice.Direct2D1.FeatureLevel.Default);
         using var target = _d2dFactory!.CreateDxgiSurfaceRenderTarget(dxgiSurface, properties);
-        target.BeginDraw();
-        target.TextAntialiasMode = D2DTextAntialiasMode.Grayscale;
-        target.Clear(new Color4(0, 0, 0, 0));
-        _frameBrushes = [];
-        if (_state is not null)
+        try
         {
-            DrawScene(target, _state);
-        }
+            target.BeginDraw();
+            target.TextAntialiasMode = D2DTextAntialiasMode.Grayscale;
+            target.Clear(new Color4(0, 0, 0, 0));
+            _frameBrushes = [];
+            if (_state is not null)
+            {
+                DrawScene(target, _state);
+            }
 
-        ulong tag1 = 0;
-        ulong tag2 = 0;
-        target.EndDraw(out tag1, out tag2).CheckError();
+            ulong tag1 = 0;
+            ulong tag2 = 0;
+            target.EndDraw(out tag1, out tag2).CheckError();
+        }
+        finally
+        {
+            OverlayBarrageAppearances.ReleaseTarget(target);
+        }
     }
 
     private void DrawFrameWithDeviceContext(ID2D1DeviceContext target, IDXGISurface dxgiSurface)
@@ -146,7 +162,6 @@ internal sealed partial class OverlayCompositionHudWindow
             BitmapOptions.Target | BitmapOptions.CannotDraw);
 
         using var surfaceBitmap = target.CreateBitmapFromDxgiSurface(dxgiSurface, bitmapProperties);
-        using var glowMask = BuildAppearanceGlowMask(target);
 
         target.Target = surfaceBitmap;
         try
@@ -157,7 +172,6 @@ internal sealed partial class OverlayCompositionHudWindow
             _frameBrushes = [];
             if (_state is not null)
             {
-                DrawAppearanceGlow(target, _state, glowMask);
                 DrawScene(target, _state);
             }
 
@@ -168,34 +182,6 @@ internal sealed partial class OverlayCompositionHudWindow
         finally
         {
             target.Target = null;
-        }
-    }
-
-    private static ID2D1Effect ConfigureOverlayGlowBlur(
-        ID2D1DeviceContext target,
-        ID2D1CommandList glowMask,
-        ref ID2D1Effect? blur,
-        float standardDeviation)
-    {
-        blur ??= new ID2D1Effect(target.CreateEffect(EffectGuids.GaussianBlur));
-        blur.SetInput(0, glowMask, true);
-        blur.SetValue((uint)GaussianBlurProperties.StandardDeviation, standardDeviation);
-        blur.SetValue((uint)GaussianBlurProperties.Optimization, GaussianBlurOptimization.Balanced);
-        return blur;
-    }
-
-    private static void DrawOverlayGlowLayer(ID2D1DeviceContext target, ID2D1Effect blur, int passes)
-    {
-        // Output adds a COM reference on every read; an unreleased one keeps the D3D11 device alive after close.
-        using var output = blur.Output;
-        for (var pass = 0; pass < passes; pass++)
-        {
-            target.DrawImage(
-                output,
-                null,
-                null,
-                Vortice.Direct2D1.InterpolationMode.Linear,
-                Vortice.Direct2D1.CompositeMode.SourceOver);
         }
     }
 
@@ -221,17 +207,16 @@ internal sealed partial class OverlayCompositionHudWindow
             return;
         }
 
+        _renderThreadDisposed = true;
+        StopVisorMusic();
         StopCalm();
 
-        _renderThreadDisposed = true;
+        ClearVisorVisibilityMotion();
         ForgetVisorEvents();
         _frameScheduler?.Stop();
         _frameScheduler?.Dispose();
-        _hitTraceTimer?.Stop();
-        _topmostGuardTimer?.Stop();
+        RunOnNativeWindowThread(StopNativeWindowTimers);
         _frameScheduler = null;
-        _hitTraceTimer = null;
-        _topmostGuardTimer = null;
         _eventDetailFormat?.Dispose();
         _eventTitleFormat?.Dispose();
         _chatBarrageTimestampFormat?.Dispose();
@@ -250,10 +235,12 @@ internal sealed partial class OverlayCompositionHudWindow
         _titleFormat?.Dispose();
         _cornerStrokeStyle?.Dispose();
         _writeFactory?.Dispose();
-        _innerGlowEffect?.Dispose();
-        _outerGlowEffect?.Dispose();
         DisposeAppearanceResources();
-        _d2dDeviceContext?.Dispose();
+        if (_d2dDeviceContext is { } target)
+        {
+            OverlayBarrageAppearances.ReleaseTarget(target);
+            target.Dispose();
+        }
         _d2dDevice?.Dispose();
         _d2dFactory?.Dispose();
         _surface?.Dispose();
@@ -262,7 +249,7 @@ internal sealed partial class OverlayCompositionHudWindow
         _compositionDevice?.Dispose();
         _dxgiDevice?.Dispose();
         _d3dDevice?.Dispose();
-        _source?.Dispose();
+        RunOnNativeWindowThread(ReleaseNativeWindow);
 
         _eventDetailFormat = null;
         _eventTitleFormat = null;
@@ -281,8 +268,6 @@ internal sealed partial class OverlayCompositionHudWindow
         _titleFormat = null;
         _cornerStrokeStyle = null;
         _writeFactory = null;
-        _innerGlowEffect = null;
-        _outerGlowEffect = null;
         _d2dDeviceContext = null;
         _d2dDevice = null;
         _d2dFactory = null;
@@ -292,7 +277,6 @@ internal sealed partial class OverlayCompositionHudWindow
         _compositionDevice = null;
         _dxgiDevice = null;
         _d3dDevice = null;
-        _source = null;
 
         // only the HUD's own render thread is shut down. Without one (never started) there is nothing to shut down: the
         // calling thread's dispatcher is not ours (a test calling this on its main thread queued that thread's shutdown,

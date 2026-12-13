@@ -113,6 +113,13 @@ internal static class FirstUseOnlineReturnTests
         internal bool HoldIdentity, IncludeIdentity = true, IdentityVerified = true;
         internal string[] Capabilities = ["profile.read"];
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? GameIdentityRequest;
+        internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? DailySignRequest;
+        internal Func<HttpRequestMessage, HttpResponseMessage>? PointsSummaryRequest;
+        internal Func<HttpRequestMessage, HttpResponseMessage>? PointsWriteRequest;
+        internal Func<CancellationToken, Task<HttpResponseMessage>>? PointsOwnedRequest;
+        internal int PointsOwnedRequests;
+        internal Func<HttpRequestMessage, HttpResponseMessage>? PointsRequest;
+        internal string GrantedScopes = "openid profile.read offline_access";
         internal string? IdentityStatus = "VERIFIED", Handle = "Pilot-Example", NormalizedHandle = "pilot-example";
         internal string Subject = "synthetic-subject", DisplayName = "Synthetic Pilot";
         internal HttpStatusCode IdentityResponseStatus = HttpStatusCode.OK;
@@ -122,6 +129,7 @@ internal static class FirstUseOnlineReturnTests
         internal Func<CancellationToken, Task>? BeforeResourceReply;
         internal bool RotateAccessToken;
         internal bool RejectRefresh;
+        internal string ReturnedRefreshToken = "synthetic-refresh";
         internal int AchievementTriggers;
         // Other first-use cases retain their original unavailable business
         // request boundary. Achievement-specific cases explicitly enable success.
@@ -137,8 +145,14 @@ internal static class FirstUseOnlineReturnTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Check(request.RequestUri?.Host == "synthetic.example.invalid", "Only injected synthetic OAuth requests are allowed.");
-            Requests++;
             var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && path == "/app-api/starbridge/v1/points/owned")
+            {
+                Interlocked.Increment(ref PointsOwnedRequests);
+                if (PointsOwnedRequest is { } owned) return await owned(token);
+                return PointsRequest?.Invoke(request) ?? new(HttpStatusCode.NotFound);
+            }
+            Requests++;
             if (path.EndsWith("/token", StringComparison.Ordinal))
             {
                 TokenRequests++;
@@ -148,8 +162,8 @@ internal static class FirstUseOnlineReturnTests
                 Token = token; TokenEntered.TrySetResult();
                 if (HoldToken) await ReleaseToken.Task; // Deliberately ignores cancellation.
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
-                { access_token = RotateAccessToken ? "synthetic-access-" + TokenRequests : "synthetic-access", refresh_token = "synthetic-refresh", token_type = "Bearer",
-                    expires_in = TokenLifetimeSeconds, scope = "openid profile.read offline_access" }) };
+                { access_token = RotateAccessToken ? "synthetic-access-" + TokenRequests : "synthetic-access", refresh_token = ReturnedRefreshToken, token_type = "Bearer",
+                    expires_in = TokenLifetimeSeconds, scope = GrantedScopes }) };
             }
             if (path.EndsWith("/me", StringComparison.Ordinal))
             {
@@ -163,6 +177,15 @@ internal static class FirstUseOnlineReturnTests
             if (path.EndsWith("/revoke", StringComparison.Ordinal)) { Revokes++; return new(HttpStatusCode.OK); }
             if (GameIdentityRequest is { } gameIdentity && path.Contains("/game-identity/", StringComparison.Ordinal))
                 return await gameIdentity(request, token);
+            if (DailySignRequest is { } dailySign && path.Contains("/daily-sign/", StringComparison.Ordinal))
+                return await dailySign(request, token);
+            if (PointsSummaryRequest is { } points && path == "/app-api/starbridge/v1/points")
+                return points(request);
+            if (PointsWriteRequest is { } writePoints &&
+                path is "/app-api/starbridge/v1/points/redemptions" or "/app-api/starbridge/v1/points/scm-sync")
+                return writePoints(request);
+            if (PointsRequest is { } anyPoints && path.StartsWith("/app-api/starbridge/v1/points/", StringComparison.Ordinal))
+                return anyPoints(request);
             if (AllowScmCatalogRead && request.Method == HttpMethod.Get && path.EndsWith("/achievements/scm", StringComparison.Ordinal))
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { schemaVersion = 1, readAtUtc = DateTimeOffset.UtcNow, items = Array.Empty<object>() }) };
             if (request.Method == HttpMethod.Get && path.EndsWith("/member/user/get", StringComparison.Ordinal))
@@ -247,11 +270,15 @@ internal static class FirstUseOnlineReturnTests
         internal TimeProvider? DataOwnerTime;
         // Drives OAuth session expiry; null keeps the system clock.
         internal TimeProvider? SessionTime;
+        internal TimeProvider? RestoreFlightTime;
+        internal Action<Task>? RestoreIoDetached;
         internal Task? Callback;
         internal readonly TaskCompletionSource BuildEntered = Signal(), ReleaseBuild = Signal();
         internal bool HoldBuild, FailBuild, FailCancellationCallback;
         internal int BrowserOpens;
+        internal bool NoCallback;
         internal Action<Uri>? ProfileOpened;
+        internal bool OmitLocalRecordsModule;
         internal Fixture(long initialGeneration = 0) : this(initialGeneration, null, true) { }
         internal Fixture(long initialGeneration, string? sharedRoot, bool initializeLocalState)
         {
@@ -264,6 +291,10 @@ internal static class FirstUseOnlineReturnTests
                 candidateFactory: Build, modeTime: modeTime);
             Check((await Mode.ApplyLocalAsync(0, Id(), Local.Host.Generation)).State == "local", "Actual local retirement required.");
         }
+        // D813: a cold start over whatever mode receipt the test left on disk.
+        // A blocked receipt yields a new locked root runtime, not Local.Runtime.
+        internal Task<AccountBridgeRuntime> PrepareCold() => AccountBridgeRuntime.CreateWithFirstUseModeAsync(Local.Root,
+            _ => Task.FromResult(Local.Runtime), candidateFactory: Build);
         internal async Task PrepareOrdinary()
         {
             // A normal authenticated root, not a fabricated candidate install.
@@ -287,20 +318,31 @@ internal static class FirstUseOnlineReturnTests
             var oauth = new OAuthPkceClient(new ScmHttpClient(Transport), Vault,
                 new("synthetic-scm", uri, uri, uri, "synthetic-client", "synthetic-resource",
                     "openid profile.read offline_access", "/callback"), authorizationBrowser: OpenBrowser)
-                { SessionClock = SessionTime ?? TimeProvider.System };
+                {
+                    SessionClock = SessionTime ?? TimeProvider.System,
+                    RestoreFlightClock = RestoreFlightTime ?? TimeProvider.System,
+                    RestoreIoDetached = RestoreIoDetached
+                };
             Host = new(oauth, new ScmProfileCacheStore(Path.Combine(Local.Root, "candidate-profile")), "synthetic",
                 () => null, requireFreshSignIn: !intent.RetainSession, deferBusinessStartup: true,
                 requireRetainedFirstUseSession: intent.RetainSession,
                 compatibilityReader: Compatibility, legacyPasswordLogin: Legacy, dailySupport: DailySupport, communities: Communities)
                 { LocalDataOwnerClock = DataOwnerTime ?? TimeProvider.System };
-            return Candidate = AccountBridgeRuntime.CreateAccountBusinessRuntime(Host, Local.Root,
-                EventJournal, firstUseCandidate: true, candidateIntent: intent, backgroundTime: Clock);
+            // Production composition always gives the candidate the data root's
+            // sign-in authority; the module-less shortcut below must match it.
+            Host.ConfigureManualSignInAuthority(Local.Root);
+            return Candidate = OmitLocalRecordsModule
+                ? new AccountBridgeRuntime(Host, eventJournal: EventJournal, firstUseCandidate: true,
+                    candidateIntent: intent, backgroundTime: Clock)
+                : AccountBridgeRuntime.CreateAccountBusinessRuntime(Host, Local.Root,
+                    EventJournal, firstUseCandidate: true, candidateIntent: intent, backgroundTime: Clock);
         }
         private void OpenBrowser(Uri authorization)
         {
             if (authorization.AbsoluteUri == "https://robertsspaceindustries.com/account/profile")
             { ProfileOpened?.Invoke(authorization); return; }
             BrowserOpens++;
+            if (NoCallback) return; // The user never approves; only cancellation ends it.
             // Exercise the real PKCE listener and state validation without a
             // visible browser, external endpoint, real identity or saved token.
             var query = authorization.Query.TrimStart('?').Split('&').Select(value => value.Split('=', 2))

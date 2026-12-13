@@ -89,8 +89,8 @@ internal sealed partial class CommunityClient
                 {
                     foreach (var right in intent.Permissions.Where(right => right.CanUse))
                     {
-                        var decision = fresh.CreationCapabilities.EnumerateArray().Single(value => Text(value, "capability", 64) == right.Capability);
-                        var state = Text(decision, "state", 16);
+                        var decision = fresh.CreationCapabilities.EnumerateArray().FirstOrDefault(value => Text(value, "capability", 64) == right.Capability);
+                        var state = decision.ValueKind == JsonValueKind.Undefined ? "denied" : Text(decision, "state", 16);
                         if (state != "allowed") { permission = state; break; }
                     }
                 }
@@ -104,6 +104,8 @@ internal sealed partial class CommunityClient
                     intent.Action == "create" ? "/api/official-fleets/governance/roles/create" : "/api/official-fleets/governance/roles/metadata"))
                 { Content = JsonContent.Create(OfficialRoleCommand(record)) };
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+                if (intent.Permissions?.Any(right => OrganizationCapabilityCatalog.Activities.Contains(right.Capability, StringComparer.Ordinal)) == true)
+                    RequestActivitiesVersion(request);
                 record = record with { Phase = "sendStarted" };
                 await journal.SaveRoleAsync(record);
                 started = true; // Durable before the only possible positive HTTP call, including an OAuth callback retry.

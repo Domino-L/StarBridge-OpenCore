@@ -23,6 +23,7 @@ MenuOverlayWindow::~MenuOverlayWindow() {
   on_hidden = nullptr;
   on_visible = nullptr;
   on_message = nullptr;
+  is_companion = nullptr;
   Hide();
   if (window_) DestroyWindow(window_);
 }
@@ -80,6 +81,13 @@ bool MenuOverlayWindow::Attach(HWND child) {
 
 bool MenuOverlayWindow::Owns(HWND window) const {
   return window_ && window && (window == window_ || IsChild(window_, window));
+}
+
+bool MenuOverlayWindow::CompanionKeepsMenu(HWND destination, HWND foreground,
+    const std::function<bool(HWND)>& is_companion) {
+  if (!is_companion) return false;
+  const HWND candidate = destination ? destination : foreground;
+  return candidate && is_companion(candidate);
 }
 
 bool MenuOverlayWindow::ReturnTargetValid() const {
@@ -197,10 +205,12 @@ bool MenuOverlayWindow::Reveal(uint64_t opening) {
 void MenuOverlayWindow::Hide(bool return_focus, const char* reason) {
   const bool was_wanted = session_.wanted();
   if (was_wanted) hide_reason_ = reason;
-  const bool may_return = return_focus && Owns(GetForegroundWindow());
   // Unconfirmed handoff: Windows may still activate this hidden menu after the
   // cancel. Remember only the exact original game for a bounded return.
   const HWND foreground = GetForegroundWindow();
+  // The companion small window counts as the menu for focus return.
+  const bool from_companion = return_focus && !Owns(foreground) && IsCompanion(foreground);
+  const bool may_return = return_focus && (Owns(foreground) || from_companion);
   if (awaiting_input_ && !may_return && ReturnTargetValid() &&
       (!foreground || foreground == return_target_)) {
     abandoned_target_ = return_target_;
@@ -219,7 +229,12 @@ void MenuOverlayWindow::Hide(bool return_focus, const char* reason) {
     EnableWindow(window_, FALSE);
   }
   if (may_return && ReturnTargetValid() && IsWindowVisible(return_target_) &&
-      !IsIconic(return_target_)) SetForegroundWindow(return_target_);
+      !IsIconic(return_target_)) {
+    // Plain request only, also from the companion: the one reviewed queue
+    // attachment stays the game handoff in TakeForegroundInput. If Windows
+    // refuses, hiding the companion next leaves activation to the window below.
+    SetForegroundWindow(return_target_);
+  }
   return_target_ = nullptr;
   return_pid_ = 0;
   if (was_wanted && on_hidden && !destroying_) on_hidden();
@@ -274,7 +289,8 @@ LRESULT CALLBACK MenuOverlayWindow::WndProc(HWND window, UINT message, WPARAM wp
         self->ReturnAbandonedForeground();
         break;
       }
-      if (!self->local_modal_ && LOWORD(wparam) == WA_INACTIVE && !self->Owns(reinterpret_cast<HWND>(lparam))) {
+      if (!self->local_modal_ && LOWORD(wparam) == WA_INACTIVE && !self->Owns(reinterpret_cast<HWND>(lparam)) &&
+          !CompanionKeepsMenu(reinterpret_cast<HWND>(lparam), GetForegroundWindow(), self->is_companion)) {
         const HWND destination = reinterpret_cast<HWND>(lparam);
         const HWND foreground = GetForegroundWindow();
         const bool pending_handoff = self->awaiting_input_ &&
@@ -300,10 +316,23 @@ LRESULT CALLBACK MenuOverlayWindow::WndProc(HWND window, UINT message, WPARAM wp
         MoveWindow(self->child_, 0, 0, rect.right, rect.bottom, TRUE);
       }
       break;
-    case WM_NCDESTROY:
+    case WM_NCDESTROY: {
+      const bool was_wanted = self->session_.wanted();
+      self->session_.Dismiss();
       self->window_ = nullptr;
+      self->child_ = nullptr;
+      self->awaiting_input_ = false;
+      self->input_deadline_ = 0;
+      self->local_modal_ = false;
+      self->return_target_ = self->abandoned_target_ = nullptr;
+      self->return_pid_ = 0;
       SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+      if (was_wanted && self->on_hidden && !self->destroying_) {
+        self->hide_reason_ = "windowDestroyed";
+        self->on_hidden();
+      }
       break;
+    }
   }
   if (self->on_message) {
     const auto result = self->on_message(window, message, wparam, lparam);

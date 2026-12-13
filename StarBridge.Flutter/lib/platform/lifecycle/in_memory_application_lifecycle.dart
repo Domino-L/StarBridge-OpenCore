@@ -23,9 +23,9 @@ final class InMemoryApplicationLifecycle implements ApplicationLifecyclePort {
   }
 
   @override
-  Future<void> hideToTray({required bool showHint}) async {
+  Future<void> hideToTray({required bool showHint, bool quiet = false}) async {
     hideCount++;
-    lastShowHint = showHint;
+    lastShowHint = showHint && !quiet;
   }
 
   @override

@@ -46,6 +46,12 @@ class _State extends State<StarBridgeSlider> {
   void initState() {
     super.initState();
     _focus.addListener(_focusChanged);
+    KeyboardModality.retain();
+    KeyboardModality.listenable.addListener(_modalityChanged);
+  }
+
+  void _modalityChanged() {
+    if (mounted && _focus.hasFocus) setState(() {});
   }
 
   void _focusChanged() {
@@ -211,6 +217,8 @@ class _State extends State<StarBridgeSlider> {
 
   @override
   void dispose() {
+    KeyboardModality.listenable.removeListener(_modalityChanged);
+    KeyboardModality.release();
     _focus.removeListener(_focusChanged);
     _focus.dispose();
     super.dispose();
@@ -300,9 +308,9 @@ class _State extends State<StarBridgeSlider> {
                     enabled &&
                     (_pointerActive ||
                         _hovered ||
-                        (_focus.hasFocus &&
-                            FocusManager.instance.highlightMode ==
-                                FocusHighlightMode.traditional)),
+                        // Keyboard focus only: a click leaves focus here,
+                        // and desktop highlight mode stays traditional.
+                        (_focus.hasFocus && KeyboardModality.showsFocus)),
                 child: Slider(
                   key: widget.controlKey,
                   focusNode: _focus,

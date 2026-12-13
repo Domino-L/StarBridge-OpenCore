@@ -161,11 +161,23 @@ void main() {
     );
     final calls = <String>[];
     for (final kind in ['friends', 'messages']) {
+      var opening = 0;
       tour.registerWindow(
         kind,
         LoadingTourWindow(
           open: () async {
             calls.add('open $kind');
+            final surface = LoadingAuxiliarySurface.values.byName(kind);
+            metrics.auxiliaryOpening(
+              surface,
+              LoadingAuxiliaryPhase.request,
+              ++opening,
+            );
+            metrics.auxiliaryOpening(
+              surface,
+              LoadingAuxiliaryPhase.contentPainted,
+              opening,
+            );
             return kind == 'friends';
           },
           close: () async => calls.add('close $kind'),
@@ -200,12 +212,74 @@ void main() {
         'settled /friends $round',
       ],
       for (var round = 3; round <= 5; round++) ...[
-        'navigate /messages $round',
-        'timeout /messages $round',
+        'navigate window:messages $round',
+        'timeout window:messages $round',
       ],
     ]);
     expect(rows.last['phase'], 'complete');
   });
+
+  for (final paint in ['current', 'previous', 'missing']) {
+    test('window tour requires this opening paint: $paint', () async {
+      var time = 0, opening = 0, requestedAt = 0;
+      final rows = <Map<String, Object>>[];
+      final metrics = LoadingMetrics(nowUs: () => time, write: rows.add);
+      const surface = LoadingAuxiliarySurface.messages;
+      final tour = LoadingTour(
+        metrics,
+        wait: (duration) async {
+          time += duration.inMicroseconds;
+          if (opening > 0 &&
+              time - requestedAt >= 7000000 &&
+              paint != 'missing') {
+            metrics.auxiliaryOpening(
+              surface,
+              LoadingAuxiliaryPhase.contentPainted,
+              paint == 'current' ? opening : opening - 1,
+            );
+          }
+        },
+      );
+      tour.registerWindow(
+        'messages',
+        LoadingTourWindow(
+          open: () async {
+            metrics.auxiliaryOpening(
+              surface,
+              LoadingAuxiliaryPhase.request,
+              ++opening,
+            );
+            metrics.auxiliaryOpening(
+              surface,
+              LoadingAuxiliaryPhase.shown,
+              opening,
+            );
+            requestedAt = time;
+            return true;
+          },
+          close: () async {},
+        ),
+      );
+      tour.bind((route) async {
+        metrics.route(route);
+        return LoadingTourSelection.workspace;
+      });
+      await tour.completion;
+      final terminals = rows
+          .where(
+            (r) =>
+                r['kind'] == 'tour' &&
+                r['route'] == 'window:messages' &&
+                r['phase'] != 'navigate',
+          )
+          .toList();
+      expect(terminals, hasLength(3));
+      expect(
+        terminals.map((r) => r['phase']),
+        everyElement(paint == 'current' ? 'settled' : 'timeout'),
+      );
+    });
+  }
 
   test('a shell that never reports visible still lets the tour run', () async {
     var time = 0;

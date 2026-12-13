@@ -120,6 +120,7 @@ final class CommunityProfileFormSections {
             ? t(key == 'name' ? 'nameInvalid' : 'textTooLong')
             : null,
         onChanged: (v) => update(key, v),
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     ),
   );
@@ -500,8 +501,8 @@ final class CommunityProfileFormSections {
           ],
         ),
       ),
-      const SizedBox(height: 16),
-      toggle('emailNotificationsEnabled'),
+      // 「接收组织邮件通知」 is hidden (D121 甲): mail reaches only legacy
+      // accounts today. The stored value is never sent, so saving keeps it.
     ],
   );
   Widget contact(int index) {
@@ -564,6 +565,7 @@ final class CommunityProfileFormSections {
                         validator: (v) => v == null || v.trim().isEmpty
                             ? t('required')
                             : null,
+                        contextMenuBuilder: starBridgeTextContextMenu,
                       ),
                     ),
             ),

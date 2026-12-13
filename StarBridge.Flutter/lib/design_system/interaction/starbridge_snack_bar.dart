@@ -5,10 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import 'starbridge_activation_origin.dart';
 import '../controls/semantic_action_style.dart';
+import '../tokens/starbridge_tokens.dart';
+import 'starbridge_activation_origin.dart';
 import 'starbridge_dialog_surface.dart';
 import 'starbridge_interaction_theme.dart';
+import 'starbridge_snack_bar_content_region.dart';
+import 'starbridge_snack_bar_readout.dart';
+
+/// Timed bars also support callers that already hold a ScaffoldMessenger.
+SnackBar presentStarBridgeTimedSnackBar(SnackBar original) => _SuiteSnackBar(
+  original: original,
+  key: original.key,
+  source: currentStarBridgeActivationSource,
+);
 
 /// The real ScaffoldMessenger retains its queue, timer, actions, swipe and
 /// closed reason. Only the surface presentation changes; there is no new timer.
@@ -17,7 +27,7 @@ showStarBridgeSnackBar(
   BuildContext context,
   SnackBar snackBar, {
   InteractionSource? source,
-  ActionTone tone = ActionTone.info,
+  ActionTone? tone,
 }) => ScaffoldMessenger.of(context).showSnackBar(
   starBridgeSnackBarFromContext(context, snackBar, source: source, tone: tone),
 );
@@ -28,36 +38,47 @@ SnackBar starBridgeSnackBarFromContext(
   BuildContext context,
   SnackBar snackBar, {
   InteractionSource? source,
-  ActionTone tone = ActionTone.info,
+  ActionTone? tone,
 }) => _SuiteSnackBar(
-  original: snackBar,
+  original: snackBar is _SuiteSnackBar ? snackBar.original : snackBar,
   source: source ?? StarBridgeActivationOrigin.sourceOf(context),
   data:
       InteractionScope.maybeOf(context) ??
       resolveStarBridgeInteraction(context),
   link: InteractionScope.linkOf(context),
   tone: tone,
+  key: snackBar is _SuiteSnackBar ? snackBar.key : null,
 );
 
 class _SuiteSnackBar extends SnackBar {
   _SuiteSnackBar({
     required this.original,
-    required this.source,
-    required this.data,
-    required this.link,
-    required this.tone,
+    this.source,
+    this.data,
+    this.link,
+    this.tone,
     super.animation,
     super.key,
   }) : super(
          content: original.content,
          backgroundColor: original.backgroundColor,
          elevation: original.elevation,
-         margin: original.margin,
          padding: original.padding,
-         width: original.width,
+         // Scaffold derives its horizontal offset from the declared width.
+         // A readout needs the full slot to center its surface in the current
+         // content region, including when the surface has an explicit width.
+         width: original.content is StarBridgeTimedSnackBarContent
+             ? double.infinity
+             : original.width ??
+                   (original.margin != null ||
+                           original.behavior == SnackBarBehavior.fixed
+                       ? double.infinity
+                       : null),
          shape: original.shape,
          hitTestBehavior: original.hitTestBehavior,
-         behavior: original.behavior,
+         behavior: original.content is StarBridgeTimedSnackBarContent
+             ? SnackBarBehavior.floating
+             : original.behavior,
          action: original.action,
          actionOverflowThreshold: original.actionOverflowThreshold,
          showCloseIcon: original.showCloseIcon,
@@ -70,10 +91,10 @@ class _SuiteSnackBar extends SnackBar {
        );
 
   final SnackBar original;
-  final InteractionSource source;
-  final InteractionData data;
+  final InteractionSource? source;
+  final InteractionData? data;
   final ValueListenable<InteractionData>? link;
-  final ActionTone tone;
+  final ActionTone? tone;
 
   @override
   SnackBar withAnimation(Animation<double> newAnimation, {Key? fallbackKey}) =>
@@ -84,7 +105,7 @@ class _SuiteSnackBar extends SnackBar {
         link: link,
         animation: newAnimation,
         tone: tone,
-        key: fallbackKey,
+        key: key ?? fallbackKey,
       );
 
   @override
@@ -95,15 +116,29 @@ class _SuiteSnackBarState extends State<SnackBar> {
   @override
   Widget build(BuildContext context) {
     final config = widget as _SuiteSnackBar;
+    final original = config.original;
+    final timed = original.content;
     final body = _SnackBarBody(
-      original: config.original,
+      original: original,
       animation: config.animation! as AnimationController,
-      source: config.source,
-      tone: config.tone,
+      source: config.source ?? InteractionSource.pointer,
+      tone:
+          config.tone ??
+          (timed is StarBridgeTimedSnackBarContent ? timed.tone : null) ??
+          ActionTone.info,
     );
-    return config.link == null
-        ? InteractionScope(data: config.data, child: body)
-        : InteractionScope.follow(config.link!, child: body);
+    final link = config.data == null
+        ? InteractionScope.linkOf(context)
+        : config.link;
+    return link == null
+        ? InteractionScope(
+            data:
+                config.data ??
+                InteractionScope.maybeOf(context) ??
+                resolveStarBridgeInteraction(context),
+            child: body,
+          )
+        : InteractionScope.follow(link, child: body);
   }
 }
 
@@ -124,6 +159,7 @@ class _SnackBarBody extends StatefulWidget {
 
 class _SnackBarBodyState extends State<_SnackBarBody> {
   late final _steady = _SteadyAnimation(widget.animation);
+  final _hovered = ValueNotifier(false);
   late final Duration? _originalDuration;
   late final Duration? _originalReverseDuration;
   InteractionData? _data;
@@ -234,6 +270,7 @@ class _SnackBarBodyState extends State<_SnackBarBody> {
 
   @override
   void dispose() {
+    _hovered.dispose();
     widget.animation.removeListener(_restoreAtDismissal);
     widget.animation.removeStatusListener(_status);
     FocusManager.instance.removeEarlyKeyEventHandler(_key);
@@ -246,34 +283,77 @@ class _SnackBarBodyState extends State<_SnackBarBody> {
     final data = _data!.copyWith(reduceMotion: _static);
     final o = widget.original;
     final action = o.action;
-    final native = action == null
+    final content = o.content;
+    final timed = content is StarBridgeTimedSnackBarContent ? content : null;
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StarBridgeTokens>();
+    final accent = timed != null
+        ? starBridgeSnackBarColor(theme, widget.tone)
+        : switch (widget.tone) {
+            ActionTone.info => data.palette.accent,
+            ActionTone.warning => data.palette.warning,
+            ActionTone.success => data.palette.success,
+            ActionTone.danger => data.palette.danger,
+          };
+    final native = action == null && timed == null
         ? o.withAnimation(_steady)
         : SnackBar(
-            key: o.key,
-            content: o.content,
-            backgroundColor: o.backgroundColor,
+            key: timed == null ? o.key : null,
+            content: timed == null
+                ? content
+                : StarBridgeTimedSnackBarContent(
+                    duration: timed.duration,
+                    tone: widget.tone,
+                    startOnVisible: timed.startOnVisible,
+                    hovered: _hovered,
+                    animation: widget.animation,
+                    child: timed.child,
+                  ),
+            backgroundColor:
+                o.backgroundColor ??
+                (timed == null
+                    ? null
+                    : (tokens?.surfaces.ground.fill ??
+                              theme.colorScheme.surface)
+                          .withValues(alpha: 0.9)),
             elevation: o.elevation,
-            margin: o.margin,
-            padding: o.padding,
-            width: o.width,
-            shape: o.shape,
+            margin: timed == null ? o.margin : EdgeInsets.zero,
+            padding:
+                o.padding ??
+                (timed == null
+                    ? null
+                    : EdgeInsetsDirectional.fromSTEB(
+                        14,
+                        10,
+                        action == null && o.showCloseIcon != true ? 14 : 0,
+                        10,
+                      )),
+            width: timed == null ? o.width : null,
+            shape:
+                o.shape ??
+                (timed == null ? null : StarBridgeSnackBarBrackets(accent)),
             hitTestBehavior: o.hitTestBehavior,
-            behavior: o.behavior,
-            action: SnackBarAction(
-              key: action.key,
-              label: action.label,
-              textColor: action.textColor,
-              disabledTextColor: action.disabledTextColor,
-              backgroundColor: action.backgroundColor,
-              disabledBackgroundColor: action.disabledBackgroundColor,
-              onPressed: () {
-                final source = _pointerEvent && !_keyboardEvent
-                    ? InteractionSource.pointer
-                    : InteractionSource.keyboard;
-                _instantExit = source == InteractionSource.keyboard;
-                runStarBridgeSynchronousActivation(source, action.onPressed);
-              },
-            ),
+            behavior: timed == null ? o.behavior : SnackBarBehavior.floating,
+            action: action == null
+                ? null
+                : SnackBarAction(
+                    key: action.key,
+                    label: action.label,
+                    textColor: timed == null ? action.textColor : accent,
+                    disabledTextColor: action.disabledTextColor,
+                    backgroundColor: action.backgroundColor,
+                    disabledBackgroundColor: action.disabledBackgroundColor,
+                    onPressed: () {
+                      final source = _pointerEvent && !_keyboardEvent
+                          ? InteractionSource.pointer
+                          : InteractionSource.keyboard;
+                      _instantExit = source == InteractionSource.keyboard;
+                      runStarBridgeSynchronousActivation(
+                        source,
+                        action.onPressed,
+                      );
+                    },
+                  ),
             actionOverflowThreshold: o.actionOverflowThreshold,
             showCloseIcon: o.showCloseIcon,
             closeIconColor: o.closeIconColor,
@@ -282,28 +362,113 @@ class _SnackBarBodyState extends State<_SnackBarBody> {
             animation: _steady,
             onVisible: o.onVisible,
             dismissDirection: o.dismissDirection,
-            clipBehavior: o.clipBehavior,
+            clipBehavior: timed == null ? o.clipBehavior : Clip.none,
           );
+    final inheritedTheme = SnackBarTheme.of(context);
+    final surface =
+        timed == null &&
+            o.behavior != SnackBarBehavior.fixed &&
+            o.margin == null
+        ? native
+        : SnackBarTheme(
+            // A scoped theme without width lets the render tree size the
+            // timed bar, and lets raw callers keep explicit fixed/margin mode.
+            data: SnackBarThemeData(
+              backgroundColor: inheritedTheme.backgroundColor,
+              shape: inheritedTheme.shape,
+              elevation: timed == null ? inheritedTheme.elevation : 8,
+              behavior: inheritedTheme.behavior,
+              contentTextStyle: timed == null
+                  ? inheritedTheme.contentTextStyle
+                  : starBridgeSnackBarTextStyle(
+                      theme.textTheme.bodyMedium,
+                      tokens?.colors.textPrimary ?? theme.colorScheme.onSurface,
+                    ),
+              actionTextColor: inheritedTheme.actionTextColor,
+              disabledActionTextColor: inheritedTheme.disabledActionTextColor,
+              closeIconColor: timed == null
+                  ? inheritedTheme.closeIconColor
+                  : accent,
+              insetPadding: inheritedTheme.insetPadding,
+            ),
+            child: native,
+          );
+    final styledSurface = timed == null
+        ? surface
+        : Theme(
+            data: theme.copyWith(
+              textTheme: theme.textTheme.copyWith(
+                labelLarge: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            child: surface,
+          );
+    final presentation = Listener(
+      onPointerUp: (_) {
+        _pointerEvent = true;
+        scheduleMicrotask(() => _pointerEvent = false);
+      },
+      // The native SnackBar retains its Hero, actions and semantics. Its
+      // steady animation avoids a second fade or height animation.
+      child: timed == null
+          ? StarBridgeMeasuredSurface(
+              animation: widget.animation,
+              kind: SurfaceKind.toast,
+              tone: accent,
+              child: styledSurface,
+            )
+          : AnimatedBuilder(
+              animation: widget.animation,
+              child: styledSurface,
+              builder: (_, child) => SuiteSurfaceTransition(
+                animation: widget.animation,
+                kind: SurfaceKind.toast,
+                tone: accent,
+                alignment: Alignment.bottomCenter,
+                // The transition uses the whole readout while it moves. At
+                // rest its own shape supplies the only surface marks.
+                surfaceBounds: widget.animation.isCompleted || data.reduceMotion
+                    ? Rect.zero
+                    : null,
+                child: child!,
+              ),
+            ),
+    );
     return InteractionScope(
       data: data,
-      child: Listener(
-        onPointerUp: (_) {
-          _pointerEvent = true;
-          scheduleMicrotask(() => _pointerEvent = false);
-        },
-        child: StarBridgeMeasuredSurface(
-          animation: widget.animation,
-          kind: SurfaceKind.toast,
-          tone: switch (widget.tone) {
-            ActionTone.danger => data.palette.danger,
-            ActionTone.warning => data.palette.warning,
-            ActionTone.success => data.palette.success,
-            ActionTone.info => data.palette.accent,
-          },
-          // Native layout, semantics, actions, dismiss, Hero and onVisible stay
-          // mounted. Its value is 1 to avoid a second fade/height animation;
-          // status still follows the messenger so onVisible runs exactly once.
-          child: native,
+      child: timed == null ? presentation : _layoutReadout(o, presentation),
+    );
+  }
+
+  Widget _layoutReadout(SnackBar original, Widget surface) {
+    final width = original.width;
+    final margin =
+        original.margin?.resolve(Directionality.of(context)) ??
+        const EdgeInsets.fromLTRB(12, 0, 12, starBridgeSnackBarBottomInset);
+    final body = MouseRegion(
+      onEnter: (_) => _hovered.value = true,
+      onExit: (_) => _hovered.value = false,
+      child: surface,
+    );
+    return Padding(
+      padding: EdgeInsets.only(
+        left: StarBridgeSnackBarContentRegion.leftInsetOf(context),
+      ),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: width == null ? margin : margin.copyWith(left: 0, right: 0),
+          child: width == null
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 240,
+                    maxWidth: starBridgeSnackBarMaxWidth,
+                  ),
+                  child: IntrinsicWidth(child: body),
+                )
+              : SizedBox(width: width, child: body),
         ),
       ),
     );

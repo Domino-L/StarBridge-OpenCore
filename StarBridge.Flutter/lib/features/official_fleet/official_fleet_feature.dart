@@ -1,5 +1,8 @@
 import 'package:flutter/widgets.dart';
 
+import '../../platform/bridge/activity_protocol.dart';
+import 'official_fleet_activity_section.dart';
+
 import '../../app/feature_registry.dart';
 import '../../design_system/theme/classic_font_scope.dart';
 import '../../platform/window/native_viewport_visibility.dart';
@@ -19,35 +22,63 @@ FeatureDescriptor createOfficialFleetFeature(
   LocalPrivacyController? privacy,
   NotificationSourcesPort Function()? notificationSources,
   VoidCallback? onPageShown,
-}) => FeatureDescriptor(
-  id: 'official-fleet',
-  route: '/fleet',
-  labelKey: 'navigation.officialFleet',
-  descriptionKey: 'navigation.officialFleet.description',
-  icon: StarBridgeIconSemantic.officialFleet,
-  navigationRegion: NavigationRegion.primary,
-  order: 10,
-  attentionCount: module.communication.attentionCount,
-  confirmLeave: (_) => confirmOrganizationNotificationLeave(),
-  buildDestination: (_) => _PageShown(
-    onShown: () {
-      onPageShown?.call();
-      module.entered();
+}) {
+  final activity = ValueNotifier<(String, int, int, ActivityOpening?)?>(null);
+  var serial = 0;
+  var consumedSerial = 0;
+  return FeatureDescriptor(
+    id: 'official-fleet',
+    route: '/fleet',
+    labelKey: 'navigation.officialFleet',
+    descriptionKey: 'navigation.officialFleet.description',
+    icon: StarBridgeIconSemantic.officialFleet,
+    navigationRegion: NavigationRegion.primary,
+    order: 10,
+    attentionCount: module.communication.attentionCount,
+    confirmLeave: (_) => confirmOrganizationNotificationLeave(),
+    prepareExplicitOpen: () => prepareFleetActivityReprobe(module),
+    openSection: (section) {
+      if (!section.startsWith('activities:')) return;
+      activity.value = (
+        section.substring('activities:'.length),
+        module.contextRevision,
+        ++serial,
+        null,
+      );
     },
-    child: ClassicFontScope(
-      child: OrganizationPersonalSettings(
-        privacy: privacy,
-        notificationSources: notificationSources,
-        child: OfficialFleetPage(
-          module: module,
-          sharedShipsPort: sharedShipsPort,
-          hangarSharingPort: hangarSharingPort,
+    openActivity: (opening) => activity.value = (
+      opening.target.id,
+      module.contextRevision,
+      ++serial,
+      opening,
+    ),
+    onDispose: activity.dispose,
+    buildDestination: (_) => _PageShown(
+      onShown: () {
+        onPageShown?.call();
+        module.entered();
+      },
+      child: ClassicFontScope(
+        child: OrganizationPersonalSettings(
           privacy: privacy,
+          notificationSources: notificationSources,
+          child: OfficialFleetPage(
+            module: module,
+            sharedShipsPort: sharedShipsPort,
+            hangarSharingPort: hangarSharingPort,
+            privacy: privacy,
+            activityDestination: activity,
+            consumeActivityDestination: (requestSerial) {
+              if (requestSerial <= consumedSerial) return false;
+              consumedSerial = requestSerial;
+              return true;
+            },
+          ),
         ),
       ),
     ),
-  ),
-);
+  );
+}
 
 /// Tells the overlay the main fleet page is the one on screen, so "follow the
 /// current page" shows the main fleet. Like the organization workspace, only a

@@ -3,6 +3,7 @@ import '../../shared/guide/guide_tours.dart';
 
 import 'package:flutter/material.dart';
 
+import '../common/dialog_fixed_feedback.dart';
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -301,8 +302,8 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
           id: 'rooms.form',
           child: SizedBox(
             width: 560,
-            child: SingleChildScrollView(
-              child: Form(
+            child: DialogFormWithFeedback(
+              form: Form(
                 key: _form,
                 child: AbsorbPointer(
                   absorbing: _submitting,
@@ -324,6 +325,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                                 (value?.trim().length ?? 0) < 2
                                 ? t('titleInvalid')
                                 : null,
+                            contextMenuBuilder: starBridgeTextContextMenu,
                           ),
                         ),
                       ),
@@ -337,6 +339,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                           maxLength: 120,
                           maxLines: 2,
                           decoration: InputDecoration(labelText: t('goal')),
+                          contextMenuBuilder: starBridgeTextContextMenu,
                         ),
                       ),
                       StarBridgeSelectFormField<int>(
@@ -413,6 +416,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                                 : (value?.trim().length ?? 0) < 4
                                 ? t('passwordInvalid')
                                 : null,
+                            contextMenuBuilder: starBridgeTextContextMenu,
                           ),
                         ),
                       if (_editing &&
@@ -499,15 +503,16 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                           _tags.remove(id);
                         }),
                       ),
-                      if (_error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: RoomFeedback(_error!),
-                        ),
                     ],
                   ),
                 ),
               ),
+              feedback: _error == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: RoomFeedback(_error!),
+                    ),
             ),
           ),
         ),
@@ -609,49 +614,53 @@ class _JoinRoomDialogState extends State<_JoinRoomDialog> {
         title: Text(t(_room == null ? 'codeJoin' : 'join')),
         content: SizedBox(
           width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_room == null)
-                StarBridgeFieldFrame(
-                  enabled: !_working,
-                  builder: (_, focus) => TextField(
-                    focusNode: focus,
-                    controller: _code,
-                    maxLength: 32,
-                    enabled: !_working,
-                    decoration: InputDecoration(labelText: t('code')),
-                  ),
-                )
-              else ...[
-                Text(_room!.title),
-                const SizedBox(height: 12),
-                Text(
-                  t(
-                    _room!.admissionMode == 'approval'
-                        ? 'approvalHint'
-                        : 'joinHint',
-                  ),
-                ),
-                if (_room!.passwordRequired)
+          child: DialogFormWithFeedback(
+            form: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_room == null)
                   StarBridgeFieldFrame(
                     enabled: !_working,
                     builder: (_, focus) => TextField(
                       focusNode: focus,
-                      controller: _password,
-                      obscureText: true,
+                      controller: _code,
                       maxLength: 32,
-                      decoration: InputDecoration(
-                        labelText: AppStrings.of(context)
-                            .text('rooms.password'),
-                      ),
                       enabled: !_working,
+                      decoration: InputDecoration(labelText: t('code')),
+                      contextMenuBuilder: starBridgeTextContextMenu,
+                    ),
+                  )
+                else ...[
+                  Text(_room!.title),
+                  const SizedBox(height: 12),
+                  Text(
+                    t(
+                      _room!.admissionMode == 'approval'
+                          ? 'approvalHint'
+                          : 'joinHint',
                     ),
                   ),
+                  if (_room!.passwordRequired)
+                    StarBridgeFieldFrame(
+                      enabled: !_working,
+                      builder: (_, focus) => TextField(
+                        focusNode: focus,
+                        controller: _password,
+                        obscureText: true,
+                        maxLength: 32,
+                        decoration: InputDecoration(
+                          labelText: AppStrings.of(context)
+                              .text('rooms.password'),
+                        ),
+                        enabled: !_working,
+                        contextMenuBuilder: starBridgeTextContextMenu,
+                      ),
+                    ),
+                ],
               ],
-              if (_error != null) RoomFeedback(_error!),
-            ],
+            ),
+            feedback: _error == null ? null : RoomFeedback(_error!),
           ),
         ),
         actions: [

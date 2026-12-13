@@ -1,7 +1,7 @@
+import '../../features/social_spaces/group_unread_ledger.dart';
 import '../../features/gameplay_time/gameplay_identity_notice.dart';
 import '../../features/onboarding/bridge_onboarding_adapter.dart';
-
-import 'dart:async';
+import '../../features/onboarding/first_use_setup_entry.dart';
 
 import '../../features/achievements/achievement_collection_session.dart';
 import '../../features/achievements/swift_leaderboard.dart';
@@ -12,9 +12,9 @@ import '../../features/official_fleet/bridge_official_fleet_governance.dart';
 
 import '../../features/marketplace/marketplace_chat_controller.dart';
 import '../../features/marketplace/marketplace_port.dart';
+import '../../features/settings/direct_message_privacy_setting.dart';
 import '../../features/settings/bridge_notification_sources.dart';
 import '../../features/settings/help_support_settings_page.dart';
-import '../../platform/window/menu_window_preferences.dart';
 import '../../features/settings/help_support_port.dart';
 import '../../features/settings/daily_support_port.dart';
 
@@ -32,9 +32,7 @@ import '../../features/gameplay_time/gameplay_time_controller.dart';
 import '../../features/game_log/game_log_controller.dart';
 import '../../features/game_log/game_log_panel.dart';
 import '../../features/game_log/local_game_log_setup_panel.dart';
-import '../../features/settings/usage_mode_settings_entry.dart';
 import '../routing/open_destination_intent.dart';
-import '../../features/onboarding/connection_mode_controller.dart';
 import '../../features/account/account_models.dart';
 import '../../features/account/account_relay_features.dart';
 import 'account_scm_only.dart';
@@ -43,12 +41,7 @@ import '../localization/account_card_title.dart';
 
 import 'package:flutter/widgets.dart';
 
-import '../../features/tools/key_bindings_labels.dart';
-import '../../features/tools/mission_records_port.dart';
-import '../../features/tools/catalog_recent.dart';
-import '../../platform/catalog_recent_file_store.dart';
-import 'catalog_recent_session.dart';
-import '../../features/tools/key_bindings_port.dart';
+import '../../features/game_log/game_log_header_cells.dart';
 import '../../features/game_log/game_session_overview.dart';
 import '../../features/account/account_module.dart';
 import '../../features/account/account_page.dart';
@@ -64,10 +57,6 @@ import '../../features/achievements/bridge_achievement_collection.dart';
 import '../../features/achievements/achievement_ideas_port.dart';
 import '../../features/achievements/bridge_achievement_ideas.dart';
 import '../../features/communities/communities_feature.dart';
-import '../../features/communities/community_invite_flow.dart';
-import '../../features/communities/community_invitation_send_dialog.dart';
-import '../../features/communities/community_invitation_send_port.dart';
-import '../../features/communities/community_invite_port.dart';
 import '../../features/communities/community_hangar_sharing_port.dart';
 import '../../features/communities/communities_module.dart';
 import '../../features/friends/friends_feature.dart';
@@ -77,12 +66,10 @@ import '../../features/hangar/hangar_feature.dart';
 import '../../features/hangar/bridge_hangar_preview.dart';
 import '../../features/hangar/bridge_hangar_inventory.dart';
 import '../../features/hangar/bridge_local_hangar.dart';
-import '../../features/home/home_feature.dart';
 import '../../features/marketplace/marketplace_feature.dart';
 import 'profile_trade_strip_host.dart';
 import '../../features/notifications/notifications_feature.dart';
 import '../../features/notifications/notification_inbox_controller.dart';
-import '../../features/notifications/notification_inbox_page.dart';
 import '../../features/official_fleet/official_fleet_feature.dart';
 import '../../features/official_fleet/official_fleet_module.dart';
 import '../../features/communities/community_ships_port.dart';
@@ -91,7 +78,6 @@ import '../../features/operations/operations_feature.dart';
 import '../../features/overlay_settings/overlay_settings_feature.dart';
 import '../../features/overlay_settings/overlay_settings_module.dart';
 import '../../features/overlay_settings/bridge_overlay_workspace_adapter.dart';
-import '../../features/party_rooms/party_rooms_feature.dart';
 import '../../features/party_rooms/party_rooms_module.dart';
 import '../../features/personal_profile/personal_profile_feature.dart';
 import '../../features/personal_profile/personal_profile_module.dart';
@@ -125,9 +111,8 @@ import '../../features/settings/screen_reading_settings_page.dart';
 import '../../features/settings/sync_privacy_module.dart';
 import '../../features/settings/sync_privacy_page.dart';
 import '../../features/settings/privacy_settings_page.dart';
-import '../../features/tools/tools_feature.dart';
-import '../../features/tools/catalog_port.dart';
-import '../../features/tools/exec_hangar_port.dart';
+import 'app_home_data.dart';
+import 'app_room_features.dart';
 import '../../platform/host/native_host_connector.dart';
 import '../../platform/host/desktop_notification_port.dart';
 import '../feature_registry.dart';
@@ -138,6 +123,11 @@ import 'first_use_setup_composition.dart';
 import '../../features/settings/bridge_local_privacy.dart';
 import '../../features/settings/local_privacy_controller.dart';
 import '../../features/settings/local_privacy_page.dart';
+import 'chat_flash_composition.dart';
+import 'messages_unread.dart';
+import 'local_records_composition.dart';
+import 'tools_features.dart';
+import 'points_shop_composition.dart';
 
 FeatureRegistry createAppFeatureRegistry(
   AccountModule account,
@@ -160,8 +150,7 @@ FeatureRegistry createAppFeatureRegistry(
   FriendsModule friends,
   CommunitiesModule communities,
   DirectMessagesPort Function() directMessagesPortFactory,
-  ApplicationSupportModule applicationSupport,
-  ValueNotifier<int> directMessageRequests, [
+  ApplicationSupportModule applicationSupport, [
   ValueListenable<int>? directMessageUnread,
   ManualPresenceController? manualPresence,
   ConnectionModeControl? connectionMode,
@@ -171,24 +160,18 @@ FeatureRegistry createAppFeatureRegistry(
   ImageCacheMaintenanceController? imageMaintenance,
   MarketplaceChatController? tradeChat,
 ]) {
-  final shared = communities.port;
-  final recentCatalog = CatalogRecent(
-    CatalogRecentFileStore.forDevice() ?? MemoryCatalogRecentStore(),
-  );
-  final recentSession = nativeHost == null
+  final points = nativeHost == null || nativeHost.session.isClosed
       ? null
-      : CatalogRecentSession(nativeHost.session, recentCatalog);
-  // Read again as the account is confirmed: a SCM-only account loses the entry,
-  // and a linked one gets it back, without reopening the page.
-  final inviteSending = communities.port is CommunityInvitationSendPort
-      ? ComputedFlag(
-          account.projection,
-          () => (communities.port as CommunityInvitationSendPort)
-              .invitationSendingAvailable,
-        )
-      : null;
-  // The organization pages redraw disband when the account is confirmed
-  // SCM-only (or linked) after they were shown.
+      : PointsShopComposition(nativeHost.session, overlaySettings);
+  final messagesUnread = composeMessagesUnread(
+    directMessageUnread,
+    tradeChat,
+    groups: nativeHost == null || nativeHost.session.isClosed
+        ? null
+        : GroupUnreadLedger.of(nativeHost.session),
+  );
+  final shared = communities.port;
+  // Recompute disband when the confirmed account changes between SCM-only and linked.
   ComputedFlag(
     account.projection,
     () => relayAccountFeaturesBlocked(account.projection),
@@ -212,8 +195,7 @@ FeatureRegistry createAppFeatureRegistry(
   final migrationOffered = migration == null
       ? null
       : ComputedFlag(migration, () => migration.value.offered);
-  // Disband and the four relay account features open for SCM-only accounts
-  // once the relay offers the migration.
+  // Disband and four relay account features open for SCM-only once migration is offered.
   AccountMigrationController.offerChangesFor(account.projection)
       .addListener(communities.entriesChanged);
   final scmOnly = AccountScmOnly(account.projection);
@@ -259,8 +241,7 @@ FeatureRegistry createAppFeatureRegistry(
     mode: connectionMode,
   );
   leaderboard?.watchAchievements(achievementSession.collection);
-  // The SCM achievements, shared too, so the profile counts what the
-  // achievements page counts (build 65: the profile header read 0).
+  // SCM achievements, shared too: the profile counts what the page counts (build 65).
   final scmAchievementSession = AchievementCollectionSession(
     account: account.projection,
     port: nativeHost == null
@@ -268,6 +249,7 @@ FeatureRegistry createAppFeatureRegistry(
         : BridgeAchievementCollection(
             nativeHost.session,
             scm: true,
+            onScmRead: points?.onScmRead,
             displayHandoff: () => account.projection.value.hasDisplayHandoff
                 ? account.projection.value.displayHandoff
                 : null,
@@ -280,14 +262,32 @@ FeatureRegistry createAppFeatureRegistry(
     mode: connectionMode,
     permanentMilestones: false,
   );
-  Future<void> reconcileUsageMode() async {
-    if (connectionMode is ConnectionModeController) {
-      await connectionMode.refresh();
-    }
-    await account.refresh();
-  }
-
+  final marketFeature = createMarketplaceFeature(
+    account,
+    nativeHost?.session,
+    connectionMode,
+    shared: market,
+    chat: tradeChat,
+  );
+  final homeData = createAppHomeData(
+    account: account,
+    fleet: officialFleet,
+    overlay: overlaySettings,
+    marketAttention: marketFeature.attentionCount,
+    session: nativeHost?.session,
+    mode: connectionMode,
+    gameplayTime: gameplayTime,
+    market: market,
+    profile: personalProfile,
+    friends: friends,
+    onDailySignDraw: points?.onDrawCommitted,
+  );
+  final records = composeLocalRecords(nativeHost?.session, account);
+  // One stable key so rebuilding the settings page keeps the panel's state.
+  final localSetupKey = GlobalKey();
   return FeatureRegistry([
+    if (records != null) records.feature,
+    if (points != null) points.feature,
     ...createFirstUseSetupFeatures(
       nativeHost?.session,
       FirstUseDeviceEditors(
@@ -299,19 +299,13 @@ FeatureRegistry createAppFeatureRegistry(
         session: nativeHost?.session,
       ),
     ),
-    createHomeFeature(partyRooms, shellChrome, presence: manualPresence),
-    createPartyRoomsFeature(
+    ...createHomeAndRoomFeatures(
+      homeData,
       partyRooms,
-      openCommunityInvite: communities.port is! CommunityInvitePort
-          ? null
-          : (context, code) => openCommunityInvitation(
-              context,
-              communities,
-              code,
-              createPrivacy: nativeHost == null
-                  ? null
-                  : () => BridgeLocalPrivacy(nativeHost.session),
-            ),
+      shellChrome,
+      manualPresence,
+      communities,
+      nativeHost?.session,
     ),
     operationsFeature,
     createOfficialFleetFeature(
@@ -322,14 +316,9 @@ FeatureRegistry createAppFeatureRegistry(
       notificationSources: organizationNotificationSources,
       onPageShown: overlaySettings.scenes?.focusFleet,
     ),
-    createMarketplaceFeature(
-      account,
-      nativeHost?.session,
-      connectionMode,
-      shared: market,
-      chat: tradeChat,
-    ),
+    marketFeature,
     createCommunitiesFeature(
+      preferences: preferences,
       module: communities,
       createAdmissionPrivacy: nativeHost == null
           ? null
@@ -375,49 +364,11 @@ FeatureRegistry createAppFeatureRegistry(
             ),
     ),
     createOverlaySettingsFeature(overlaySettings, gameLog: gameLog),
-    ...createToolsFeatures(
-      recent: recentCatalog,
-      onShown: () {
-        unawaited(recentSession?.resolve());
-      },
-      disposeRecent: () {
-        if (recentSession == null) {
-          recentCatalog.dispose();
-        } else {
-          recentSession.dispose();
-        }
-      },
-      createMissionRecords: nativeHost == null
-          ? null
-          : () => BridgeMissionRecordsPort(nativeHost.session, connectionMode),
-      createCatalog: nativeHost == null
-          ? null
-          : () => BridgeCatalogPort(nativeHost.session, connectionMode),
-      createPort: nativeHost == null
-          ? null
-          : () => BridgeExecHangar(nativeHost.session),
-      createMenuPreferences:
-          nativeHost == null ||
-              !nativeHost.session.hostCapabilities.contains(
-                'applicationPreferences.menu.update',
-              )
-          ? null
-          : () => BridgeMenuWindowPreferences(nativeHost.session),
-      createKeyBindings:
-          nativeHost == null ||
-              !nativeHost.session.hostCapabilities.contains('keyBindings.read')
-          ? null
-          : () => BridgeKeyBindings(nativeHost.session),
-      readShortcuts: nativeHost == null
-          ? null
-          : () async => {
-              ...fixedStarBridgeShortcuts,
-              if ((await BridgeOverlayWorkspaceAdapter(
-                    nativeHost.session,
-                  ).read()).hotkey
-                  case final hotkey? when hotkey.enabled)
-                hotkey.binding,
-            },
+    ...composeToolsFeatures(
+      session: nativeHost?.session,
+      homeData: homeData,
+      connectionMode: connectionMode,
+      notificationSettings: notificationSettings,
     ),
     ...createSettingsFeatures(
       accountDispose: migration == null
@@ -567,71 +518,93 @@ FeatureRegistry createAppFeatureRegistry(
         'application-updates': (context) =>
             showApplicationUpdateDialog(context, nativeHost?.session),
       },
-      accountAndIdentityBuilder: (_) => AccountPage(
-        module: account,
-        openUsageMode: nativeHost == null
-            ? null
-            : (context) => openUsageModeSettings(
-                context,
-                nativeHost.session,
-                onModeChanged: reconcileUsageMode,
-              ),
-        usageModeEntry:
-            nativeHost == null ||
-                !nativeHost.session.hostCapabilities.contains(
-                  BridgeOnboardingAdapter.capability,
-                )
-            ? null
-            : UsageModeSettingsEntry(
-                session: nativeHost.session,
-                onModeChanged: reconcileUsageMode,
-              ),
-        gameIdentity: gameIdentity,
-        migration: migration,
-        localStatus: GameSessionOverview(controller: gameLog),
-        localRecognition: nativeHost == null
-            ? null
-            : ValueListenableBuilder<AccountProjection>(
-                valueListenable: account.projection,
-                builder: (_, projection, _) =>
-                    projection.failure?.code == 'account.local_mode' &&
-                        nativeHost.session.hostCapabilities.contains(
+      accountAndIdentityBuilder: (_) {
+        return AccountPage(
+          module: account,
+          connectionMode: connectionMode,
+          gameIdentity: gameIdentity,
+          migration: migration,
+          localStatus: GameSessionOverview(controller: gameLog),
+          headerCells: [
+            if (gameLog case final log?) ...[
+              GameLogHeaderCell.log(
+                controller: log,
+                onPendingIdentity:
+                    nativeHost?.session.hostCapabilities.contains(
                           BridgeOnboardingAdapter.capability,
-                        )
-                    ? LocalGameLogSetupPanel(
-                        session: nativeHost.session,
-                        onConfirmed: account.refresh,
-                      )
-                    : gameLog == null
-                    ? const SizedBox.shrink()
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // Same notice and review entry as the gameplay
-                          // panel: people with recording off never open it.
-                          if (gameplayTime != null)
-                            GameplayIdentityNotice(
-                              controller: gameplayTime,
-                              // The log Handle is checked in the panel right
-                              // below; this re-reads after the person looked.
-                              onConfirmIdentity: (_) => gameplayTime.retry(),
-                            ),
-                          GameLogPanel(controller: gameLog),
-                        ],
-                      ),
+                        ) ==
+                        true
+                    ? () {
+                        final target = localSetupKey.currentContext;
+                        if (target != null) {
+                          Scrollable.ensureVisible(
+                            target,
+                            duration: const Duration(milliseconds: 250),
+                          );
+                        }
+                      }
+                    : null,
               ),
-        footer: const PlannedSettingsCapabilities(
-          section: SettingsSection.accountIdentity,
-        ),
-      ),
+              GameLogHeaderCell.session(controller: log),
+            ],
+          ],
+          localRecognition: nativeHost == null
+              ? null
+              : ValueListenableBuilder<AccountProjection>(
+                  valueListenable: account.projection,
+                  builder: (_, projection, _) =>
+                      projection.sessionState ==
+                              AccountSessionState.signedOut &&
+                          nativeHost.session.hostCapabilities.contains(
+                            BridgeOnboardingAdapter.capability,
+                          )
+                      ? LocalGameLogSetupPanel(
+                          key: localSetupKey,
+                          session: nativeHost.session,
+                          onConfirmed: account.refresh,
+                        )
+                      : gameLog == null
+                      ? const SizedBox.shrink()
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Same notice and review entry as the gameplay
+                            // panel: people with recording off never open it.
+                            if (gameplayTime != null)
+                              GameplayIdentityNotice(
+                                controller: gameplayTime,
+                                // The log Handle is checked in the panel right
+                                // below; this re-reads after the person looked.
+                                onConfirmIdentity: (_) => gameplayTime.retry(),
+                              ),
+                            GameLogPanel(controller: gameLog),
+                          ],
+                        ),
+                ),
+          footer: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (nativeHost?.session.hostCapabilities.contains(
+                    BridgeOnboardingAdapter.capability,
+                  ) ==
+                  true)
+                const FirstUseSetupShortcut(),
+              const PlannedSettingsCapabilities(
+                section: SettingsSection.accountIdentity,
+              ),
+            ],
+          ),
+        );
+      },
       screenReadingBuilder: (_) =>
           ScreenReadingSettingsPage(preferences: preferences),
       generalDataBuilder: (_) => GeneralSettingsPage(
         preferences: preferences,
         gameplayTime: gameplayTime,
+        localRecordsBuilder: records?.setting,
         // Playtime waits on the same identity as Account & identity: send
         // the person there to check the log Handle, not to the guide review.
-        openUsageMode: nativeHost == null
+        openAccountAndIdentity: nativeHost == null
             ? null
             : (context) async {
                 Actions.maybeInvoke(
@@ -651,23 +624,30 @@ FeatureRegistry createAppFeatureRegistry(
                   ? null
                   : SwiftLeaderboardSetting(controller: leaderboard),
             )
-          : PrivacySettingsPage(
-              localPrivacy: localPrivacy,
-              syncPrivacy: syncPrivacy,
-              directMessagePrivacy: socialPrivacy?.directMessages,
-              friendRequestPrivacy: socialPrivacy?.friendRequests,
-              recentlyPlayedPrivacy: socialPrivacy?.recentlyPlayed,
-              scmOnly: scmOnly,
-              eventSession: nativeHost?.session,
-              leaderboardSetting: leaderboard == null
-                  ? null
-                  : SwiftLeaderboardSetting(controller: leaderboard),
+          : _privacyOnWeb(
+              socialPrivacy != null && !socialPrivacy.directMessagesAvailable,
+              PrivacySettingsPage(
+                localPrivacy: localPrivacy,
+                syncPrivacy: syncPrivacy,
+                directMessagePrivacy:
+                    socialPrivacy?.directMessagesAvailable == true
+                    ? socialPrivacy?.directMessages
+                    : null,
+                friendRequestPrivacy: socialPrivacy?.friendRequests,
+                recentlyPlayedPrivacy: socialPrivacy?.recentlyPlayed,
+                scmOnly: scmOnly,
+                eventSession: nativeHost?.session,
+                leaderboardSetting: leaderboard == null
+                    ? null
+                    : SwiftLeaderboardSetting(controller: leaderboard),
+              ),
             ),
       confirmPrivacyLeave: localPrivacy == null
           ? null
           : (context) => confirmLocalPrivacyLeave(context, localPrivacy),
       notificationsBuilder: (_) => NotificationSettingsPage(
         module: notificationSettings,
+        chatFlash: chatFlashPreferenceFor(notificationSettings),
         session: nativeHost?.session,
         audio: notificationAudio,
         desktop: nativeHost == null
@@ -677,55 +657,16 @@ FeatureRegistry createAppFeatureRegistry(
       confirmNotificationsLeave: (_) =>
           confirmNotificationLeave(notificationSettings),
     ),
-    for (final messagesOnly in [true, false])
-      createFriendsFeature(
-        messagesOnly: messagesOnly,
-        separateMessages: true,
-        attentionCount: messagesOnly
-            ? directMessageUnread
-            : friends.incomingAttention,
-        inboxRequests: messagesOnly ? directMessageRequests : null,
-        openSection: messagesOnly && tradeChat != null
-            ? (section) {
-                if (section == 'trade') tradeChat.requestShow();
-                // A trade-chat reminder (CX-T23) opens that conversation.
-                if (section.startsWith('trade:')) {
-                  tradeChat.requestShow();
-                  unawaited(tradeChat.open(section.substring(6)));
-                }
-              }
-            : null,
-        module: friends,
-        createChatPort: directMessagesPortFactory,
-        sendCommunityInvite: inviteSending == null
-            ? null
-            : (context, chat) =>
-                  sendCommunityInvitationInChat(context, communities, chat),
-        communityInviteAvailable: inviteSending,
-        openCommunityInvite: communities.port is! CommunityInvitePort
-            ? null
-            : (context, code) => openCommunityInvitation(
-                context,
-                communities,
-                code,
-                createPrivacy: nativeHost == null
-                    ? null
-                    : () => BridgeLocalPrivacy(nativeHost.session),
-              ),
-      ),
-    createNotificationsFeature(
-      attentionCount: notificationInbox.unread,
-      buildContent: (context) => NotificationInboxPage(
-        controller: notificationInbox,
-        openSafety: () => showAccountSafetyDialog(
-          context,
-          BridgeAccountSafety(
-            nativeHost?.session,
-            scmOnly: () => scmOnly.value,
-          ),
-        ),
-      ),
+    createFriendsFeature(
+      module: friends,
+      attentionCount: friends.incomingAttention,
     ),
+    createFriendsFeature(
+      messagesOnly: true,
+      attentionCount: messagesUnread,
+      module: friends,
+    ),
+    createNotificationsFeature(attentionCount: notificationInbox.unread),
     createPersonalProfileFeature(
       personalProfile,
       connectionMode: connectionMode,
@@ -768,3 +709,6 @@ FeatureRegistry createAppFeatureRegistry(
     ),
   ]);
 }
+
+Widget _privacyOnWeb(bool onWeb, Widget page) =>
+    onWeb ? DirectMessagePrivacyOnWeb(child: page) : page;

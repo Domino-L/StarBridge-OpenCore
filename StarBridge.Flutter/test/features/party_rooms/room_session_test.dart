@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/shell/widgets/attention_badge.dart';
+import 'package:starbridge_flutter/app/shell/widgets/shell_workspace_frame.dart';
+import 'package:starbridge_flutter/features/notifications/notification_inbox_page.dart';
 import 'package:starbridge_flutter/features/party_rooms/party_rooms_module.dart';
 import 'package:starbridge_flutter/features/party_rooms/room_chat_module.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
@@ -240,12 +242,19 @@ void main() {
             .count,
         0,
       );
+      final navigation = tester
+          .widget<ShellWorkspaceNavigator>(find.byType(ShellWorkspaceNavigator))
+          .navigation;
+      final previous = navigation.selected;
+      final messageCount = find.text('欢迎加入房间，出发前请确认路线。').evaluate().length;
       await tester.tap(find.byKey(const ValueKey('top-action-notifications')));
       await tester.pumpAndSettle();
-      expect(find.text('通知中心'), findsOneWidget);
+      expect(navigation.selected, same(previous));
+      expect(find.byType(NotificationInboxPage), findsNothing);
+      expect(composition.notificationInbox.unread.value, 0);
       expect(find.text('房间提醒'), findsNothing);
       expect(find.textContaining('邀请人：'), findsNothing);
-      expect(find.text('欢迎加入房间，出发前请确认路线。'), findsNothing);
+      expect(find.text('欢迎加入房间，出发前请确认路线。'), findsNWidgets(messageCount));
       final openActions = find.byWidgetPredicate(
         (widget) =>
             widget is OutlinedButton &&

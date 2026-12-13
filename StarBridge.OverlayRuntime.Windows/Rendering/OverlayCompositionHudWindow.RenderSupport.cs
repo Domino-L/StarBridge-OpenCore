@@ -39,17 +39,11 @@ internal sealed partial class OverlayCompositionHudWindow
                (DateTimeOffset.UtcNow - _eventSlideStartedAtUtc).TotalMilliseconds < EventSlideMs * animationScale + 40;
     }
 
-
     private bool IsChatBarrageActive()
     {
         return _state is { ShowChat: true, ChatDisplayMode: OverlayChatDisplayMode.FullScreenBarrage } state &&
                state.ChatBarrageMotionEnabled &&
                state.ChatRows.Any(row => row.IsBarrageActive);
-    }
-
-    private bool IsFleetNoticeExitActive()
-    {
-        return false;
     }
 
     private static int ResolveAnimationFramesPerSecond(OverlayAnimationFrameRate frameRate)
@@ -66,7 +60,6 @@ internal sealed partial class OverlayCompositionHudWindow
     {
         return Math.Clamp((int)frameRate, 30, 120);
     }
-
 
     private void ResolveDeviceBounds()
     {
@@ -91,7 +84,8 @@ internal sealed partial class OverlayCompositionHudWindow
     // replaced when its pixel capacity changes.
     private void ApplyCompositionViewport(OverlayCompositionViewport viewport)
     {
-        if (_source is null || _compositionDevice is null || _rootVisual is null)
+        var handle = NativeHandle;
+        if (handle == IntPtr.Zero || _compositionDevice is null || _rootVisual is null)
         {
             return;
         }
@@ -108,8 +102,9 @@ internal sealed partial class OverlayCompositionHudWindow
             }
 
             // Preserve focus, visibility and menu-constrained Z order.
-            if ((moved || resized) && !SetCompositionWindowBounds(_source.Handle, IntPtr.Zero,
-                viewport.Left, viewport.Top, viewport.Width, viewport.Height, 0x0014u))
+            if ((moved || resized) && !SetCompositionWindowBounds(handle, IntPtr.Zero,
+                viewport.Left, viewport.Top, viewport.Width, viewport.Height,
+                _nativeWindowDispatcher is null ? 0x0014u : 0x4014u)) // SWP_ASYNCWINDOWPOS for the separate HWND thread
             {
                 throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
             }
@@ -166,7 +161,6 @@ internal sealed partial class OverlayCompositionHudWindow
 
     private OverlayHudPalette BuildPalette()
     {
-
         return new OverlayHudPalette(
             FromBrush(_viewModel.PanelBackgroundBrush, HudColor.FromRgb(5, 10, 17, 176)),
             FromBrush(_viewModel.PanelBorderBrush, HudColor.FromRgb(69, 174, 255)),
@@ -216,7 +210,11 @@ internal sealed partial class OverlayCompositionHudWindow
                 row.BarrageLane,
                 row.IsBarrageActive,
                 FromBrush(row.AccentBrush, HudColor.FromRgb(83, 190, 255)))
-            { AppearanceActivity = row.AppearanceActivity, Source = row, EventType = row.EventType, Negative = row.Negative })
+            {
+                AppearanceActivity = row.AppearanceActivity, Source = row, EventType = row.EventType,
+                Negative = row.Negative, ChatSourceColor = row.ChatSource.Color,
+                IsDirectChat = row.ChatSourceKey == OverlayViewModel.DirectMessageRowKey
+            })
             .ToArray();
     }
 
@@ -253,7 +251,6 @@ internal sealed partial class OverlayCompositionHudWindow
         double alpha,
         DrawTextOptions options = DrawTextOptions.Clip)
     {
-
         if (format is null || string.IsNullOrWhiteSpace(text) || width <= 0 || height <= 0 || alpha <= 0)
         {
             return;
@@ -326,7 +323,6 @@ internal sealed partial class OverlayCompositionHudWindow
         HudColor color,
         double alpha)
     {
-
         if (_writeFactory is null || format is null || string.IsNullOrWhiteSpace(text) || width <= 0 || maxHeight <= 0 || alpha <= 0)
         {
             return;
@@ -344,7 +340,6 @@ internal sealed partial class OverlayCompositionHudWindow
 
     private void FillRect(ID2D1RenderTarget target, float x, float y, float width, float height, HudColor color, double alpha)
     {
-
         if (width <= 0 || height <= 0 || alpha <= 0)
         {
             return;
@@ -356,7 +351,6 @@ internal sealed partial class OverlayCompositionHudWindow
 
     private void DrawRectangle(ID2D1RenderTarget target, float x, float y, float width, float height, HudColor color, double alpha, float stroke)
     {
-
         if (width <= 0 || height <= 0 || alpha <= 0 || stroke <= 0)
         {
             return;
@@ -373,7 +367,6 @@ internal sealed partial class OverlayCompositionHudWindow
             return;
         }
 
-
         var brush = GetBrush(target, color, alpha);
         target.DrawLine(new Vector2(x1, y1), new Vector2(x2, y2), brush, stroke);
     }
@@ -384,7 +377,6 @@ internal sealed partial class OverlayCompositionHudWindow
         {
             return;
         }
-
 
         var brush = GetBrush(target, color, alpha);
         target.FillEllipse(new Ellipse(new Vector2(x, y), radiusX, radiusY), brush);
@@ -397,18 +389,15 @@ internal sealed partial class OverlayCompositionHudWindow
             return;
         }
 
-
         var brush = GetBrush(target, color, alpha);
-        const float maskExpansion = 0;
         target.DrawEllipse(
-            new Ellipse(new Vector2(x, y), radiusX + maskExpansion, radiusY + maskExpansion),
+            new Ellipse(new Vector2(x, y), radiusX, radiusY),
             brush,
-            stroke + maskExpansion);
+            stroke);
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, HudColor color, double alpha)
     {
-
         var resolvedAlpha = (byte)Math.Clamp(Math.Round(color.A * Math.Clamp(alpha, 0, 1)), 0, 255);
         var key = new BrushKey(color.R, color.G, color.B, resolvedAlpha);
         if (_frameBrushes is not null && _frameBrushes.TryGetValue(key, out var cached))

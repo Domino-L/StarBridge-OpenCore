@@ -11,6 +11,7 @@ void main() {
     'revision': 1,
     'enabled': true,
     'url': address,
+    'scope': '0123456789abcdef0123456789abcdef',
   };
   test(
     'strict account-local resume reply never accepts missing or unsafe data',
@@ -31,6 +32,10 @@ void main() {
         {...valid, 'enabled': false},
         {...valid, 'schemaVersion': 2},
         {...valid}..remove('url'),
+        {...valid}..remove('scope'),
+        {...valid, 'scope': 7},
+        {...valid, 'scope': 'NOT-HEX'},
+        {...valid, 'scope': 'a' * 65},
         for (final url in [
           'javascript:alert(1)',
           'file:///C:/',
@@ -61,6 +66,7 @@ void main() {
       'revision': 0,
       'enabled': false,
       'url': null,
+      'scope': 'aaaa',
     };
     final subscription = pair.host.incoming.listen((request) async {
       requests.add(request);
@@ -88,6 +94,7 @@ void main() {
       expect(requests.last.payload, {
         'schemaVersion': 1,
         'expectedRevision': 0,
+        'expectedScope': 'aaaa',
         'enabled': true,
       });
       expect(enabled.url, address);
@@ -95,6 +102,7 @@ void main() {
       expect(requests.last.payload, {
         'schemaVersion': 1,
         'expectedRevision': 1,
+        'expectedScope': '0123456789abcdef0123456789abcdef',
         'url': address,
       });
       for (final request in requests) {

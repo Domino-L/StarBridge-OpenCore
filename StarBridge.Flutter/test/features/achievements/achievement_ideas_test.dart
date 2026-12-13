@@ -18,6 +18,7 @@ import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.d
 
 import 'achievement_collection_controller_test.dart'
     show achievementTestAccount;
+import 'achievement_page_test_support.dart' show settleAchievementHall;
 
 class _Ideas implements AchievementIdeasPort {
   @override
@@ -94,6 +95,7 @@ Future<void> _open(
   if (account == null) addTearDown(owner.dispose);
   await tester.pumpWidget(_app(owner, ideas, locale: locale, scale: scale));
   await tester.pumpAndSettle();
+  await settleAchievementHall(tester);
   await tester.tap(find.byKey(const Key('achievement-contribute')));
   await tester.pumpAndSettle();
 }

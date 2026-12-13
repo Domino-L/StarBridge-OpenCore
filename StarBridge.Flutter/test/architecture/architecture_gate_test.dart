@@ -8,6 +8,25 @@ void main() {
   final packageRoot = Directory.current;
   final libRoot = Directory('${packageRoot.path}${Platform.pathSeparator}lib');
 
+  test('organization polls and events use the host bridge without a separate transport', () {
+    final files = Directory('lib/features/common')
+        .listSync()
+        .whereType<File>()
+        .where(
+          (file) => const [
+            'organization_poll',
+            'organization_event',
+          ].any(file.uri.pathSegments.last.startsWith),
+        );
+    expect(files, isNotEmpty);
+    for (final file in files) {
+      expect(
+        file.readAsStringSync(),
+        isNot(matches(r'\b(?:HttpClient|WebSocket|Dio)\b')),
+      );
+    }
+  });
+
   test('main.dart is a small composition entry and imports no feature', () {
     final mainFile = File('${libRoot.path}${Platform.pathSeparator}main.dart');
     final source = mainFile.readAsStringSync();

@@ -1,3 +1,4 @@
+import '../../shared/visible_surface.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
@@ -8,13 +9,13 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../common/organization_holo.dart';
 import '../common/organization_holo_online.dart';
 import '../common/user_avatar_menu.dart';
 import '../common/social_read_activity.dart';
-import '../../design_system/interaction/starbridge_tooltip.dart';
 import 'community_online_members_controller.dart';
 import 'community_workspace_port.dart';
 import 'community_workspace_image.dart';
@@ -85,15 +86,14 @@ class _CommunityChatWorkspaceState extends State<CommunityChatWorkspace> {
       context,
       source: source,
       onRouteCreated: (route) => _route = opened = route,
-      builder: (context) => AlertDialog(
+      builder: (context) => StarBridgeAlertDialog(
+        title: workspaceText(context, 'onlineMembers'),
+        maxWidth: 280,
         content: SizedBox(width: 280, height: 480, child: _members()),
         actions: [
-          StarBridgeActionButton(
-            key: const Key('community-online-close'),
-            kind: StarBridgeActionKind.quiet,
-            onActivate: (source) =>
-                dismissStarBridgeDialog<void>(context, source: source),
-            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          StarBridgeDialogAction.close(
+            label: MaterialLocalizations.of(context).closeButtonLabel,
+            controlKey: const Key('community-online-close'),
           ),
         ],
       ),
@@ -178,7 +178,9 @@ class CommunityOnlineMembersPane extends StatefulWidget {
 }
 
 class _OnlineMembersState extends State<CommunityOnlineMembersPane>
-    with CommunityVisibleRefresh<CommunityOnlineMembersPane> {
+    with
+        VisibleSurface<CommunityOnlineMembersPane>,
+        CommunityVisibleRefresh<CommunityOnlineMembersPane> {
   late CommunityOnlineMembersController model;
   late SocialReadActivityBinding _readActivity;
   @override
@@ -329,8 +331,22 @@ class _OnlineMembersState extends State<CommunityOnlineMembersPane>
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    StarBridgeTooltip(
-                                      message: member.displayName,
+                                    // D554/D565: the name opens the same
+                                    // profile as the avatar.
+                                    UserAvatarMenu(
+                                      key: ValueKey(
+                                        'online-member-name-${member.memberRef}',
+                                      ),
+                                      name: member.displayName,
+                                      listPresenceKey:
+                                          'presence.${member.publicPresence}',
+                                      isSelf: member.isSelf,
+                                      includeNameInHint: true,
+                                      target: UserTarget.community(
+                                        widget.targetRef,
+                                        member.memberRef,
+                                        query: member.gameName,
+                                      ),
                                       child: Text(
                                         member.displayName,
                                         maxLines: 1,
@@ -565,6 +581,7 @@ class _OnlineAvatarState extends State<_OnlineAvatar> {
       future: image,
       builder: (_, snapshot) => UserAvatarMenu(
         name: widget.member.displayName,
+        listPresenceKey: 'presence.${widget.member.publicPresence}',
         isSelf: widget.member.isSelf,
         target: UserTarget.community(
           widget.targetRef,

@@ -9,8 +9,8 @@ import 'community_logo_port.dart';
 import 'community_wide_image_port.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_slider.dart';
 import '../common/social_read_activity.dart';
 
 /// Fixed-ratio crop for banners (4:1) and backgrounds (16:9).
@@ -114,6 +114,9 @@ class _CommunityWideImageCropState extends State<CommunityWideImageCrop> {
       );
       final width = source.width * scale, height = source.height * scale;
       final frameWidth = width * size, frameHeight = frameWidth / aspect;
+      // Decode straight to the box's physical pixels (never upscaled) and
+      // filter what remains, so the preview is not a stretched thumbnail.
+      final pixels = (width * MediaQuery.devicePixelRatioOf(context)).ceil();
       return Center(
         child: SizedBox(
           width: width,
@@ -124,6 +127,8 @@ class _CommunityWideImageCropState extends State<CommunityWideImageCrop> {
                 child: Image.memory(
                   bytes,
                   fit: BoxFit.fill,
+                  cacheWidth: pixels > 0 ? pixels : null,
+                  filterQuality: FilterQuality.high,
                   gaplessPlayback: true,
                   excludeFromSemantics: true,
                 ),
@@ -158,37 +163,26 @@ class _CommunityWideImageCropState extends State<CommunityWideImageCrop> {
     children: [
       SizedBox(width: 125, child: Text(creationText(context, key))),
       Expanded(
-        child: StarBridgeFieldFrame(
-          enabled: !busy,
-          cursor: SystemMouseCursors.click,
-          builder: (_, focus) => Semantics(
-            key: ValueKey('wide-crop-$key-semantics'),
-            container: true,
-            label: creationText(context, key),
-            child: KeyedSubtree(
-              key: ValueKey(('wide-crop-slider', key, busy)),
-              child: Slider(
-                focusNode: focus,
-                key: ValueKey('wide-crop-$key'),
-                value: value.clamp(min, max),
-                min: min,
-                max: max,
-                onChanged: busy || max <= min
-                    ? null
-                    : (next) => setState(() {
-                        if (busy) return;
-                        switch (key) {
-                          case 'size':
-                            size = next;
-                          case 'horizontal':
-                            horizontal = next;
-                          case 'vertical':
-                            vertical = next;
-                        }
-                      }),
-              ),
-            ),
-          ),
+        child: StarBridgeSlider(
+          key: ValueKey(('wide-crop-slider', key, busy)),
+          controlKey: ValueKey('wide-crop-$key'),
+          semanticLabel: creationText(context, key),
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          onChanged: busy || max <= min
+              ? null
+              : (next) => setState(() {
+                  if (busy) return;
+                  switch (key) {
+                    case 'size':
+                      size = next;
+                    case 'horizontal':
+                      horizontal = next;
+                    case 'vertical':
+                      vertical = next;
+                  }
+                }),
         ),
       ),
     ],

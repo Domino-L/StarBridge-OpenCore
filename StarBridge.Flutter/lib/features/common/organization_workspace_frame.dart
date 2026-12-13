@@ -18,7 +18,13 @@ class OrganizationWorkspacePage extends StatelessWidget {
 /// by communities and the main fleet): glass panel with the bottom-right
 /// corner cut, same margin and padding as the 0.7.1 card it replaces.
 class OrganizationWorkspaceSurface extends StatelessWidget {
-  const OrganizationWorkspaceSurface({required this.child, super.key});
+  const OrganizationWorkspaceSurface({
+    required this.child,
+    this.flush = false,
+    super.key,
+  });
+
+  final bool flush;
 
   final Widget child;
 
@@ -40,7 +46,8 @@ class OrganizationWorkspaceSurface extends StatelessWidget {
             ),
           ),
         ),
-        padding: const EdgeInsets.all(16),
+        // ShapeDecoration already contributes the 1 px border inset.
+        padding: flush ? EdgeInsets.zero : const EdgeInsets.all(16),
         // Holo glass edges (2026-10-23): a top highlight in the same light as
         // the fleet deck's edge, and an accent tick on the cut corner.
         foregroundDecoration: _SurfaceEdges(

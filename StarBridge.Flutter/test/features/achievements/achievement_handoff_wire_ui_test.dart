@@ -1,3 +1,5 @@
+import 'achievement_hall_test_helpers.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -23,6 +25,7 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 import '../onboarding/connection_mode_test.dart' show modeWire;
+import 'achievement_page_test_support.dart' show settleAchievementHall;
 
 const _path = String.fromEnvironment('STARBRIDGE_RESTORE_DISPLAY_WIRE');
 
@@ -197,14 +200,15 @@ void main() {
           await drain();
           expect(feature.collection.value.isEarned('first-entry'), isTrue);
           expect(account.projection.value.isSignedIn, isFalse);
+          await settleAchievementHall(tester);
           final element = tester.element(find.byType(AchievementsPage));
-          final entry = find.byKey(const Key('achievement-entry-first-entry'));
+          final entry = hallCard('first-entry');
           await tester.ensureVisible(entry);
           await tester.tap(entry);
           await tester.pumpAndSettle();
           final inspector = tester.element(find.byType(AchievementDetail));
-          final scroll = tester.widget<SingleChildScrollView>(
-            find.byKey(const Key('achievement-collection-scroll')),
+          final scroll = tester.widget<CustomScrollView>(
+            find.byType(CustomScrollView),
           );
           final position = scroll.controller!.offset;
           expect(position, greaterThan(0));

@@ -1,5 +1,9 @@
 #include "menu_local_tools.h"
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <cstdio>
 #include <set>
 #include <limits>
@@ -110,6 +114,8 @@ int main() {
   const HWND sibling = CreateWindowExW(0, L"STATIC", L"Synthetic Flutter sibling", WS_CHILD | WS_VISIBLE,
       0, 0, 800, 600, window, nullptr, GetModuleHandleW(nullptr), nullptr);
   int failed = 0;
+  // Outlives the tools: a late clear reply must never write to freed memory.
+  const auto cleared = std::make_shared<Response>();
   const auto check = [&failed](bool ok, const char* name) { printf("%s|%s\n", ok ? "PASS" : "FAIL", name); if (!ok) ++failed; };
   {
     MenuLocalTools tools(window, [] { return true; }, [](bool) {}, [] {});
@@ -334,6 +340,37 @@ int main() {
     for (int i = 0; i < 2400; ++i) multilingual += "\xE6\x98\x9F";
     check(Call(tools, "browserNavigate", reset_id, multilingual).error == "menu.browser_failed",
         "multilingual URL still respects existing 4096 UTF-16 character cap");
+    {
+      // D344: clearing closes every tab, waits for the browser process to
+      // exit, then deletes only the fixture's own profile folder.
+      const auto artifacts = std::filesystem::absolute(L".artifacts");
+      const auto profile = artifacts / L"menu-browser-native-profile";
+      const auto beside = artifacts / L"menu-browser-clear-beside.txt";
+      { std::ofstream keep(beside); keep << "keep"; }
+      check(std::filesystem::exists(profile), "fixture profile exists before clearing");
+      // 调度: a junction inside the folder is removed as a link; its target
+      // outside the folder must survive.
+      const auto outside = artifacts / L"menu-browser-clear-outside";
+      std::filesystem::create_directories(outside);
+      { std::ofstream keep(outside / L"keep.txt"); keep << "keep"; }
+      const auto junction = profile / L"junction-out";
+      const std::wstring mklink = L"cmd /c mklink /J \"" + junction.wstring() + L"\" \"" + outside.wstring() + L"\" >nul";
+      check(_wsystem(mklink.c_str()) == 0 && std::filesystem::exists(junction / L"keep.txt"), "a junction inside the profile points outside");
+      tools.Handle(Map{{Value("action"), Value("browserClearData")}}, std::make_unique<Result>(*cleared));
+      check(Call(tools, "browserClearData").error == "menu.browser_busy", "a second clear while clearing is refused");
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+      while (cleared->replies == 0 && std::chrono::steady_clock::now() < until) {
+        Pump(); MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+      }
+      check(cleared->replies == 1 && cleared->error.empty(), "clear replies once, after the browser process exits");
+      check(!std::filesystem::exists(profile), "the menu browser profile folder is deleted");
+      check(std::filesystem::exists(beside), "files beside the profile folder are untouched");
+      check(std::filesystem::exists(outside / L"keep.txt"), "a junction's target outside the folder is untouched");
+      std::error_code ignored; std::filesystem::remove(beside, ignored);
+      std::filesystem::remove_all(outside, ignored);
+      Call(tools, "browserOpen");
+      check(Ready(tools), "a fresh browser starts after clearing");
+    }
     Call(tools, "browserNewTab");
     const auto retired = Active(State(tools));
     tools.Reset();

@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/friends_window/friends_window_app.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_chrome_hint.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_friends_view.dart';
+import 'package:starbridge_flutter/features/common/social_identity_text.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_caption_action.dart';
+import 'package:starbridge_flutter/design_system/icons/window_control_icon.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 
@@ -15,6 +19,7 @@ Map<String, Object?> snapshot({
   int opening = 1,
   int revision = 1,
   String name = '远航者',
+  Map<String, String> gameIds = const {},
 }) => {
   'opening': opening,
   'revision': revision,
@@ -38,7 +43,12 @@ Map<String, Object?> snapshot({
     },
     'chatKeys': ['f1', 'f2', 'f3', 'f4'],
     'rows': [
-      {'name': '北辰', 'presence': 'inGame', 'key': 'f1'},
+      {
+        'name': '北辰',
+        'presence': 'inGame',
+        'key': 'f1',
+        if (gameIds.containsKey('f1')) 'gameId': gameIds['f1'],
+      },
       {'name': '白鸦', 'presence': 'online', 'key': 'f2'},
       {'name': '回声', 'presence': 'away', 'key': 'f3'},
       {'name': '长夜', 'presence': 'offline', 'key': 'f4'},
@@ -54,6 +64,260 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadFonts);
   const channel = MethodChannel('starbridge/friends-surface');
+  testWidgets('filter survives crossing the pinned layout height threshold', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'ready' ? snapshot() : true,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    size(tester, const Size(392, 640));
+    await tester.pumpWidget(const FriendsWindowApp());
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(MenuFriendsPanel)).height,
+      greaterThanOrEqualTo(440),
+    );
+    final rows = find.byWidgetPredicate((w) {
+      final key = w.key;
+      return key is ValueKey<String> && key.value.startsWith('friend-row-');
+    });
+    final field = find.byKey(const ValueKey('friends-filter'));
+    final toggle = find.byKey(const ValueKey('friends-filter-toggle'));
+    final scroll = find.byKey(const ValueKey('menu-scroll-friends'));
+    expect(rows, findsNWidgets(5));
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '北');
+    await tester.pumpAndSettle();
+    expect(rows, findsOneWidget);
+    expect(find.byKey(const ValueKey('friend-row-f1')), findsOneWidget);
+    expect(find.text('北辰'), findsOneWidget);
+    expect(find.descendant(of: scroll, matching: field), findsNothing);
+
+    tester.view.physicalSize = const Size(392, 420);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(MenuFriendsPanel)).height, lessThan(440));
+    expect(field, findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, '北');
+    expect(find.descendant(of: scroll, matching: field), findsOneWidget);
+    expect(rows, findsOneWidget);
+    expect(find.byKey(const ValueKey('friend-row-f1')), findsOneWidget);
+    expect(find.text('北辰'), findsOneWidget);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(rows, findsNWidgets(5));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('friend name hints include game ID only when present', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async =>
+          call.method == 'ready' ? snapshot(gameIds: {'f1': 'Polaris'}) : true,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    size(tester, const Size(392, 640));
+    await tester.pumpWidget(const FriendsWindowApp());
+    await tester.pumpAndSettle();
+    for (final entry in {'f1': '北辰 · Polaris', 'f2': '白鸦'}.entries) {
+      final hint = find.descendant(
+        of: find.byKey(ValueKey('friend-row-${entry.key}')),
+        matching: find.byWidgetPredicate(
+          (w) => w is MenuChromeHint && w.child is SocialIdentityText,
+        ),
+      );
+      expect(hint, findsOneWidget);
+      expect(tester.widget<MenuChromeHint>(hint).message, entry.value);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('hidden reopening schedules a frame and paints once', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final painted = <int>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'ready') return snapshot();
+      if (call.method == 'painted') {
+        painted.add((call.arguments as Map)['opening'] as int);
+      }
+      return null;
+    });
+    addTearDown(() {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    size(tester, const Size(392, 640));
+    await tester.pumpWidget(const FriendsWindowApp());
+    await tester.pumpAndSettle();
+    expect(painted, [1]);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(tester.binding.framesEnabled, isFalse);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('snapshot', snapshot(revision: 2)),
+      ),
+      (_) {},
+    );
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('snapshot', snapshot(opening: 2)),
+      ),
+      (_) {},
+    );
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    expect(painted, [1]);
+    await tester.pump();
+    expect(painted, [1, 2]);
+    await tester.pump();
+    expect(painted, [1, 2]);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('compact window omits own profile and expands account search', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'ready' ? snapshot() : true,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    size(tester, const Size(392, 640));
+    await tester.pumpWidget(const FriendsWindowApp());
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('friends-count')), findsOneWidget);
+    expect(find.byKey(const ValueKey('friends-add-toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('friends-manage')), findsOneWidget);
+    expect(find.byKey(const ValueKey('friends-add-main')), findsNothing);
+    expect(find.text('远航者'), findsNothing);
+    expect(
+      find.byWidgetPredicate((w) {
+        final key = w.key;
+        return key is ValueKey<String> &&
+            key.value.startsWith('friends-presence-');
+      }),
+      findsNothing,
+    );
+    for (final key in [
+      'friends-account-search',
+      'friends-search',
+      'friends-refresh-',
+    ]) {
+      expect(find.byKey(ValueKey(key)), findsNothing);
+    }
+    await tester.tap(find.byKey(const ValueKey('friends-add-toggle')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('friends-account-search')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('friends-search')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('friends-add-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('friends-account-search')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets(
+    'local filter and account search are exclusive and management routes sections',
+    (tester) async {
+      final calls = <MethodCall>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'ready' ? snapshot() : true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      size(tester, const Size(392, 640));
+      await tester.pumpWidget(const FriendsWindowApp());
+      await tester.pumpAndSettle();
+      final rows = find.byWidgetPredicate((w) {
+        final key = w.key;
+        return key is ValueKey<String> && key.value.startsWith('friend-row-');
+      });
+      final field = find.byKey(const ValueKey('friends-filter'));
+      final toggle = find.byKey(const ValueKey('friends-filter-toggle'));
+      final beforeFilter = calls.length;
+      expect(rows, findsNWidgets(5));
+      expect(field, findsNothing);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '北');
+      await tester.pumpAndSettle();
+      expect(rows, findsOneWidget);
+      expect(find.byKey(const ValueKey('friend-row-f1')), findsOneWidget);
+      expect(find.text('北辰'), findsOneWidget);
+      expect(calls.where((c) => c.method == 'action'), isEmpty);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(rows, findsNWidgets(5));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(rows, findsNWidgets(5));
+      expect(calls.where((c) => c.method == 'action'), isEmpty);
+      expect(calls, hasLength(beforeFilter));
+      final add = find.byKey(const ValueKey('friends-add-toggle'));
+      final account = find.byKey(const ValueKey('friends-account-search'));
+      await tester.enterText(field, '北');
+      await tester.pumpAndSettle();
+      expect(rows, findsOneWidget);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(rows, findsNWidgets(5));
+      expect(account, findsOneWidget);
+      await tester.enterText(account, '  Pathfinder  ');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      Map action() =>
+          calls.lastWhere((c) => c.method == 'action').arguments as Map;
+      expect(action(), containsPair('action', 'search'));
+      expect(action(), containsPair('key', ''));
+      expect(action(), containsPair('value', 'Pathfinder'));
+      await tester.enterText(account, '  Polaris  ');
+      await tester.tap(find.byKey(const ValueKey('friends-search')));
+      await tester.pumpAndSettle();
+      expect(action(), containsPair('action', 'search'));
+      expect(action(), containsPair('value', 'Polaris'));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(account, findsNothing);
+      expect(field, findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      for (final section in ['incoming', 'outgoing', 'blocked']) {
+        await tester.tap(find.byKey(const ValueKey('friends-manage')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('friends-section-$section')));
+        await tester.pumpAndSettle();
+        expect(action(), containsPair('action', 'section'));
+        expect(action(), containsPair('key', ''));
+        expect(action(), containsPair('value', section));
+      }
+      expect(calls.where((c) => c.method == 'action'), hasLength(5));
+      expect(action()['opening'], 1);
+      expect(action()['revision'], 1);
+      expect(action()['scope'], 'friends1');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets(
     'reuses roster at narrow size and routes chat without credentials',
     (tester) async {
@@ -70,12 +334,12 @@ void main() {
         RepaintBoundary(key: shot, child: const FriendsWindowApp()),
       );
       await tester.pumpAndSettle();
-      expect(find.text('远航者'), findsOneWidget);
+      expect(find.text('远航者'), findsNothing);
       expect(find.text('游戏中'), findsOneWidget);
       expect(
         find.text('应用在线'),
-        findsNWidgets(2),
-      ); // Own state plus online friend.
+        findsOneWidget,
+      ); // D573: only the online friend, without own presence controls.
       expect(find.text('离线'), findsNWidgets(2));
       expect(find.text('状态未共享'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -99,41 +363,60 @@ void main() {
       );
       await capture(tester, shot, 'friends-detached-392');
       expect(find.text('好友'), findsOneWidget);
-      for (final entry in {
-        '最小化': 'minimize',
-        '最大化': 'toggleMaximize',
-        '关闭好友窗口': 'close',
-      }.entries) {
-        await tester.tap(
-          find.byWidgetPredicate(
-            (w) => w is StarBridgeCaptionAction && w.label == entry.key,
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(
-          calls.lastWhere((c) => c.method == 'windowControl').arguments,
-          entry.value,
-        );
-      }
-      await messenger.handlePlatformMessage(
-        channel.name,
-        const StandardMethodCodec().encodeMethodCall(
-          const MethodCall('windowState', true),
+      // Only minimize and close remain, each with its original 44 x 34 hit area.
+      Finder caption(String label) => find.byWidgetPredicate(
+        (w) => w is StarBridgeCaptionAction && w.label == label,
+      );
+      expect(caption('最小化'), findsOneWidget);
+      expect(caption('最大化'), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is WindowControlIcon && w.glyph == WindowGlyph.maximize,
         ),
-        (_) {},
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      final restore = find.byWidgetPredicate(
-        (w) => w is StarBridgeCaptionAction && w.label == '还原',
+      expect(caption('在主窗口打开'), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is WindowControlIcon && w.glyph == WindowGlyph.openMain,
+        ),
+        findsNothing,
       );
-      expect(restore, findsOneWidget);
-      await tester.tap(restore);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('friends-window-caption')),
+          matching: find.byType(StarBridgeCaptionAction),
+        ),
+        findsNWidgets(2),
+      );
+      for (final label in ['最小化', '关闭好友窗口']) {
+        expect(tester.getSize(caption(label)), const Size(44, 34));
+      }
+      expect(tester.getTopLeft(caption('最小化')).dx, 392 - 88);
+      await tester.tap(caption('最小化'));
       await tester.pumpAndSettle();
       expect(
         calls.lastWhere((c) => c.method == 'windowControl').arguments,
-        'toggleMaximize',
+        'minimize',
+      );
+      await tester.tap(caption('关闭好友窗口'));
+      await tester.pumpAndSettle();
+      expect(
+        calls.lastWhere((c) => c.method == 'windowControl').arguments,
+        'close',
       );
       await tester.tap(find.byKey(const ValueKey('friend-open-f1')));
+      await tester.pumpAndSettle();
+      expect(
+        calls.where(
+          (call) =>
+              call.method == 'action' &&
+              (call.arguments as Map)['action'] == 'chat',
+        ),
+        isEmpty,
+      );
+      expect(find.byKey(const ValueKey('friend-chat-f1')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('friend-chat-f1')));
       await tester.pumpAndSettle();
       final action =
           calls.lastWhere((call) => call.method == 'action').arguments as Map;

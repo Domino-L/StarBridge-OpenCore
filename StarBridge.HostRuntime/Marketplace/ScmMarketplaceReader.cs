@@ -1,4 +1,5 @@
 using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Auth;
 using System.Globalization;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -231,7 +232,7 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
     }
     private static object Category(JsonElement p) => Pick(p, "id", "parentId", "name", "nameEn", "picUrl", "icon", "sort", "filterConfig");
     private static object Trending(JsonElement p) => Pick(p, "id", "itemName", "itemNameEn", "thumbnailUrl", "price", "changePercent", "sellPrice", "buyPrice", "orderCount");
-    private static object Quote(JsonElement p, Func<JsonElement, string?>? traderReference)
+    internal static object Quote(JsonElement p, Func<JsonElement, string?>? traderReference)
     {
         // Never send contact details, account IDs or private warehouse fields to Flutter.
         // Only validated RSI avatar URLs may be sent; the Host does not download these images.
@@ -241,11 +242,10 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
         // The order's public note, as SCM's market list shows it; bounded for the detail sheet.
         var remark = Pick(p, "remark")["remark"] as string;
         result["remark"] = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim() is { Length: > 500 } trimmed ? trimmed[..500] : remark.Trim();
-        var tradeTime = At(p, "tradeTime");
-        // SCM exposes seven weekday flags either as JSON text or as an array.
-        result["tradeTime"] = tradeTime.ValueKind is JsonValueKind.Array or JsonValueKind.String
-            ? tradeTime.ValueKind == JsonValueKind.String ? tradeTime.GetString() : tradeTime.GetRawText()
-            : null;
+        if (QuoteWeekdays(At(p, "tradeTime")) is { } days) result["tradeTime"] = days;
+        if (ScmHallProjection.Version(p, "updateTime") is { } version) result["updateTime"] = version;
+        foreach (var key in new[] { "status", "itemId", "categoryId", "creatorStatus", "orderType" })
+            if (Long(p, key) is { } number) result[key] = number;
         result["avatar"] = RsiAvatarImage.Validate(Text(p, "avatar"))?.AbsoluteUri;
         result["seller"] = Mask(Text(p, "nickname"));
         if (traderReference?.Invoke(p) is { } reference) result["traderRef"] = reference;
@@ -258,6 +258,27 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
             result["wantedItems"] = Rows(At(p, "wantedItems"), x => Pick(x, "itemId", "itemName", "thumbnailUrl", "quantity", "unitPrice", "qualityData"));
         return result;
     }
+    private static string? QuoteWeekdays(JsonElement value)
+    {
+        try
+        {
+            using var json = value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 128 } text
+                ? JsonDocument.Parse(text) : null;
+            if (json is not null) value = json.RootElement;
+            if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != 7) return null;
+            var days = new int[7];
+            var index = 0;
+            foreach (var day in value.EnumerateArray())
+            {
+                if (day.ValueKind != JsonValueKind.Number || !day.TryGetInt32(out var flag) || flag is not (0 or 1))
+                    return null;
+                days[index++] = flag;
+            }
+            return JsonSerializer.Serialize(days);
+        }
+        catch (JsonException) { return null; }
+    }
+
     private static string? Mask(string? name)
     {
         if (string.IsNullOrEmpty(name)) return null;

@@ -34,6 +34,7 @@ class OrganizationShipOwner extends StatelessWidget {
     this.avatarBytes,
     this.targetFactory = communityShipOwnerTarget,
     this.includeSocialActions = true,
+    this.listPresenceKey,
     super.key,
   });
 
@@ -43,6 +44,7 @@ class OrganizationShipOwner extends StatelessWidget {
   final Uint8List? avatarBytes;
   final OrganizationShipOwnerTargetFactory? targetFactory;
   final bool includeSocialActions;
+  final String? listPresenceKey;
 
   @override
   Widget build(BuildContext context) {
@@ -52,8 +54,16 @@ class OrganizationShipOwner extends StatelessWidget {
       name: name,
       avatarBytes: avatarBytes,
       isSelf: ship.ownerIsSelf,
-      target: target,
+      target: target.query.isNotEmpty || ship.ownerGameName.isEmpty
+          ? target
+          : UserTarget(
+              target.source,
+              target.reference,
+              contextRef: target.contextRef,
+              query: ship.ownerGameName,
+            ),
       includeSocialActions: includeSocialActions,
+      listPresenceKey: listPresenceKey,
       child: child,
     );
   }

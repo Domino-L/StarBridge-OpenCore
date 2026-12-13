@@ -7,14 +7,14 @@ public sealed record FlutterUpdateProgress(string Phase, long ReceivedBytes, lon
 /// Composition must supply a trusted helper handoff before advertising installation.</summary>
 public sealed class FlutterUpdateInstallation
 {
-    private readonly Func<string, Action<FlutterUpdateProgress>?, CancellationToken, Task<string>> _stage;
+    private readonly Func<string, Action<FlutterUpdateProgress>?, CancellationToken, FlutterUpdatePreparationDiagnostics?, Task<string>> _stage;
     private readonly Func<string, CancellationToken, Task> _handoff;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private (string Ticket, string Version, string Path, Func<bool> Current)? _prepared;
 
     public FlutterUpdateInstallation(FlutterUpdateRuntime runtime, string ownedRoot,
         Func<string, CancellationToken, Task> trustedHandoff)
-        : this((version, token) => runtime.StageAsync(ownedRoot, token, version), trustedHandoff) { }
+        : this((version, _, token, diagnostics) => runtime.StageAsync(ownedRoot, token, version, diagnostics), trustedHandoff) { }
 
     internal FlutterUpdateInstallation(Func<string, CancellationToken, Task<string>> stage,
         Func<string, CancellationToken, Task> handoff)
@@ -22,17 +22,28 @@ public sealed class FlutterUpdateInstallation
 
     internal FlutterUpdateInstallation(Func<string, Action<FlutterUpdateProgress>?, CancellationToken, Task<string>> stage,
         Func<string, CancellationToken, Task> handoff)
+        : this((version, progress, token, _) => stage(version, progress, token), handoff) { }
+
+    internal FlutterUpdateInstallation(
+        Func<string, Action<FlutterUpdateProgress>?, CancellationToken, FlutterUpdatePreparationDiagnostics?, Task<string>> stage,
+        Func<string, CancellationToken, Task> handoff)
     { _stage = stage; _handoff = handoff; }
 
-    public async Task<FlutterUpdatePrepared> PrepareAsync(string version, Func<bool> current,
-        CancellationToken cancellation, Action<FlutterUpdateProgress>? progress = null)
+    public Task<FlutterUpdatePrepared> PrepareAsync(string version, Func<bool> current,
+        CancellationToken cancellation, Action<FlutterUpdateProgress>? progress = null) =>
+        PrepareAsync(version, current, cancellation, progress, null);
+
+    internal async Task<FlutterUpdatePrepared> PrepareAsync(string version, Func<bool> current,
+        CancellationToken cancellation, Action<FlutterUpdateProgress>? progress, FlutterUpdatePreparationDiagnostics? diagnostics)
     {
         if (!await _gate.WaitAsync(0, cancellation)) throw new InvalidOperationException("Update operation in progress.");
         try
         {
             _prepared = null;
             RequireCurrent(current, cancellation);
-            var path = await _stage(version, progress, cancellation);
+            if (diagnostics is not null) diagnostics.Step = "staging";
+            var path = await _stage(version, progress, cancellation, diagnostics);
+            if (diagnostics is not null) diagnostics.Step = "session";
             RequireCurrent(current, cancellation);
             var ticket = Guid.NewGuid().ToString("N");
             _prepared = (ticket, version, path, current);

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../marketplace/marketplace_surfaces.dart';
 import '../marketplace/marketplace_widgets.dart';
@@ -38,21 +39,30 @@ class ToolsRule extends StatelessWidget {
 }
 
 class ToolsAction extends StatelessWidget {
+  // The caller's key belongs to the interactive control inside this wrapper.
+  // ignore: use_key_in_widget_constructors
   const ToolsAction({
-    super.key,
+    Key? key,
     required this.label,
     required this.onPressed,
     this.outlined = false,
-  });
+  }) : controlKey = key;
+  final Key? controlKey;
   final String label;
   final VoidCallback? onPressed;
   final bool outlined;
   @override
-  Widget build(BuildContext context) => marketButtonAction(
-    outlined
-        ? OutlinedButton(onPressed: onPressed, child: Text(label))
-        : TextButton(onPressed: onPressed, child: Text(label)),
-  );
+  Widget build(BuildContext context) {
+    final activate = onPressed;
+    return StarBridgeActionButton(
+      kind: outlined
+          ? StarBridgeActionKind.secondary
+          : StarBridgeActionKind.quiet,
+      controlKey: controlKey,
+      onActivate: activate == null ? null : (_) => activate(),
+      child: Text(label),
+    );
+  }
 }
 
 /// The fleet's square role badge treatment, including for grades and types.

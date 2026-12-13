@@ -5,6 +5,7 @@ import 'package:starbridge_flutter/app/shell/shell_layout_mode.dart';
 import 'package:starbridge_flutter/app/shell/widgets/navigation_item.dart';
 import 'package:starbridge_flutter/app/shell/widgets/attention_badge.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_page.dart';
 import 'package:starbridge_flutter/features/direct_messages/example_direct_messages.dart';
 
@@ -37,74 +38,82 @@ void main() {
     expect((await port.directory()).first.unread, 0);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets(
-    'compact badge is at upper right without shifting the centered icon',
-    (tester) async {
-      size(tester, const Size(200, 100));
-      final count = ValueNotifier<int>(1);
-      final imageKey = GlobalKey();
-      addTearDown(count.dispose);
-      var tapped = 0;
-      await tester.pumpWidget(
-        app(
-          RepaintBoundary(
-            key: imageKey,
-            child: Center(
-              child: SizedBox(
-                width: 56,
-                child: ShellNavigationItem(
-                  descriptor: FeatureDescriptor(
-                    id: 'room',
-                    route: '/rooms',
-                    labelKey: 'navigation.rooms',
-                    descriptionKey: 'navigation.rooms.description',
-                    icon: StarBridgeIconSemantic.account,
-                    navigationRegion: NavigationRegion.primary,
-                    order: 0,
-                    buildDestination: (_) => const SizedBox(),
-                    attentionCount: count,
-                  ),
-                  mode: ShellLayoutMode.iconOnly,
-                  selected: true,
-                  onPressed: () => tapped++,
-                  onKeyboardPressed: () {},
-                  onPrevious: () {},
-                  onNext: () {},
+  testWidgets('compact badge is at upper right without shifting the icon', (
+    tester,
+  ) async {
+    size(tester, const Size(200, 100));
+    final count = ValueNotifier<int>(1);
+    final imageKey = GlobalKey();
+    addTearDown(count.dispose);
+    var tapped = 0;
+    await tester.pumpWidget(
+      app(
+        RepaintBoundary(
+          key: imageKey,
+          child: Center(
+            child: SizedBox(
+              width: 56,
+              child: ShellNavigationItem(
+                descriptor: FeatureDescriptor(
+                  id: 'room',
+                  route: '/rooms',
+                  labelKey: 'navigation.rooms',
+                  descriptionKey: 'navigation.rooms.description',
+                  icon: StarBridgeIconSemantic.account,
+                  navigationRegion: NavigationRegion.primary,
+                  order: 0,
+                  buildDestination: (_) => const SizedBox(),
+                  attentionCount: count,
                 ),
+                mode: ShellLayoutMode.iconOnly,
+                selected: true,
+                onPressed: () => tapped++,
+                onKeyboardPressed: () {},
+                onPrevious: () {},
+                onNext: () {},
               ),
             ),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      final icon = tester.getRect(find.byType(StarBridgeIcon));
-      await capture(tester, imageKey, 'compact-unread-right');
-      final badge = tester.getRect(find.byType(AttentionCount));
-      expect(badge.center.dx, greaterThan(icon.center.dx));
-      expect(badge.center.dy, lessThan(icon.center.dy));
-      final button = tester.getRect(find.byType(InkWell));
-      expect(icon.center.dx, closeTo(button.center.dx, 0.1));
-      expect(icon.center.dy, closeTo(button.center.dy, 0.1));
-      expect(button.contains(badge.topLeft), isTrue);
-      expect(button.contains(badge.bottomRight - const Offset(.1, .1)), isTrue);
-      await tester.tapAt(badge.center);
-      expect(tapped, 1);
-      count.value = 120;
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      final largeBadge = tester.getRect(find.byType(AttentionCount));
-      expect(
-        button.contains(largeBadge.bottomRight - const Offset(.1, .1)),
-        isTrue,
-      );
-      expect(
-        largeBadge.center.dx,
-        greaterThan(tester.getRect(find.byType(StarBridgeIcon)).center.dx),
-      );
-      expect(tester.getRect(find.byType(StarBridgeIcon)), icon);
-      expect(largeBadge.center.dy, lessThan(icon.center.dy));
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    final icon = tester.getRect(find.byType(StarBridgeIcon));
+    await capture(tester, imageKey, 'compact-unread-right');
+    final badge = tester.getRect(find.byType(AttentionCount));
+    expect(badge.center.dx, greaterThan(icon.center.dx));
+    expect(badge.center.dy, lessThan(icon.center.dy));
+    final button = tester.getRect(find.byType(InkWell));
+    // D636 12-07: the collapsed icon keeps the open row's start inset.
+    final tokens = tester.element(find.byType(ShellNavigationItem)).tokens;
+    expect(
+      icon.left,
+      closeTo(
+        tester.getTopLeft(find.byType(ShellNavigationItem)).dx +
+            tokens.space.sm,
+        0.1,
+      ),
+    );
+    expect(icon.center.dy, closeTo(button.center.dy, 0.1));
+    expect(button.contains(badge.topLeft), isTrue);
+    expect(button.contains(badge.bottomRight - const Offset(.1, .1)), isTrue);
+    await tester.tapAt(badge.center);
+    expect(tapped, 1);
+    count.value = 120;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final largeBadge = tester.getRect(find.byType(AttentionCount));
+    expect(
+      button.contains(largeBadge.bottomRight - const Offset(.1, .1)),
+      isTrue,
+    );
+    expect(
+      largeBadge.center.dx,
+      greaterThan(tester.getRect(find.byType(StarBridgeIcon)).center.dx),
+    );
+    expect(tester.getRect(find.byType(StarBridgeIcon)), icon);
+    expect(largeBadge.center.dy, lessThan(icon.center.dy));
+  });
   testWidgets(
     'viewed conversation clears unread and stays read after refresh',
     (tester) async {

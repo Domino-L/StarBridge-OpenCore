@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_page.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_port.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
+import 'package:starbridge_flutter/features/settings/main_fleet_runtime_sharing.dart';
 import 'package:starbridge_flutter/features/settings/official_runtime_privacy_port.dart';
 import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
@@ -13,6 +15,57 @@ import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'local_privacy_page_test.dart' show app, viewport;
 
 void main() {
+  testWidgets('official owner unavailable shows recovery instead of read failure', (
+    tester,
+  ) async {
+    viewport(tester, const Size(1440, 1100));
+    final port = OfficialPrivacyFixture()
+      ..scopeError = const BridgeClientException('privacy_local.owner_unavailable');
+    final model = LocalPrivacyController(port);
+    addTearDown(model.dispose);
+    await model.refresh();
+    await tester.pumpWidget(app(MainFleetRuntimeSharing(
+      controller: model,
+      onSave: model.save,
+    )));
+    await tester.pump();
+    final strings = AppStrings.of(tester.element(find.byType(MainFleetRuntimeSharing)));
+    expect(model.officialModule.ownerPending, true);
+    expect(find.text(strings.text('privacy.notice.localRecovering.title')), findsOneWidget);
+    expect(find.text(strings.text('privacy.official.workspace.readFailed')), findsNothing);
+    port.scopeError = null;
+    await model.refreshOfficialRuntimePrivacy();
+    await tester.pump();
+    expect(model.officialModule.ownerPending, false);
+    expect(model.officialScopeFailed, false);
+    port.scopeError = const BridgeClientException('privacy_local.read_failed');
+    await model.refreshOfficialRuntimePrivacy();
+    await tester.pump();
+    expect(model.officialModule.ownerPending, false);
+    expect(find.text(strings.text('privacy.official.workspace.readFailed')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final action in ['status', 'apply', 'stop']) {
+    test('publication owner unavailable $action reports local recovery', () async {
+      final port = OfficialPrivacyFixture();
+      final model = LocalPrivacyController(port);
+      addTearDown(model.dispose);
+      await model.refresh();
+      port.anyPublicationError = const BridgeClientException('privacy_local.owner_unavailable');
+      if (action == 'status') {
+        await model.refreshPublication();
+      } else if (action == 'apply') {
+        await model.applyPublication();
+      } else {
+        await model.stopPublication();
+      }
+      expect(model.publicationView.state, 'reconnecting');
+      expect(model.publicationView.errorCode, 'privacy_local.owner_unavailable');
+      expect(model.publicationReadFailures, 0);
+    });
+  }
+
   test(
     'read does not inherit legacy Fleet or community choices or consent',
     () async {
@@ -269,6 +322,8 @@ final class OfficialPrivacyFixture
   /// Reads that fail as if the Host has not settled this computer's account.
   int accountNotReadyReads = 0;
   Object? officialError;
+  Object? scopeError;
+  Object? anyPublicationError;
   Object? publicationError;
   Completer<void>? holdOfficialSave;
   Completer<void>? holdApply;
@@ -315,6 +370,7 @@ final class OfficialPrivacyFixture
   @override
   Future<OfficialRuntimePrivacySnapshot> readOfficialRuntimePrivacy() async {
     calls.add('scopeRead');
+    if (scopeError case final error?) throw error;
     return OfficialRuntimePrivacySnapshot(
       state: 'available',
       revision: revision,
@@ -369,6 +425,7 @@ final class OfficialPrivacyFixture
     bool firstOfficialDefault = false,
   }) async {
     calls.add('publication.$action');
+    if (anyPublicationError case final error?) throw error;
     if (action == 'apply' || action == 'applyPreservingPause') {
       if (publicationError != null) throw publicationError!;
       expect(revision, this.revision);

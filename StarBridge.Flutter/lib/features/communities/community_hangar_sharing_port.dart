@@ -9,6 +9,30 @@ abstract interface class CommunityHangarSharingPort {
   });
 }
 
+abstract interface class MembershipBoundHangarSharingPort
+    implements CommunityHangarSharingPort {
+  Future<CommunityHangarSharingOutcome> saveMembershipHangarSharing(
+    String editRef,
+    List<String> selectedRefs, {
+    required String membershipRef,
+    required String joinedAt,
+  });
+}
+
+typedef HangarExplicitSave = Future<CommunityHangarSharingOutcome> Function(
+  Map<String, bool> choices,
+  Set<String> changedCodes,
+  Future<CommunityHangarSharingOutcome> Function(
+    void Function(String?) observeVersion,
+    bool Function() current,
+    Future<bool> Function(Set<String> additions) verifyMemberships,
+  )
+  save,
+);
+
+/// A settings editor captures the membership identities represented by its read.
+final hangarExplicitSave = Expando<Future<HangarExplicitSave> Function()>();
+
 final class CommunityHangarSharingOutcome {
   const CommunityHangarSharingOutcome(this.status, {this.error});
   final String status;
@@ -48,22 +72,28 @@ final class CommunityHangarSharing {
     this.editRef,
     this.usesExplicitTargets,
     this.options,
+    this.version,
   );
   static const maximumTargets = 64;
   final String editRef;
   final bool usesExplicitTargets;
   final List<CommunityHangarOption> options;
+  final String? version;
 
   factory CommunityHangarSharing.parse(Map<String, Object?> payload) {
     final explicit = payload['usesExplicitTargets'];
     final rows = payload['options'];
     final edit = payload['editRef'];
+    final version = payload['version'];
     if (payload['schemaVersion'] != 1 ||
         payload['maximumTargets'] != maximumTargets ||
         explicit is! bool ||
         rows is! List ||
         rows.length > 4000 ||
-        !validReference(edit)) {
+        !validReference(edit) ||
+        version != null &&
+            (version is! String ||
+                !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(version))) {
       throw const FormatException();
     }
     final seen = <String>{};
@@ -108,6 +138,7 @@ final class CommunityHangarSharing {
       edit as String,
       explicit,
       List.unmodifiable(options),
+      version as String?,
     );
   }
 

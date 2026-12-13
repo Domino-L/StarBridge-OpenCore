@@ -65,8 +65,7 @@ void main() {
       ),
     );
     await tester.pumpWidget(app('Default'));
-    await tester.pumpWidget(app('NightShadow'));
-    await tester.pumpWidget(app('Verdict'));
+    await tester.pumpWidget(app('Visor'));
     expect(provider.loads, 1);
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);

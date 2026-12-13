@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/tray/tray_quick_panel.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts;
@@ -35,6 +36,9 @@ Future<void> fire(WidgetTester t, String input, String id) async {
       ButtonStyleButton(:final focusNode) => focusNode!,
       IconButton(:final focusNode) => focusNode!,
       MenuItemButton(:final focusNode) => focusNode!,
+      // 0.7.4 tray B: the overlay command is a switch.
+      Switch(:final focusNode) => focusNode!,
+      SuiteSwitch(:final focusNode) => focusNode!,
       _ => throw StateError('No public focus target'),
     };
     node.requestFocus();
@@ -86,7 +90,12 @@ void main() {
                 ),
               );
               await t.pumpAndSettle();
-              await fire(t, input, 'tray-$command');
+              // 0.7.4 tray B: "enable" is the overlay switch.
+              await fire(
+                t,
+                input,
+                command == 'enable' ? 'tray-overlay-switch' : 'tray-$command',
+              );
               expect(calls, [
                 (
                   command,
@@ -150,7 +159,11 @@ void main() {
             expect(calls, 1);
             await fire(t, 'keyboard', 'tray-close');
             expect(closes, 1);
-            expect(find.text('未开启'), findsOneWidget);
+            // No optimistic state: the overlay switch still shows "off".
+            expect(
+              t.widget<StarBridgeSwitch>(find.byType(StarBridgeSwitch)).value,
+              isFalse,
+            );
             if (result == 'dispose') {
               await t.pumpWidget(const SizedBox());
               pending.completeError(StateError('Synthetic rejected late'));

@@ -81,12 +81,42 @@ class _GuideWindowsNoticeCardState extends State<GuideWindowsNoticeCard> {
   }
 
   @override
+  Widget build(BuildContext context) => GuideWindowsNoticeCardView(
+    on: widget.hub.windowsNoticeEnabledHere.value,
+    busy: _busy,
+    failed: _failed,
+    onEnable: _enable,
+    onLater: _later,
+    onClose: _close,
+    testButton: widget.hub.windowsNotice!.testButton(),
+  );
+}
+
+/// The card's look alone, so the notifications window (its own engine, no
+/// guide hub) shows the same card with relayed actions.
+class GuideWindowsNoticeCardView extends StatelessWidget {
+  const GuideWindowsNoticeCardView({
+    required this.on,
+    required this.busy,
+    required this.failed,
+    required this.onEnable,
+    required this.onLater,
+    required this.onClose,
+    this.testButton,
+    super.key,
+  });
+
+  /// Just turned on here: says so and offers a test notification.
+  final bool on;
+  final bool busy, failed;
+  final VoidCallback onEnable, onLater, onClose;
+  final Widget? testButton;
+
+  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
     final copy = GuideCopy.of(context);
     final text = Theme.of(context).textTheme;
-    final port = widget.hub.windowsNotice!;
-    final on = widget.hub.windowsNoticeEnabledHere.value;
     final secondary = text.bodySmall?.copyWith(color: t.colors.textSecondary);
     final badge = DecoratedBox(
       decoration: BoxDecoration(
@@ -123,13 +153,16 @@ class _GuideWindowsNoticeCardState extends State<GuideWindowsNoticeCard> {
             copy.text('notice.choice'),
             style: text.bodySmall?.copyWith(color: t.colors.textDisabled),
           ),
-        if (_failed)
+        if (failed)
           Text(
             copy.text('notice.failed'),
             key: const Key('guide-notice-failed'),
             style: text.bodySmall?.copyWith(color: t.colors.danger),
           ),
-        if (on) ...[SizedBox(height: t.space.xs), port.testButton()],
+        if (on && testButton != null) ...[
+          SizedBox(height: t.space.xs),
+          testButton!,
+        ],
       ],
     );
     return DecoratedBox(
@@ -141,33 +174,56 @@ class _GuideWindowsNoticeCardState extends State<GuideWindowsNoticeCard> {
       ),
       child: Padding(
         padding: EdgeInsets.all(t.space.sm),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: body),
-            SizedBox(width: t.space.sm),
-            if (on)
-              StarBridgeActionButton(
-                controlKey: const Key('guide-notice-close'),
-                kind: StarBridgeActionKind.quiet,
-                onActivate: (_) => _close(),
-                child: Text(copy.text('notice.close')),
-              )
-            else ...[
-              StarBridgeActionButton(
-                controlKey: const Key('guide-notice-enable'),
-                kind: StarBridgeActionKind.primary,
-                onActivate: _busy ? null : (_) => _enable(),
-                child: Text(copy.text('notice.enable')),
-              ),
-              StarBridgeActionButton(
-                controlKey: const Key('guide-notice-later'),
-                kind: StarBridgeActionKind.quiet,
-                onActivate: _busy ? null : (_) => _later(),
-                child: Text(copy.text('notice.later')),
-              ),
-            ],
-          ],
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final actions = <Widget>[
+              if (on)
+                StarBridgeActionButton(
+                  controlKey: const Key('guide-notice-close'),
+                  kind: StarBridgeActionKind.quiet,
+                  onActivate: (_) => onClose(),
+                  child: Text(copy.text('notice.close')),
+                )
+              else ...[
+                StarBridgeActionButton(
+                  controlKey: const Key('guide-notice-enable'),
+                  kind: StarBridgeActionKind.primary,
+                  onActivate: busy ? null : (_) => onEnable(),
+                  child: Text(copy.text('notice.enable')),
+                ),
+                StarBridgeActionButton(
+                  controlKey: const Key('guide-notice-later'),
+                  kind: StarBridgeActionKind.quiet,
+                  onActivate: busy ? null : (_) => onLater(),
+                  child: Text(copy.text('notice.later')),
+                ),
+              ],
+            ];
+            // Narrow (the corner card): actions sit under the text.
+            if (box.maxWidth < 480) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  body,
+                  SizedBox(height: t.space.sm),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: t.space.xs,
+                    runSpacing: t.space.xs,
+                    children: actions,
+                  ),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: body),
+                SizedBox(width: t.space.sm),
+                ...actions,
+              ],
+            );
+          },
         ),
       ),
     );

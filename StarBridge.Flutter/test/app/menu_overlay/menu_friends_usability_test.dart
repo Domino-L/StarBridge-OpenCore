@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +47,28 @@ const roster = MenuFriendsView(
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets('BUILD128 friends count distinguishes a failed read from zero', (
+    tester,
+  ) async {
+    Future<void> render(String state) async {
+      await tester.pumpWidget(
+        app(
+          MenuFriendsPanel(
+            view: MenuFriendsView(state, interactive: true),
+            onClose: () {},
+            onAction: (_, _, _) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await render('unavailable');
+    expect(find.text('好友 · —'), findsOneWidget);
+    expect(find.text('暂时无法读取好友，将自动重试。'), findsOneWidget);
+    await render('ready');
+    expect(find.text('好友 · 0'), findsOneWidget);
+  });
   testWidgets(
     'game details share the presence line and wrap in narrow windows',
     (tester) async {
@@ -154,7 +177,7 @@ void main() {
     'WPF roster order, direct request actions, single search and avatar menu',
     (tester) async {
       size(tester, const Size(900, 1000));
-      final actions = <String>[], chats = <String>[];
+      final actions = <String>[], chats = <String>[], profiles = <String>[];
       final shot = GlobalKey();
       await tester.pumpWidget(
         app(
@@ -170,7 +193,7 @@ void main() {
                     view: roster,
                     onClose: () {},
                     onChat: chats.add,
-                    onProfile: (_) {},
+                    onProfile: profiles.add,
                     onAction: (a, k, v) => actions.add('$a/$k/$v'),
                   ),
                 ),
@@ -181,9 +204,16 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsOneWidget);
-      expect(find.text('Pathfinder'), findsOneWidget);
+      // Own header: second line is "@account".
+      expect(find.text('@Pathfinder'), findsOneWidget);
+      // D573: pending requests are listed at the top and answered in place.
+      expect(find.text('新朋友'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('新朋友')).dy,
+        find.byKey(const ValueKey('friend-inline-accept-f6')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('friends-requests'))).dy,
         lessThan(tester.getTopLeft(find.text('北辰')).dy),
       );
       expect(find.text('状态未共享 · 1'), findsNothing);
@@ -191,19 +221,38 @@ void main() {
       expect(roster.rows.last.presence, 'unknown');
       expect(find.text('在线 · 3'), findsOneWidget);
       expect(find.text('暂离'), findsOneWidget);
-      expect(find.text('▾ 离线 · 2'), findsOneWidget);
+      expect(find.text('离线 · 2'), findsOneWidget);
       await capture(tester, shot, 'menu-friends-wpf-structure');
-      await tester.tap(find.byKey(const ValueKey('friend-inline-accept-f6')));
-      expect(actions, [
-        'prepare/f6/accept',
-      ]); // never executes without confirmation
+      await tester.tap(find.byKey(const ValueKey('friends-requests')));
+      expect(actions, ['section//incoming']);
       await tester.tap(find.byKey(const ValueKey('friend-open-f1')));
+      await tester.pumpAndSettle();
+      expect(chats, isEmpty);
+      expect(find.byKey(const ValueKey('friend-chat-f1')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('friend-chat-f1')));
+      await tester.pumpAndSettle();
       expect(chats, ['f1']);
       await tester.tap(find.byKey(const ValueKey('f1')));
       await tester.pumpAndSettle();
       expect(chats, ['f1']);
+      expect(profiles, ['f1']);
+      expect(find.text('查看个人页面'), findsNothing);
+      await tester.tap(
+        find.byKey(const ValueKey('f1')),
+        buttons: kSecondaryButton,
+      );
+      await tester.pumpAndSettle();
+      expect(profiles, ['f1']);
       expect(find.text('查看个人页面'), findsOneWidget);
       expect(find.byKey(const ValueKey('friend-remove-f1')), findsOneWidget);
+      await tester.tap(find.text('查看个人页面'));
+      await tester.pumpAndSettle();
+      expect(profiles, ['f1', 'f1']);
+      await tester.tap(
+        find.byKey(const ValueKey('f1')),
+        buttons: kSecondaryButton,
+      );
+      await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -282,9 +331,9 @@ void main() {
       expect(wire, isNot(contains('private-ref')));
       expect(wire, isNot(contains('private-friend')));
       final request = view.requests.single.key!;
-      session.act('prepare', request, 'accept');
-      final pending = MenuFriendsView.parse(jsonEncode(views.last));
-      expect(pending.confirmation?.action, 'accept');
+      // A dangerous command never runs from a single-step 'run'; only the
+      // renderer's confirmation dialog sends it, as 'confirm'.
+      session.act('run', request, 'block');
       expect(port.writes, isEmpty);
       session.act('search', '', 'fixture');
       final loading = MenuFriendsView.parse(jsonEncode(views.last));
@@ -295,7 +344,10 @@ void main() {
       expect(loading.actions, isEmpty);
       expect(session.profileTarget(request), isNull);
       session.dispose();
-      await tester.pump(const Duration(seconds: 20));
+      // BUILD128 allows more time for the read. Resolve the fixture explicitly.
+      answer(port, directory('Late search result'));
+      await tester.pump();
+      expect(views.last, {'state': 'idle'});
     },
   );
 

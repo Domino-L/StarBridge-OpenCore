@@ -18,6 +18,19 @@ internal sealed record FirstEntryEvidence(BridgeAccountContext Owner, long Gener
 public sealed record AchievementSnapshot(int SchemaVersion, Dictionary<string, DateTimeOffset> EarnedAt,
     Dictionary<string, int>? Progress = null)
 {
+    // Run counts (veteran x/5) arrive in their own field: 0.7.3.x rejects any progress key it does not know.
+    // Never written when empty: 0.7.3.x local stores reject unknown members on rollback.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, int>? ContractProgress { get; init; }
+    internal AchievementSnapshot WithContractProgress() =>
+        ContractProgress is not { Count: > 0 } ? this : new(SchemaVersion, EarnedAt, MergeProgress(Progress, ContractProgress));
+    internal static Dictionary<string, int>? MergeProgress(Dictionary<string, int>? progress, Dictionary<string, int>? counts)
+    {
+        if (counts is not { Count: > 0 }) return progress;
+        var merged = new Dictionary<string, int>(progress ?? []);
+        foreach (var (key, value) in counts) merged[key] = value;
+        return merged;
+    }
     internal AchievementSnapshot MergeConfirmed(AchievementSnapshot next)
     {
         var earned = new Dictionary<string, DateTimeOffset>(next.EarnedAt);
@@ -37,8 +50,9 @@ public sealed record AchievementSnapshot(int SchemaVersion, Dictionary<string, D
             p.Key.Length is < 1 or > 64 || p.Key.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-')) ||
             p.Value <= DateTimeOffset.UnixEpoch || p.Value > DateTimeOffset.UtcNow.AddMinutes(5)))
             throw new InvalidDataException("Invalid achievement response.");
-        if (Progress is not null && (Progress.Count > 4 || Progress.Any(p =>
-            (!Core.Achievements.HangarAchievementPolicy.Ids.Contains(p.Key) && p.Key != Core.Achievements.JourneyAchievementPolicy.StantonId) ||
+        if (Progress is not null && (Progress.Count > 6 || Progress.Any(p =>
+            (!Core.Achievements.HangarAchievementPolicy.Ids.Contains(p.Key) && p.Key != Core.Achievements.JourneyAchievementPolicy.StantonId &&
+                !Core.Achievements.ContractAchievementPolicy.HasProgress(p.Key)) ||
             p.Value is < 0 or > 10000 || p.Key == Core.Achievements.JourneyAchievementPolicy.StantonId && p.Value > 4 ||
             p.Key == "hangar-paths" && p.Value > 6))) throw new InvalidDataException("Invalid achievement progress.");
         foreach (var id in Core.Achievements.HangarAchievementPolicy.Ids)

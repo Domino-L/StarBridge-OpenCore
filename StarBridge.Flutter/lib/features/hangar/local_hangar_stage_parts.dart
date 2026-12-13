@@ -255,6 +255,9 @@ class LocalHangarStageFacts extends StatelessWidget {
     ].whereType<String>().join(' · ');
     final value = theme.titleMedium?.copyWith(fontWeight: FontWeight.w600);
     final size = c.combatSize(item.sizeClass ?? ship.size);
+    final removalDate = former
+        ? c.formerRemovalDate(context, ship, includeTime: false)
+        : null;
     final identity = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -316,13 +319,8 @@ class LocalHangarStageFacts extends StatelessWidget {
                     .formatCompactDate(ship.acquiredOn!),
                 style: value,
               ),
-            if (former && ship.removedAt != null)
-              _Fact(
-                label: c.removedAt,
-                value: MaterialLocalizations.of(context)
-                    .formatCompactDate(ship.removedAt!.toLocal()),
-                style: value,
-              ),
+            if (removalDate != null)
+              _Fact(label: c.removedAt, value: removalDate, style: value),
           ],
         ),
       ],

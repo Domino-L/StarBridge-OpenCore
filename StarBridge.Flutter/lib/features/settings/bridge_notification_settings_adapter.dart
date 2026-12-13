@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../platform/bridge/activity_protocol.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import 'notification_settings_models.dart';
 import 'notification_settings_port.dart';
@@ -12,16 +13,24 @@ final class LocalRoomReminder {
     this.applications, {
     this.desktopEligible = false,
     this.overlayHandled = false,
+    this.overlayOutcome = 'notShown',
     this.desktopTicket,
+    this.reminderId,
     this.kind = 'room',
     this.conversationKeys = const [],
     this.senderName,
     this.messagePreview,
+    this.groupInvitations = 0,
   });
   final int revision, invitations, applications;
+
+  /// D389: SCM Core group invitations, apart from room invitations.
+  final int groupInvitations;
   final bool desktopEligible;
   final bool overlayHandled;
+  final String overlayOutcome;
   final String? desktopTicket;
+  final String? reminderId;
   final String kind;
   final List<String> conversationKeys;
   final String? senderName, messagePreview;
@@ -31,6 +40,13 @@ final class BridgeNotificationSettingsAdapter
     implements NotificationSettingsPort {
   BridgeNotificationSettingsAdapter(this.session) {
     notificationSourceDeliveryEpoch(session).addListener(_clearSourceReminder);
+    var schedules = session.hostCapabilities.contains(activityEventsCapability);
+    _capabilities = session.capabilitiesChanged.listen((_) {
+      final next = session.hostCapabilities.contains(activityEventsCapability);
+      if (schedules == next) return;
+      schedules = next;
+      _invalidations.add(null);
+    });
     _subscription = session.events.listen((event) {
       if (event.name == 'notificationSettings.social') {
         final data = event.payload;
@@ -89,6 +105,7 @@ final class BridgeNotificationSettingsAdapter
   final _reminders = StreamController<LocalRoomReminder?>.broadcast(sync: true);
   final _invalidations = StreamController<void>.broadcast();
   late final StreamSubscription<Object?> _subscription;
+  late final StreamSubscription<void> _capabilities;
   Stream<LocalRoomReminder?> get reminders => _reminders.stream;
   void _clearSourceReminder() {
     if (!_reminders.isClosed) _reminders.add(null);
@@ -98,15 +115,18 @@ final class BridgeNotificationSettingsAdapter
     if (_reminders.isClosed || raw is! Map || raw['schemaVersion'] != 1) return;
     final revision = raw['revision'],
         invitations = raw['invitations'],
-        applications = raw['applications'];
+        applications = raw['applications'],
+        groups = raw['groupInvitations'] ?? 0;
     if (revision is! int ||
         revision < 0 ||
         invitations is! int ||
         applications is! int ||
+        groups is! int ||
         invitations < 0 ||
         applications < 0 ||
-        invitations + applications <= 0 ||
-        invitations + applications > 512) {
+        groups < 0 ||
+        invitations + applications + groups <= 0 ||
+        invitations + applications + groups > 512) {
       return;
     }
     if (raw.containsKey('desktopEligible') && raw['desktopEligible'] is! bool) {
@@ -115,39 +135,73 @@ final class BridgeNotificationSettingsAdapter
     if (raw.containsKey('overlayHandled') && raw['overlayHandled'] is! bool) {
       return;
     }
+    final overlayHandled = raw['overlayHandled'] == true;
+    final overlayOutcome = switch (raw['overlayOutcome']) {
+      'shown' => 'shown',
+      'notShown' => 'notShown',
+      'unknown' => 'unknown',
+      null when !raw.containsKey('overlayOutcome') =>
+        overlayHandled ? 'shown' : 'notShown',
+      _ => 'unknown',
+    };
     final ticket = raw['desktopTicket'];
     if (ticket != null &&
         (ticket is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(ticket))) {
       return;
     }
+    final rawReminderId = raw['reminderId'];
+    final reminderId =
+        rawReminderId is String &&
+            RegExp(r'^[a-f0-9]{32}$').hasMatch(rawReminderId)
+        ? rawReminderId
+        : null;
     _reminders.add(
       LocalRoomReminder(
         revision,
         invitations,
         applications,
         desktopEligible: raw['desktopEligible'] == true,
-        overlayHandled: raw['overlayHandled'] == true,
+        overlayHandled: overlayHandled,
+        overlayOutcome: overlayOutcome,
         desktopTicket: ticket as String?,
+        reminderId: reminderId,
+        groupInvitations: groups,
       ),
     );
   }
 
   @override
   Stream<void> get invalidations => _invalidations.stream;
-  NotificationSettingsFailure _failure(Object error, bool write) =>
-      switch (error) {
-        BridgeClientException(code: 'notificationSettings.write_conflict') =>
-          NotificationSettingsFailure.writeConflict,
-        BridgeClientException(
-          code: 'host.capability_missing' || 'bridge.disconnected',
-        ) =>
-          NotificationSettingsFailure.hostUnavailable,
-        FormatException() => NotificationSettingsFailure.invalidResponse,
-        _ =>
-          write
-              ? NotificationSettingsFailure.writeFailed
-              : NotificationSettingsFailure.readFailed,
-      };
+  NotificationSettingsFailure _failure(
+    Object error,
+    bool write,
+  ) => switch (error) {
+    BridgeClientException(code: 'notificationSettings.write_conflict') =>
+      NotificationSettingsFailure.writeConflict,
+    BridgeClientException(
+      code: 'host.capability_missing' || 'bridge.disconnected',
+    ) =>
+      NotificationSettingsFailure.hostUnavailable,
+    BridgeClientException(code: 'notificationSettings.rally_hotkey_invalid') =>
+      NotificationSettingsFailure.rallyHotkeyInvalid,
+    BridgeClientException(code: 'notificationSettings.rally_hotkey_reserved') =>
+      NotificationSettingsFailure.rallyHotkeyReserved,
+    BridgeClientException(
+      code: 'notificationSettings.rally_hotkey_duplicate',
+    ) =>
+      NotificationSettingsFailure.rallyHotkeyDuplicate,
+    BridgeClientException(code: 'notificationSettings.rally_hotkey_menu') =>
+      NotificationSettingsFailure.rallyHotkeyMenu,
+    BridgeClientException(
+      code: 'notificationSettings.rally_hotkey_information',
+    ) =>
+      NotificationSettingsFailure.rallyHotkeyInformation,
+    FormatException() => NotificationSettingsFailure.invalidResponse,
+    _ =>
+      write
+          ? NotificationSettingsFailure.writeFailed
+          : NotificationSettingsFailure.readFailed,
+  };
   Future<NotificationSettingsSnapshot> _call(
     String name, [
     Map<String, Object?> fields = const {},
@@ -161,6 +215,13 @@ final class BridgeNotificationSettingsAdapter
     );
     final data = response.payload;
     final revision = data['revision'], enabled = data['inAppEnabled'];
+    final accept = data['rallyAcceptBinding'],
+        decline = data['rallyDeclineBinding'];
+    final inUse = _rallyHotkeysInUse(data['rallyHotkeysInUse']);
+    if ((accept != null || decline != null) &&
+        (accept is! String || decline is! String)) {
+      throw const FormatException();
+    }
     if (data['schemaVersion'] != 1 ||
         revision is! int ||
         revision < 0 ||
@@ -172,6 +233,8 @@ final class BridgeNotificationSettingsAdapter
         (data.containsKey('overlayEnabled') &&
             data['overlayEnabled'] is! bool) ||
         (data.containsKey('rallyAlerts') && data['rallyAlerts'] is! bool) ||
+        (data.containsKey('eventRemindersEnabled') &&
+            data['eventRemindersEnabled'] is! bool) ||
         (data.containsKey('tradeWindowsEnabled') &&
             data['tradeWindowsEnabled'] is! bool)) {
       throw const FormatException();
@@ -195,6 +258,10 @@ final class BridgeNotificationSettingsAdapter
         ),
         overlayDeliveryAvailable: data.containsKey('overlayEnabled'),
         rallyAlertsAvailable: data.containsKey('rallyAlerts'),
+        rallyHotkeys: accept is String && decline is String
+            ? (accept: accept, decline: decline)
+            : null,
+        rallyHotkeysInUse: inUse,
         tradeDeliveryAvailable: data.containsKey('tradeWindowsEnabled'),
         channels: NotificationChannelSettings(
           inAppEnabled: enabled,
@@ -207,6 +274,7 @@ final class BridgeNotificationSettingsAdapter
           rallyAlertsEnabled: data['rallyAlerts'] != false,
           // Missing means an older Host: the Host default (on) applies.
           tradeWindowsEnabled: data['tradeWindowsEnabled'] != false,
+          eventRemindersEnabled: data['eventRemindersEnabled'] != false,
         ),
         sourceRules: const [],
         previewMode: previews.single,
@@ -243,8 +311,14 @@ final class BridgeNotificationSettingsAdapter
           'windowsEnabled': value.channels.windowsDesktopEnabled,
         if (value.overlayDeliveryAvailable)
           'overlayEnabled': value.channels.overlayEnabled,
+        if (ActivityProtocol.of(session).eventsForwarded)
+          'eventRemindersEnabled': value.channels.eventRemindersEnabled,
         if (value.rallyAlertsAvailable)
           'rallyAlerts': value.channels.rallyAlertsEnabled,
+        if (value.rallyHotkeys case final rally?) ...{
+          'rallyAcceptBinding': rally.accept,
+          'rallyDeclineBinding': rally.decline,
+        },
         if (value.directMessageDeliveryAvailable)
           'directMessageWindowsEnabled':
               value.channels.directMessageWindowsEnabled,
@@ -267,7 +341,29 @@ final class BridgeNotificationSettingsAdapter
     notificationSourceDeliveryEpoch(session)
         .removeListener(_clearSourceReminder);
     await _subscription.cancel();
+    await _capabilities.cancel();
     await _reminders.close();
     await _invalidations.close();
   }
+}
+
+/// The rally keys in use, as the Host resolved them; an older Host sends none.
+RallyHotkeysInUse? _rallyHotkeysInUse(Object? value) {
+  if (value == null) return null;
+  if (value is! Map) throw const FormatException();
+  final accept = value['accept'], decline = value['decline'];
+  final state = value['state'], conflict = value['conflict'];
+  if (accept is! String ||
+      decline is! String ||
+      state is! String ||
+      !const {'saved', 'backup', 'unavailable'}.contains(state) ||
+      (conflict != null && conflict is! String)) {
+    throw const FormatException();
+  }
+  return (
+    accept: accept,
+    decline: decline,
+    state: state,
+    conflict: conflict as String?,
+  );
 }

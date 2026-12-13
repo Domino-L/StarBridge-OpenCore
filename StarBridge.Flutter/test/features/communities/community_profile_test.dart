@@ -49,6 +49,46 @@ Map<String, Object?> profilePayload({
 };
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets(
+      'Organization profile save timeout before dispatch=$beforeDispatch',
+      (tester) async {
+        const command = 'communities.saveProfile';
+        final held = <String>{};
+        final host = CommunityHarness(
+          capabilities: ['communities.profile'],
+          holdNames: held,
+          responses: {'communities.profile': profilePayload()},
+        );
+        addTearDown(host.close);
+        final model = CommunityProfileController(host.adapter, 'a' * 32);
+        addTearDown(model.dispose);
+        await model.load();
+        expect(model.update('description', 'Draft description'), isTrue);
+        host.requests.clear();
+        held.add(beforeDispatch ? 'account.getCurrent' : command);
+        final pending = model.save();
+        await tester.pump();
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        await tester.pump(const Duration(seconds: 16));
+        await pending;
+        final outcome = model.outcome;
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        expect(outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+        expect(
+          outcome?.error,
+          beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+        );
+        expect(model.canSave, beforeDispatch);
+      },
+    );
+  }
   test('automatic lease renewal preserves an unsaved profile draft', () async {
     final fake = ProfileFake();
     final model = CommunityProfileController(fake, 'a' * 32);

@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'loading_metrics_types.dart';
+
+export 'loading_metrics_types.dart';
+
 const loadingMetricsZoneKey = #starBridgeLoadingMetrics;
 const _backgroundReadZoneKey = #starBridgeLoadingBackgroundRead;
 
@@ -31,6 +35,12 @@ final class LoadingMetrics {
   final _rendered = <(String, int), LoadingRenderedContent>{};
   final _transports = <int, int?>{};
   final _pageReads = <int, int>{};
+  final _auxiliaryRequests = <LoadingAuxiliarySurface, int>{};
+  final _auxiliaryPainted = <LoadingAuxiliarySurface, int>{};
+  int? auxiliaryRequestFor(LoadingAuxiliarySurface surface) =>
+      _auxiliaryRequests[surface];
+  bool auxiliaryPaintedFor(LoadingAuxiliarySurface surface, int opening) =>
+      _auxiliaryPainted[surface] == opening;
   Map<String, Object>? _menuDrag;
   final _pendingMenuDrag = <Map<String, Object>>[];
   bool _stopped = false;
@@ -87,6 +97,13 @@ final class LoadingMetrics {
     int opening,
   ) {
     if (opening <= 0) return;
+    if (phase == LoadingAuxiliaryPhase.request) {
+      _auxiliaryRequests[surface] = opening;
+      _auxiliaryPainted.remove(surface);
+    } else if (phase == LoadingAuxiliaryPhase.contentPainted &&
+        _auxiliaryRequests[surface] == opening) {
+      _auxiliaryPainted[surface] = opening;
+    }
     _record({
       'kind': 'auxiliaryOpening',
       'surface': surface.name,
@@ -213,6 +230,10 @@ final class LoadingMetrics {
     if (_stages.contains(value)) _record({'kind': 'startup', 'stage': value});
   }
 
+  void nativeLoadingHandoffTimeout() => _record({'kind': 'handoffTimeout'});
+  void nativeLoadingFirstPaint(int ms) => ms < 0
+      ? null
+      : _record({'kind': 'nativeLoadingFirstPaint', 'milliseconds': ms});
   void route(String value) {
     // Parameterized/deep-link strings are not safe diagnostic labels.
     if (!_routes.contains(value) || _stopped) return;
@@ -521,6 +542,8 @@ final class LoadingMetrics {
   }
 
   static const _stages = {
+    'nativeLoadingRecordWriteFailed',
+    'nativeLoadingProgressFailed',
     'connecting',
     'preferences',
     'account',
@@ -547,10 +570,10 @@ final class LoadingMetrics {
     '/settings/account',
     '/profile',
     '/friends',
-    '/messages',
     '/notifications',
     '/achievements',
     '/menu',
+    'window:messages',
   };
   static const _operations = {
     'host.hello': 'host.hello',
@@ -725,70 +748,3 @@ final class LoadingMetrics {
     'marketplace.read.search': 'marketplace.search',
   };
 }
-
-enum LoadingMilestone { dartEntry, firstRaster, stopped }
-
-enum LoadingContentStatus { waiting, data, empty, partial, unavailable, failed }
-
-final class LoadingRenderedContent {
-  const LoadingRenderedContent(this.status, this.us, this.items);
-  final LoadingContentStatus status;
-  final int us, items;
-}
-
-enum LoadingTourPhase { begin, navigate, settled, timeout, blocked, complete }
-
-enum LoadingAuxiliarySurface {
-  friends,
-  messages,
-  notifications,
-  menu;
-
-  String get route => '/$name';
-}
-
-enum LoadingAuxiliaryPhase { request, snapshot, shown }
-
-enum LoadingMenuPhase {
-  request,
-  preferencesFinished,
-  recoveryFinished,
-  hostReportFinished,
-  nativeRequest,
-  nativeReply,
-  visible,
-  hidden,
-  unavailable,
-  settled,
-}
-
-/// Fixed native reasons for a hidden menu. Unknown values are dropped.
-enum LoadingMenuHideReason {
-  request,
-  close,
-  dismiss,
-  shortcut,
-  tool,
-  detach,
-  reconfigure,
-  deactivated,
-  externalSwitch,
-  switchedBeforeReveal,
-  handoffRefused,
-  inputTimeout,
-  frameTimeout,
-  targetInvalid,
-  localModalLost,
-  closeMessage,
-  display,
-  composition,
-  timerFailed,
-}
-
-enum LoadingVisualPart { hangarThumbnail, communityImage }
-
-enum LoadingImageSurface { communityLogo, communityWorkspaceImage }
-
-enum LoadingImageRegression { redecode, cleared }
-
-enum LoadingImageBodyEncoding { encoded, decoded, unknown }

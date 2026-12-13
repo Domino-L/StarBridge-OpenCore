@@ -1,25 +1,29 @@
+import 'direct_message_draft_persistence.dart';
+import '../../shared/discarded_async_result.dart';
+import '../../shared/conversation_drafts.dart';
 import 'dart:async';
-
 import 'package:flutter/foundation.dart';
-
 import 'direct_conversation_memory.dart';
+import 'direct_message_read_retry.dart';
 import 'direct_messages_contract.dart';
+import 'direct_message_draft.dart';
 import 'direct_message_receive_polling.dart';
 import 'direct_message_directory_comparison.dart';
 import 'direct_message_send_queue.dart';
 import 'direct_message_selected_row.dart';
-
+import 'direct_message_history.dart';
 export 'direct_messages_contract.dart';
 export 'direct_message_send_queue.dart'
     show DirectMessageSendQueue, DirectOutgoing, DirectOutgoingState;
 export 'direct_message_receive_polling.dart'
     show DirectMessageReceiveLease, DirectMessageReceiveResult;
-
 /// Shared conversation state. Only a visible viewport may request a read receipt.
-final class DirectMessagesModule extends ChangeNotifier {
+final class DirectMessagesModule extends ChangeNotifier
+    with DirectMessageHistoryLoading {
   DirectMessagesModule(
     this.port, {
     this.sendRetryDelays = DirectMessageSendQueue.defaultRetryDelays,
+    this.drafts,
   }) {
     addListener(_drainActivity);
     if (port is DirectMessageActivityPort) {
@@ -33,22 +37,54 @@ final class DirectMessagesModule extends ChangeNotifier {
           .directoryChanges
           .listen((_) => _drainActivity(directory: true));
     }
-    _subscription = port.invalidations.listen((_) {
-      _discardReadContext();
-      unawaited(refresh());
+    _subscription = directMessageInvalidations(port).listen((event) {
+      switch (event) {
+        case DirectMessageInvalidation.identityRefused:
+          _refuseIdentity();
+        case DirectMessageInvalidation.identityLost:
+          discardReadContext(failure: 'identity_unavailable');
+        case DirectMessageInvalidation.refresh:
+          discardReadContext();
+          if (_receiving) {
+            _refreshPending = true;
+          } else {
+            unawaited(refresh());
+          }
+      }
     });
   }
-
-  void _discardReadContext({String? failure}) {
-    if (_disposed) return;
-    _epoch++;
-    _receivePolling?.invalidate();
-    _activityPending = false;
+  bool _refreshPending = false;
+  void _refuseIdentity() {
+    if (isDisposed || isSignedOut) return;
+    refusal ??= (ref: selected?.ref, couldSend: canSend);
+    readEpoch++;
+    _readRetryRound.clear();
+    _refreshPending = _activityPending = _directoryPending = false;
+    // The identity signal has already fenced the port's in-flight reads.
+    error = 'identity_unavailable';
+    canSend = busy = directoryRefreshing = false;
+    _directoryRefreshToken = null;
+    _readRetry?.cancel();
+    outbox.pause();
+    notifyListeners();
+  }
+  @override
+  @protected
+  void discardReadContext({String? failure}) {
+    if (isDisposed) return;
+    readEpoch++;
+    // An identity failure keeps the polling backoff (0.7.4 TODO 29).
+    if (failure != 'identity_unavailable') _receivePolling?.invalidate();
+    refusal = null;
+    _readRetryRound.clear();
+    _refreshPending = _activityPending = _directoryPending = false;
     port.cancel();
     selected = null;
     rows = [];
     messages = [];
-    error = failure;
+    error = isSignedOut || authorizationExpired
+        ? 'identity_unavailable'
+        : failure;
     directoryError = null;
     historySyncError = null;
     lastDirectorySyncUtc = null;
@@ -59,11 +95,8 @@ final class DirectMessagesModule extends ChangeNotifier {
     directoryRefreshing = false;
     _directoryRefreshToken = null;
     scrollOffset = 0;
-    hasOlder = false;
-    hasNewer = false;
-    _readRef = null;
-    _readThrough = 0;
-    _readAttempt = null;
+    hasOlder = hasNewer = false;
+    resetReadCursor();
     _readFailures = 0;
     _readRetry?.cancel();
     _readRetry = null;
@@ -75,125 +108,160 @@ final class DirectMessagesModule extends ChangeNotifier {
     _memory.clear();
     notifyListeners();
   }
-
+  @override
   final DirectMessagesPort port;
+  final ConversationDrafts? drafts;
+  void _persistDraft() {
+    final row = selected;
+    if (row != null) drafts?.write(directDraftKey(row), _draft.snapshot);
+  }
+  void _draftChanged() {
+    _persistDraft();
+    notifyListeners();
+  }
   DirectMessageReceivePolling? _receivePolling;
   DirectMessageReceiveLease observeVisibleReception(bool Function() visible) {
     final receiver = port;
-    if (!_disposed && receiver is DirectMessageReceptionPort) {
+    if (!isDisposed && receiver is DirectMessageReceptionPort) {
       return (receiver as DirectMessageReceptionPort).observeVisibleReception(
         visible,
       );
     }
     final polling = _receivePolling ??= DirectMessageReceivePolling(
-      read: receive,
+      // A refused identity backs off like any failure; reading again every
+      // second kept the Host busy while the window stayed open.
+      read: () async {
+        final result = await receive();
+        return result == DirectMessageReceiveResult.invalidated &&
+                error == 'identity_unavailable'
+            ? DirectMessageReceiveResult.failed
+            : result;
+      },
       isHealthy: () => directMessageReceptionHealthy(port),
     );
-    if (_disposed) polling.dispose();
+    if (isDisposed) polling.dispose();
     return polling.observe(visible);
   }
-
   double scrollOffset = 0;
   StreamSubscription<void>? _activity, _directoryActivity;
   bool get supportsSending =>
       port is DirectMessageSender &&
       (port as DirectMessageSender).supportsSending;
-  bool canSend = false;
-  String draft = '';
-  String? sendStatus;
-  Timer? _confirmedSendHint;
-  int draftRevision = 0;
-
+  late final _draft = DirectMessageDraft(_draftChanged);
+  String get draft => _draft.text;
+  String? get sendStatus => _draft.status;
+  int get draftRevision => _draft.revision;
   /// The user's own messages until history returns them (2026-10-21 "A2").
+  @override
   late final outbox = DirectMessageSendQueue(
     sender: () =>
-        _disposed || !supportsSending ? null : port as DirectMessageSender,
+        isDisposed || !supportsSending ? null : port as DirectMessageSender,
     changed: () {
-      if (!_disposed) notifyListeners();
+      if (!isDisposed) notifyListeners();
     },
     onResult: _sendFinished,
+    prepare: (message) => prepareDirectDraft(drafts, message),
+    confirmed: _confirmDraft,
     retryDelays: sendRetryDelays,
   );
   final List<Duration> sendRetryDelays;
   List<DirectOutgoing> get outgoing => outbox.forConversation(selected);
-  bool get hasDraft => draft.isNotEmpty;
+  DirectOrderContext? get pendingOrder => _draft.order;
+  bool get supportsTradeContext =>
+      port is DirectMessageTradePort &&
+      (port as DirectMessageTradePort).supportsTradeContext;
+  bool get allowsCompose => canSend || _draft.hasTradeContext;
+  bool get hasDraft => _draft.hasDraft;
+  bool get hasUnsentInput =>
+      hasDraft ||
+      _draft.hasTradeContext ||
+      _memory.hasDraftsOutside(selected?.conversationKey) ||
+      outbox.hasUnconfirmed;
   bool get readyToSend =>
       supportsSending &&
-      canSend &&
+      !authorizationExpired &&
+      !isSignedOut &&
+      (allowsCompose || identityRefused) &&
       !busy &&
-      draft.trim().isNotEmpty &&
-      draft.trim().length <= 1000;
-  void editDraft(String value) {
-    draft = value;
-    if (const {'sent', 'request_sent'}.contains(sendStatus)) {
-      _confirmedSendHint?.cancel();
-      _confirmedSendHint = null;
-      sendStatus = null;
+      _draft.hasSendableText;
+  void setOrderContext(DirectOrderContext? order) {
+    if (isDisposed ||
+        isSignedOut ||
+        authorizationExpired ||
+        !supportsTradeContext ||
+        selected == null) {
+      return;
     }
-    notifyListeners();
+    _draft.setOrder(order);
   }
-
+  void setTradeReply(String? reply) {
+    if (isDisposed ||
+        isSignedOut ||
+        authorizationExpired ||
+        !supportsTradeContext ||
+        selected == null) {
+      return;
+    }
+    _draft.setTradeReply(reply);
+  }
+  void editDraft(String value) => _draft.edit(value);
   void clearDraft() {
-    _confirmedSendHint?.cancel();
-    _confirmedSendHint = null;
-    draft = '';
-    draftRevision++;
-    sendStatus = null;
+    _draft.clear();
     canSend = false;
   }
-
   /// A2: the message appears at once and the composer clears for the next
   /// one. Delivery, order and bounded retries belong to [outbox].
-  Future<void> send() async {
+  Future<void> send({String? replyToMessageId}) async {
     final target = selected;
-    if (_disposed || target == null || !readyToSend) return;
-    final text = draft.trim();
-    draft = '';
-    draftRevision++;
-    _confirmedSendHint?.cancel();
-    _confirmedSendHint = null;
-    sendStatus = null;
-    outbox.enqueue(target, text);
+    if (isDisposed || target == null || !readyToSend) return;
+    await submitDirectDraft(
+      outbox,
+      target,
+      _draft,
+      replyToMessageId: replyToMessageId,
+    );
   }
-
   void retrySend(String id) => outbox.retry(id);
-
+  void _confirmDraft(DirectOutgoing message) =>
+      confirmDirectDraft(drafts, message, draft: _draft, selected: selected);
   /// B1: the live connection came back; queued messages go out now.
   void connectionRestored() => outbox.connectionRestored();
 
   void _sendFinished(DirectOutgoing message, DirectSendResult result) {
-    if (_disposed) return;
+    if (isDisposed) return;
     final current = selected != null && message.belongsTo(selected!);
     if (result.status != 'rejected') {
+      _confirmDraft(message);
       // Fetch the server copy; the outbox drops its own once history has it.
       _activityPending = true;
       _drainActivity();
       if (current && result.status == 'request_sent') {
-        _showConfirmedSendHint('request_sent');
+        _draft.showConfirmedHint('request_sent');
       }
       return;
     }
     if (!current) return;
-    sendStatus = result.error ?? 'rejected';
+    _draft.status = result.error ?? 'rejected';
     if (const {
       'forbidden',
       'request_pending',
       'identity_unavailable',
       'target_changed',
+      'not_migrated',
     }.contains(sendStatus)) {
       canSend = false;
     }
     notifyListeners();
     if (sendStatus == 'target_changed') {
-      unawaited(_renewRejectedSendTarget(_epoch, message.ref));
+      unawaited(_renewRejectedSendTarget(readEpoch, message.ref));
     }
   }
 
   Future<void> _renewRejectedSendTarget(int epoch, String rejectedRef) async {
     final target = selected;
     final key = target?.conversationKey;
-    if (_disposed ||
-        epoch != _epoch ||
+    if (isDisposed ||
+        epoch != readEpoch ||
         target?.ref != rejectedRef ||
         key == null ||
         key.isEmpty) {
@@ -203,7 +271,9 @@ final class DirectMessagesModule extends ChangeNotifier {
       // The send was explicitly rejected. Refresh only the capability and
       // permission; never replay the POST or discard its unsent draft.
       final directory = await port.directory();
-      if (_disposed || epoch != _epoch || selected?.ref != rejectedRef) return;
+      if (isDisposed || epoch != readEpoch || selected?.ref != rejectedRef) {
+        return;
+      }
       final matches = directory
           .where((row) => row.conversationKey == key)
           .toList();
@@ -213,37 +283,21 @@ final class DirectMessagesModule extends ChangeNotifier {
       // Failed messages stay failed; a user retry goes to the renewed target.
       outbox.renewReference(matches.single);
       messages = [];
-      hasOlder = false;
-      hasNewer = false;
-      canSend = false;
-      _readRef = null;
-      _readThrough = 0;
-      _readAttempt = null;
+      hasOlder = hasNewer = canSend = false;
+      resetReadCursor();
       _readFailures = 0;
       _readRetry?.cancel();
       await load(recoverTarget: false);
-      if (!_disposed &&
+      if (!isDisposed &&
           selected?.ref == matches.single.ref &&
           error == null &&
           canSend) {
-        sendStatus = null;
+        _draft.status = null;
         notifyListeners();
       }
     } catch (_) {
       // An unavailable directory leaves sending disabled and the draft intact.
     }
-  }
-
-  void _showConfirmedSendHint(String status) {
-    _confirmedSendHint?.cancel();
-    sendStatus = status;
-    _confirmedSendHint = Timer(const Duration(seconds: 3), () {
-      _confirmedSendHint = null;
-      if (_disposed || sendStatus != status) return;
-      sendStatus = null;
-      notifyListeners();
-    });
-    notifyListeners();
   }
 
   bool get supportsReadReceipts =>
@@ -253,17 +307,25 @@ final class DirectMessagesModule extends ChangeNotifier {
   int _directoryReadRevision = 0;
   String? _readRef, _readAttempt;
   int _readThrough = 0;
-  String? readError;
+  @override
+  @protected
+  void resetReadCursor() {
+    _readRef = _readAttempt = null;
+    _readThrough = 0;
+  }
+
   Timer? _readRetry;
   bool Function()? isViewportCurrent;
   int _readFailures = 0;
-
   Future<void> markVisibleRead(int through) async {
     final target = selected;
-    if (_disposed ||
+    if (isDisposed ||
         busy ||
         _markingRead ||
         _receiving ||
+        identityRefused ||
+        authorizationExpired ||
+        isSignedOut ||
         hasNewer ||
         target == null ||
         !supportsReadReceipts ||
@@ -272,20 +334,21 @@ final class DirectMessagesModule extends ChangeNotifier {
       return;
     }
     if (_readRef == target.ref && through <= _readThrough) return;
-    final epoch = _epoch;
+    final epoch = readEpoch;
     final directoryRevision = _directoryReadRevision;
     final attempt = '$epoch:${target.ref}:$through';
     if (_readAttempt == attempt) return;
     _readAttempt = attempt;
     _markingRead = true;
     readError = null;
+    var discarded = false;
     try {
       final receipt = await (port as DirectReadReceiptPort).markRead(
         target.ref,
         through,
       );
-      if (_disposed ||
-          epoch != _epoch ||
+      if (isDisposed ||
+          epoch != readEpoch ||
           directoryRevision != _directoryReadRevision ||
           selected?.ref != target.ref) {
         return;
@@ -320,11 +383,13 @@ final class DirectMessagesModule extends ChangeNotifier {
         ),
       );
       selected = update(selected!);
+    } on DiscardedAsyncResult {
+      discarded = true;
     } catch (e) {
-      if (!_disposed &&
-          epoch == _epoch &&
+      if (!isDisposed &&
+          epoch == readEpoch &&
           directoryRevision == _directoryReadRevision) {
-        final failure = _failure(e);
+        final failure = failureCode(e);
         // Reopening revalidates even a fully read conversation; with nothing
         // unread a failed receipt is no sync problem to show (DL-139).
         if ((selected?.unread ?? 0) > 0) readError = failure;
@@ -332,7 +397,9 @@ final class DirectMessagesModule extends ChangeNotifier {
           _readFailures++;
           _readRetry?.cancel();
           _readRetry = Timer(Duration(seconds: 1 << _readFailures), () {
-            if (_disposed || epoch != _epoch || selected?.ref != target.ref) {
+            if (isDisposed ||
+                epoch != readEpoch ||
+                selected?.ref != target.ref) {
               return;
             }
             _readAttempt = null;
@@ -343,44 +410,34 @@ final class DirectMessagesModule extends ChangeNotifier {
       }
     } finally {
       _markingRead = false;
-      if (!_disposed) notifyListeners();
+      if (!discarded && !isDisposed) notifyListeners();
     }
   }
 
   String? get viewerAvatar => port is DirectViewerAvatarPort
       ? (port as DirectViewerAvatarPort).viewerAvatar
       : null;
-  late final StreamSubscription<void> _subscription;
-  int _epoch = 0;
-  bool _disposed = false,
-      busy = false,
-      loaded = false,
-      requests = false,
-      hasOlder = false,
-      hasNewer = false;
-  String? error;
+  late final StreamSubscription<DirectMessageInvalidation> _subscription;
+  bool loaded = false, requests = false;
   String? directoryError;
-  String? historySyncError;
   DateTime? lastDirectorySyncUtc;
   bool directoryRefreshing = false;
   Object? _directoryRefreshToken;
-  String state = 'none';
-  List<Conversation> rows = [];
-  List<DirectMessage> messages = [];
-  Conversation? selected;
   List<Conversation> get visible =>
       rows.where((row) => row.request == requests).toList();
   Future<void> refresh({bool retainDirectory = false}) async {
-    if (_disposed || busy) return;
+    final blocked = isDisposed || busy || _receiving || isSignedOut;
+    if (blocked || authorizationExpired) return;
+    if (identityRefused) {
+      await retryIdentity();
+      return;
+    }
     // A directory refresh is independent of the current history and composer.
     // Reuse the same incremental path used by live activity; never retry a send.
     if (loaded) {
-      if (_receiving) return;
       final refreshToken = Object();
       _directoryRefreshToken = refreshToken;
-      _readRef = null;
-      _readThrough = 0;
-      _readAttempt = null;
+      resetReadCursor();
       _readRetry?.cancel();
       _readFailures = 0;
       readError = null;
@@ -389,7 +446,7 @@ final class DirectMessagesModule extends ChangeNotifier {
       try {
         await receive(directoryOnly: true, freshDirectory: true);
       } finally {
-        if (!_disposed && identical(_directoryRefreshToken, refreshToken)) {
+        if (!isDisposed && identical(_directoryRefreshToken, refreshToken)) {
           _directoryRefreshToken = null;
           directoryRefreshing = false;
           notifyListeners();
@@ -398,7 +455,8 @@ final class DirectMessagesModule extends ChangeNotifier {
       return;
     }
     clearDraft();
-    final epoch = ++_epoch;
+    final retry = _readRetryRound.capture();
+    final epoch = ++readEpoch;
     port.cancel();
     busy = true;
     if (!retainDirectory) {
@@ -415,14 +473,26 @@ final class DirectMessagesModule extends ChangeNotifier {
     notifyListeners();
     try {
       final value = await port.directory();
-      if (_disposed || epoch != _epoch) return;
+      if (isDisposed || epoch != readEpoch) return;
       rows = List.unmodifiable(value);
       loaded = true;
       lastDirectorySyncUtc = DateTime.now().toUtc();
+    } on DiscardedAsyncResult {
+      if (!isDisposed && epoch == readEpoch) busy = false;
+      return;
+    } on DirectReadSuperseded {
+      if (!isDisposed && epoch == readEpoch) {
+        _readRetryRound.schedule(retry, directoryOnly: true);
+      }
     } catch (e) {
-      if (!_disposed && epoch == _epoch) error = _failure(e);
+      if (!isDisposed && epoch == readEpoch) {
+        error = failureCode(e);
+        if (error == 'identity_unavailable') {
+          discardReadContext(failure: error);
+        }
+      }
     }
-    if (!_disposed && epoch == _epoch) {
+    if (!isDisposed && epoch == readEpoch) {
       busy = false;
       notifyListeners();
     }
@@ -431,10 +501,13 @@ final class DirectMessagesModule extends ChangeNotifier {
   /// Open only a Host-issued friend chat reference. Account invalidation clears
   /// it normally; the server still decides current history/send permission.
   Future<void> openFriend(Conversation friend) async {
-    if (_disposed) return;
+    if (isDisposed || isSignedOut || authorizationExpired) return;
     if (selected?.ref == friend.ref) return;
     // Opening a verified target supersedes any background directory read.
-    rows = [friend];
+    rows = [
+      friend,
+      if (supportsTradeContext) ...rows.where((row) => row.ref != friend.ref),
+    ];
     requests = false;
     loaded = true;
     await open(friend);
@@ -450,45 +523,62 @@ final class DirectMessagesModule extends ChangeNotifier {
   final _memory = DirectConversationMemory();
   void _keepSelected() =>
       _memory.keep(selected?.conversationKey, draft: draft, messages: messages);
-
   void back() {
     _keepSelected();
     clearDraft();
-    _epoch++;
-    port.cancel();
+    readEpoch++;
+    _readRetryRound.clear();
+    detachDirectMessageReads(port);
     selected = null;
     messages = [];
     busy = false;
-    error = null;
+    if (!identityRefused && !isSignedOut && !authorizationExpired) error = null;
     historySyncError = null;
     readError = null;
-    hasOlder = false;
-    hasNewer = false;
+    hasOlder = hasNewer = false;
     notifyListeners();
   }
 
   Future<void> open(Conversation row) async {
-    if (!rows.contains(row) || _disposed) return;
+    if (!rows.contains(row) ||
+        isDisposed ||
+        isSignedOut ||
+        authorizationExpired) {
+      return;
+    }
     if (selected?.ref == row.ref) return;
     _keepSelected();
     clearDraft();
-    draft = _memory.draft(row.conversationKey);
+    _draft.text = _memory.draft(row.conversationKey);
     scrollOffset = 0;
     // A new viewport must confirm its visible cursor again. A previous visit's
     // acknowledgement cannot suppress reconciliation of a refreshed directory.
-    _readRef = null;
-    _readThrough = 0;
-    _readAttempt = null;
+    resetReadCursor();
     _readFailures = 0;
     _readRetry?.cancel();
-    _epoch++;
-    port.cancel();
+    readEpoch++;
+    _readRetryRound.clear();
+    detachDirectMessageReads(port);
     selected = row;
+    if (drafts != null) {
+      final epoch = readEpoch;
+      try {
+        await restoreDirectDraft(
+          drafts!,
+          row,
+          _draft,
+          () => !isDisposed && epoch == readEpoch && selected == row,
+          outbox: outbox,
+        );
+        if (isDisposed || epoch != readEpoch || selected != row) return;
+      } on DiscardedAsyncResult {
+        return;
+      }
+    }
     // Shown until the latest page replaces it; never a cursor or permission.
     messages = _memory.history(row.conversationKey);
     historySyncError = null;
-    hasOlder = false;
-    hasNewer = false;
+    hasOlder = hasNewer = false;
     busy = false;
     state = row.state;
     await load();
@@ -496,87 +586,143 @@ final class DirectMessagesModule extends ChangeNotifier {
 
   bool _receiving = false;
   bool _activityPending = false;
-
   bool _directoryPending = false;
+  final _readRetryRound = DirectMessageReadRetry();
+  DirectMessageReadRetryView observeReadRetryView() => _readRetryRound.attach();
+
+  bool get _awaitingIdentityDirectory =>
+      error == 'identity_unavailable' &&
+      port is DirectMessageDirectoryUpdatesPort;
+
   void _drainActivity({bool directory = false}) {
     if (directory) _directoryPending = true;
-    if (_disposed || _receiving || busy) return;
+    if (isDisposed || _receiving || busy) return;
     if (_activityPending && !_markingRead) {
       _activityPending = _directoryPending = false;
       unawaited(receive());
     } else if (_directoryPending && !_activityPending) {
       // Another conversation changed the directory; keep the open history.
       _directoryPending = false;
-      unawaited(receive(directoryOnly: true));
+      unawaited(
+        loaded || _awaitingIdentityDirectory
+            ? receive(directoryOnly: true)
+            : refresh(),
+      );
+    } else if (!_activityPending) {
+      _readRetryRound.drain(
+        markingRead: _markingRead,
+        read: (directoryOnly) async {
+          if (directoryOnly && !loaded) {
+            await refresh();
+          } else {
+            await receive(directoryOnly: directoryOnly);
+          }
+        },
+      );
     }
   }
 
   /// Incremental receipt must not clear a draft or put the composer in loading.
+  @override
   Future<DirectMessageReceiveResult> receive({
     bool directoryOnly = false,
     bool freshDirectory = false,
   }) async {
-    if (_receiving || (_markingRead && !directoryOnly) || _disposed || busy) {
+    if (_receiving ||
+        (_markingRead && !directoryOnly) ||
+        isDisposed ||
+        isSignedOut ||
+        authorizationExpired ||
+        busy) {
       return DirectMessageReceiveResult.skipped;
     }
     _receiving = true;
-    final epoch = _epoch, beforeRows = rows, beforeMessages = messages;
+    final retry = _readRetryRound.capture();
+    final reader = port;
+    final epoch = readEpoch, beforeRows = rows, beforeMessages = messages;
     final before = (selected?.ref, state, canSend, hasOlder, hasNewer);
     var failed = false;
+    var discarded = false;
     try {
       // Directory/unread authority remains independent of history and receipts.
-      if (loaded) {
+      if (loaded ||
+          freshDirectory ||
+          _awaitingIdentityDirectory ||
+          identityRefused) {
         try {
           _directoryReadRevision++;
-          final reader = port;
           final value =
               !freshDirectory && reader is DirectMessageDirectoryUpdatesPort
               ? await (reader as DirectMessageDirectoryUpdatesPort)
                     .receiveDirectory()
               : await port.directory();
-          if (_disposed || epoch != _epoch) {
+          if (isDisposed || epoch != readEpoch) {
             return DirectMessageReceiveResult.invalidated;
           }
           rows = List.unmodifiable(value);
+          if (!loaded && !identityRefused) error = null;
+          loaded = true;
           directoryError = null;
           lastDirectorySyncUtc = DateTime.now().toUtc();
           selected = refreshSelectedFromDirectory(selected, rows);
+          if (identityRefused) {
+            for (final row in rows) {
+              outbox.renewReference(row);
+            }
+            recoverIdentity();
+          }
           // The directory is the unread authority: nothing left to sync.
           if (selected?.unread == 0) readError = null;
           notifyListeners();
+        } on DiscardedAsyncResult {
+          discarded = true;
+          return DirectMessageReceiveResult.invalidated;
+        } on DirectReadSuperseded {
+          if (isDisposed || epoch != readEpoch) {
+            return DirectMessageReceiveResult.invalidated;
+          }
+          _readRetryRound.schedule(retry, directoryOnly: directoryOnly);
+          return DirectMessageReceiveResult.skipped;
         } catch (e) {
-          if (!_disposed &&
-              epoch == _epoch &&
+          if (!isDisposed &&
+              epoch == readEpoch &&
               const {
                 'forbidden',
                 'identity_unavailable',
                 'target_changed',
-              }.contains(_failure(e))) {
-            _discardReadContext(failure: _failure(e));
+                'not_migrated',
+              }.contains(failureCode(e))) {
+            discardReadContext(failure: failureCode(e));
             return DirectMessageReceiveResult.invalidated;
           }
           failed = true;
           // Transient directory failure must not stop independently available
           // history or keep claiming a peer's former live presence.
-          if (!_disposed && epoch == _epoch) {
-            directoryError = _failure(e);
+          if (!isDisposed && epoch == readEpoch) {
+            directoryError = failureCode(e);
             rows = List.unmodifiable(rows.map((row) => row.withoutPresence()));
             selected = selected?.withoutPresence();
             notifyListeners();
           }
         }
       }
-      if (_disposed || epoch != _epoch) {
+      if (isDisposed || epoch != readEpoch) {
         return DirectMessageReceiveResult.invalidated;
       }
       if (selected != null && !directoryOnly) {
         final deadline = DateTime.now().add(const Duration(seconds: 30));
         for (var page = 0; page < 10; page++) {
           final previous = messages.lastOrNull?.sequence ?? 0;
-          final historySucceeded = await _loadHistory(newer: true, quiet: true);
-          if (_disposed || epoch != _epoch) {
+          final historyResult = await loadHistory(newer: true, quiet: true);
+          if (isDisposed || epoch != readEpoch) {
             return DirectMessageReceiveResult.invalidated;
           }
+          if (historyResult == DirectMessageReceiveResult.skipped) {
+            _readRetryRound.schedule(retry, directoryOnly: false);
+            return historyResult;
+          }
+          final historySucceeded =
+              historyResult == DirectMessageReceiveResult.changed;
           failed = failed || !historySucceeded;
           if (!historySucceeded || !hasNewer) break;
           if ((messages.lastOrNull?.sequence ?? 0) <= previous) {
@@ -587,7 +733,7 @@ final class DirectMessagesModule extends ChangeNotifier {
           if (DateTime.now().isAfter(deadline)) break;
         }
       }
-      if (_disposed || epoch != _epoch) {
+      if (isDisposed || epoch != readEpoch) {
         return DirectMessageReceiveResult.invalidated;
       }
       if (failed) return DirectMessageReceiveResult.failed;
@@ -598,14 +744,21 @@ final class DirectMessagesModule extends ChangeNotifier {
       return unchanged
           ? DirectMessageReceiveResult.unchanged
           : DirectMessageReceiveResult.changed;
+    } on DiscardedAsyncResult {
+      discarded = true;
+      return DirectMessageReceiveResult.invalidated;
     } catch (_) {
-      return _disposed || epoch != _epoch
+      return isDisposed || epoch != readEpoch
           ? DirectMessageReceiveResult.invalidated
           : DirectMessageReceiveResult.failed;
     } finally {
       _receiving = false;
-      if (!_disposed && epoch == _epoch) notifyListeners();
-      _drainActivity();
+      if (!discarded && !isDisposed && epoch == readEpoch) notifyListeners();
+      if (!discarded && _refreshPending) {
+        _refreshPending = false;
+        unawaited(refresh());
+      }
+      if (!discarded) _drainActivity();
     }
   }
 
@@ -615,181 +768,28 @@ final class DirectMessagesModule extends ChangeNotifier {
     bool quiet = false,
     bool recoverTarget = true,
   }) async {
-    await _loadHistory(
+    final retry = _readRetryRound.capture();
+    final result = await loadHistory(
       older: older,
       newer: newer,
       quiet: quiet,
       recoverTarget: recoverTarget,
     );
+    if (result == DirectMessageReceiveResult.skipped) {
+      _readRetryRound.schedule(retry, directoryOnly: false);
+      _drainActivity();
+    }
   }
 
-  Future<bool> _loadHistory({
-    bool older = false,
-    bool newer = false,
-    bool quiet = false,
-    bool recoverTarget = true,
-  }) async {
-    if (_disposed || busy || selected == null) return false;
-    if (older && !hasOlder) return false;
-    final target = selected!;
-    final epoch = quiet ? _epoch : ++_epoch;
-    var succeeded = false;
-    final before = older && messages.isNotEmpty ? messages.first.sequence : 0;
-    final after = newer && messages.isNotEmpty ? messages.last.sequence : 0;
-    if (!quiet) {
-      busy = true;
-      error = null;
-      readError = null;
-      _readRef = null;
-      _readThrough = 0;
-      _readAttempt = null;
-      notifyListeners();
-    }
-    try {
-      final page = await port.history(target.ref, before: before, after: after);
-      if (_disposed || epoch != _epoch) return false;
-      if (page.ref != target.ref ||
-          page.messages.any(
-            (m) => (before > 0 && m.sequence >= before) || m.sequence <= after,
-          )) {
-        throw const DirectReadFailure('data_invalid');
-      }
-      var merged = before > 0
-          ? [...page.messages, ...messages]
-          : after > 0
-          ? [...messages, ...page.messages]
-          : page.messages;
-      final trimmed = (after > 0 || before > 0) && merged.length > 1000;
-      if (!trimmed && merged.length > 1000) {
-        throw const DirectReadFailure('limit');
-      }
-      if (merged.map((m) => m.id).toSet().length != merged.length ||
-          merged.map((m) => m.sequence).toSet().length != merged.length) {
-        throw const DirectReadFailure('data_invalid');
-      }
-      if (trimmed) {
-        merged = before > 0
-            ? merged.sublist(0, 1000)
-            : merged.sublist(merged.length - 1000);
-      }
-      messages = List.unmodifiable(merged);
-      // History advances the summary; directory/receipts own unread counts.
-      final latest = messages.lastOrNull;
-      if (latest != null) {
-        Conversation advance(Conversation row) =>
-            row.ref != target.ref || latest.time.isBefore(row.time)
-            ? row
-            : Conversation(
-                row.ref,
-                row.name,
-                latest.text,
-                latest.time,
-                row.unread,
-                row.state,
-                avatar: row.avatar,
-                conversationKey: row.conversationKey,
-                gameId: row.gameId,
-                presence: row.presence,
-                lastOnlineDays: row.lastOnlineDays,
-              );
-        rows = List.unmodifiable(rows.map(advance));
-        selected = advance(selected!);
-      }
-      error = null;
-      if (!older) historySyncError = null;
-      if (after == 0) hasOlder = page.hasOlder;
-      if (trimmed && after > 0) hasOlder = true;
-      hasNewer = page.latest > (messages.lastOrNull?.sequence ?? 0);
-      state = page.state;
-      canSend =
-          page.canSend &&
-          const {
-            'none',
-            'friend',
-            'accepted',
-            'request_incoming',
-            'request_outgoing',
-          }.contains(state);
-      // History now carries these sends: drop their local copies (A2).
-      outbox.reconcile(messages);
-      succeeded = true;
-    } catch (e) {
-      if (!_disposed && epoch == _epoch) {
-        // Capabilities expire independently of the conversation. Reacquire only
-        // a unique, Host-issued target with the same scoped identity, and retry
-        // the read once without carrying cursors across capabilities. Never
-        // retry a send or discard the user's draft as part of read recovery.
-        if (!older &&
-            recoverTarget &&
-            _failure(e) == 'target_changed' &&
-            target.conversationKey?.isNotEmpty == true) {
-          try {
-            final directory = await port.directory();
-            if (_disposed || epoch != _epoch) return false;
-            final matches = directory
-                .where((row) => row.conversationKey == target.conversationKey)
-                .toList();
-            if (matches.length == 1 && matches.single.ref != target.ref) {
-              rows = List.unmodifiable(directory);
-              selected = matches.single;
-              // Failed bubbles keep id and time; retries use the new target.
-              outbox.renewReference(matches.single);
-              messages = [];
-              hasOlder = false;
-              hasNewer = false;
-              canSend = false;
-              readError = null;
-              _readRef = null;
-              _readThrough = 0;
-              _readAttempt = null;
-              busy = false;
-              return await _loadHistory(quiet: quiet, recoverTarget: false);
-            }
-          } catch (_) {
-            // Preserve the original identity failure if renewal is unavailable.
-          }
-          if (_disposed || epoch != _epoch) return false;
-        }
-        // A transient background failure cannot revoke a confirmed permission.
-        // Explicit permission/identity failures still clear inaccessible data.
-        if (quiet &&
-            !const {
-              'forbidden',
-              'identity_unavailable',
-              'target_changed',
-            }.contains(_failure(e))) {
-          historySyncError = _failure(e);
-          notifyListeners();
-          return false;
-        }
-        historySyncError = null;
-        error = _failure(e);
-        canSend = false;
-        if (error == 'forbidden' ||
-            error == 'identity_unavailable' ||
-            (error == 'target_changed' && !older)) {
-          messages = [];
-          hasOlder = false;
-          hasNewer = false;
-        }
-      }
-    }
-    if (!_disposed && epoch == _epoch) {
-      if (!quiet) busy = false;
-      notifyListeners();
-    }
-    return succeeded && !_disposed && epoch == _epoch;
-  }
-
-  String _failure(Object e) => e is DirectReadFailure ? e.code : 'unavailable';
   @override
   void dispose() {
+    _readRetryRound.dispose();
     _receivePolling?.dispose();
     _readRetry?.cancel();
-    _confirmedSendHint?.cancel();
+    _draft.dispose();
     outbox.dispose();
-    _disposed = true;
-    _epoch++;
+    isDisposed = true;
+    readEpoch++;
     port.cancel();
     unawaited(_subscription.cancel());
     unawaited(_activity?.cancel());

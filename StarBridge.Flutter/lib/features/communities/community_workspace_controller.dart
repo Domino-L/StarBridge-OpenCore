@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../shared/remote_image_disk_cache.dart';
+import '../common/organization_activity_frost.dart';
 import 'communities_module.dart';
 import 'community_workspace_port.dart';
 import 'community_avatar_cache.dart';
@@ -21,11 +23,13 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     DateTime Function()? now,
     this.readWorkspace,
     this.attention,
+    this.activityImageCache,
   }) : _now = now ?? DateTime.now {
     _subscription = port.invalidations.listen((_) => invalidate());
     attention?.addListener(_attentionChanged);
   }
   final CommunityChatAttention? attention;
+  final RemoteImageDiskCache? activityImageCache;
   int get chatUnreadCount =>
       attention?.count(targetRef) ?? _chat?.unreadCount ?? 0;
 
@@ -269,6 +273,11 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   }
 
   final Map<String, Uint8List> _images = {};
+  // Same-organization reference renewal re-reads the decorations; the last
+  // bytes stay on screen until the new read settles, so the banner, logo and
+  // background never blank out for a frame (build112 feedback).
+  final Map<String, Uint8List> _staleDecorations = {};
+  static const _decorations = {'logo', 'banner', 'background'};
   final Set<String> _pendingImages = {}, _failedImages = {};
   int _downloadableEpoch = 0;
   bool _downloadablePaused = false;
@@ -281,6 +290,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     _downloadablePaused = paused;
     _downloadableEpoch++;
     _downloadableReferencesStale = true;
+    _staleDecorations.clear();
     for (final key in const ['logo', 'banner', 'background']) {
       _images.remove(key);
       _pendingImages.remove(key);
@@ -291,7 +301,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Uint8List? image(String key) => _images[key];
+  Uint8List? image(String key) => _images[key] ?? _staleDecorations[key];
   bool imageLoading(String key) => _pendingImages.contains(key);
   bool imageFailed(String key) => _failedImages.contains(key);
   String query = '';
@@ -316,10 +326,13 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   static const _recoverySeconds = [3, 6, 12, 24, 30];
   Timer? _recovery;
   int _recoveryAttempt = 0;
+  bool get _transientReadError =>
+      error == 'unavailable' || error == 'readTransient';
+
   void _scheduleRecovery() {
     _recovery?.cancel();
     _recovery = null;
-    if (_closed || error != 'unavailable') return;
+    if (_closed || !_transientReadError) return;
     final seconds =
         _recoverySeconds[_recoveryAttempt.clamp(
           0,
@@ -328,7 +341,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     _recoveryAttempt++;
     _recovery = Timer(Duration(seconds: seconds), () {
       _recovery = null;
-      if (!_closed && !busy && error == 'unavailable') {
+      if (!_closed && !busy && _transientReadError) {
         unawaited(load(silent: true));
       }
     });
@@ -346,7 +359,13 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     await load(silent: true);
   }
 
+  /// 0.7.4 TODO 83: fires whenever the workspace drops its member data, so
+  /// profile pages opened from it withdraw their content.
+  late final Stream<void> memberDataRevocations = _revocations.stream;
+  final _revocations = StreamController<void>.broadcast();
+
   void _clear() {
+    if (!_revocations.isClosed) _revocations.add(null);
     _shipSummaryEpoch++;
     _shipSummaryRead = null;
     _shipSummary = null;
@@ -369,6 +388,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     displayMembers = const [];
     _deferMemberOrder = false;
     _images.clear();
+    _staleDecorations.clear();
     _pendingImages.clear();
     _failedImages.clear();
     mediaFailed = false;
@@ -539,6 +559,15 @@ final class CommunityWorkspaceController extends ChangeNotifier {
       }
       _lastSuccessfulRead = _now();
       final keys = _imageRequests(result).map((request) => request.$1).toSet();
+      _staleDecorations.removeWhere((key, _) => !keys.contains(key));
+      if (renewing) {
+        for (final key in _decorations) {
+          final bytes = _images[key];
+          if (bytes != null && keys.contains(key)) {
+            _staleDecorations[key] = bytes;
+          }
+        }
+      }
       _images.removeWhere(
         (key, _) =>
             !keys.contains(key) ||
@@ -559,7 +588,10 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     } catch (e) {
       if (!_current(epoch)) return;
       error = e is CommunityFailure ? e.code : 'unavailable';
-      if (renewing || error != 'unavailable') {
+      // A failed reference renewal never keeps the old reference's data;
+      // only a transient failure of the same reference retains rows
+      // (0.7.4 #68 build109 fix).
+      if (renewing || !_transientReadError) {
         _epoch++;
         avatars.clear();
         _clear();
@@ -684,7 +716,15 @@ final class CommunityWorkspaceController extends ChangeNotifier {
                 ),
               );
         _checkMedia(epoch);
-        if (currentDecoration() && image != null) _images[key] = image;
+        if (decoration) _staleDecorations.remove(key);
+        if (currentDecoration() && image != null) {
+          _images[key] = image;
+          if (key == 'background' || key == 'banner') {
+            unawaited(
+              prepareOrganizationActivityFrost(image, activityImageCache),
+            );
+          }
+        }
       } catch (e) {
         _checkMedia(epoch);
         // A real authorization withdrawal still applies after an image purge.
@@ -704,6 +744,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
         }
         mediaFailed = true;
         _failedImages.add(key);
+        _staleDecorations.remove(key);
       } finally {
         if (_mediaCurrent(epoch)) _pendingImages.remove(key);
       }
@@ -748,6 +789,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     avatars.dispose();
     _epoch++;
     _clear();
+    unawaited(_revocations.close());
     unawaited(_subscription.cancel());
     // The directory owns the shared port; disposing a workspace must not close it.
     super.dispose();

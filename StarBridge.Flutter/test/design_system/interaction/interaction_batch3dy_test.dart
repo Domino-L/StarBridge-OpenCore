@@ -7,7 +7,6 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.d
 import 'package:starbridge_flutter/features/settings/notification_audio_controller.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_panel.dart';
 import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_common.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
@@ -77,7 +76,7 @@ class _AudioGate implements NotificationAudioPort {
   }
 
   @override
-  Future<String> preview() async {
+  Future<String> preview([String cueId = 'notify.soft']) async {
     previews++;
     return 'played';
   }
@@ -344,7 +343,9 @@ void main() {
         expect(NotificationDraftScope.of(t.element(panel)), same(drafts));
         final scrollFinder = find
             .ancestor(
-              of: find.byType(NotificationLoadingView),
+              // D396: the taller audio panel can push the loading view past
+              // the lazy cache; the panel sits in the same fallback list.
+              of: panel,
               matching: find.byType(Scrollable),
             )
             .first;
@@ -470,7 +471,9 @@ void main() {
         expect(NotificationDraftScope.of(t.element(panel)), same(drafts));
         final scrollFinder = find
             .ancestor(
-              of: find.byType(NotificationLoadingView),
+              // D396: the taller audio panel can push the loading view past
+              // the lazy cache; the panel sits in the same fallback list.
+              of: panel,
               matching: find.byType(Scrollable),
             )
             .first;

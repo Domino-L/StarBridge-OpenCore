@@ -1,6 +1,5 @@
 import 'package:starbridge_flutter/design_system/icons/standard_icon.dart';
 
-import 'dart:io';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -21,11 +20,18 @@ import 'package:starbridge_flutter/features/communities/community_chat_send_port
 import 'package:starbridge_flutter/features/communities/example_communities.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_message_bubble.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
+import 'package:starbridge_flutter/features/common/chat_bubble_skin_source.dart';
 
 import 'community_chat_controller_test.dart' show FakeChat, page;
 import 'community_chat_test.dart' show ChatDetailFake, chatPage;
 import 'community_workspace_view_test.dart' show host;
-import '../friends/social_layout_test.dart' show loadFonts;
+import '../friends/social_layout_test.dart'
+    show
+        chatVisualFile,
+        expectMessageSkin,
+        fixtureChatSkin,
+        fixtureSkinSource,
+        loadFonts;
 
 Future<void> showChat(
   WidgetTester tester,
@@ -36,45 +42,82 @@ Future<void> showChat(
   bool visible = true,
   VoidCallback? onBack,
   CommunityChatController? controller,
+  ChatBubbleSkinSource? skins,
 }) async {
   tester.view.physicalSize = Size(width, 760);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(
-    MaterialApp(
-      locale: locale,
-      supportedLocales: AppStrings.supportedLocales,
-      localizationsDelegates: const [
-        AppStringsDelegate(),
-        ...GlobalMaterialLocalizations.delegates,
-      ],
-      theme: buildStarBridgeTheme(
-        FutureRestraintStyle.resolve(AppearanceMode.dark),
-        locale,
-      ),
-      home: Scaffold(
-        body: TickerMode(
-          enabled: visible,
-          child: RepaintBoundary(
-            key: const ValueKey('chat-capture'),
-            child: CommunityChatPanel(
-              port: port,
-              controller: controller,
-              targetRef: targetRef ?? 'a' * 32,
-              name: 'Northwind 联合组织',
-              onBack: onBack ?? () {},
-            ),
+  final surface = MaterialApp(
+    locale: locale,
+    supportedLocales: AppStrings.supportedLocales,
+    localizationsDelegates: const [
+      AppStringsDelegate(),
+      ...GlobalMaterialLocalizations.delegates,
+    ],
+    theme: buildStarBridgeTheme(
+      FutureRestraintStyle.resolve(AppearanceMode.dark),
+      locale,
+    ),
+    home: Scaffold(
+      body: TickerMode(
+        enabled: visible,
+        child: RepaintBoundary(
+          key: const ValueKey('chat-capture'),
+          child: CommunityChatPanel(
+            port: port,
+            controller: controller,
+            targetRef: targetRef ?? 'a' * 32,
+            name: 'Northwind 联合组织',
+            onBack: onBack ?? () {},
           ),
         ),
       ),
     ),
+  );
+  await tester.pumpWidget(
+    skins == null
+        ? surface
+        : ChatBubbleSkinSourceScope(source: skins, child: surface),
   );
   await tester.pumpAndSettle();
 }
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets('organization chat selects skin by sender reference', (
+    tester,
+  ) async {
+    final media = ChatDetailFake();
+    final payload = chatPage();
+    final template = Map<String, Object?>.from(
+      (payload['messages'] as List).first as Map,
+    );
+    payload['messages'] = [
+      for (var i = 1; i <= 2; i++)
+        {
+          ...template,
+          'sequence': i,
+          'messageRef': i.toRadixString(16).padLeft(32, '0'),
+          'senderRef': i == 1 ? 'c' * 32 : 'd' * 32,
+          'isSelf': false,
+          'hasAvatar': false,
+          'hasAttachment': false,
+          'text': 'Appearance fixture $i',
+        },
+    ];
+    payload['oldestSequence'] = 1;
+    payload['latestSequence'] = 2;
+    payload['unreadCount'] = 0;
+    payload['hasOlder'] = false;
+    media.pageOverride = CommunityChatPage.parse(payload);
+    final source = fixtureSkinSource('c' * 32);
+    addTearDown(source.dispose);
+    await showChat(tester, media, skins: source);
+    expectMessageSkin(tester, 'Appearance fixture 1', fixtureChatSkin);
+    expectMessageSkin(tester, 'Appearance fixture 2', null);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('polling an already loaded empty chat stays silent', (
     tester,
   ) async {
@@ -222,7 +265,9 @@ void main() {
       await tester.runAsync(() async {
         final image = await boundary.toImage();
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        final file = File('build/test-artifacts/community-chat-example.png');
+        final file = chatVisualFile(
+          'build/test-artifacts/community-chat-example.png',
+        );
         await file.parent.create(recursive: true);
         await file.writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
@@ -368,10 +413,12 @@ void main() {
               ? copy.$2
               : copy.$1;
           expect(find.text(text), findsOneWidget);
-          expect(port.receipts, [12]);
+          // A lapsed reference is reread and retried once before the notice.
+          final tries = error == 'refreshRequired' ? [12, 12] : [12];
+          expect(port.receipts, tries);
           await tester.pump(const Duration(seconds: 4));
           await tester.pumpAndSettle();
-          expect(port.receipts, [12]);
+          expect(port.receipts, tries);
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox());
         },
@@ -428,9 +475,9 @@ void main() {
         await tester.runAsync(() async {
           final image = await boundary.toImage();
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          await Directory('build').create(recursive: true);
-          await File('build/community-local-send-ui.png')
-              .writeAsBytes(bytes!.buffer.asUint8List());
+          final file = chatVisualFile('build/community-local-send-ui.png');
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(bytes!.buffer.asUint8List());
           image.dispose();
         });
       }
@@ -465,9 +512,9 @@ void main() {
     await tester.runAsync(() async {
       final image = await boundary.toImage();
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await Directory('build').create(recursive: true);
-      await File('build/community-chat-ui.png')
-          .writeAsBytes(bytes!.buffer.asUint8List());
+      final file = chatVisualFile('build/community-chat-ui.png');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
     });
     expect(tester.takeException(), isNull);

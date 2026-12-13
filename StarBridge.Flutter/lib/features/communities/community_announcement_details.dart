@@ -20,14 +20,17 @@ import 'community_announcements_controller.dart';
 import 'community_announcements_copy.dart';
 import 'community_announcements_port.dart';
 import 'community_workspace_image.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class CommunityAnnouncementDetails extends StatefulWidget {
   const CommunityAnnouncementDetails({
     required this.model,
     required this.entry,
+    this.summaryBuilder,
     super.key,
   });
   final CommunityAnnouncementsController model;
+  final Widget Function(BuildContext, CommunityAnnouncement)? summaryBuilder;
   final CommunityAnnouncement entry;
   @override
   State<CommunityAnnouncementDetails> createState() =>
@@ -227,6 +230,9 @@ class _CommunityAnnouncementDetailsState
         widget.entry,
         _authorSurfaceOwner,
       );
+      if (widget.summaryBuilder case final summary?) {
+        return summary(context, entry);
+      }
       final detail = _loadedDetail;
       final legacyPixelsAllowed = !widget.model.usesOfficialAuthorProjection;
       final authorAllowed =
@@ -390,9 +396,13 @@ class CommunityAnnouncementDetailsBody extends StatelessWidget {
         SelectableText(
           item.title,
           style: Theme.of(context).textTheme.titleLarge,
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
         const SizedBox(height: 16),
-        SelectableText(item.content.isEmpty ? t('emptyBody') : item.content),
+        SelectableText(
+          item.content.isEmpty ? t('emptyBody') : item.content,
+          contextMenuBuilder: starBridgeTextContextMenu,
+        ),
         const Divider(height: 30),
         _person(context, t('author'), item.author, author),
         _person(context, t('editor'), item.editor, editor),

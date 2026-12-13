@@ -27,6 +27,18 @@ class StarBridgeRemovableChipGroup extends StatefulWidget {
 
 class _GroupState extends State<StarBridgeRemovableChipGroup> {
   final _focus = <String, FocusNode>{};
+
+  @override
+  void initState() {
+    super.initState();
+    KeyboardModality.retain();
+    KeyboardModality.listenable.addListener(_modalityChanged);
+  }
+
+  void _modalityChanged() {
+    if (mounted) setState(() {});
+  }
+
   InteractionSource _nativeSource = InteractionSource.keyboard;
   FocusNode node(String id) => _focus.putIfAbsent(id, () {
     final focus = FocusNode(debugLabel: 'remove-$id');
@@ -65,6 +77,8 @@ class _GroupState extends State<StarBridgeRemovableChipGroup> {
 
   @override
   void dispose() {
+    KeyboardModality.listenable.removeListener(_modalityChanged);
+    KeyboardModality.release();
     for (final f in _focus.values) {
       f.dispose();
     }
@@ -117,7 +131,10 @@ class _GroupState extends State<StarBridgeRemovableChipGroup> {
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(14),
-                        border: node(c.id).hasFocus
+                        // Keyboard focus only: a click focuses the chip
+                        // too, and its frame must not stay (反馈 12 同类).
+                        border:
+                            node(c.id).hasFocus && KeyboardModality.showsFocus
                             ? Border.all(
                                 color: data.palette.focusRing,
                                 width: 2,

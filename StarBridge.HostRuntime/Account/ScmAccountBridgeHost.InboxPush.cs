@@ -5,7 +5,7 @@ internal sealed partial class ScmAccountBridgeHost
     private long _inboxPushGeneration = -1;
     private long _inboxScmRevision;
     private sealed record ScmInboxPage(long Generation, long Revision, DateTimeOffset ReadAt,
-        Core.TrustSafety.NotificationItemContract[] Items);
+        Auth.OAuthPkceClient.NotificationMessagePage Page);
     private ScmInboxPage? _inboxScmPage;
     internal event Action<long, bool>? InboxChanged;
     internal bool InboxPushHealthy => !_disposed && !_reauthorizationRequired && !_credentialTemporarilyUnavailable &&
@@ -35,20 +35,27 @@ internal sealed partial class ScmAccountBridgeHost
         }
     }
 
-    private async Task<Core.TrustSafety.NotificationItemContract[]> ReadScmInboxPageAsync(
-        Auth.ScmOAuthSession session, Func<bool> current, bool allowCache, CancellationToken token)
+    private bool? HallInboxReady(long connection, Auth.ScmOAuthSession? session, MergedInbox inbox) =>
+        connection != 0 && connection == HallInboxConnection &&
+        session?.Capabilities.Contains("profile.read", StringComparer.Ordinal) == true &&
+        inbox.Sources.Scm.Ok ? true : null;
+
+    private async Task<Auth.OAuthPkceClient.NotificationMessagePage> ReadScmInboxPageAsync(
+        Auth.ScmOAuthSession session, int page, Func<bool> current, bool allowCache, CancellationToken token)
     {
         var generation = Generation;
         var revision = Interlocked.Read(ref _inboxScmRevision);
         var cached = Volatile.Read(ref _inboxScmPage);
         var age = cached is null ? TimeSpan.MaxValue : DateTimeOffset.UtcNow - cached.ReadAt;
-        if (allowCache && InboxPushHealthy && cached?.Generation == generation && cached.Revision == revision &&
-            age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(5)) return cached.Items;
-        var items = await _oauth.ReadNotificationMessagesAsync(session, current, token, _realtimeGate).ConfigureAwait(false);
+        // Either push channel that delivers SCM station messages keeps the page warm:
+        // the HK account socket (0.7.3 meaning of scmPushHealthy) or the SCM hall inbox.
+        if (page == 1 && allowCache && (InboxPushHealthy || HallInboxConnection != 0) && cached?.Generation == generation && cached.Revision == revision &&
+            age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(5)) return cached.Page;
+        var result = await _oauth.ReadNotificationMessagePageAsync(session, page, current, token, _realtimeGate).ConfigureAwait(false);
         // A push during the read must still force the next read back to REST.
-        if (current() && generation == Generation && revision == Interlocked.Read(ref _inboxScmRevision))
-            Volatile.Write(ref _inboxScmPage, new(generation, revision, DateTimeOffset.UtcNow, items));
-        return items;
+        if (page == 1 && current() && generation == Generation && revision == Interlocked.Read(ref _inboxScmRevision))
+            Volatile.Write(ref _inboxScmPage, new(generation, revision, DateTimeOffset.UtcNow, result));
+        return result;
     }
 
     // Polling fallback (hotfix 10-29): a new unread trade station message found by a REST read

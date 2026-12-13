@@ -1,3 +1,5 @@
+using StarBridge.Core.Achievements;
+
 namespace StarBridge.HostRuntime.Achievements;
 
 // Exact names from scm_holiday_art.dart; no numeric-id guesses or remote image loads.
@@ -29,22 +31,9 @@ internal static class ScmAchievementPresentation
     internal static bool ValidId(string? id) => id is { Length: > 4 and <= 24 } && id.StartsWith("scm-", StringComparison.Ordinal) &&
         long.TryParse(id.AsSpan(4), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) &&
         number > 0 && id == $"scm-{number}";
-    // Same cleanup as scmDisplayTitle: whitespace, symbols (So/Sk, emoji as
-    // whole code points), U+FE0F and × * · • - – — _ ~ | at either end only.
-    internal static string? DisplayTitle(string? raw)
-    {
-        if (raw is null) return null;
-        var runes = raw.EnumerateRunes().ToList();
-        static bool Mark(System.Text.Rune rune) => System.Text.Rune.IsWhiteSpace(rune) ||
-            System.Text.Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.OtherSymbol or System.Globalization.UnicodeCategory.ModifierSymbol ||
-            rune.Value is 0xFE0F or '×' or '*' or '·' or '•' or '-' or '–' or '—' or '_' or '~' or '|';
-        var start = 0; var end = runes.Count;
-        while (start < end && Mark(runes[start])) start++;
-        while (end > start && Mark(runes[end - 1])) end--;
-        return start == end ? null : string.Concat(runes.Skip(start).Take(end - start).Select(r => r.ToString()));
-    }
+    internal static string? DisplayTitle(string? raw) => ScmAchievementKey.DisplayTitle(raw);
     internal static string DisplayName(ScmAchievementItem item) =>
-        (DisplayTitle(item.Title) ?? item.Name).Replace('\n', ' ').Replace('\t', ' ');
+        DisplayTitle(item.Title) ?? item.Name;
     // Art matches the display name exactly, never a substring, as
     // scm_holiday_art.dart does. Holiday and limited-event rows ignore a trailing
     // ! or ！ (SCM writes 春节欢庆！); a holiday row with a limited-event title

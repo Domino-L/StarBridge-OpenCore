@@ -20,7 +20,7 @@ internal static partial class FirstUseModeTests
         await Case("final receipt storage failure preserves pending intent after real sign-out", FailedReceipt);
         await Case("unchecked sessions remain blocked, not acknowledged or restored", Unchecked);
         await Case("stale requests and temporary transport errors cannot switch modes", StaleAndNetwork);
-        await Case("corrupt and strict mode documents block automatic account startup and remain intact", InvalidDocuments);
+        await Case("strict mode reads reject invalid documents without modifying their bytes", InvalidDocuments);
         await Case("mode CAS, commit guards and busy writers preserve prior intent", StoreGuards);
         await Case("online return suppresses both credential authorities until explicit fresh login", FreshSignInPolicy);
         await Case("external intent changes and disposed runtimes invalidate old local sources", SourceInvalidation);
@@ -369,6 +369,8 @@ internal static partial class FirstUseModeTests
         using var f = new LocalAccountStopTests.Fixture(sampling: true);
         await AccountBridgeRuntime.CreateWithFirstUseModeAsync(f.Root, _ => Task.FromResult(f.Runtime));
         var mode = f.Runtime.FirstUseMode!;
+        using (var newDevicePublic = mode.PublicNetwork.Enter())
+            Require(newDevicePublic is not null, "Unchosen mode admits public traffic");
         var switched = await mode.ApplyLocalAsync(0, Op(), f.Host.Generation).WaitAsync(FirstUseTestWait.Bound);
         Require(switched is { State: "local", ActiveMode: "local", PublicationSuspended: true, Revision: 2 } &&
             mode.LocalMode().Active && f.Vault.Deleted && f.Host.CurrentContext is null &&
@@ -382,6 +384,10 @@ internal static partial class FirstUseModeTests
             "public product factory uses the same startup policy before SCM configuration");
         var blocked = await f.Runtime.DispatchAsync(Request(f, "account.login"));
         Require(blocked.Response.Error?.Code == "account.local_mode", "old account admission cannot be reopened");
+        using (var localPublic = mode.PublicNetwork.Enter())
+        using (var localAccount = mode.DeviceNetwork.Enter())
+            Require(localPublic is not null && localAccount is null, "Confirmed local admits only public traffic");
+        await HelpSupportTests.LocalPublicEndpoints(mode.PublicNetwork, f.Root);
         var traffic = f.Transport.AllRequests; var loads = f.Vault.Loads;
         using var cold = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(f.Root, NoOnline);
         Require(cold.FirstUseMode!.Current is { State: "local", PublicationSuspended: true } &&
@@ -409,6 +415,9 @@ internal static partial class FirstUseModeTests
         {
             Require(cold.FirstUseMode!.Current.State == "recoveryRequired" && !cold.FirstUseMode.LocalMode().Active &&
                 cold.FirstUseOverlaySource!.Capture()!.Read().State == "unavailable", "pending cold mode is not a fabricated completion");
+            using var publicWork = cold.PublicNetwork.Enter();
+            using var accountWork = cold.DeviceNetwork.Enter();
+            Require(publicWork is not null && accountWork is null, "Recovery-required admits public traffic while blocking account work");
             Expect("firstUse.mode_receipt_required", () => cold.FirstUseMode.RequestOnline(1, Op()));
         }
         var rejected = await f.Runtime.DispatchAsync(Request(f, "account.getCurrent"));
@@ -553,7 +562,7 @@ internal static partial class FirstUseModeTests
         f.RequireLocalStateUnchanged();
     }
 
-    private static async Task InvalidDocuments()
+    private static Task InvalidDocuments()
     {
         using var f = new LocalAccountStopTests.Fixture();
         Directory.CreateDirectory(Path.GetDirectoryName(ModePath(f.Root))!);
@@ -569,11 +578,11 @@ internal static partial class FirstUseModeTests
                 Encoding.UTF8.GetBytes(document), Encoding.UTF8.GetBytes("StarBridge.first-use-mode.v1"), DataProtectionScope.CurrentUser);
             File.WriteAllBytes(ModePath(f.Root), bytes);
             Expect("firstUse.mode_read_failed", () => new FirstUseModeStore(f.Root).Read());
-            using var cold = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(f.Root, NoOnline);
-            Require(cold.FirstUseMode!.Current.State == "unavailable" && !cold.FirstUseMode.LocalMode().Active &&
-                File.ReadAllBytes(ModePath(f.Root)).SequenceEqual(bytes), "invalid mode cannot be interpreted as a fresh install or cleared");
+            Require(File.ReadAllBytes(ModePath(f.Root)).SequenceEqual(bytes),
+                "A strict store read rejects invalid intent without modifying it; startup quarantine is tested separately");
         }
         f.RequireLocalStateUnchanged();
+        return Task.CompletedTask;
     }
 
     private static Task StoreGuards()

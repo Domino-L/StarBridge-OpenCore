@@ -19,8 +19,6 @@ class OverlayWorkspaceHotkeyCard extends StatefulWidget {
     this.defaultBinding = 'Alt+O',
     this.enabledLabel,
     this.embedded = false,
-    this.onRegisterHotKeyChanged,
-    this.registrationFailures,
     super.key,
   });
 
@@ -32,9 +30,6 @@ class OverlayWorkspaceHotkeyCard extends StatefulWidget {
   final bool embedded;
 
 
-  /// Shown only when the Host reports the choice and a caller saves it.
-  final ValueChanged<bool>? onRegisterHotKeyChanged;
-  final String? registrationFailures;
 
   @override
   State<OverlayWorkspaceHotkeyCard> createState() =>
@@ -74,18 +69,8 @@ class _OverlayWorkspaceHotkeyCardState
     }
     if (_modifierKeys.contains(event.logicalKey)) return KeyEventResult.handled;
 
-    final key = event.logicalKey.keyLabel.trim().toUpperCase();
-    final isFunctionKey = RegExp(r'^F(?:[1-9]|1[0-2])$').hasMatch(key);
-    final isLetterOrDigit = RegExp(r'^[A-Z0-9]$').hasMatch(key);
-    final keyboard = HardwareKeyboard.instance;
-    final modifiers = <String>[
-      if (keyboard.isControlPressed) 'Ctrl',
-      if (keyboard.isAltPressed) 'Alt',
-      if (keyboard.isShiftPressed) 'Shift',
-      if (keyboard.isMetaPressed) 'Win',
-    ];
-    if ((!isFunctionKey && modifiers.isEmpty) ||
-        (!isFunctionKey && !isLetterOrDigit)) {
+    final binding = captureOverlayHotkey(event);
+    if (binding == null) {
       setState(
         () => _captureError = _copy(
           context,
@@ -95,7 +80,7 @@ class _OverlayWorkspaceHotkeyCardState
       return KeyEventResult.handled;
     }
 
-    widget.onBindingChanged([...modifiers, key].join('+'));
+    widget.onBindingChanged(binding);
     setState(() {
       _capturing = false;
       _captureError = null;
@@ -211,7 +196,7 @@ class _OverlayWorkspaceHotkeyCardState
               ),
             ),
           );
-          final enabledSwitch = StarBridgeSwitch.tile(
+          final enabled = StarBridgeSwitch.tile(
             key: const Key('overlay-hotkey-enabled'),
             label:
                 widget.enabledLabel ??
@@ -220,30 +205,6 @@ class _OverlayWorkspaceHotkeyCardState
             value: widget.hotkey.enabled,
             onChanged: widget.onEnabledChanged,
           );
-          final registered = widget.hotkey.registerHotKey;
-          final enabled = registered == null || widget.onRegisterHotKeyChanged == null
-              ? enabledSwitch
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    enabledSwitch,
-                    SizedBox(height: tokens.space.xs),
-                    StarBridgeSwitch.tile(
-                      key: const Key('overlay-hotkey-register'),
-                      label: _copy(context, 'overlay.workspace.registerHotKey'),
-                      subtitle: [
-                        _copy(context, 'overlay.workspace.registerHotKey.help'),
-                        if (widget.registrationFailures case final failures?)
-                          _copy(
-                            context,
-                            'overlay.workspace.registerHotKey.failed',
-                          ).replaceAll('{keys}', failures),
-                      ].join('\n'),
-                      value: registered,
-                      onChanged: widget.onRegisterHotKeyChanged,
-                    ),
-                  ],
-                );
           if (constraints.maxWidth < 640) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -310,3 +271,24 @@ String _hotkeyState(BuildContext context, String state) => _copy(
 
 String _copy(BuildContext context, String key) =>
     AppStrings.of(context).text(key);
+
+bool isOverlayHotkeyModifier(LogicalKeyboardKey key) =>
+    _OverlayWorkspaceHotkeyCardState._modifierKeys.contains(key);
+
+String? captureOverlayHotkey(KeyDownEvent event) {
+  final key = event.logicalKey.keyLabel.trim().toUpperCase();
+  final isFunctionKey = RegExp(r'^F(?:[1-9]|1[0-2])$').hasMatch(key);
+  final isLetterOrDigit = RegExp(r'^[A-Z0-9]$').hasMatch(key);
+  final keyboard = HardwareKeyboard.instance;
+  final modifiers = <String>[
+    if (keyboard.isControlPressed) 'Ctrl',
+    if (keyboard.isAltPressed) 'Alt',
+    if (keyboard.isShiftPressed) 'Shift',
+    if (keyboard.isMetaPressed) 'Win',
+  ];
+  if ((!isFunctionKey && modifiers.isEmpty) ||
+      (!isFunctionKey && !isLetterOrDigit)) {
+    return null;
+  }
+  return [...modifiers, key].join('+');
+}

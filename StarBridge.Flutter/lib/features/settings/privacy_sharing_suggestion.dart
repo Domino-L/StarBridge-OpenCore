@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'help_support_action.dart';
@@ -14,10 +15,10 @@ Future<bool> confirmPrivacySharingSuggestion(
   String t(String key) => strings.text('settings.privacy.suggestion.$key');
   return await showStarBridgeDialog<bool>(
         context,
-        builder: (context) => AlertDialog(
+        builder: (context) => StarBridgeAlertDialog(
           key: const Key('privacy-sharing-suggestion-dialog'),
           scrollable: true,
-          title: Text(t('confirmTitle')),
+          title: t('confirmTitle'),
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -31,13 +32,12 @@ Future<bool> confirmPrivacySharingSuggestion(
             ],
           ),
           actions: [
-            HelpSupportAction(
+            StarBridgeDialogAction.close(
+              label: t('cancel'),
               controlKey: const Key('privacy-sharing-suggestion-cancel'),
-              onActivate: (source) =>
-                  dismissStarBridgeDialog<bool>(context, source: source),
-              child: Text(t('cancel')),
             ),
-            HelpSupportAction(
+            StarBridgeDialogAction(
+              label: t('confirm'),
               controlKey: const Key('privacy-sharing-suggestion-confirm'),
               kind: StarBridgeActionKind.primary,
               onActivate: (source) => dismissStarBridgeDialog<bool>(
@@ -45,7 +45,6 @@ Future<bool> confirmPrivacySharingSuggestion(
                 source: source,
                 result: true,
               ),
-              child: Text(t('confirm')),
             ),
           ],
         ),

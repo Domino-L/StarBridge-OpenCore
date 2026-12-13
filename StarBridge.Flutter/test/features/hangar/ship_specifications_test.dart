@@ -269,7 +269,10 @@ void main() {
     final port = Port()..available = false;
     await tester.pumpWidget(panel(port));
     expect(port.requests, isEmpty);
-    expect(find.text('Connect to view SCM specifications.'), findsOneWidget);
+    expect(
+      find.text('SCM specifications are temporarily unavailable.'),
+      findsOneWidget,
+    );
     for (final state in ['notFound', 'ambiguous']) {
       final next = Port();
       await tester.pumpWidget(panel(next));
@@ -362,7 +365,7 @@ void main() {
   );
 
   test(
-    'bridge sends a model read only and denies offline or retired generation',
+    'bridge sends a public model read without account, also when signed out',
     () async {
       final connection = SpecificationConnection();
       final session = BridgeClientSession(
@@ -381,18 +384,14 @@ void main() {
         'model': 'Anvil Carrack',
         'refresh': false,
       });
-      expect(request.accountContext?.subject, 'owner');
-      final count = connection.requests.length;
-      await expectLater(
-        BridgeLocalHangar.offline(session, 1).specificationsFor(ship),
-        throwsA(isA<LocalHangarFailure>()),
-      );
-      session.advanceGeneration(8);
-      await expectLater(
-        port.specificationsFor(ship),
-        throwsA(isA<LocalHangarFailure>()),
-      );
-      expect(connection.requests, hasLength(count));
+      // D537: specifications are public; no account context is sent.
+      expect(request.accountContext, isNull);
+      final signedOut = await BridgeLocalHangar.offline(
+        session,
+        1,
+      ).specificationsFor(ship);
+      expect(signedOut.groups.single.fields.single.value, '0');
+      expect(connection.requests.last.accountContext, isNull);
     },
   );
 
@@ -434,7 +433,8 @@ void main() {
         developmentFixturePath(
           const String.fromEnvironment(
             'SHIP_SPEC_REVIEW_PATH',
-            defaultValue: '.artifacts/scm-ship-details-20261015/detail-review.png',
+            defaultValue:
+                '.artifacts/scm-ship-details-20261015/detail-review.png',
           ),
         ),
       );

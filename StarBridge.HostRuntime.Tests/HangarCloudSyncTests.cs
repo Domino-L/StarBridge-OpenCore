@@ -15,6 +15,7 @@ internal static class HangarCloudSyncTests
     public static async Task Verify()
     {
         ArchiveCarriesBusinessFieldsOnly();
+        OwnArchiveFieldNamesPassTheCredentialCheck();
         RestoreWritesOnlyIntoANeverSavedHangarInTheNormalFormat();
         SettingsDefaultOnAndSurviveDamage();
         await UploadsTheLocalHangarAfterSavesAndLocalWinsAConflict();
@@ -89,6 +90,37 @@ internal static class HangarCloudSyncTests
         Require(condition(), message);
     }
 
+    // Every field name this version writes, with every optional field filled, is clear of the credential-like parts
+    // the reader rejects: our own backups can never trip the check. (The field set is fixed by the archive records.)
+    private static void OwnArchiveFieldNamesPassTheCredentialCheck()
+    {
+        var now = DateTimeOffset.UtcNow.AddMinutes(-5);
+        LocalHangarShip Full(string pledge, DateTimeOffset? removed) => new(Guid.NewGuid().ToString("N"), pledge, "Carrack",
+            "Anvil Aerospace", "acquired", now.AddDays(-1), RemovedAt: removed, IsFavorite: true, Nickname: "Example",
+            Notes: "Example notes", OfficialName: "Example Name");
+        var snapshot = new LocalHangarSnapshot(3, now, "op", [Full("pledge-1", null)], true, [Full("pledge-2", now)], now);
+        using var archive = JsonDocument.Parse(HangarArchive.Serialize(HangarArchive.FromSnapshot(snapshot)));
+        var names = new List<string>();
+        void Collect(JsonElement element)
+        {
+            if (element.ValueKind == JsonValueKind.Object)
+                foreach (var property in element.EnumerateObject()) { names.Add(property.Name); Collect(property.Value); }
+            else if (element.ValueKind == JsonValueKind.Array)
+                foreach (var item in element.EnumerateArray()) Collect(item);
+        }
+        Collect(archive.RootElement);
+        Require(names.Distinct().Count() >= 14, "the full archive writes every optional field: " + string.Join(",", names.Distinct()));
+        Require(!names.Any(name => new[] { "cookie", "token", "password", "session", "authorization" }
+                .Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase))),
+            "own archive field names stay clear of credential-like parts");
+        var diagnostics = new List<string>();
+        var previous = HangarArchive.Diagnostic;
+        HangarArchive.Diagnostic = diagnostics.Add;
+        try { Require(HangarArchive.Parse(archive.RootElement).Ships.Single().Nickname == "Example" && diagnostics.Count == 0,
+            "own full archive restores without a diagnostic"); }
+        finally { HangarArchive.Diagnostic = previous; }
+    }
+
     private static void ArchiveCarriesBusinessFieldsOnly()
     {
         var now = DateTimeOffset.UtcNow;
@@ -103,8 +135,39 @@ internal static class HangarCloudSyncTests
             Require(json.Contains(field), "archive keeps " + field);
         var parsed = HangarArchive.Parse(JsonDocument.Parse(json).RootElement);
         Require(parsed.Ships.Single().Nickname == "旗舰" && parsed.Ships.Single().IsFavorite, "archive round trip");
+        // A later version's extra fields are skipped, at the document and the ship level.
+        var later = json.Replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"laterField\":{\"x\":1},")
+            .Replace("\"title\":", "\"laterShipField\":\"x\",\"title\":");
+        Require(later != json && HangarArchive.Parse(JsonDocument.Parse(later).RootElement).Ships.Single().Nickname == "旗舰",
+            "archive from a later version restores with unknown fields skipped");
+        // Sign-in material never rides along: a credential-like field name rejects the whole copy, on the copy or a
+        // ship, in any case, and writes one fixed diagnostic without the field name or value.
+        var diagnostics = new List<string>();
+        var previousDiagnostic = HangarArchive.Diagnostic;
+        HangarArchive.Diagnostic = diagnostics.Add;
+        try
+        {
+            foreach (var forbidden in new[] {
+                         json.Replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"cookies\":\"x\","),
+                         json.Replace("\"title\":", "\"rsiToken\":\"x\",\"title\":"),
+                         json.Replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"PASSWORD\":\"x\","),
+                         json.Replace("\"title\":", "\"SessionId\":\"x\",\"title\":"),
+                         json.Replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"authorizationHeader\":\"x\","),
+                         // The reader takes "Ships" as ships: other spellings of the lists are checked too.
+                         json.Replace("\"ships\":", "\"Ships\":").Replace("\"title\":", "\"rsiCookie\":\"x\",\"title\":"),
+                         json.Replace("\"ships\":[", "\"formerShips\":[{\"id\":\"x\",\"sessionKey\":\"x\"}],\"ships\":["),
+                         json.Replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"meta\":{\"inner\":{\"bearerToken\":\"x\"}},") })
+            {
+                Require(forbidden != json, "fixture inserts the forbidden field");
+                try { HangarArchive.Parse(JsonDocument.Parse(forbidden).RootElement); throw new Exception("hangar cloud: accepted " + forbidden); }
+                catch (LocalHangarStoreException error) when (error.Code == "hangar.archive_invalid") { }
+            }
+        }
+        finally { HangarArchive.Diagnostic = previousDiagnostic; }
+        Require(diagnostics.Count == 8 && diagnostics.All(line => line == "hangar.archive_forbidden_field"),
+            "each credential-like field writes the fixed diagnostic only");
         foreach (var bad in new[] { "{\"schemaVersion\":2,\"partial\":false,\"ships\":[]}",
-                     "{\"schemaVersion\":1,\"partial\":false,\"ships\":[],\"cookies\":\"x\"}", "[]" })
+                     "{\"schemaVersion\":1,\"partial\":false,\"ships\":[{\"id\":\"x\"}]}", "[]" })
         {
             try { HangarArchive.Parse(JsonDocument.Parse(bad).RootElement); throw new Exception("hangar cloud: accepted " + bad); }
             catch (LocalHangarStoreException error) when (error.Code == "hangar.archive_invalid") { }

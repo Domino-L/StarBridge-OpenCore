@@ -9,6 +9,7 @@ import '../../design_system/icons/starbridge_icon.dart';
 import '../../platform/window/window_chrome_port.dart';
 import '../localization/app_strings.dart';
 import '../shell/widgets/window_controls.dart';
+import '../../design_system/appearance/appearance_scope.dart';
 import 'startup_brand_logo.dart';
 import 'startup_session.dart';
 
@@ -219,15 +220,7 @@ class _StartupLoadingPageState extends State<StartupLoadingPage>
         phase == StartupPhase.content ||
         phase == StartupPhase.accountUnavailable ||
         phase == StartupPhase.ready;
-    final pendingRecovery =
-        phase == StartupPhase.accountUnavailable &&
-        widget.session.accountStatus ==
-            StartupAccountStatus.onlineRecoveryRequired;
-    final title = strings.text(
-      pendingRecovery
-          ? 'connection.account.restorePending.title'
-          : 'startup.${phase.name}',
-    );
+    final title = strings.text('startup.${phase.name}');
     return Scaffold(
       key: const Key('startup-loading-page'),
       body: Column(
@@ -294,6 +287,11 @@ class _StartupLoadingPageState extends State<StartupLoadingPage>
                                         : null,
                                     alignment: Alignment.center,
                                     child: FivePartBrandLogo(
+                                      markAsset:
+                                          AppearanceScope.of(context)
+                                              .mark
+                                              ?.startupTransparent ??
+                                          startupLogoAsset,
                                       size: 168,
                                       revealProgress: 1,
                                       spin: _spin,
@@ -323,9 +321,7 @@ class _StartupLoadingPageState extends State<StartupLoadingPage>
                                   const SizedBox(height: 8),
                                   Text(
                                     strings.text(
-                                      pendingRecovery
-                                          ? 'startup.onlineRecovery.detail'
-                                          : phase.failed
+                                      phase.failed
                                           ? 'startup.failure'
                                           : 'startup.wait',
                                     ),
@@ -372,8 +368,7 @@ class _StartupLoadingPageState extends State<StartupLoadingPage>
                                     runSpacing: 12,
                                     alignment: WrapAlignment.center,
                                     children: [
-                                      if (phase.failed && !pendingRecovery ||
-                                          _retrying)
+                                      if (phase.failed || _retrying)
                                         FilledButton.icon(
                                           key: const Key('startup-retry'),
                                           onPressed: _retrying ? null : _retry,
@@ -443,9 +438,7 @@ class _StartupLoadingPageState extends State<StartupLoadingPage>
     final color = switch (state) {
       'done' || 'signedIn' => colors.success,
       'offline' => colors.danger,
-      'failed' ||
-      'reauthorizationRequired' ||
-      'onlineRecoveryRequired' => colors.warning,
+      'failed' || 'reauthorizationRequired' => colors.warning,
       'loading' => colors.stateAccent,
       _ => colors.textSecondary,
     };
@@ -456,9 +449,7 @@ class _StartupLoadingPageState extends State<StartupLoadingPage>
               ? StarBridgeIconSemantic.connected
               : state == 'offline' || state == 'local'
               ? StarBridgeIconSemantic.privacy
-              : state == 'failed' ||
-                    state == 'reauthorizationRequired' ||
-                    state == 'onlineRecoveryRequired'
+              : state == 'failed' || state == 'reauthorizationRequired'
               ? StarBridgeIconSemantic.warning
               : StarBridgeIconSemantic.pending,
           size: 16,

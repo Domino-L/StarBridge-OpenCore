@@ -5,6 +5,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_expandable_text.dart';
+
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../app/localization/app_strings.dart';
@@ -124,9 +126,14 @@ class CommunitySettingsWorkspace extends StatefulWidget {
     this.contextInvalidations,
     this.onWorkspaceChanged,
     this.onNameConfirmed,
+    this.requestedTab,
     super.key,
   });
   final CommunityWorkspacePort port;
+
+  /// A page asked for from outside (the sidebar menu); opened once, when
+  /// that page is offered.
+  final CommunitySettingsRequest? requestedTab;
   final CommunityWorkspace workspace;
   final String targetRef;
   final Uint8List? logo;
@@ -144,6 +151,14 @@ class CommunitySettingsWorkspace extends StatefulWidget {
   @override
   State<CommunitySettingsWorkspace> createState() =>
       CommunitySettingsWorkspaceState();
+}
+
+/// One request to open a settings page (for example `notifications`), used
+/// once by whichever settings page offers it first.
+final class CommunitySettingsRequest {
+  CommunitySettingsRequest(this.tab);
+  final String tab;
+  bool taken = false;
 }
 
 class CommunitySettingsWorkspaceState
@@ -164,6 +179,31 @@ class CommunitySettingsWorkspaceState
   void didChangeDependencies() {
     super.didChangeDependencies();
     _personal = OrganizationPersonalSettings.of(context);
+    // On first show nothing can be lost: open the asked page directly.
+    if (_offeredRequest() case final id?) _selected = id;
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunitySettingsWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Already showing: switch through the normal leave confirmation.
+    if (_offeredRequest() case final id?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_select(id));
+      });
+    }
+  }
+
+  /// The requested page id when not yet taken and offered here. Either way
+  /// the request is used up, so a rebuilt settings page never jumps later
+  /// (a page not offered here, e.g. without notification sources, ends it).
+  String? _offeredRequest() {
+    final request = widget.requestedTab;
+    if (request == null || request.taken) return null;
+    request.taken = true;
+    return _sections.any((entry) => entry.$1 == request.tab)
+        ? request.tab
+        : null;
   }
 
   static const _profileSections = [
@@ -427,12 +467,12 @@ class CommunitySettingsWorkspaceState
         const SizedBox(height: 28),
         Text(t('description'), style: Theme.of(context).textTheme.labelLarge),
         const SizedBox(height: 8),
-        Text(
+        StarBridgeExpandableText(
           workspace.description.isEmpty
               ? t('emptyDescription')
               : workspace.description,
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
+          collapsedLines: 3,
+          viewportShare: .3,
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
@@ -533,6 +573,7 @@ class CommunitySettingsWorkspaceState
     'roles' => CommunityRolesDialog(
       key: _roles,
       embedded: true,
+      activityWorkspace: widget.workspace,
       port: widget.port as CommunityRolesPort,
       targetRef: widget.targetRef,
       onSaved: () {

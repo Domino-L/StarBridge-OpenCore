@@ -85,9 +85,13 @@ class StarBridgeClockField extends StatelessWidget {
     required this.onChanged,
     required this.keyPrefix,
     this.describe,
+    this.minuteSteps = clockMinuteSteps,
     super.key,
   });
   final String value;
+
+  /// The minutes the list offers, besides the current one.
+  final List<int> minuteSteps;
 
   /// Null disables the field.
   final ValueChanged<String>? onChanged;
@@ -108,8 +112,8 @@ class StarBridgeClockField extends StatelessWidget {
     final minute = clock < 0 ? null : clock % 60;
     final twelve = clockUses12Hour(context);
     final minutes = [
-      if (minute != null && !clockMinuteSteps.contains(minute)) minute,
-      ...clockMinuteSteps,
+      if (minute != null && !minuteSteps.contains(minute)) minute,
+      ...minuteSteps,
     ];
     ClockOption option(int at) =>
         describe?.call(at) ?? (nextDay: false, note: null, enabled: true);
@@ -223,7 +227,7 @@ class StarBridgeClockField extends StatelessWidget {
                   list == 'minute' &&
                       v == minute &&
                       minutes.first == v &&
-                      !clockMinuteSteps.contains(v)
+                      !minuteSteps.contains(v)
                   ? clockCopy(context, 'current')
                   : null,
             ),

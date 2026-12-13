@@ -1,3 +1,4 @@
+import 'overlay_workspace_appearance_table.dart';
 import 'overlay_workspace_models.dart';
 
 final class OverlayWorkspaceAppearanceRule {
@@ -5,60 +6,66 @@ final class OverlayWorkspaceAppearanceRule {
     required this.theme,
     required this.startupTransition,
     required this.locksTheme,
-    required this.supportsBloom,
   });
 
   final String theme;
   final String startupTransition;
   final bool locksTheme;
-  final bool supportsBloom;
 }
 
-const overlayWorkspaceAppearanceRules =
+final overlayWorkspaceAppearanceRules =
     <String, OverlayWorkspaceAppearanceRule>{
-      'Default': OverlayWorkspaceAppearanceRule(
+      'Default': const OverlayWorkspaceAppearanceRule(
         theme: 'Default',
         startupTransition: 'BridgeTerminal',
         locksTheme: false,
-        supportsBloom: false,
       ),
-      'NightShadow': OverlayWorkspaceAppearanceRule(
-        theme: 'NightShadow',
-        startupTransition: 'NightShadowFlowField',
-        locksTheme: true,
-        supportsBloom: true,
-      ),
-      'Verdict': OverlayWorkspaceAppearanceRule(
-        theme: 'Verdict',
-        startupTransition: 'VerdictProtocol',
-        locksTheme: true,
-        supportsBloom: true,
-      ),
-      // 0.7.3 visor projection (open core): keeps the chosen palette and
-      // "follow my ship" colours; same startup as the standard appearance.
-      'Visor': OverlayWorkspaceAppearanceRule(
-        theme: 'Default',
-        startupTransition: 'BridgeTerminal',
-        locksTheme: false,
-        supportsBloom: false,
-      ),
+      for (final entry in overlayAppearanceTable)
+        entry.savedSkin: OverlayWorkspaceAppearanceRule(
+          theme: entry.locksTheme ? entry.savedSkin : 'Default',
+          startupTransition: 'BridgeTerminal',
+          locksTheme: entry.locksTheme,
+        ),
     };
 
-/// 0.7.3 overlay v2 (user, 11-07: "之前的外观都暂时隐藏 只留面罩这一个"; "藏，等之后做v2"):
-/// these appearances stay saved and qualified, but the overlay shows the visor
-/// until each is redone for v2. Mirrors OverlaySkinCatalog.HiddenUntilV2.
-const overlayAppearancesHiddenUntilV2 = {
-  'Default',
-  'NightShadow',
-  'Verdict',
-  'HajiCitizen',
-};
+final overlayVisorAppearances = Set<String>.unmodifiable(
+  overlayAppearanceTable
+      .where((entry) => entry.savedSkin != 'Visor')
+      .map((entry) => entry.savedSkin),
+);
 
-/// The appearance the overlay shows: a hidden one shows as the visor. The
-/// saved `skin` is left as it is, so the choice comes back with v2.
+final overlayAppearanceItemIds = Map<String, String>.unmodifiable({
+  for (final entry in overlayAppearanceTable) entry.id: entry.itemId,
+});
+
+final overlayAppearancesHiddenUntilV2 = Set<String>.unmodifiable(
+  {
+    'Default',
+    'NightShadow',
+    'Verdict',
+    'HajiCitizen',
+  }.difference(overlaySelectableAppearanceIds.toSet()),
+);
+
+/// The appearance the overlay shows: a visor appearance chosen on the visor
+/// shows as itself; a hidden one shows as the visor. The saved `skin` is left
+/// as it is, so the choice comes back with v2.
 String overlayWorkspaceShownSkin(OverlayWorkspaceSettings settings) {
   final skin = settings['skin']! as String;
-  return overlayAppearancesHiddenUntilV2.contains(skin) ? 'Visor' : skin;
+  final requested = settings['requestedSkin'];
+  if (skin == 'Visor' && overlayVisorAppearances.contains(requested)) {
+    return requested! as String;
+  }
+  return overlayAppearancesHiddenUntilV2.contains(skin) || skin == 'Verdict'
+      ? 'Visor'
+      : skin;
+}
+
+/// The overlay draws the visor renderer: the visor projection or one of its
+/// appearances (they share the visor's layout and settings).
+bool overlayWorkspaceDrawsVisor(OverlayWorkspaceSettings settings) {
+  final shown = overlayWorkspaceShownSkin(settings);
+  return shown == 'Visor' || overlayVisorAppearances.contains(shown);
 }
 
 OverlayWorkspaceAppearanceRule overlayWorkspaceAppearanceRule(
@@ -74,7 +81,15 @@ OverlayWorkspaceSettings applyOverlayWorkspaceAppearanceAvailability(
   if (appearances.isEmpty) return settings;
   // A hidden appearance is shown as the visor without touching what was saved
   // (skin and requestedSkin), so the next save keeps the user's choice.
-  if (overlayAppearancesHiddenUntilV2.contains(settings['skin'])) {
+  // A visor appearance is kept the same way: when it is not owned (or this
+  // build has none), the overlay draws the visor and the choice stays saved.
+  if (overlayAppearancesHiddenUntilV2.contains(settings['skin']) ||
+      overlayVisorAppearances.contains(settings['skin']) ||
+      (settings['skin'] == 'Visor' &&
+          (overlayAppearancesHiddenUntilV2.contains(
+                settings['requestedSkin'],
+              ) ||
+              overlayVisorAppearances.contains(settings['requestedSkin'])))) {
     return settings;
   }
   final byId = {
@@ -103,6 +118,15 @@ OverlayWorkspaceSettings applyOverlayWorkspaceSettingChange(
   String field,
   Object? value,
 ) {
+  // Choosing a visor appearance saves the visor plus the appearance (no new
+  // appearance ID; see overlayVisorAppearances).
+  if (field == 'skin' && overlayVisorAppearances.contains(value)) {
+    return applyOverlayWorkspaceSettingChange(
+      current,
+      'skin',
+      'Visor',
+    ).withValue('requestedSkin', value);
+  }
   var next = current.withValue(field, value);
   // Choosing the events' side from the list takes them back to that screen
   // edge: their place across (11-12) is measured from the side they had.
@@ -115,32 +139,19 @@ OverlayWorkspaceSettings applyOverlayWorkspaceSettingChange(
     final skin = value! as String;
     final profile = overlayWorkspaceAppearanceRules[skin];
     if (profile != null) {
-      // The native compatibility resolver can infer a skin from its theme.
-      // Clear only appearance-locked themes when explicitly returning to the
-      // standard skin; keep ordinary manufacturer palettes intact.
-      if (skin == 'Default' &&
-          overlayWorkspaceAppearanceRules.values.any(
-            (rule) => rule.locksTheme && rule.theme == current['theme'],
-          )) {
-        next = next.withValue('theme', profile.theme);
+      next = next.withValue('requestedSkin', skin);
+      if (skin != current['skin']) {
+        next = next.withValue(
+          'startupTransitionStyle',
+          profile.startupTransition,
+        );
       }
-      next = next
-          .withValue('requestedSkin', skin)
-          .withValue('startupTransitionFollowOverlayTheme', true)
-          .withValue('startupTransitionStyle', profile.startupTransition);
     }
   }
 
-  final profile = overlayWorkspaceAppearanceRule(next);
-  next = next
-      .withValue('startupTransitionFollowOverlayTheme', true)
-      .withValue('startupTransitionStyle', profile.startupTransition);
-  if (profile.locksTheme) {
-    next = next
-        .withValue('theme', profile.theme)
-        .withValue('autoThemeByShip', false);
-  }
-  return next;
+  // The visor controls its own animation. Keep an older saved animation ID
+  // during unrelated edits so the settings payload still round-trips.
+  return next.withValue('startupTransitionFollowOverlayTheme', true);
 }
 
 bool overlayWorkspaceFieldVisible(
@@ -160,7 +171,7 @@ bool overlayWorkspaceFieldVisible(
   // 11-10 user: settings the visor has no use for are not shown with it
   // ("面罩下隐藏这个开关" for the fleet overview, which the visor shows on top
   // of the members; the name column width and startup style likewise).
-  if (overlayWorkspaceShownSkin(settings) == 'Visor' &&
+  if (overlayWorkspaceDrawsVisor(settings) &&
       const {
         'showSquads',
         'memberNameColumnRatio',
@@ -168,12 +179,10 @@ bool overlayWorkspaceFieldVisible(
       }.contains(field)) {
     return false;
   }
-  // bloom only where the shown appearance has it (11-10: hidden otherwise)
-  if (field == 'nightShadowBloom') {
-    return (appearanceRule ?? overlayWorkspaceAppearanceRule(settings))
-        .supportsBloom;
-  }
   if (field == 'requestedSkin') return false;
+  // Kept in the schema for older hosts and saved presets (archive B); no current
+  // appearance has bloom, so it is never shown.
+  if (field == 'nightShadowBloom') return false;
   if (field == 'startupTransitionFollowOverlayTheme' ||
       field == 'fleetChatScope') {
     return false;
@@ -232,7 +241,15 @@ String? overlayWorkspaceFieldDisabledReason(
   const prefix = 'overlay.workspace.disabled.';
   if (profile.locksTheme &&
       const {'theme', 'autoThemeByShip'}.contains(field)) {
-    return '${prefix}fixedPalette';
+    return overlayWorkspaceShownSkin(settings) == 'Verdict'
+        ? '${prefix}verdictFixedPalette'
+        : '${prefix}fixedPalette';
+  }
+  // 0.7.4 夜影's own switches: dimmed, not hidden, under another look
+  // (effects spec 9; user 11-22 "1可以").
+  if (field == 'visorModuleAtmosphere' &&
+      overlayWorkspaceShownSkin(settings) != 'NightShadow') {
+    return '${prefix}nightShadowOnly';
   }
   if (field.startsWith('crosshair') && settings['showCrosshair'] != true) {
     return '${prefix}crosshair';
@@ -276,12 +293,9 @@ String? overlayWorkspaceFieldDisabledReason(
   }
   // 11-10 user: the visor's message list shows no send time
   if (field == 'chatShowTimestamp' &&
-      overlayWorkspaceShownSkin(settings) == 'Visor' &&
+      overlayWorkspaceDrawsVisor(settings) &&
       settings['chatDisplayMode'] != 'FullScreenBarrage') {
     return '${prefix}visorListTime';
-  }
-  if (field == 'nightShadowBloom' && !profile.supportsBloom) {
-    return '${prefix}bloom';
   }
   if (const {
         'visorSize',
@@ -298,7 +312,7 @@ String? overlayWorkspaceFieldDisabledReason(
         'visorChatWidth',
         'visorHolidayGold',
       }.contains(field) &&
-      overlayWorkspaceShownSkin(settings) != 'Visor') {
+      !overlayWorkspaceDrawsVisor(settings)) {
     return '${prefix}visor';
   }
   if (field == 'visorViewingDistance' &&
@@ -364,4 +378,15 @@ OverlayPresetSources overlayOverviewFollowsMembers(OverlayPresetSources value) {
   return value.forModule(OverlaySourceModule.overview) == members
       ? value
       : value.withModule(OverlaySourceModule.overview, members);
+}
+
+/// The active appearance as drawn, keeping the saved request intact.
+String overlayWorkspaceCurrentAppearanceId(
+  OverlayWorkspaceSettings settings,
+  Iterable<OverlayWorkspaceAppearance> appearances,
+) {
+  final requested = overlayWorkspaceShownSkin(settings);
+  return appearances.any((entry) => entry.id == requested && entry.isAvailable)
+      ? requested
+      : 'Visor';
 }

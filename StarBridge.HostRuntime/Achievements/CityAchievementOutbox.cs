@@ -9,6 +9,7 @@ namespace StarBridge.HostRuntime.Achievements;
 /// <summary>Account-isolated durable observations. Confirmed cities remain as deduplication markers, never local grants.</summary>
 internal sealed class CityAchievementOutbox(string root)
 {
+    private readonly Support.UnchangedFileCache<(State Known, State Unknown)> _cache = new();
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "achievements-city-pending-v1");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { PropertyNameCaseInsensitive = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 8 };
@@ -57,9 +58,9 @@ internal sealed class CityAchievementOutbox(string root)
         Check(_directory, true); Directory.CreateDirectory(_directory);
         var path = Path.Combine(_directory, hash + ".json");
         Check(path + ".lock", false);
-        return new(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        return new(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), _cache);
     }
-    internal sealed class Lease(string path, string hash, FileStream fileLock) : IDisposable
+    internal sealed class Lease(string path, string hash, FileStream fileLock, Support.UnchangedFileCache<(State Known, State Unknown)> cache) : IDisposable
     {
         private readonly string _extraPath = Path.ChangeExtension(path, ".journey-extra-v1.json");
         // Entries a newer build wrote (e.g. a 0.7.4 token after rolling back) are skipped here,
@@ -92,6 +93,12 @@ internal sealed class CityAchievementOutbox(string root)
         {
             Check(Path.GetDirectoryName(recordPath)!, true);
             if (!Check(recordPath, false)) return (State.Empty, State.Empty);
+            return cache.Read(recordPath, () => ReadContent(recordPath), value =>
+                (new(value.Known.Pending.ToArray(), value.Known.Confirmed.ToArray()),
+                    new(value.Unknown.Pending.ToArray(), value.Unknown.Confirmed.ToArray())));
+        }
+        private (State Known, State Unknown) ReadContent(string recordPath)
+        {
             using var stream = new FileStream(recordPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length is <= 0 or > 8192) throw new InvalidDataException();
             var bytes = new byte[(int)stream.Length]; stream.ReadExactly(bytes);

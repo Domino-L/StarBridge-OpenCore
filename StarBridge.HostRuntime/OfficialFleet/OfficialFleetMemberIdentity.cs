@@ -7,13 +7,20 @@ namespace StarBridge.HostRuntime.OfficialFleet;
 // Java resolves registered ownership and viewer-scoped privacy. Raw IDs stay in
 // Native Host; neither display names nor locally calculated hashes prove a link.
 internal sealed record OfficialFleetMemberIdentity(long MemberId, string State,
-    string? BusinessSubjectId = null, string? Callsign = null, string? AvatarImageData = null)
+    string? BusinessSubjectId = null, string? Callsign = null, string? AvatarImageData = null, bool ProfileEntryAllowed = true, bool CallsignModerated = false)
 {
+    internal const string CapabilityHeader = "X-StarBridge-Fleet-Identity";
+    internal const string BlockedEntryCapability = "blocked-entry-v1";
+    internal bool CanMatchRealtime => State == "visible" && BusinessSubjectId is not null;
+    internal bool HasBusinessIdentity => CanMatchRealtime && !CallsignModerated;
+    internal bool IsUnavailable => State == "unavailable";
+    internal bool CanOpenProfile => HasBusinessIdentity && ProfileEntryAllowed;
+
     internal const string Unavailable = "official_fleet.identity_unavailable";
     internal static AccountBridgeHostException Invalid() => new(Unavailable);
 
     internal static IReadOnlyDictionary<long, OfficialFleetMemberIdentity> Parse(
-        JsonElement root, string sourceRef, IReadOnlyCollection<long> requested)
+        JsonElement root, string sourceRef, IReadOnlyCollection<long> requested, bool blockedEntrySupported = false)
     {
         RequireProperties(root, ["schemaVersion", "sourceRef", "members"]);
         if (root.GetProperty("schemaVersion").GetInt32() != 1 ||
@@ -24,10 +31,20 @@ internal sealed record OfficialFleetMemberIdentity(long MemberId, string State,
         var result = new Dictionary<long, OfficialFleetMemberIdentity>();
         foreach (var row in rows.EnumerateArray())
         {
-            RequireProperties(row, ["memberId", "state"], ["businessSubjectId", "callsign", "avatarImageData"]);
+            RequireProperties(row, ["memberId", "state"], ["businessSubjectId", "callsign", "avatarImageData", "profileEntryAllowed"]);
             var id = row.GetProperty("memberId").GetInt64();
             var state = row.GetProperty("state").GetString();
-            if (!expected.Contains(id) || result.ContainsKey(id) || state is not ("unlinked" or "visible" or "restricted"))
+            if (!expected.Contains(id) || result.ContainsKey(id) || (state is not ("unlinked" or "visible" or "restricted") && !(blockedEntrySupported && state == "unavailable")))
+                throw Invalid();
+            if (state == "unavailable")
+            {
+                RequireProperties(row, ["memberId", "state"]);
+                result.Add(id, new(id, state, ProfileEntryAllowed: false));
+                continue;
+            }
+            var blockedEntry = row.TryGetProperty("profileEntryAllowed", out var entry);
+            if (blockedEntry && (!blockedEntrySupported || state != "visible" ||
+                entry.ValueKind != JsonValueKind.False || row.TryGetProperty("businessSubjectId", out _)))
                 throw Invalid();
             var subject = OptionalString(row, "businessSubjectId");
             var callsign = OptionalString(row, "callsign");
@@ -40,14 +57,18 @@ internal sealed record OfficialFleetMemberIdentity(long MemberId, string State,
             }
             else
             {
-                if (subject is not { Length: 71 } || !subject.StartsWith("scm-v1:", StringComparison.Ordinal) ||
-                    subject.AsSpan(7).IndexOfAnyExcept("0123456789abcdef") >= 0 ||
-                    callsign is not { Length: > 0 and <= 128 } || callsign != callsign.Trim() || callsign.Any(char.IsControl))
+                if (!blockedEntry && (subject is not { Length: 71 } || !subject.StartsWith("scm-v1:", StringComparison.Ordinal) ||
+                    subject.AsSpan(7).IndexOfAnyExcept("0123456789abcdef") >= 0))
+                    throw Invalid();
+                // Negotiated Java rows omit a moderated callsign and independently disclose the avatar.
+                if (callsign is null
+                    ? !blockedEntrySupported || row.TryGetProperty("callsign", out _)
+                    : callsign.Length is < 1 or > 128 || callsign != callsign.Trim() || callsign.Any(char.IsControl))
                     throw Invalid();
                 if (avatar is not null && (avatar.Length > 4096 ||
                     RoomAvatarProjection.Normalize(avatar, 3 * 1024) != avatar)) throw Invalid();
             }
-            result.Add(id, new(id, state!, subject, callsign, avatar));
+            result.Add(id, new(id, state!, subject, callsign, avatar, !blockedEntry, state == "visible" && callsign is null));
         }
         return result;
     }

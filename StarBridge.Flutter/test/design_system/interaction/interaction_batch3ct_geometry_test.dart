@@ -49,7 +49,12 @@ class NativeNoticeOracle extends StatelessWidget {
             ),
           ],
         ),
-        Text(example.message, maxLines: 4, overflow: TextOverflow.ellipsis),
+        // 12-05 text fit (user: "空间这么大为什么不放"): a body that fits
+        // within the notice's 40% screen cap shows whole instead of being
+        // cut at four lines. On this 1000px-high screen the example always
+        // fits, so the native layout shows it whole; title and close keep
+        // their geometry.
+        Text(example.message),
       ],
     ),
   );

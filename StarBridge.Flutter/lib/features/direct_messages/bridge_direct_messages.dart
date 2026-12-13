@@ -21,25 +21,39 @@ final class BridgeDirectMessages
         DirectMessageActivityHealthPort,
         DirectMessagePushHealthPort,
         DirectMessageReadScopePort,
+        DirectMessageIdentityPort,
+        DirectMessageDetachPort,
         DirectViewerAvatarPort,
         DirectMessageSender,
+        DirectMessageReplyPort,
+        DirectMessageTradePort,
         DirectReadReceiptPort {
-  BridgeDirectMessages(this.session, {this._ownAvatar}) {
+  BridgeDirectMessages(this.session, {this._ownAvatar})
+    : _identity = _identities[session] ??= _BridgeDirectMessageIdentity() {
+    _identityChanges = _identity.changes.stream.listen((event) {
+      if (!_closed) _events.add(event);
+    });
     _subscription = session.events.listen(
       (event) {
+        if (event.sessionGeneration != session.activeGeneration) return;
         if (event.name == 'account.changed' ||
             event.name == 'account.avatarChanged' ||
             event.name == 'bootstrap.invalidated') {
+          if (event.name != 'account.avatarChanged') _identity.reset(event);
+          _accountEpoch++;
+          _identityEpoch++;
           cancel();
-          _events.add(null);
+          _events.add(DirectMessageInvalidation.refresh);
         }
       },
       onDone: () {
-        if (!_closed) _events.add(null);
+        if (!_closed) _events.add(DirectMessageInvalidation.refresh);
       },
     );
   }
+  static final _identities = Expando<_BridgeDirectMessageIdentity>();
   final BridgeClientSession session;
+  final _BridgeDirectMessageIdentity _identity;
   @override
   DirectMessageReadScope? get readScope =>
       _closed || session.isClosed || session.connectionModeChanging
@@ -80,25 +94,43 @@ final class BridgeDirectMessages
           .where((targets) => targets != null)
           .map((targets) => targets!);
   @override
-  bool get activityHealthy => socialActivityHealthy(session);
+  bool get activityHealthy => coreEnabled || socialActivityHealthy(session);
   @override
-  bool get pushHealthy => directMessagePushHealthy(session);
+  bool get pushHealthy => !coreEnabled && directMessagePushHealthy(session);
+  @override
+  bool get coreEnabled =>
+      session.hostCapabilities.contains('directMessages.core');
+  @override
+  bool get supportsTradeContext => coreEnabled && supportsSending;
   final String? Function()? _ownAvatar;
   @override
   String? get viewerAvatar => _closed ? null : _ownAvatar?.call();
-  final _events = StreamController<void>.broadcast();
+  final _events = StreamController<DirectMessageInvalidation>.broadcast(
+    sync: true,
+  );
   late final StreamSubscription<BridgeEnvelope> _subscription;
-  BridgeRequestOperation? _pending;
-  int _epoch = 0;
+  late final StreamSubscription<DirectMessageInvalidation> _identityChanges;
+  final _pending = <BridgeRequestOperation>{};
+  int _cancelEpoch = 0;
+  int _identityEpoch = 0;
+  Completer<void>? _latestRead;
   bool _closed = false;
   @override
-  Stream<void> get invalidations => _events.stream;
+  Stream<void> get invalidations => readInvalidations.map((_) {});
+  @override
+  Stream<DirectMessageInvalidation> get readInvalidations => _events.stream;
+
+  /// Results are dropped by the epoch; the requests stay to report identity.
+  @override
+  void detach() => _cancelEpoch++;
+
   @override
   void cancel() {
-    _epoch++;
-    final pending = _pending;
-    _pending = null;
-    if (pending != null) unawaited(pending.cancel());
+    _cancelEpoch++;
+    for (final operation in _pending) {
+      unawaited(operation.cancel());
+    }
+    _pending.clear();
   }
 
   @override
@@ -110,40 +142,98 @@ final class BridgeDirectMessages
     bool send = false,
     bool receipt = false,
   }) async {
-    final epoch = ++_epoch;
+    final cancelEpoch = _cancelEpoch;
+    final identityEpoch = _identityEpoch;
+    final generation = session.activeGeneration;
+    _identity.useGeneration(generation);
+    final identityRevision = _identity.revision;
+    final reading = !send && !receipt;
     final name = receipt
         ? 'directMessages.markRead'
         : send
         ? 'directMessages.send'
         : 'directMessages.read';
     var submitted = false;
+    _AccountIdentity? admittedAccount;
+    if (_closed && reading) {
+      throw const DirectReadFailure('identity_unavailable');
+    }
     if (_closed || !session.hostCapabilities.contains(name)) {
       throw const DirectReadFailure('unavailable');
     }
+    final read = reading ? Completer<void>() : null;
+    if (read != null) _latestRead = read;
+    bool currentIdentity() =>
+        generation == session.activeGeneration &&
+        identityRevision == _identity.revision;
+    void checkIdentity() {
+      if (!currentIdentity()) {
+        throw const DirectReadFailure('identity_unavailable');
+      }
+    }
+
+    Never loseIdentity(_AccountIdentity? next) {
+      // A late failure from a retired admission still fails its own request.
+      // Only the current admission may withdraw data from other readers.
+      if (currentIdentity()) _identity.lose(next);
+      throw const DirectReadFailure('identity_unavailable');
+    }
+
+    void checkScope() {
+      checkIdentity();
+      if (_closed || identityEpoch != _identityEpoch) {
+        throw const DirectReadFailure('identity_unavailable');
+      }
+      if (cancelEpoch != _cancelEpoch) {
+        throw const DirectReadFailure('unavailable');
+      }
+    }
+
+    bool superseded() => read != null && !identical(read, _latestRead);
+    Future<Never> discardRead() async {
+      // Keep the existing receive loop from retrying over the replacement.
+      await _latestRead!.future;
+      checkScope();
+      throw const DirectReadSuperseded();
+    }
+
     try {
-      _pending = session.beginRequest(
-        'account.getCurrent',
-        payload: const {'schemaVersion': 1},
+      final account = await _awaitOperation(
+        session.beginRequest(
+          'account.getCurrent',
+          payload: const {'schemaVersion': 1},
+        ),
       );
-      final account = await _pending!.future;
-      if (_closed || epoch != _epoch) {
-        throw const DirectReadFailure('identity_unavailable');
-      }
-      if (account.payload['schemaVersion'] != 1 ||
-          !hasRelayAccount(account) ||
-          account.accountContext == null) {
-        throw const DirectReadFailure('identity_unavailable');
-      }
+      checkIdentity();
+      final hasAccount = coreEnabled
+          ? account.payload['schemaVersion'] == 1 &&
+                account.payload['state'] == 'signedIn' &&
+                account.accountContext != null
+          : hasRelayAccount(account);
+      if (!hasAccount) loseIdentity(null);
+      final context = account.accountContext!;
+      final identity = (account.payload['state'], _contextKey(context));
+      final previous = _identity.account;
+      if (previous != null && previous != identity) loseIdentity(identity);
+      _identity.account = admittedAccount = identity;
+      checkScope();
+      if (superseded()) await discardRead();
       submitted = true;
-      _pending = session.beginRequest(
-        name,
-        accountContext: account.accountContext,
-        payload: {'schemaVersion': 1, ...fields},
+      final response = await _awaitOperation(
+        session.beginRequest(
+          name,
+          accountContext: context,
+          payload: {'schemaVersion': 1, ...fields},
+        ),
       );
-      final response = await _pending!.future;
-      if (_closed || epoch != _epoch) {
-        throw const DirectReadFailure('identity_unavailable');
+      checkIdentity();
+      final responseContext = response.accountContext;
+      if (responseContext != null &&
+          _contextKey(responseContext) != _contextKey(context)) {
+        loseIdentity(identity);
       }
+      checkScope();
+      if (superseded()) await discardRead();
       if (response.payload['schemaVersion'] != 1) {
         throw const DirectReadFailure('data_invalid');
       }
@@ -152,17 +242,55 @@ final class BridgeDirectMessages
       if (send && submitted) throw const DirectReadFailure('outcome_unknown');
       rethrow;
     } on BridgeClientException catch (e) {
-      if (send && submitted) throw const DirectReadFailure('outcome_unknown');
-      throw DirectReadFailure(switch (e.code) {
+      final code = switch (e.code) {
         'directMessages.forbidden' => 'forbidden',
         'directMessages.target_changed' => 'target_changed',
+        'directMessages.not_migrated' => 'not_migrated',
         'directMessages.identity_unavailable' ||
         'account.reauthorization_required' => 'identity_unavailable',
         'directMessages.data_invalid' => 'data_invalid',
         _ => 'unavailable',
-      });
+      };
+      if (code == 'identity_unavailable') {
+        if (currentIdentity()) {
+          // R1 P1-2: only the relay's 401 for the account this request was
+          // admitted under is a same-account refusal. The Host also reports
+          // account.reauthorization_required for a missing or mismatched
+          // session, which cannot prove the account, so it clears.
+          if (e.code == 'directMessages.identity_unavailable' &&
+              admittedAccount != null &&
+              _identity.account == admittedAccount) {
+            _identity.refuse();
+          } else {
+            _identity.lose(null);
+          }
+        }
+        throw DirectReadFailure(send && submitted ? 'outcome_unknown' : code);
+      }
+      if (send && submitted && code != 'not_migrated') {
+        throw const DirectReadFailure('outcome_unknown');
+      }
+      checkScope();
+      if (code == 'unavailable' && superseded()) await discardRead();
+      throw DirectReadFailure(code);
+    } finally {
+      read?.complete();
     }
   }
+
+  Future<BridgeEnvelope> _awaitOperation(
+    BridgeRequestOperation operation,
+  ) async {
+    _pending.add(operation);
+    try {
+      return await operation.future;
+    } finally {
+      _pending.remove(operation);
+    }
+  }
+
+  (String, String, String) _contextKey(BridgeAccountContext context) =>
+      (context.environment, context.authority, context.subject);
 
   @override
   bool get supportsReadReceipts =>
@@ -183,18 +311,134 @@ final class BridgeDirectMessages
     );
   }
 
+  int _accountEpoch = 0;
+  (int, int)? _repliesScope;
+  bool _replies = false;
+  (int, int) get _scope => (session.activeGeneration, _accountEpoch);
+
+  @override
+  bool get repliesAvailable =>
+      coreEnabled || (_replies && _repliesScope == _scope);
+  ((int, int), Future<bool>)? _repliesRead;
+  int _repliesRefusals = 0;
+
+  /// `communities.chatFeatures` on its own request path: it must not retire
+  /// the reads and sends that share [_read]'s epoch. Asked again on every
+  /// conversation open; only concurrent reads share one request (the Host owns
+  /// how long an answer stays valid).
+  @override
+  Future<bool> readRepliesAvailable() {
+    if (coreEnabled) return Future.value(supportsSending);
+    if (_closed ||
+        !session.hostCapabilities.contains('communities.chatFeatures')) {
+      return Future.value(false);
+    }
+    final scope = _scope, running = _repliesRead;
+    if (running != null && running.$1 == scope) return running.$2;
+    late final Future<bool> read;
+    read = _readReplies().whenComplete(() {
+      if (identical(_repliesRead?.$2, read)) _repliesRead = null;
+    });
+    _repliesRead = (scope, read);
+    return read;
+  }
+
+  Future<bool> _readReplies() async {
+    final scope = _scope, refusals = _repliesRefusals;
+    try {
+      final account = await session
+          .beginRequest(
+            'account.getCurrent',
+            payload: const {'schemaVersion': 1},
+          )
+          .future;
+      if (_closed ||
+          scope != _scope ||
+          account.payload['schemaVersion'] != 1 ||
+          !hasRelayAccount(account) ||
+          account.accountContext == null) {
+        return false;
+      }
+      final response = await session
+          .beginRequest(
+            'communities.chatFeatures',
+            accountContext: account.accountContext,
+            payload: const {'schemaVersion': 1},
+          )
+          .future;
+      final row = response.payload;
+      // A refusal after this read began wins: only the next open restores.
+      if (_closed || scope != _scope || refusals != _repliesRefusals) {
+        return false;
+      }
+      _repliesScope = scope;
+      _replies =
+          row['schemaVersion'] == 1 &&
+          row['mentions'] is bool &&
+          row['replies'] == true;
+      return _replies;
+    } on Object {
+      if (scope == _scope && refusals == _repliesRefusals) {
+        _repliesScope = scope;
+        _replies = false;
+      }
+      return false;
+    }
+  }
+
+  @override
+  Future<DirectSendResult> sendReply(
+    String ref,
+    String text,
+    String clientMessageId,
+    String replyToMessageId,
+  ) => _send(ref, text, clientMessageId, replyToMessageId: replyToMessageId);
+
+  @override
+  Future<DirectSendResult> sendTrade(
+    String ref,
+    String text,
+    String clientMessageId, {
+    DirectOrderContext? order,
+    String? tradeReplyTo,
+  }) => supportsTradeContext
+      ? _send(
+          ref,
+          text,
+          clientMessageId,
+          replyToMessageId: tradeReplyTo,
+          order: order,
+          tradeReply: tradeReplyTo != null,
+        )
+      : Future.value(const DirectSendResult('rejected', error: 'unavailable'));
+
   @override
   Future<DirectSendResult> send(
     String ref,
     String text,
     String clientMessageId,
-  ) async {
+  ) => _send(ref, text, clientMessageId);
+
+  Future<DirectSendResult> _send(
+    String ref,
+    String text,
+    String clientMessageId, {
+    String? replyToMessageId,
+    DirectOrderContext? order,
+    bool tradeReply = false,
+  }) async {
     Map<String, Object?> data;
+    final reply = replyToMessageId != null && repliesAvailable
+        ? replyToMessageId
+        : null;
     try {
       data = await _read({
         'targetRef': ref,
         'text': text,
         'clientMessageId': clientMessageId,
+        'replyToMessageId': ?reply,
+        if (order != null) 'orderNumber': order.reference,
+        if (tradeReply) 'tradeReply': true,
       }, send: true);
     } on DirectReadFailure catch (e) {
       return DirectSendResult(
@@ -208,6 +452,12 @@ final class BridgeDirectMessages
       if (status == 'unknown') return const DirectSendResult('unknown');
       if (status == 'rejected') {
         final error = data['error'];
+        // The Host refused the reply key: off until the next open asks again.
+        if (reply != null && error == 'invalid_request') {
+          _replies = false;
+          _repliesRefusals++;
+          _repliesRead = null;
+        }
         return DirectSendResult(
           'rejected',
           error:
@@ -219,6 +469,7 @@ final class BridgeDirectMessages
                 'forbidden',
                 'identity_unavailable',
                 'target_changed',
+                'not_migrated',
                 'data_invalid',
                 'rate_limited',
                 'request_pending',
@@ -233,9 +484,9 @@ final class BridgeDirectMessages
       }
       final row = data['message'] as Map;
       if (row['incoming'] != false ||
-          row['messageId'] != clientMessageId ||
+          (row['clientMessageId'] ?? row['messageId']) != clientMessageId ||
           row['text'] != text.trim() ||
-          row['attachmentKind'] != null ||
+          row['attachmentKind'] != (order == null ? null : 'trade_order') ||
           _number(row, 'sequence') == 0) {
         throw const DirectReadFailure('data_invalid');
       }
@@ -243,11 +494,13 @@ final class BridgeDirectMessages
         status,
         message: DirectMessage(
           _number(row, 'sequence'),
-          clientMessageId,
+          _string(row, 'messageId', 256),
           false,
           text.trim(),
           DateTime.parse(_string(row, 'createdAt', 64)),
-          null,
+          row['attachmentKind'] as String?,
+          clientMessageId: row['clientMessageId'] as String?,
+          tradeContext: DirectOrderContext.parse(row['tradeContext']),
         ),
       );
     } catch (_) {
@@ -274,9 +527,51 @@ final class BridgeDirectMessages
   Future<void> close() async {
     _closed = true;
     cancel();
+    await _identityChanges.cancel();
     await _subscription.cancel();
     await _events.close();
   }
+}
+
+typedef _AccountIdentity = (Object?, (String, String, String));
+
+/// The directory and each view have independent bridge requests on a session.
+/// They share the identity boundary so a discovery fences all of those reads.
+final class _BridgeDirectMessageIdentity {
+  final changes = StreamController<DirectMessageInvalidation>.broadcast(
+    sync: true,
+  );
+  _AccountIdentity? account;
+  int revision = 0;
+  int? _generation;
+  int? _resetSequence;
+
+  void useGeneration(int generation) {
+    if (_generation == generation) return;
+    _generation = generation;
+    _resetSequence = null;
+    account = null;
+    revision++;
+  }
+
+  void reset(BridgeEnvelope event) {
+    useGeneration(event.sessionGeneration);
+    if (_resetSequence == event.sequence) return;
+    _resetSequence = event.sequence;
+    account = null;
+    revision++;
+  }
+
+  void lose(_AccountIdentity? next) {
+    account = next;
+    revision++;
+    changes.add(DirectMessageInvalidation.identityLost);
+  }
+
+  /// R2 P1-3: a same-account refusal leaves the identity revision alone, so
+  /// an account check or a hard failure already in flight still lands. The
+  /// views fence their own in-flight results on identityRefused.
+  void refuse() => changes.add(DirectMessageInvalidation.identityRefused);
 }
 
 String _string(Map data, String key, [int max = 4096]) {
@@ -309,6 +604,7 @@ String _state(Map data) {
         'accepted',
         'request_incoming',
         'request_outgoing',
+        'trade',
       }.contains(value)
       ? value
       : 'unknown';
@@ -411,6 +707,8 @@ DirectPage parseDirectPage(Map<String, Object?> data) {
               'overlay_preset',
               'party_room_invitation',
               'fleet_invitation',
+              'trade_order',
+              'trade_unavailable',
             }.contains(attachment)
           ? attachment as String
           : 'unknown',
@@ -420,6 +718,10 @@ DirectPage parseDirectPage(Map<String, Object?> data) {
       roomInvitation: roomInvitation == null
           ? null
           : ChatRoomInvitation.parse(roomInvitation as Map),
+      replyTo: DirectMessageReplyTo.parse(row['replyTo']),
+      clientMessageId: row['clientMessageId'] as String?,
+      tradeContext: DirectOrderContext.parse(row['tradeContext']),
+      kind: row['kind'] is String ? row['kind'] as String : 'player',
     );
   }).toList();
   final oldest = _number(data, 'oldestSequence');

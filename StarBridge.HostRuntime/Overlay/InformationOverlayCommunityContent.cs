@@ -6,6 +6,8 @@ public sealed record InformationOverlayCommunityMember(
     string Ship, string Location, string ServerRegion, bool IsSelf)
 {
     public string? PreferenceKey { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RuntimePersonKey { get; init; }
     // The full public shard id, present only when the member shares their server.
     public string? ServerShard { get; init; }
     public string? LocationHiddenReason { get; init; }
@@ -20,18 +22,50 @@ public sealed record InformationOverlayCommunityContent(
     // A fleet privacy projection is complete, including the viewer's own row.
     // Native must not enrich it with local Game.log/profile observations.
     public bool SharedFieldsOnly { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesRuntimePersonKeys { get; init; }
+    // Source-scoped preference key backed by the Host's viewer identity check.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ViewerPreferenceKey { get; init; }
     public string AnnouncementTitle { get; init; } = "";
     public string AnnouncementText { get; init; } = "";
     public long LatestChatSequence { get; init; }
-    public IReadOnlyList<InformationOverlayRoomMessage> Messages { get; init; } = [];
+    private readonly IReadOnlyList<InformationOverlayRoomMessage> _messages = [];
+    public IReadOnlyList<InformationOverlayRoomMessage> Messages
+    {
+        get
+        {
+            // A fleet row can survive later page merges. Recheck each batch at
+            // publication, including any earlier rows kept by the overlay source.
+            Dictionary<Func<IReadOnlySet<long>>, IReadOnlySet<long>>? visibleByBatch = null;
+            InformationOverlayRoomMessage[]? redacted = null;
+            for (var i = 0; i < _messages.Count; i++)
+            {
+                var message = _messages[i];
+                if (message.ReadVisibleFleetAuthors is not { } read) continue;
+                visibleByBatch ??= new();
+                if (!visibleByBatch.TryGetValue(read, out var visible))
+                    visibleByBatch.Add(read, visible = read());
+                if (visible.Contains(message.Sequence)) continue;
+                redacted ??= _messages.ToArray();
+                redacted[i] = message with
+                {
+                    SenderCallsign = "", SenderGameId = "", AuthorDisplay = "none", ReadVisibleFleetAuthors = null
+                };
+            }
+            return redacted is null ? _messages : Array.AsReadOnly(redacted);
+        }
+        init => _messages = value;
+    }
 
     internal InformationOverlayCommunityContent WithoutExpiredChatAuthors(DateTimeOffset now)
     {
         bool Expired(InformationOverlayRoomMessage message) => message.AuthorValidUntil is { } until && now >= until &&
             (message.SenderCallsign.Length > 0 || message.SenderGameId.Length > 0);
-        return !Messages.Any(Expired) ? this : this with
+        var messages = Messages;
+        return !messages.Any(Expired) ? this : this with
         {
-            Messages = Array.AsReadOnly(Messages.Select(message => Expired(message)
+            Messages = Array.AsReadOnly(messages.Select(message => Expired(message)
                 ? message with { SenderCallsign = "", SenderGameId = "" } : message).ToArray())
         };
     }

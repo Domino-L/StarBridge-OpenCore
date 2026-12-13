@@ -16,6 +16,7 @@ import 'marketplace_prefetch.dart';
 import 'marketplace_category_tree.dart';
 import 'marketplace_dialog_scope.dart';
 import 'marketplace_diagonal.dart' show MarketHeadingMark;
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class MarketplaceMarketFilters extends StatefulWidget {
   const MarketplaceMarketFilters(
@@ -112,6 +113,7 @@ class _FiltersState extends State<MarketplaceMarketFilters> {
           _reset(b.filter(key, value));
         }
       },
+      contextMenuBuilder: starBridgeTextContextMenu,
     ),
   );
   @override
@@ -435,6 +437,7 @@ class _LocationState extends State<_LocationPicker> {
               query = q;
               _load();
             },
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
           marketTextAction(
             key: const Key('market-location-all'),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:starbridge_flutter/features/onboarding/bridge_online_installation_adapter.dart';
 import 'package:starbridge_flutter/features/onboarding/bridge_online_review_adapter.dart';
 import 'package:starbridge_flutter/features/onboarding/online_review_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
@@ -77,7 +78,13 @@ final class FakeOnlinePort implements OnlineReviewPort {
 }
 
 final class OnlineBridgeFixture {
-  OnlineBridgeFixture({bool capability = true, bool retainedProtocol = false}) {
+  /// [installationPhase] (idle/running) makes the Host advertise installation
+  /// reads and answers them here; those reads are counted, not in [requests].
+  OnlineBridgeFixture({
+    bool capability = true,
+    bool retainedProtocol = false,
+    this.installationPhase,
+  }) {
     session = BridgeClientSession(
       connection: pair.client,
       sessionGeneration: 7,
@@ -87,10 +94,31 @@ final class OnlineBridgeFixture {
         retainedProtocol
             ? BridgeOnlineReviewAdapter.retainedCapability
             : BridgeOnlineReviewAdapter.capability,
+        if (installationPhase != null)
+          BridgeOnlineInstallationAdapter.capability,
       ]);
     }
     adapter = BridgeOnlineReviewAdapter(session);
     subscription = pair.host.incoming.listen((request) async {
+      final phase = installationPhase;
+      if (phase != null &&
+          request.messageType == 'request' &&
+          request.name == 'onboarding.onlineInstallation.read') {
+        installationReads++;
+        final revision = request.payload['revision'] as int;
+        await respond(
+          request,
+          value: {
+            'schemaVersion': 1,
+            'revision': revision,
+            'phase': phase,
+            'controlGeneration': session.activeGeneration,
+            'modeRevision': revision,
+            'modeState': 'signInRequired',
+          },
+        );
+        return;
+      }
       requests.add(request);
       if (onRequest != null) {
         await onRequest!(request);
@@ -104,12 +132,16 @@ final class OnlineBridgeFixture {
   late final BridgeOnlineReviewAdapter adapter;
   late final StreamSubscription<BridgeEnvelope> subscription;
   final requests = <BridgeEnvelope>[];
+  final String? installationPhase;
+  var installationReads = 0;
   Map<String, Object?> payload = onlineWire();
   Future<void> Function(BridgeEnvelope)? onRequest;
   Future<void> respond(
     BridgeEnvelope request, {
     Map<String, Object?>? value,
     BridgeAccountContext? context,
+    String status = 'ok',
+    String? errorCode,
   }) => pair.host.send(
     BridgeEnvelope(
       protocolVersion: 1,
@@ -117,9 +149,16 @@ final class OnlineBridgeFixture {
       name: request.name,
       correlationId: request.correlationId,
       sessionGeneration: request.sessionGeneration,
-      status: 'ok',
+      status: status,
       accountContext: context,
       payload: value ?? payload,
+      error: errorCode == null
+          ? null
+          : BridgeErrorBody(
+              code: errorCode,
+              message: 'Synthetic private response text',
+              retryable: false,
+            ),
     ),
   );
   Future<void> close() async {

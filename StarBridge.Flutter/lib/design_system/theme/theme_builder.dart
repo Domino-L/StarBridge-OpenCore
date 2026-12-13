@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../tokens/starbridge_tokens.dart';
 import '../interaction/starbridge_interaction_theme.dart';
+import '../interaction/starbridge_snack_bar_readout.dart';
 
 ThemeData buildStarBridgeTheme(
   StarBridgeTokens tokens,
@@ -335,6 +336,25 @@ ThemeData _buildTheme(
         vertical: tokens.space.xs,
       ),
     ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      width: starBridgeSnackBarMaxWidth,
+      insetPadding: const EdgeInsets.fromLTRB(
+        0,
+        0,
+        0,
+        starBridgeSnackBarBottomInset,
+      ),
+      backgroundColor: surfaces.ground.fill.withValues(alpha: 0.9),
+      elevation: 8,
+      shape: StarBridgeSnackBarBrackets(colors.info),
+      contentTextStyle: starBridgeSnackBarTextStyle(
+        textTheme.bodyMedium,
+        colors.textPrimary,
+      ),
+      actionTextColor: colors.info,
+      disabledActionTextColor: colors.textDisabled,
+    ),
     dialogTheme: DialogThemeData(
       backgroundColor: surfaces.floating.fill,
       surfaceTintColor: Colors.transparent,
@@ -364,7 +384,9 @@ ThemeData _buildTheme(
       shadowColor: colors.scrim,
     ),
     scrollbarTheme: ScrollbarThemeData(
-      thumbVisibility: const WidgetStatePropertyAll(true),
+      // Shown while scrolling or hovered (D319); the lane stays reserved, so
+      // nothing moves when it appears.
+      thumbVisibility: const WidgetStatePropertyAll(false),
       thickness: WidgetStatePropertyAll(tokens.space.xs),
       radius: Radius.circular(tokens.shape.radiusSmall),
       thumbColor: WidgetStateProperty.resolveWith((states) {

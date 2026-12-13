@@ -27,6 +27,7 @@ const recordsCopy = <String, List<String>>{
   '按已加载的 {n} 条': ['按已加载的 {n} 条', '按已載入的 {n} 條', 'Based on {n} loaded reviews'],
   '共 {n} 条评价': ['共 {n} 条评价', '共 {n} 條評價', '{n} reviews'],
   '评价': ['评价', '評價', 'Reviews'],
+  '匿名用户': ['匿名用户', '匿名使用者', 'Anonymous user'],
   '举报与拉黑': ['举报与拉黑', '檢舉與封鎖', 'Reports & blocks'],
   '收到的评价': ['收到的评价', '收到的評價', 'Reviews received'],
   '共 {n} 条 · 来自交易和合约': [
@@ -69,6 +70,7 @@ const recordsCopy = <String, List<String>>{
   ],
   '原因：': ['原因：', '原因：', 'Reason: '],
   '{time} 拉黑': ['{time} 拉黑', '{time} 封鎖', 'Blocked {time}'],
+  '已拉黑，解除后可查看资料': ['已拉黑，解除后可查看资料', '已封鎖，解除後可查看資料', 'Blocked — unblock to view profile'],
   '解除': ['解除', '解除', 'Unblock'],
   '黑名单是空的。拉黑从交易单发起。': [
     '黑名单是空的。拉黑从交易单发起。',

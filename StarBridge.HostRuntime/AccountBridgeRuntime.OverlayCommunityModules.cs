@@ -30,7 +30,8 @@ public sealed partial class AccountBridgeRuntime
             var codes = OverlayModuleSourceResolver.RequestedCommunities(preset, context, demand.ActiveModules, temporary);
             var communication = OverlayModuleSourceResolver.RequestedCommunities(preset, context,
                 demand.ActiveModules.Where(m => m is OverlaySourceModule.Notice or OverlaySourceModule.Chat).ToArray(), temporary);
-            return codes.Count == 0 ? null : new(owner.Context, owner.Generation, codes, communication, Identity(string.Join("|", codes)));
+            return codes.Count > 0 || OverlayModuleSourceResolver.RequestsAutomaticDirectory(preset, context, demand.ActiveModules, temporary)
+                ? new(owner.Context, owner.Generation, codes, communication, Identity(string.Join("|", codes))) : null;
         }
         catch (OverlaySourceLimitException)
         {

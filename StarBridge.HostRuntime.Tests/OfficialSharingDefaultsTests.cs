@@ -101,12 +101,18 @@ internal static class OfficialSharingDefaultsTests
         Check(observedStore.IsPublicationPaused(owner) && sent == 0,
             "first-choice visibility read durably pauses previously consented sharing");
         var onlineStore = new LocalPrivacyStore(root + "-online");
-        var onlineSaved = onlineStore.Save(owner, 0, Guid.NewGuid().ToString("N"), (visibilitySaved.Settings! with { OfficialFleet = visibilitySaved.Settings!.OfficialFleet! with { Fields = CommunityRealtimeScope.SupportedFields } }), () => true);
+        var onlineSaved = onlineStore.Save(owner, 0, Guid.NewGuid().ToString("N"), visibilitySaved.Settings! with {
+            Room = RoomPrivacySettings.FirstUseDefaults, // JOIN-SHARING FIX6
+            OfficialFleet = visibilitySaved.Settings!.OfficialFleet! with { Fields = CommunityRealtimeScope.SupportedFields }
+        }, () => true);
         using var onlinePublisher = new PrivacyPublication(onlineStore, () => input, (_, _, _) => {
             sent++; return Task.CompletedTask;
         }, startTimer: false, visibility: () => PlayerPresenceVisibilityMode.Online);
-        await onlinePublisher.ApplyAsync(owner, 1, onlineSaved.Revision, default, preservePause: true, firstOfficialDefault: true);
-        Check(onlineStore.HasPublicationConsent(owner) && sent > 0, "online fresh official-only choice can grant consent and publish");
+        var onlineStatus = await onlinePublisher.ApplyAsync(owner, 1, onlineSaved.Revision, default, preservePause: true, firstOfficialDefault: true);
+        // CONSENT-STATE #1: an automatic first default cannot grant total consent.
+        Check(onlineStore.ReadPublicationMetadata(owner).ConsentVersion is null && sent == 0 &&
+            onlineStatus.State == "inactive" && onlineStatus.ErrorCode == "privacy_publication.consent_required",
+            "online fresh official default requires consent and cannot publish");
         sent = 0;
         var unaskedStore = new LocalPrivacyStore(root + "-unasked");
         var unasked = unaskedStore.Save(owner, 0, Guid.NewGuid().ToString("N"), enabled with {

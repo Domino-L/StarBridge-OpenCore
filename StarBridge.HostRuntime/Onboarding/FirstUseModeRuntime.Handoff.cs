@@ -5,6 +5,14 @@ internal sealed partial class FirstUseModeRuntime
     private volatile AccountBridgeRuntime.PreparedFirstUseOnlineCandidate? _preparedOnline;
     private volatile bool _handoffPreparing;
 
+    internal bool AllowsCommittedOverlayOwner(AccountBridgeRuntime owner)
+    {
+        var commit = _onlineCommit;
+        return commit is null ? ReferenceEquals(account, owner) :
+            ReferenceEquals(commit.Graph.Installation.Owner, owner) &&
+            commit.Completion.Task.IsCompletedSuccessfully && commit.Completion.Task.Result.State == "online";
+    }
+
     internal bool OwnsBusinessPreparation(AccountBridgeRuntime.PreparedFirstUseBusinessOwner prepared) =>
         !_closed && _preparedOnline is { IsCurrent: true } candidate && prepared.IsFor(candidate) && prepared.IsCurrent;
 

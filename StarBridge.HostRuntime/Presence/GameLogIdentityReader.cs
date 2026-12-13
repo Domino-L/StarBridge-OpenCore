@@ -20,6 +20,7 @@ public sealed partial class GameLogIdentityReader
     private long? _liveFrom;
     private bool _following;
     private long _lineStart;
+    private long? _identityLineStartThisRead;
     private readonly Dictionary<(string Handle, string Id), string> _identities = [];
     // Separate rejection evidence from the bounded two-identity snapshot.
     private string? _firstObservedHandle;
@@ -28,8 +29,18 @@ public sealed partial class GameLogIdentityReader
         _firstObservedHandle is { } handle && !handle.Equals(expected, StringComparison.OrdinalIgnoreCase);
     private void ObserveHandle(string handle)
     {
+        _identityLineStartThisRead = _lineStart;
         _firstObservedHandle ??= handle;
         _observedDifferentHandles |= !handle.Equals(_firstObservedHandle, StringComparison.OrdinalIgnoreCase);
+        HandleObserved?.Invoke(handle);
+    }
+    // Ignore lines already seen by either reader, even if the outage scan restarts.
+    internal bool TakeNewIdentitySince(GameLogIdentityReader baseline, ref long lastIdentityLine)
+    {
+        if (_source != baseline._source || _identityLineStartThisRead is not { } line ||
+            line < baseline._lineStart || line <= lastIdentityLine) return false;
+        lastIdentityLine = line;
+        return true;
     }
     private bool _quit;
     private bool _invalidIdentityEvidence;
@@ -38,6 +49,9 @@ public sealed partial class GameLogIdentityReader
     private bool _longLine;
     private DateTimeOffset? _recentIdentityAt;
     private long? _recentWriteStamp;
+    private Support.LocalFileChangeStamp? _idleStamp;
+    private string? _idlePath;
+    private GameLogIdentityObservation? _idleObservation;
     private readonly GameLogSessionTracker? _session;
     private readonly Support.GameLogJournalBatch? _journal;
     private readonly bool _strictLocalEvidence;
@@ -59,6 +73,9 @@ public sealed partial class GameLogIdentityReader
 
     // Runtime candidates belong to this reader source and must not survive its reset.
     internal event Action? SourceReset;
+    internal event Action<string>? PresenceInvalidated;
+    internal event Action<string>? HandleObserved;
+    internal Action? BeforeCatchUpCheck { get; set; }
     internal event Action? ContractReadInterrupted;
     private string? _contractNotification;
     private bool _contractNotificationLive;
@@ -66,10 +83,13 @@ public sealed partial class GameLogIdentityReader
 
     public void Reset()
     {
+        _idleStamp = null; _idlePath = null; _idleObservation = null;
         _contractPath = null; _contractFileIdentity = null;
         _contractFirstTimestamp = null; _contractCoverageFromStart = false;
         _source = null; _position = 0; _identities.Clear(); _quit = false;
         _liveFrom = null; _lineStart = 0; _following = false;
+        _identityLineStartThisRead = null;
+        ResetDetailedSource();
         _invalidIdentityEvidence = false;
         _firstObservedHandle = null; _observedDifferentHandles = false;
         _anchor = []; _line.Clear(); _longLine = false;
@@ -105,8 +125,13 @@ public sealed partial class GameLogIdentityReader
     public static GameLogIdentityObservation Read(string path, GameProcessSession process, DateTimeOffset now) =>
         new GameLogIdentityReader().ReadCurrent(path, process, now);
 
-    public GameLogIdentityObservation ReadCurrent(string path, GameProcessSession process, DateTimeOffset now)
+    public GameLogIdentityObservation ReadCurrent(string path, GameProcessSession process, DateTimeOffset now) =>
+        ReadCurrent(path, process, now, requireCompleteLines: false);
+
+    internal GameLogIdentityObservation ReadCurrent(string path, GameProcessSession process, DateTimeOffset now,
+        bool requireCompleteLines)
     {
+        _identityLineStartThisRead = null;
         _journal?.BeginRead();
         if (process.State != "running") { EndContractSource(process.State == "notRunning"); Reset(); return new(process.State == "notRunning" ? "notRunning" : "unknown"); }
         if (process.StartedAt is null || process.LogPath is null || process.SessionId is null)
@@ -115,7 +140,7 @@ public sealed partial class GameLogIdentityReader
             process.StartedAt < DateTimeOffset.UnixEpoch || process.StartedAt > now ||
             process.SessionId.Length is 0 or > 256 || process.SessionId.Any(char.IsControl)))
         { Reset(); return new("unknown"); }
-        return ReadFile(path, process, now);
+        return ReadFile(path, process, now, requireCompleteLines);
     }
 
     /// <summary>Latest valid identity in the selected log, never live presence or gameplay events.</summary>
@@ -126,7 +151,28 @@ public sealed partial class GameLogIdentityReader
         return ReadFile(path, null, now);
     }
 
-    private GameLogIdentityObservation ReadFile(string path, GameProcessSession? process, DateTimeOffset now)
+    // Runtime-only historical shortcut. Explicit identity checks still call ReadRecent.
+    internal GameLogIdentityObservation ReadRecentWhenIdle(string path, DateTimeOffset now)
+    {
+        try { path = ValidatePath(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { Reset(); return ReadRecent(path, now); }
+        var stamp = Support.LocalFileChangeStamp.Read(path);
+        if (stamp is not null && stamp == _idleStamp && path == _idlePath && _idleObservation is { } cached) return cached;
+        // Same-size rewrites may be outside the EOF anchor with preserved last-write time.
+        // Appends MUST retain the incremental cursor, including logs larger than WindowBytes.
+        var previous = _idleStamp; _idleStamp = null; _idlePath = null; _idleObservation = null;
+        if (previous is not null && stamp is not null &&
+            previous.SizeHigh == stamp.SizeHigh && previous.SizeLow == stamp.SizeLow) Reset();
+        var observation = ReadRecent(path, now);
+        if (stamp is not null && stamp == Support.LocalFileChangeStamp.Read(path) &&
+            observation.State is not ("reading" or "unreadable"))
+        { _idleStamp = stamp; _idlePath = path; _idleObservation = observation; }
+        return observation;
+    }
+
+    private GameLogIdentityObservation ReadFile(string path, GameProcessSession? process, DateTimeOffset now,
+        bool requireCompleteLines = false)
     {
         var recent = process is null;
         try
@@ -158,14 +204,15 @@ public sealed partial class GameLogIdentityReader
             var writeStamp = ((long)fileInfo.Write.dwHighDateTime << 32) | (uint)fileInfo.Write.dwLowDateTime;
             var fileIdentity = _strictLocalEvidence ? CheckedGameLogAccess.PersistentIdentity(stream.SafeFileHandle) :
                 fileInfo.Volume + ":" + fileInfo.IndexHigh + ":" + fileInfo.IndexLow;
-            var source = path + "|" + (process?.SessionId ?? "recent-identity-only") + "|" + fileIdentity;
-            if (_source != source || length < _position || !AnchorMatches() ||
+            var source = path + "|" + (process?.SessionId ?? "recent-identity-only") + "|" + process?.StartedAt?.UtcTicks + "|" + fileIdentity;
+            if (_source != source || length < _position || !AnchorMatches(_position, _anchor) ||
                 ((recent || _strictLocalEvidence) && length == _position && _recentWriteStamp is { } lastWrite && lastWrite != writeStamp))
             {
                 var samePath = string.Equals(_contractPath, path, StringComparison.OrdinalIgnoreCase);
                 var sameFile = samePath && _contractFileIdentity == fileIdentity;
                 // Reuse paired metadata only for the same physical file. A distinct
                 // old path must still prove its old identity as well as its length.
+                if (_source is not null) PresenceInvalidated?.Invoke(_source == source ? "truncated" : "file");
                 EndContractSource(_source != source && (sameFile || !samePath),
                     sameFile ? (fileIdentity, length) : null);
                 if (_source == source) InterruptContracts(); // Truncation/changed consumed bytes, not normal rotation.
@@ -175,16 +222,26 @@ public sealed partial class GameLogIdentityReader
             }
             // Stay historical until catch-up reaches EOF; an old partial line remains historical.
             if (!_following) _liveFrom = length;
-            stream.Position = _position;
+            var startPosition = _position;
+            var startAnchor = _anchor;
+            stream.Position = startPosition;
             var remaining = (int)Math.Min(length - _position, WindowBytes);
+            var nextAnchor = new byte[(int)Math.Min(64, startPosition + remaining)];
+            startAnchor.CopyTo(nextAnchor.AsSpan(nextAnchor.Length - startAnchor.Length));
             var buffer = new byte[65536];
             while (remaining > 0)
             {
                 var count = stream.Read(buffer, 0, Math.Min(buffer.Length, remaining));
-                if (count == 0) { Reset(); return new("waiting"); }
+                if (count == 0) return RejectTruncatedRead();
+                var tailCount = Math.Min(count, nextAnchor.Length);
+                nextAnchor.AsSpan(tailCount).CopyTo(nextAnchor);
+                buffer.AsSpan(count - tailCount, tailCount).CopyTo(nextAnchor.AsSpan(nextAnchor.Length - tailCount));
                 for (var i = 0; i < count; i++)
                 {
-                    if (buffer[i] == (byte)'\n')
+                    var value = buffer[i];
+                    if (!recent && DetailedRecords is not null)
+                        ReadDetailedByte(value, _position + i, process!, now);
+                    if (value == (byte)'\n')
                     {
                         if (!_longLine)
                         {
@@ -195,7 +252,8 @@ public sealed partial class GameLogIdentityReader
                             }
                             catch (DecoderFallbackException)
                             {
-                                if (_session?.TracksContracts == true) { _contractNotification = null; InterruptContracts(); }
+                                if (_session?.TracksContracts == true)
+                                { _contractNotification = null; NoteDamagedContractLine(lineBytes, complete: true); InterruptContracts(); }
                                 // One damaged diagnostic line must not restart the whole file on
                                 // every sample. Do not replace bytes and fabricate trusted evidence.
                                 // A possible identity/quit in a damaged line invalidates this session
@@ -211,20 +269,22 @@ public sealed partial class GameLogIdentityReader
                     }
                     else if (!_longLine)
                     {
-                        if (_line.Count >= 65536) {
-                            if (_session?.TracksContracts == true) { _contractNotification = null; InterruptContracts(); }
+                        if (_line.Count >= GameplayLogLine.MaximumDetailedBytes) {
+                            if (_session?.TracksContracts == true)
+                            { _contractNotification = null; NoteDamagedContractLine(_line.ToArray(), complete: false); InterruptContracts(); }
                             _longLine = true; _line.Clear();
                             if (recent || _strictLocalEvidence) _invalidIdentityEvidence = true;
                         }
-                        else _line.Add(buffer[i]);
+                        else _line.Add(value);
                     }
                 }
                 remaining -= count; _position += count;
             }
-            _anchor = new byte[(int)Math.Min(64, _position)];
-            stream.Position = _position - _anchor.Length;
-            stream.ReadExactly(_anchor);
-            if (stream.Length < length) { Reset(); return new("waiting"); }
+            BeforeCatchUpCheck?.Invoke();
+            if (stream.Length < length || !AnchorMatches(startPosition, startAnchor) ||
+                !AnchorMatches(_position, nextAnchor))
+                return RejectTruncatedRead();
+            _anchor = nextAnchor;
             if (recent || _strictLocalEvidence) {
                 if (!GetFileInformationByHandle(stream.SafeFileHandle, out var after) ||
                     after.Write.dwHighDateTime != fileInfo.Write.dwHighDateTime ||
@@ -240,18 +300,39 @@ public sealed partial class GameLogIdentityReader
             _following = true;
             if ((!recent && _quit) || _invalidIdentityEvidence) return new("waiting");
             // An incomplete possible identity must not let a previous value authorize a rename.
-            if ((recent || _strictLocalEvidence) && (_longLine || _line.Count != 0)) return new("reading");
+            if ((recent || _strictLocalEvidence || requireCompleteLines) && (_longLine || _line.Count != 0))
+                return new("reading");
             return _identities.Count switch
             {
                 0 => new("waiting"), 1 => new("identified", _identities.Single().Value), _ => new("ambiguous")
             };
 
-            bool AnchorMatches()
+            int ReadAnchor(long position, Span<byte> bytes)
             {
-                if (_anchor.Length == 0) return true;
-                var bytes = new byte[_anchor.Length];
-                stream.Position = _position - bytes.Length; stream.ReadExactly(bytes);
-                return bytes.AsSpan().SequenceEqual(_anchor);
+                // Use a positional read to bypass FileStream's read-ahead buffer.
+                var offset = position - bytes.Length;
+                var read = 0;
+                while (read < bytes.Length)
+                {
+                    var count = RandomAccess.Read(stream.SafeFileHandle, bytes[read..], offset + read);
+                    if (count == 0) break;
+                    read += count;
+                }
+                return read;
+            }
+
+            bool AnchorMatches(long position, byte[] anchor)
+            {
+                Span<byte> bytes = stackalloc byte[anchor.Length];
+                return ReadAnchor(position, bytes) == bytes.Length && bytes.SequenceEqual(anchor);
+            }
+
+            GameLogIdentityObservation RejectTruncatedRead()
+            {
+                PresenceInvalidated?.Invoke("truncated");
+                InterruptContracts();
+                Reset();
+                return new("waiting");
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or

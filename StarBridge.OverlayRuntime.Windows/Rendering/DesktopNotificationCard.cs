@@ -42,6 +42,18 @@ internal sealed class DesktopNotificationCard : Border
             : hidden ? Local("打开应用查看。", "開啟應用程式查看。", "Open the app to view it.")
             : notice.Preview == "fullContent" ? Local($"新邀请 {notice.Invitations} · 新加入申请 {notice.Applications}", $"新邀請 {notice.Invitations} · 新加入申請 {notice.Applications}", $"Invitations: {notice.Invitations} · Join requests: {notice.Applications}")
             : Local("有新的房间邀请或加入申请。", "有新的房間邀請或加入申請。", "New room invitations or join requests.");
+        if (notice.GroupInvitations > 0 && !notice.Test && !hidden) {
+            // D389: group invitations have their own wording; room counts stay when both arrive.
+            var groupsOnly = notice.Invitations + notice.Applications == 0;
+            if (groupsOnly) title = Local("新的群邀请", "新的群邀請", "New group invitation");
+            body = notice.Preview == "fullContent"
+                ? groupsOnly
+                    ? Local($"收到 {notice.GroupInvitations} 个群邀请", $"收到 {notice.GroupInvitations} 個群邀請", $"Group invitations: {notice.GroupInvitations}")
+                    : body + Local($" · 群邀请 {notice.GroupInvitations}", $" · 群邀請 {notice.GroupInvitations}", $" · Group invitations: {notice.GroupInvitations}")
+                : groupsOnly
+                    ? Local("有新的群邀请。", "有新的群邀請。", "New group invitations.")
+                    : Local("有新的房间请求或群邀请。", "有新的房間請求或群邀請。", "New room requests or group invitations.");
+        }
         if (notice.FriendRequests > 0 && !hidden) {
             title = Local("新的好友申请", "新的好友申請", "New friend request");
             body = Local($"收到 {notice.FriendRequests} 条好友申请，请打开应用查看。", $"收到 {notice.FriendRequests} 則好友申請，請開啟應用程式查看。", $"You have {notice.FriendRequests} new friend requests. Open the app to review.");
@@ -53,6 +65,14 @@ internal sealed class DesktopNotificationCard : Border
                 : Local("发来一条私信。", "傳來一則私訊。", "Sent you a direct message.");
             if (direct.Conversations > 1)
                 body = Local($"{direct.Conversations} 个会话有新私信。", $"{direct.Conversations} 個對話有新私訊。", $"New messages in {direct.Conversations} conversations.");
+        }
+        if (notice.SpaceMessage is { } space && !hidden) {
+            // D413: "name · new message"; the text only with full-content previews.
+            title = string.IsNullOrWhiteSpace(space.Name)
+                ? (space.Party ? Local("房间新消息", "房間新訊息", "New room message") : Local("群新消息", "群新訊息", "New group message"))
+                : space.Name;
+            body = notice.Preview == "fullContent" && !string.IsNullOrWhiteSpace(space.Text) ? space.Text
+                : Local("有新消息。", "有新訊息。", "New message.");
         }
         if (notice.Trade is {} trade && !hidden) {
             title = trade.Title;
@@ -134,7 +154,7 @@ internal sealed class DesktopNotificationCard : Border
         brand.Source = new BitmapImage(new Uri($"pack://application:,,,/{assemblyName};component/Assets/Brand/notification_mark_{(light ? "light" : "dark")}.png"));
         header.Children.Add(brand);
         header.Children.Add(Text(Local("星海舰桥", "星海艦橋", "StarBridge"), primary, 13, true));
-        header.Children.Add(Text("  ·  " + (notice.Reminder is { } reminderLabel ? reminderLabel.Label : notice.Activity != null ? Local("玩家动态", "玩家動態", "Player activity") : notice.Test ? Local("当前设备", "目前裝置", "This device") : hidden ? Local("通知", "通知", "Notification") : notice.ExecHangar != null ? Local("行政机库", "行政機庫", "Executive hangar") : notice.GameIdentityMismatch ? Local("游戏身份", "遊戲身分", "Game identity") : notice.FriendRequests > 0 ? Local("好友申请", "好友申請", "Friend requests") : notice.DirectMessage != null ? Local("私信", "私訊", "Direct messages") : notice.Community is {} group ? (group.Announcement ? Local("公告", "公告", "Announcement") : group.SourceKind == OrganizationNotificationSourceKind.OfficialFleet ? Local("主舰队聊天", "主艦隊聊天", "Main fleet chat") : group.Management ? Local("管理待办", "管理待辦", "Management tasks") : Local("组织聊天", "組織聊天", "Organization chat")) : Local("房间", "房間", "Rooms")), secondary, 12));
+        header.Children.Add(Text("  ·  " + (notice.Reminder is { } reminderLabel ? reminderLabel.Label : notice.Activity != null ? Local("玩家动态", "玩家動態", "Player activity") : notice.Test ? Local("当前设备", "目前裝置", "This device") : hidden ? Local("通知", "通知", "Notification") : notice.ExecHangar != null ? Local("行政机库", "行政機庫", "Executive hangar") : notice.GameIdentityMismatch ? Local("游戏身份", "遊戲身分", "Game identity") : notice.FriendRequests > 0 ? Local("好友申请", "好友申請", "Friend requests") : notice.DirectMessage != null ? Local("私信", "私訊", "Direct messages") : notice.SpaceMessage is { } spaceLabel ? (spaceLabel.Party ? Local("房间聊天", "房間聊天", "Room chat") : Local("群聊", "群聊", "Group chat")) : notice.Community is {} group ? (group.Announcement ? Local("公告", "公告", "Announcement") : group.SourceKind == OrganizationNotificationSourceKind.OfficialFleet ? Local("主舰队聊天", "主艦隊聊天", "Main fleet chat") : group.Management ? Local("管理待办", "管理待辦", "Management tasks") : Local("组织聊天", "組織聊天", "Organization chat")) : Local("房间", "房間", "Rooms")), secondary, 12));
         content.Children.Add(header);
         var text = new StackPanel { Margin = new(0,9,0,0) };
         text.Children.Add(Text(title, primary, 15, true));
@@ -166,6 +186,7 @@ internal sealed class DesktopNotificationCard : Border
             : notice.GameIdentityMismatch ? Local("打开应用核对 →", "開啟應用程式核對 →", "Open app to review →")
             : notice.FriendRequests > 0 ? Local("查看好友申请 →", "查看好友申請 →", "View friend requests →")
             : notice.DirectMessage != null ? Local("查看私信 →", "查看私訊 →", "View direct messages →")
+            : notice.SpaceMessage != null ? Local("查看群和房间 →", "查看群和房間 →", "View groups and rooms →")
             : notice.Community is { Announcement: true } ? Local("查看公告 →", "查看公告 →", "View announcements →")
             : notice.Community != null ? Local("查看组织 →", "查看組織 →", "View organizations →")
             : Local("查看房间提醒 →", "查看房間提醒 →", "View room reminders →"), accent, notice.Reminder != null ? dismiss : open, light);
@@ -232,9 +253,15 @@ internal sealed class DesktopNotificationCard : Border
     };
     internal static Button MakeButton(string text, Brush color, Action action, bool light, bool close = false)
     {
-        var button = new Button { Content = text, Foreground = color, Background = Brushes.Transparent,
+        var button = new Button { Content = text,
             BorderThickness = new(0), Padding = new(7,3,7,3), FontSize = 12, Focusable = false,
             Cursor = System.Windows.Input.Cursors.Hand };
+        // Resting colours come from a style, not local values: a local Background or Foreground
+        // outranks the template's hover and pressed triggers, so the hover would never show.
+        var rest = new Style(typeof(Button));
+        rest.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        rest.Setters.Add(new Setter(Control.ForegroundProperty, color));
+        button.Style = rest;
         // Own the template completely: Windows' default button chrome paints a pale-blue hover.
         var border = new FrameworkElementFactory(typeof(Border));
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));

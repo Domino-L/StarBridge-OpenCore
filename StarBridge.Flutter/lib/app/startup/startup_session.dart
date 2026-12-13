@@ -34,7 +34,6 @@ enum StartupAccountStatus {
   signedIn,
   signedOut,
   reauthorizationRequired,
-  onlineRecoveryRequired,
   offline,
   local,
   failed,
@@ -50,12 +49,15 @@ class StartupSession extends ValueNotifier<StartupPhase> {
   final StartupMotionSpec spec;
   bool _presented = false;
   bool _disposed = false;
+  bool nativeWindowActive = false;
   StartupAccountStatus _accountStatus = StartupAccountStatus.waiting;
   int? _readyGeneration;
   StartupAccountStatus get accountStatus => _accountStatus;
   bool get complete => value == StartupPhase.complete;
 
-  void markPresented() => _presented = true;
+  void markPresented() {
+    if (!nativeWindowActive) _presented = true;
+  }
 
   void connecting({bool manual = false}) {
     // A background retry must not flicker the failure message or its actions.
@@ -106,8 +108,10 @@ class StartupSession extends ValueNotifier<StartupPhase> {
       if (!connectionMode.failed &&
           connectionMode.snapshot.needsOnlineRecovery &&
           account.failure?.code == 'account.local_mode') {
-        _accountStatus = StartupAccountStatus.onlineRecoveryRequired;
-        _set(StartupPhase.accountUnavailable);
+        // An unfinished old online handoff is simply "not signed in":
+        // the account area offers sign-in; nothing to resume.
+        _accountStatus = StartupAccountStatus.local;
+        _set(_presented ? StartupPhase.ready : StartupPhase.complete);
         return;
       }
       if (!connectionMode.failed &&
@@ -205,6 +209,11 @@ class StartupSession extends ValueNotifier<StartupPhase> {
   void enter() => _set(StartupPhase.complete);
 
   void _set(StartupPhase next) {
+    if (nativeWindowActive &&
+        (next == StartupPhase.accountUnavailable ||
+            next == StartupPhase.ready)) {
+      next = StartupPhase.complete;
+    }
     if (!_disposed && !complete && value != next) {
       LoadingDiagnostics.stage(next.name);
       value = next;

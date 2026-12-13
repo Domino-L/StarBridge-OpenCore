@@ -8,24 +8,30 @@ internal sealed partial class PrivacyPublication
 {
     // Shared account/session authority for every positive live-sharing lane.
     // No publication gate/admission acquisition here: writers call this while
-    // holding admission, and snapshot observation must remain non-blocking.
-    internal bool IsPositivePublicationAllowed(BridgeAccountContext owner, long generation)
+    // holding admission. Observation shares the store's short commit monitor.
+    internal bool IsPositivePublicationAllowed(BridgeAccountContext owner, long generation,
+        PublicationVisibilitySnapshot? visibility = null)
     {
         try
         {
             var input = _currentOwner();
             if (_disposed || input is null || input.Owner != owner || input.Generation != generation) return false;
-            var snapshot = ReadVisibility(input);
+            var snapshot = visibility ?? ReadVisibility(input);
             return IsPositivePublicationAllowed(input, snapshot);
         }
         catch { return false; }
     }
 
-    private bool IsPositivePublicationAllowed(PrivacyPublicationInput input, PublicationVisibilitySnapshot snapshot) =>
+    private bool IsPositivePublicationAllowed(PrivacyPublicationInput input, PublicationVisibilitySnapshot snapshot,
+        LocalPrivacyStore.PublicationReadSnapshot? policy = null)
+    {
+        policy ??= _store.ReadPublicationSnapshot(input.Owner);
+        return
         snapshot.Owner == input.Owner && snapshot.Generation == input.Generation &&
         snapshot.Mode is PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame &&
-        _store.HasPublicationConsent(input.Owner) && _store.Read(input.Owner).Settings?.PublicationEnabled == true &&
-        !HasObservedPause(input) && !_store.IsPublicationPaused(input.Owner);
+        policy.Metadata.ConsentVersion == 1 && policy.Snapshot.Settings?.PublicationEnabled == true &&
+        !HasObservedPause(input) && !policy.Metadata.PublicationPaused;
+    }
 
     // Membership keepalive is not consent to publish telemetry, but it must
     // still stop renewing this account's room presence while invisibly paused.
@@ -41,7 +47,6 @@ internal sealed partial class PrivacyPublication
         catch { return true; }
     }
 
-    private readonly object _observationGate = new();
     // Unlike _pendingPause, this remains latched after persistence. Repeated
     // invisible reads cannot enqueue an endless series of background ticks.
     private PrivacyPublicationInput? _observedPause;
@@ -59,9 +64,10 @@ internal sealed partial class PrivacyPublication
         var input = _currentOwner();
         if (_disposed || input is null || snapshot.Owner != input.Owner || snapshot.Generation != input.Generation) return;
         bool firstObservation;
-        lock (_observationGate)
+        lock (_store.PublicationObservationGate)
         {
             firstObservation = !SamePauseOwner(input, _observedPause);
+            if (firstObservation) _store.InvalidatePublicationReceipts(input.Owner);
             ++_observationVersion;
             _observedPause = input;
             _pendingPause = input;
@@ -73,15 +79,24 @@ internal sealed partial class PrivacyPublication
 
     private bool HasObservedPause(PrivacyPublicationInput input)
     {
-        lock (_observationGate) return SamePauseOwner(input, _observedPause);
+        lock (_store.PublicationObservationGate) return SamePauseOwner(input, _observedPause);
     }
 
-    // Audience selection never resumes sharing. The first-default grant uses
-    // this same check again inside the consent write, after waiting for admission.
+    // Audience selection never resumes sharing. Automatic first defaults never
+    // grant global consent; an explicit confirmation is required.
     private bool IsApplySuspended(PrivacyPublicationInput input, PublicationVisibilitySnapshot visibility) =>
         visibility.Mode is not (PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame) ||
         _manualPause || _store.IsPublicationPaused(input.Owner) || _store.IsPublicationRevoked(input.Owner) ||
         HasObservedPause(input);
+
+    // D563: a session visibility that is only awaiting confirmation is not a
+    // choice to hide; a definite invisible, a pause or a revocation still stops
+    // the one-time grant. Publishing keeps its own visibility checks.
+    private bool IsGrantSuspended(PrivacyPublicationInput input, PublicationVisibilitySnapshot visibility) =>
+        visibility.SuspensionError == "privacy_publication.identity_pending"
+            ? _manualPause || _store.IsPublicationPaused(input.Owner) || _store.IsPublicationRevoked(input.Owner) ||
+              HasObservedPause(input)
+            : IsApplySuspended(input, visibility);
 
     private static bool SamePauseOwner(PrivacyPublicationInput input, PrivacyPublicationInput? other) =>
         other is not null && input.Owner == other.Owner && input.Generation == other.Generation;
@@ -93,12 +108,12 @@ internal sealed partial class PrivacyPublication
 
     private long ObservationVersion()
     {
-        lock (_observationGate) return _observationVersion;
+        lock (_store.PublicationObservationGate) return _observationVersion;
     }
 
     private void ResetObservedPause(long version)
     {
-        lock (_observationGate)
+        lock (_store.PublicationObservationGate)
         {
             // An explicit action may clear older observations, never a new 3
             // captured while that action was awaiting its metadata commit.
@@ -111,7 +126,7 @@ internal sealed partial class PrivacyPublication
     private async Task PersistObservedPauseAsync(PrivacyPublicationInput input, CancellationToken token)
     {
         PrivacyPublicationInput? pending;
-        lock (_observationGate)
+        lock (_store.PublicationObservationGate)
         {
             if (!SamePauseOwner(input, _observedPause)) return;
             pending = _pendingPause;
@@ -131,7 +146,7 @@ internal sealed partial class PrivacyPublication
             _roomPublicationActive?.Invoke(input.Owner, input.Generation) != true) return;
         await _store.SetPublicationPausedAsync(input.Owner, saved.Revision, true,
             () => SamePauseOwner(input, _currentOwner()), token).ConfigureAwait(false);
-        lock (_observationGate)
+        lock (_store.PublicationObservationGate)
             if (ReferenceEquals(_pendingPause, pending)) _pendingPause = null;
     }
 }

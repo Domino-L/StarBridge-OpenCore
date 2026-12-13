@@ -1,14 +1,18 @@
+import '../../app/routing/chat_window_entry.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'marketplace_change_text.dart';
+
 import '../../app/feature_registry.dart';
-import '../../app/routing/open_destination_intent.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_chat_controller.dart';
+import 'marketplace_chat_read_state.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_copy.dart';
 import 'marketplace_trades_controller.dart';
@@ -67,12 +71,33 @@ class MarketplaceAttention extends ChangeNotifier
   }
 
   /// Whether an SCM account is signed in and online traffic is allowed.
-  void follow({required bool signedIn}) {
-    if (!signedIn || _signedIn != signedIn) {
+  Object? _owner;
+  TradeChatAccountPhase? _phase;
+  void follow({
+    required bool signedIn,
+    Object? owner,
+    TradeChatAccountPhase? phase,
+  }) {
+    final sameOwner = owner != null && owner == _owner;
+    final retaining =
+        sameOwner && (signedIn || phase == TradeChatAccountPhase.recovering);
+    final resetting =
+        !retaining && (!signedIn || _signedIn != signedIn || owner != _owner);
+    final reloadRecoveredOwner =
+        resetting &&
+        owner != _owner &&
+        _phase == TradeChatAccountPhase.recovering &&
+        signedIn &&
+        phase == TradeChatAccountPhase.ready;
+    if (resetting) {
       chat?.reset();
       _unreadRead = false;
     }
+    _owner = owner;
     _signedIn = signedIn;
+    _phase = phase;
+    if (phase != null) chat?.updateAccountPhase(phase);
+    if (reloadRecoveredOwner && chat != null) unawaited(chat!.catchUp());
     _recount();
   }
 
@@ -164,51 +189,62 @@ class MarketplaceAttentionCard extends StatelessWidget {
             StarBridgeActionRow(
               controlKey: ValueKey(('market-attention-row', key)),
               inheritContentStyle: true,
-              onActivate: (_, _) {
-                if (key == 'messages') {
-                  a.chat?.requestShow();
-                  if (Actions.maybeFind<OpenDestinationIntent>(context) != null) {
-                    Actions.maybeInvoke(context, const OpenDestinationIntent('/messages'));
-                  } else {
-                    a.market.openDestination?.call('/messages');
-                  }
-                } else {
-                  open();
-                }
-              },
+              onActivate:
+                  key == 'messages' &&
+                      ChatWindowScope.disabledReason(context) != null
+                  ? null
+                  : (_, _) {
+                      if (key == 'messages') {
+                        ChatWindowScope.open(
+                          context,
+                          const OpenChatWindowIntent(trade: true),
+                        );
+                      } else {
+                        open();
+                      }
+                    },
               child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: t.surfaces.panel.border),
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: t.surfaces.panel.border),
+                  ),
                 ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _text(context, key),
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: t.colors.textPrimary,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        key == 'messages'
+                            ? ChatWindowScope.disabledReason(context) ??
+                                  _text(context, key)
+                            : _text(context, key),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color:
+                              key == 'messages' &&
+                                  ChatWindowScope.disabledReason(context) !=
+                                      null
+                              ? t.colors.textDisabled
+                              : t.colors.textPrimary,
+                        ),
                       ),
                     ),
-                  ),
-                  Text(
-                    '$count',
-                    key: ValueKey(('attention-count', key)),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: t.typography.monoFamily,
-                      color: count > 0
-                          ? t.colors.textPrimary
-                          : t.colors.textSecondary,
+                    MarketChangeText(
+                      '$count',
+                      numeric: true,
+                      key: ValueKey(('attention-count', key)),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: t.typography.monoFamily,
+                        color: count > 0
+                            ? t.colors.textPrimary
+                            : t.colors.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             ),
           const SizedBox(height: 6),
           StarBridgeActionRow(

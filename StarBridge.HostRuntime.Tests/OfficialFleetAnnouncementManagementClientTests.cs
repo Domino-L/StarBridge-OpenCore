@@ -5,7 +5,7 @@ using StarBridge.HostRuntime.Account;
 using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.Communities;
 
-internal static class OfficialFleetAnnouncementManagementClientTests
+internal static partial class OfficialFleetAnnouncementManagementClientTests
 {
     internal static async Task RunAsync()
     {
@@ -130,10 +130,13 @@ internal static class OfficialFleetAnnouncementManagementClientTests
         internal readonly CommunityClient Client;
         internal const string Account = "synthetic-account", Scope = "synthetic-generation-1";
         internal static readonly Uri Origin = new("https://announcement.invalid/");
-        internal Driver(Action<string>? fault = null, string? root = null)
+        internal Driver(Action<string>? fault = null, string? root = null, bool native = false)
         {
             Root = root ?? Path.Combine(Path.GetTempPath(), "a4b-native-" + Guid.NewGuid().ToString("N"));
-            Client = new(Origin, Handler, Clock, announcementJournal: new(Root, Clock, fault));
+            Client = new(Origin, Handler, Clock, announcementJournal: new(Root, Clock, fault))
+            {
+                ActivityResourceBaseUri = native ? ActivityOrigin : null
+            };
         }
         internal async Task<JsonElement> Open() => JsonSerializer.SerializeToElement(await Client.ReadOfficialAnnouncementEditorAsync(
             "synthetic", JsonSerializer.SerializeToElement(new { schemaVersion = 1, sourceRef = "officialFleet:7" }), Scope, () => { }, default));
@@ -164,6 +167,10 @@ internal static class OfficialFleetAnnouncementManagementClientTests
         internal bool NotFound;
         internal (int Status, string State)? Rejection;
         internal JsonElement? Last;
+        internal readonly List<(string Path, JsonElement Body)> DayWrites = [];
+        internal HttpStatusCode DayStatus = HttpStatusCode.OK;
+        internal bool IncludeItemReceipt;
+        internal string ItemId = "private-item";
         internal Func<Task>? BeforeEditor;
         private readonly Dictionary<string, JsonElement> _receipts = new();
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -185,7 +192,7 @@ internal static class OfficialFleetAnnouncementManagementClientTests
                     ["authorityBinding"] = GetMode == "bad-binding" ? "bad" : Binding,
                     ["policyRevision"] = Policy,
                     ["timelineRevision"] = Timeline,
-                    ["current"] = new { announcementId = "private-item", itemRevision = Item, title = Title, content = Content },
+                    ["current"] = new { announcementId = ItemId, itemRevision = Item, title = Title, content = Content },
                     ["allowedActions"] = new[] { "publish", "edit", "withdraw" }
                 };
                 if (GetMode is "schema1" or "missing-binding") data.Remove("authorityBinding");
@@ -195,6 +202,13 @@ internal static class OfficialFleetAnnouncementManagementClientTests
             }
             using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var body = document.RootElement;
+            if (request.RequestUri.Host == ActivityOrigin.Host)
+            {
+                Check(Posts == 1 && request.Method == HttpMethod.Post && request.Headers.Authorization?.Scheme == "Bearer",
+                    "Date mutation follows the accepted announcement and uses activity authorization");
+                DayWrites.Add((path, body.Clone()));
+                return new(DayStatus) { Content = JsonContent.Create(new { }) };
+            }
             if (path == "/api/official-fleets/governance/receipt-query")
             {
                 Queries++;
@@ -208,6 +222,7 @@ internal static class OfficialFleetAnnouncementManagementClientTests
             if (Rejection is { } rejection) return new((HttpStatusCode)rejection.Status)
             { Content = JsonContent.Create(new { schemaVersion = 1, state = rejection.State, operationId = op }) };
             Policy++; Timeline++; Item++;
+            if (path.EndsWith("/publish", StringComparison.Ordinal)) ItemId = "new-item";
             if (body.TryGetProperty("title", out var title)) { Title = title.GetString()!; Content = body.GetProperty("content").GetString()!; }
             _receipts[op] = JsonSerializer.SerializeToElement(new
             {
@@ -228,15 +243,21 @@ internal static class OfficialFleetAnnouncementManagementClientTests
             if (PostMode == "unknown-reason") return new(HttpStatusCode.Forbidden)
             { Content = JsonContent.Create(new { schemaVersion = 1, state = "differentReason", operationId = op }) };
             if (PostMode == "duplicate-keys") return new(HttpStatusCode.OK) { Content = new StringContent("{\"schemaVersion\":1,\"schemaVersion\":1}") };
-            return Json(new
+            var result = new Dictionary<string, object>
             {
-                schemaVersion = 1,
-                state = "accepted",
-                operationId = PostMode == "wrong-op" ? "other" : op,
-                policyRevision = PostMode == "wrong-policy" ? Policy + 1 : Policy,
-                timelineRevision = PostMode == "wrong-timeline" ? Policy : Timeline,
-                auditSequence = Policy
-            });
+                ["schemaVersion"] = 1,
+                ["state"] = "accepted",
+                ["operationId"] = PostMode == "wrong-op" ? "other" : op,
+                ["policyRevision"] = PostMode == "wrong-policy" ? Policy + 1 : Policy,
+                ["timelineRevision"] = PostMode == "wrong-timeline" ? Policy : Timeline,
+                ["auditSequence"] = Policy
+            };
+            if (IncludeItemReceipt)
+            {
+                result["announcementId"] = ItemId;
+                result["itemRevision"] = Item;
+            }
+            return Json(result);
         }
         private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
     }

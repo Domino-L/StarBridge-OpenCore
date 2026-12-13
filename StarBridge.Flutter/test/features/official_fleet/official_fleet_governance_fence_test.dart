@@ -207,6 +207,54 @@ void main() {
     expect(find.text('audit'), findsNothing);
     expect(port.reads.map((r) => r.$1), ['readRankPolicy']);
   });
+  // D4: a rank read that may succeed later keeps the section for a leader,
+  // says why and rereads; an old relay (upgradeRequired) still hides it.
+  for (final (code, kept) in [
+    ('unavailable', true),
+    ('upgradeRequired', false),
+  ]) {
+    testWidgets('rank read failure $code keeps the section: $kept', (
+      tester,
+    ) async {
+      final port = ManagementFake()..readError = CommunityFailure(code);
+      addTearDown(port.changes.close);
+      final authority = AuthorityFake(port, delegate: true, audit: true);
+      await pump(
+        tester,
+        OfficialFleetGovernanceWorkspace(
+          port: authority,
+          source: source,
+          onAuthorityRead: (_) {},
+          builder: (panes, accept, unavailable) => Column(
+            children: [
+              TextButton(
+                onPressed: () async => accept(await authority.read(source)),
+                child: const Text('读取'),
+              ),
+              for (final pane in panes) ...[
+                Text(pane.id),
+                if (pane.id == 'ranks') pane.builder((_) async {}),
+              ],
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.text('读取'));
+      await tester.pumpAndSettle();
+      expect(find.text('ranks'), kept ? findsOneWidget : findsNothing);
+      expect(
+        find.byKey(const Key('rank-read-failed')),
+        kept ? findsOneWidget : findsNothing,
+      );
+      if (!kept) return;
+      port.readError = null;
+      await tester.tap(find.byKey(const Key('rank-reload')));
+      await tester.pumpAndSettle();
+      expect(port.reads.map((r) => r.$1), ['readRankPolicy', 'readRankPolicy']);
+      expect(find.byKey(const Key('rank-read-failed')), findsNothing);
+      expect(find.byKey(const Key('rank-save')), findsOneWidget);
+    });
+  }
   for (final capability in [
     'readRankPolicy',
     'readMemberRoles',
@@ -269,6 +317,9 @@ void main() {
         },
       ),
     );
+    // D11: an unchanged table cannot be saved; change one cell first.
+    await tester.tap(find.byKey(const ValueKey('rank-2-rally')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('rank-save')));
     await tester.pumpAndSettle();
     expect(reads, 1);
@@ -290,6 +341,9 @@ void main() {
           onAuthorityRead: () async {},
         ),
       );
+      // D11: an unchanged table cannot be saved; change one cell first.
+      await tester.tap(find.byKey(const ValueKey('rank-2-rally')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('rank-save')));
       await tester.pumpAndSettle();
       expect(
@@ -340,6 +394,9 @@ void main() {
         ),
       ),
     );
+    // D11: an unchanged table cannot be saved; change one cell first.
+    await tester.tap(find.byKey(const ValueKey('rank-2-rally')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('rank-save')));
     await tester.pumpAndSettle();
     await tester.tap(

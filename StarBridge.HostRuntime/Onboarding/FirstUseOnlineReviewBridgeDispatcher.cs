@@ -147,9 +147,27 @@ public sealed partial class FirstUseOnlineReviewBridgeDispatcher : IBridgeReques
         catch { return Error(request, "firstUse.online_review_failed"); }
     }
 
-    private static BridgeDispatchBatch Error(BridgeEnvelope request, string code) =>
-        new(BridgeEnvelope.ErrorResponse(request with { AccountContext = null },
+    private static BridgeDispatchBatch Error(BridgeEnvelope request, string code)
+    {
+        var action = request.Name switch
+        {
+            ReadRequest or V2Prefix + "read" => "read",
+            BeginRequest or V2Prefix + "begin" => "begin",
+            LoginRequest or V2Prefix + "login" => "login",
+            V2Prefix + "resume" => "resume",
+            V2Prefix + "reauthorize" => "reauthorize",
+            ReviewRequest or V2Prefix + "review" => "review",
+            ConfirmRequest or V2Prefix + "confirm" => "confirm",
+            CancelRequest or V2Prefix + "cancel" => "cancel",
+            GameIdentityRequestCode => "gameIdentity.requestCode",
+            GameIdentityVerify => "gameIdentity.verify",
+            GameIdentityOpenProfile => "gameIdentity.openRsiProfile",
+            _ => "other"
+        };
+        FirstUseIdentityDiagnostics.NoteOnlineReview(action, code);
+        return new(BridgeEnvelope.ErrorResponse(request with { AccountContext = null },
             new(code, "Online identity review could not be confirmed.", true)), []);
+    }
     // Borrowed route only. Original mode/candidate owns cancellation and drain.
     public void Dispose() => _disposed = true;
 }

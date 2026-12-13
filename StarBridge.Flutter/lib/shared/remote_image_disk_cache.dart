@@ -1,6 +1,12 @@
 import 'dart:typed_data';
 
-enum RemoteImageResourceKind { avatar, ship, organization, other }
+enum RemoteImageResourceKind {
+  avatar,
+  ship,
+  organization,
+  other,
+  accountAvatar,
+}
 
 /// Host-owned resources. A receipt never grants access to an image URL.
 abstract interface class RemoteImageDiskCache {

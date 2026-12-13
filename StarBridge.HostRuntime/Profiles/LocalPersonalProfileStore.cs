@@ -82,6 +82,7 @@ public sealed partial class LocalPersonalProfileStore(string root)
                     ? explicitlyEmpty.ToDictionary(field => field, _ => true, StringComparer.Ordinal) : null
             } };
         }
+        catch (LocalProfileException e) when (e.Code == "profile_local.account_changed") { throw; }
         catch (Exception e) when (StorageError(e) || e is LocalProfileException)
         { throw new LocalProfileException("profile_local.read_failed"); }
     }

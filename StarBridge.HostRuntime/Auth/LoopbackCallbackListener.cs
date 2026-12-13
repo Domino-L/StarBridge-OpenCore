@@ -22,6 +22,7 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
     }
 
     public Uri RedirectUri { get; }
+    public bool SawIncompleteCallback { get; private set; }
 
     public static LoopbackCallbackListener Start(string callbackPath)
     {
@@ -31,11 +32,12 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
         }
 
         var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start(1);
+        listener.Start(4);
         return new LoopbackCallbackListener(listener, callbackPath);
     }
 
-    public async Task<OAuthCallback> WaitForCallbackAsync(string expectedState, CancellationToken cancellationToken)
+    public async Task<OAuthCallback> WaitForCallbackAsync(string expectedState, CancellationToken cancellationToken,
+        string? correlationId = null)
     {
         if (_completed)
         {
@@ -43,54 +45,81 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
         }
 
         _completed = true;
-        using var client = await _listener.AcceptTcpClientAsync(cancellationToken);
-        if (client.Client.RemoteEndPoint is not IPEndPoint remote || !IPAddress.IsLoopback(remote.Address))
+        while (true)
         {
-            throw new InvalidOperationException("OAuth callback was not received from loopback.");
-        }
+            using var client = await _listener.AcceptTcpClientAsync(cancellationToken);
+            if (client.Client.RemoteEndPoint is not IPEndPoint remote || !IPAddress.IsLoopback(remote.Address))
+            {
+                throw new InvalidOperationException("OAuth callback was not received from loopback.");
+            }
 
-        await using var stream = client.GetStream();
-        var requestLine = await ReadRequestLineAsync(stream, cancellationToken);
-        await ConsumeRequestHeadersAsync(stream, cancellationToken);
-        var parts = requestLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 3 || !parts[0].Equals("GET", StringComparison.Ordinal))
-        {
-            await WriteResponseAsync(stream, false, cancellationToken);
-            throw new InvalidOperationException("OAuth callback must use GET.");
-        }
+            await using var stream = client.GetStream();
+            using var requestBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestBudget.CancelAfter(TimeSpan.FromSeconds(5));
+            Dictionary<string, string> query;
+            try
+            {
+                // A speculative connection must not consume the whole sign-in budget.
+                var requestLine = await ReadRequestLineAsync(stream, requestBudget.Token);
+                await ConsumeRequestHeadersAsync(stream, requestBudget.Token);
+                var parts = requestLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != 3 || !parts[0].Equals("GET", StringComparison.Ordinal) ||
+                    (parts[2] != "HTTP/1.1" && parts[2] != "HTTP/1.0"))
+                {
+                    continue;
+                }
 
-        if (!Uri.TryCreate(RedirectUri, parts[1], out var requestUri) ||
-            !requestUri.IsLoopback ||
-            requestUri.Port != RedirectUri.Port ||
-            !requestUri.AbsolutePath.Equals(_callbackPath, StringComparison.Ordinal))
-        {
-            await WriteResponseAsync(stream, false, cancellationToken);
-            throw new InvalidOperationException("OAuth callback path did not match.");
-        }
+                if (!Uri.TryCreate(RedirectUri, parts[1], out var requestUri) ||
+                    !requestUri.IsLoopback ||
+                    requestUri.Port != RedirectUri.Port ||
+                    !requestUri.AbsolutePath.Equals(_callbackPath, StringComparison.Ordinal))
+                {
+                    continue;
+                }
 
-        var query = ParseQuery(requestUri.Query);
-        if (!query.TryGetValue("state", out var state) || !state.Equals(expectedState, StringComparison.Ordinal))
-        {
-            await WriteResponseAsync(stream, false, cancellationToken);
-            throw new InvalidOperationException("OAuth callback state did not match.");
-        }
+                query = ParseQuery(requestUri.Query);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                continue;
+            }
+            catch (Exception stray) when (stray is IOException or SocketException or InvalidOperationException or UriFormatException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Empty, disconnected or malformed requests are unrelated to sign-in.
+                continue;
+            }
 
-        if (query.TryGetValue("error", out var error))
-        {
-            await WriteResponseAsync(stream, false, cancellationToken);
-            if (error.Equals("access_denied", StringComparison.OrdinalIgnoreCase))
-                throw new OAuthAuthorizationDeniedException();
-            throw new InvalidOperationException("SCM 授权未完成。");
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            // Only a matching state with an authorization result is terminal.
+            if (!query.TryGetValue("state", out var state) || !state.Equals(expectedState, StringComparison.Ordinal))
+            {
+                SawIncompleteCallback = true;
+                ScmAuthDiagnostics.Write(correlationId ?? "", "callback-ignored", "ignored",
+                    string.IsNullOrEmpty(state) ? "reason=state-missing" : "reason=state-mismatch");
+                await WriteResponseAsync(stream, false, cancellationToken);
+                continue;
+            }
 
-        if (!query.TryGetValue("code", out var code) || string.IsNullOrWhiteSpace(code))
-        {
-            await WriteResponseAsync(stream, false, cancellationToken);
-            throw new InvalidOperationException("OAuth callback did not contain an authorization code.");
-        }
+            if (query.TryGetValue("error", out var error))
+            {
+                await WriteResponseAsync(stream, false, cancellationToken);
+                if (error.Equals("access_denied", StringComparison.OrdinalIgnoreCase))
+                    throw new OAuthAuthorizationDeniedException();
+                throw new OAuthCallbackIncompleteException();
+            }
 
-        await WriteResponseAsync(stream, true, cancellationToken);
-        return new OAuthCallback(code);
+            if (!query.TryGetValue("code", out var code) || string.IsNullOrWhiteSpace(code))
+            {
+                SawIncompleteCallback = true;
+                ScmAuthDiagnostics.Write(correlationId ?? "", "callback-ignored", "ignored", "reason=code-missing");
+                await WriteResponseAsync(stream, false, cancellationToken);
+                continue;
+            }
+
+            await WriteResponseAsync(stream, true, cancellationToken);
+            return new OAuthCallback(code);
+        }
     }
 
     public ValueTask DisposeAsync()

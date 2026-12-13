@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using StarBridge.HostRuntime.Records;
 
 namespace StarBridge.HostRuntime.Onboarding;
 
@@ -16,12 +17,22 @@ internal sealed record FirstUseCompletion(
     bool LogDeferred = false,
     // Read from the receipt file itself: written by a checked save whose
     // after-commit check has not passed. Never part of the deferred payload.
-    [property: JsonIgnore] bool Unconfirmed = false);
+    [property: JsonIgnore] bool Unconfirmed = false,
+    [property: JsonIgnore] string? SetupOperationId = null,
+    [property: JsonIgnore] bool SetupBindingUnknown = false,
+    [property: JsonIgnore] bool SetupOnly = false)
+{
+    // A checked identity rewrite can carry proof of an earlier completed setup
+    // even while the new identity itself is still unconfirmed.
+    internal string? ConfirmedSetupOperationId => SetupOperationId ?? (Unconfirmed || SetupBindingUnknown ? null : OperationId);
+}
 
 internal sealed class FirstUseCompletionStore(string root)
 {
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "first-use-completion-v1");
     private readonly string _deferredDirectory = Path.Combine(Path.GetFullPath(root), "first-use-completion-deferred-v1");
+    private readonly string _setupDirectory = Path.Combine(Path.GetFullPath(root), "first-use-completion-setup-v1");
+    private readonly FirstUseSetupBindingStore _setupBindings = new(root);
     private string StatePath => Path.Combine(_directory, "state.bin");
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("StarBridge.first-use-completion.v1");
     private static readonly byte[] DeferredEntropy = Encoding.UTF8.GetBytes("StarBridge.first-use-completion-deferred.v1");
@@ -46,12 +57,14 @@ internal sealed class FirstUseCompletionStore(string root)
 
     internal FirstUseCompletion? Read()
     {
-        var value = ReadFile(StatePath, false) ?? ReadFile(Path.Combine(_deferredDirectory, "state.bin"), true);
+        var value = ReadFile(StatePath, false) ?? ReadFile(Path.Combine(_deferredDirectory, "state.bin"), true) ??
+            ReadFile(Path.Combine(_setupDirectory, "state.bin"), true, setupOnly: true);
+        if (value is not null) value = _setupBindings.Apply(value);
         ReadProbe?.Invoke(value);
         return value;
     }
 
-    private static FirstUseCompletion? ReadFile(string path, bool deferred)
+    private static FirstUseCompletion? ReadFile(string path, bool deferred, bool setupOnly = false)
     {
         try
         {
@@ -67,14 +80,14 @@ internal sealed class FirstUseCompletionStore(string root)
                 encrypted = new byte[(int)file.Length]; file.ReadExactly(encrypted);
                 if (file.ReadByte() != -1) throw new InvalidDataException();
             }
-            return Parse(encrypted, deferred);
+            return Parse(encrypted, deferred, setupOnly);
         }
         catch (Exception error) when (StorageError(error))
         { throw new LocalFirstUseException("firstUse.completion_read_failed"); }
     }
 
     // Decrypts and validates one receipt's bytes; no file access.
-    private static FirstUseCompletion Parse(byte[] encrypted, bool deferred)
+    private static FirstUseCompletion Parse(byte[] encrypted, bool deferred, bool setupOnly = false)
     {
         if (encrypted.Length is <= 0 or > 8192) throw new InvalidDataException();
         var clear = ProtectedData.Unprotect(encrypted, deferred ? DeferredEntropy : Entropy, DataProtectionScope.CurrentUser);
@@ -87,15 +100,18 @@ internal sealed class FirstUseCompletionStore(string root)
             if (deferred)
             {
                 var document = JsonSerializer.Deserialize<DeferredDocument>(clear, Json);
-                if (document is not { SchemaVersion: 1, Value.LogDeferred: true }) throw new InvalidDataException();
-                value = document.Value;
+                if (document is not { Value: not null } ||
+                    document.SchemaVersion != (setupOnly ? 2 : 1) ||
+                    !setupOnly && !document.Value.LogDeferred) throw new InvalidDataException();
+                value = document.Value with { SetupOnly = setupOnly };
             }
             else if (parsed.RootElement.ValueKind == JsonValueKind.Object && parsed.RootElement.TryGetProperty("confirmed", out _))
             {
                 var document = JsonSerializer.Deserialize<UnconfirmedDocument>(clear, Json);
                 if (document is not { SchemaVersion: 1, Confirmed: false, Value: not null }) throw new InvalidDataException();
                 var old = document.Value;
-                value = new(old.Revision, old.OperationId, old.CompletedAt, old.Mode, old.ProfileId, old.SourceKey, Unconfirmed: true);
+                value = new(old.Revision, old.OperationId, old.CompletedAt, old.Mode, old.ProfileId, old.SourceKey,
+                    Unconfirmed: true);
             }
             else
             {
@@ -140,17 +156,23 @@ internal sealed class FirstUseCompletionStore(string root)
     // them like any other checked save.
     internal FirstUseCompletion Save(FirstUseCompletion? expected, string operationId, string mode,
         string? profileId, string? sourceKey, Func<bool> current, bool logDeferred = false,
-        Action<Action>? commitGate = null, Func<bool>? afterCommit = null, bool replaceUnreadable = false)
+        Action<Action>? commitGate = null, Func<bool>? afterCommit = null, bool replaceUnreadable = false,
+        bool preserveSetupBinding = false, bool setupOnly = false)
     {
         var value = new FirstUseCompletion((expected?.Revision ?? 0) + 1, operationId,
-            DateTimeOffset.UtcNow, mode, profileId, sourceKey, logDeferred);
+            DateTimeOffset.UtcNow, mode, profileId, sourceKey, logDeferred,
+            SetupOperationId: preserveSetupBinding ? expected?.ConfirmedSetupOperationId : null,
+            SetupBindingUnknown: replaceUnreadable || preserveSetupBinding && expected?.SetupBindingUnknown == true,
+            SetupOnly: setupOnly);
         try { Validate(value); }
         catch (InvalidDataException) { throw new LocalFirstUseException("firstUse.invalid_request"); }
         // Deferred receipts have no unconfirmed form.
-        if (afterCommit is not null && logDeferred) throw new LocalFirstUseException("firstUse.invalid_request");
+        if (afterCommit is not null && (logDeferred || setupOnly)) throw new LocalFirstUseException("firstUse.invalid_request");
         if (replaceUnreadable && (afterCommit is null || expected is not null)) throw new LocalFirstUseException("firstUse.invalid_request");
         string? temporary = null;
-        var directory = logDeferred ? _deferredDirectory : _directory;
+        string DirectoryFor(bool isSetupOnly, bool isDeferred) =>
+            isSetupOnly ? _setupDirectory : isDeferred ? _deferredDirectory : _directory;
+        var directory = DirectoryFor(setupOnly, logDeferred);
         var statePath = Path.Combine(directory, "state.bin");
         try
         {
@@ -184,10 +206,10 @@ internal sealed class FirstUseCompletionStore(string root)
             byte[] Encrypt(bool confirmed)
             {
                 LegacyValue Legacy() => new(value.Revision, value.OperationId, value.CompletedAt, value.Mode, value.ProfileId!, value.SourceKey!);
-                var clear = logDeferred ? JsonSerializer.SerializeToUtf8Bytes(new DeferredDocument(1, value), Json)
+                var clear = logDeferred || setupOnly ? JsonSerializer.SerializeToUtf8Bytes(new DeferredDocument(setupOnly ? 2 : 1, value), Json)
                     : confirmed ? JsonSerializer.SerializeToUtf8Bytes(new Document(1, Legacy()), Json)
                     : JsonSerializer.SerializeToUtf8Bytes(new UnconfirmedDocument(1, Legacy(), false), Json);
-                try { return ProtectedData.Protect(clear, logDeferred ? DeferredEntropy : Entropy, DataProtectionScope.CurrentUser); }
+                try { return ProtectedData.Protect(clear, logDeferred || setupOnly ? DeferredEntropy : Entropy, DataProtectionScope.CurrentUser); }
                 finally { CryptographicOperations.ZeroMemory(clear); }
             }
             var encrypted = Encrypt(afterCommit is null);
@@ -200,7 +222,8 @@ internal sealed class FirstUseCompletionStore(string root)
             if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
             if (!AsExpected()) throw new LocalFirstUseException("firstUse.revision_conflict");
             // A damaged deferred receipt with no ordinary one: the new file is fresh.
-            var fresh = replaceUnreadable ? damagedDeferred : expected is null || expected.LogDeferred != logDeferred;
+            var fresh = replaceUnreadable ? damagedDeferred : expected is null ||
+                DirectoryFor(expected.SetupOnly, expected.LogDeferred) != directory;
             void Commit()
             {
                 if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
@@ -209,6 +232,8 @@ internal sealed class FirstUseCompletionStore(string root)
                 // Kept only to put the receipt back if `afterCommit` fails.
                 var previous = afterCommit is null || fresh ? null : damaged ?? File.ReadAllBytes(statePath);
                 const string unfinished = "First-use completion commit did not complete.";
+                // Publish the binding under the new operation before making its receipt visible.
+                _setupBindings.Prepare(value);
                 // A fresh move never overwrites a file that appeared meanwhile.
                 if (fresh) File.Move(temporary, statePath);
                 else if (!(replaceUnreadable
@@ -285,9 +310,14 @@ internal sealed class FirstUseCompletionStore(string root)
     private static void Validate(FirstUseCompletion value)
     {
         if (value.Revision <= 0 || value.Revision >= long.MaxValue || !LocalFirstUseValidation.Id(value.OperationId) ||
+            value.SetupOperationId is { } setup && (value.SetupBindingUnknown ||
+                !LocalFirstUseValidation.Id(setup) || setup == value.OperationId) ||
             value.CompletedAt.Offset != TimeSpan.Zero || value.CompletedAt < DateTimeOffset.UnixEpoch ||
             value.CompletedAt > DateTimeOffset.UtcNow || value.Mode is not ("local" or "online") ||
-            (value.LogDeferred
+            (value.SetupOnly
+                ? value.ProfileId is not null || value.LogDeferred != (value.SourceKey is null) ||
+                    value.SourceKey is not null && !LocalFirstUseValidation.Token(value.SourceKey)
+                : value.LogDeferred
                 ? value.Mode != "local" || value.ProfileId is not null || value.SourceKey is not null
                 : !LocalFirstUseValidation.Id(value.ProfileId) || !LocalFirstUseValidation.Token(value.SourceKey)))
             throw new InvalidDataException();

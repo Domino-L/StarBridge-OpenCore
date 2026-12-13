@@ -12,7 +12,7 @@ mixin MarketplacePreferences on ChangeNotifier {
   int get contextRevision;
   @protected
   bool get isDisposed;
-  Future<void> loadFavorites();
+  Future<void> loadNewFavorite(int id);
 
   /// Applies the remembered view once per account (see readPreferences).
   @protected
@@ -29,8 +29,47 @@ mixin MarketplacePreferences on ChangeNotifier {
   bool favoriteLimitReached = false;
   bool _viewRestored = false;
   Future<void> _preferenceQueue = Future.value();
-  List<int> get favorites =>
+  int? favoritePendingId;
+  bool _pendingFollow = false;
+  StreamSubscription<void>? _preferenceChanges;
+  bool _rereadAfterSave = false;
+
+  // The main window and the in-game menu each hold a copy: when the Host
+  // says the saved one moved, reread it (a local read, no SCM traffic).
+  void _listenForPreferenceChanges() {
+    if (_preferenceChanges != null || isDisposed) return;
+    if (port case final MarketplacePreferenceEvents events) {
+      _preferenceChanges = events.preferenceChanges.listen((_) {
+        if (isDisposed) return;
+        // Heard while saving: reread once the save has answered (never dropped).
+        if (savingPreferences) {
+          _rereadAfterSave = true;
+        } else {
+          unawaited(readPreferences());
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_preferenceChanges?.cancel());
+    _preferenceChanges = null;
+    super.dispose();
+  }
+  List<int> get _savedFavorites =>
       (_preferences['favorites'] as List? ?? const []).cast<int>();
+  List<int> get visibleFavorites =>
+      favoritePendingId != null && !_pendingFollow ? _savedFavorites : favorites;
+
+  List<int> get favorites {
+    final pending = favoritePendingId;
+    if (pending == null) return _savedFavorites;
+    return [
+      if (_pendingFollow) pending,
+      ..._savedFavorites.where((id) => id != pending),
+    ];
+  }
   List<String> get recentSearches =>
       (_preferences['recentSearches'] as List? ?? const []).cast<String>();
   List<int> get recentItems =>
@@ -68,10 +107,13 @@ mixin MarketplacePreferences on ChangeNotifier {
       _save(() => {..._preferences, key: value});
 
   Future<void> readPreferences() async {
+    _listenForPreferenceChanges();
     final context = contextRevision;
     try {
       final result = await port.preferences();
       if (isDisposed || context != contextRevision) return;
+      final revision = marketNumber(result['revision']) ?? 0;
+      if (revision < (marketNumber(_preferences['revision']) ?? 0)) return;
       _preferences = result;
       preferencesFailed = false;
       if (!_viewRestored) {
@@ -85,7 +127,7 @@ mixin MarketplacePreferences on ChangeNotifier {
     if (!isDisposed && context == contextRevision) notifyListeners();
   }
 
-  Future<void> _save(MarketRow Function() update) {
+  Future<void> _save(MarketRow? Function() update) {
     final context = contextRevision;
     final next = _preferenceQueue.then((_) async {
       if (isDisposed || context != contextRevision || preferencesFailed) {
@@ -94,7 +136,22 @@ mixin MarketplacePreferences on ChangeNotifier {
       savingPreferences = true;
       notifyListeners();
       try {
-        final result = await port.preferences(update());
+        MarketRow result;
+        final sent = update();
+        if (sent == null) return;
+        try {
+          result = await port.preferences(sent);
+        } on Object {
+          // Another window saved first (the revision moved): reread once and
+          // apply this change on top of the latest copy; a second failure is final.
+          final latest = await port.preferences();
+          if (isDisposed || context != contextRevision) return;
+          final sentRevision = marketNumber(sent['revision']) ?? 0;
+          if ((marketNumber(latest['revision']) ?? 0) <= sentRevision) rethrow;
+          _preferences = latest;
+          final again = update();
+          result = again == null ? latest : await port.preferences(again);
+        }
         if (!isDisposed && context == contextRevision) {
           _preferences = result;
           preferencesFailed = false;
@@ -105,6 +162,10 @@ mixin MarketplacePreferences on ChangeNotifier {
         if (!isDisposed && context == contextRevision) {
           savingPreferences = false;
           notifyListeners();
+          if (_rereadAfterSave) {
+            _rereadAfterSave = false;
+            unawaited(readPreferences());
+          }
         }
       }
     });
@@ -144,8 +205,11 @@ mixin MarketplacePreferences on ChangeNotifier {
   }
 
   /// Follows or unfollows. Following records what the item looks like now
-  /// ([snapshot], for undo the one it had); unfollowing forgets it.
-  Future<void> toggleFavorite(int id, {MarketRow? snapshot}) async {
+  /// ([snapshot], for undo the one it had); unfollowing forgets it. An undo
+  /// passes [restoreAt], the place it had, instead of putting it first.
+  Future<void> toggleFavorite(int id, {MarketRow? snapshot, int? restoreAt}) async {
+    if (favoritePendingId != null || preferencesFailed) return;
+    final context = contextRevision;
     favoriteLimitReached = false;
     if (!favorites.contains(id) && favorites.length >= 100) {
       favoriteLimitReached = true;
@@ -154,14 +218,26 @@ mixin MarketplacePreferences on ChangeNotifier {
     }
     final following = !favorites.contains(id);
     final taken = following ? snapshot ?? currentWatchSnapshot(id) : null;
+    favoritePendingId = id;
+    _pendingFollow = following;
+    notifyListeners();
     await _save(() {
       final kept = [
         for (final row in watchedSnapshots)
           if (marketNumber(row['id'])?.toInt() != id) row,
       ];
-      final next = following
-          ? [id, ...favorites].take(100).toList()
-          : favorites.where((v) => v != id).toList();
+      final rest = _savedFavorites.where((value) => value != id).toList();
+      // Only a conflict retry can see 100 here (another window filled the list
+      // first): add nothing rather than drop an older follow, and say so.
+      if (following && rest.length >= 100) {
+        favoriteLimitReached = true;
+        return null;
+      }
+      final next = !following
+          ? rest
+          : restoreAt == null || restoreAt < 0
+          ? [id, ...rest].take(100).toList()
+          : (rest..insert(restoreAt.clamp(0, rest.length), id)).take(100).toList();
       return {
         ..._preferences,
         'favorites': next,
@@ -171,13 +247,17 @@ mixin MarketplacePreferences on ChangeNotifier {
         ],
       };
     });
-    if (!isDisposed) await loadFavorites();
+    if (isDisposed || context != contextRevision) return;
+    favoritePendingId = null;
+    notifyListeners();
+    if (following && _savedFavorites.contains(id)) unawaited(loadNewFavorite(id));
   }
 
   /// A new account starts from empty preferences and restores its own view.
   @protected
   void resetPreferences() {
     _viewRestored = false;
+    favoritePendingId = null;
     _preferences = _empty;
     preferencesFailed = false;
     savingPreferences = false;

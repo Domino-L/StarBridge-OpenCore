@@ -87,12 +87,16 @@ void main() {
     );
     privacyPort.savedFields = 0;
     await privacy.refresh();
+    // BUILD128 confirmed presence changes schedule a silent roster read.
+    expect(port.reads, hasLength(2));
+    expect(members.projection.value.isRefreshing, isFalse);
     privacy.editOfficialFields(1);
     expect(
       members.projection.value.members.single.publicPresence,
       OfficialFleetMemberPresence.offline,
     );
-    expect(port.reads, hasLength(1));
+    await Future<void>.value();
+    expect(port.reads, hasLength(2));
   });
 
   testWidgets(
@@ -135,6 +139,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 10));
       expect(port.reads, hasLength(3));
+      // D487 B: the roster expiry timer belongs to the module, not the page.
+      module.dispose();
     },
   );
 }

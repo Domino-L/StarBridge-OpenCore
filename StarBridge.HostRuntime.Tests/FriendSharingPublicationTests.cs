@@ -36,6 +36,7 @@ internal static class FriendSharingPublicationTests
         var queueTimeout = false;
         var sequences = new List<long>();
         var owners = new List<long>();
+        var withdrawalModes = new List<bool>();
         var publisher = new FriendSharingPublication(() => current,
             (_, _) => { starts++; return Task.FromResult(Guid.NewGuid().ToString("N")); },
             (snapshot, _, sequence, _, _) =>
@@ -44,11 +45,12 @@ internal static class FriendSharingPublicationTests
                 if (queueTimeout) throw new OperationCanceledException();
                 return failSend ? Task.FromException(new HttpRequestException()) : Task.CompletedTask;
             },
-            (_, _, _) =>
+            (_, _, offline, _) =>
             {
+                withdrawalModes.Add(offline);
                 withdrawals++;
-                return failWithdraw ? Task.FromException(new HttpRequestException()) : Task.CompletedTask;
-            });
+                return failWithdraw ? Task.FromException<bool>(new HttpRequestException()) : Task.FromResult(offline);
+            }, () => current?.Input, TimeProvider.System);
         await publisher.TickAsync();
         Check(starts == 0 && sends == 0, "no implicit consent");
         current = state;
@@ -57,9 +59,12 @@ internal static class FriendSharingPublicationTests
         current = state with { Visibility = PlayerPresenceVisibilityMode.Invisible };
         failWithdraw = true;
         await Fails(() => publisher.TickAsync());
+        current = state;
         await Fails(() => publisher.TickAsync());
-        Check(sends == 2, "withdrawal failure never publishes old content");
+        Check(sends == 2 && withdrawalModes.SequenceEqual(new[] { true, true }),
+            "a failed immediate withdrawal retries offline and blocks publishing");
         failWithdraw = false;
+        current = state with { Visibility = PlayerPresenceVisibilityMode.Invisible };
         await publisher.TickAsync();
         current = state;
         await publisher.TickAsync();
@@ -99,7 +104,8 @@ internal static class FriendSharingPublicationTests
         var raced = new FriendSharingPublication(() => current,
             (_, _) => { entered.SetResult(); return release.Task; },
             (_, _, _, _, _) => throw new InvalidOperationException("stale start must not publish"),
-            (_, _, _) => { withdrawals++; return Task.CompletedTask; });
+            (_, _, offline, _) => { Check(!offline, "consent loss keeps ordinary stop"); withdrawals++; return Task.FromResult(offline); },
+            () => current?.Input, TimeProvider.System);
         var pending = raced.TickAsync();
         await entered.Task;
         current = state with { Consent = false };
@@ -114,10 +120,11 @@ internal static class FriendSharingPublicationTests
         var inFlight = new FriendSharingPublication(() => current,
             (_, _) => Task.FromResult(Guid.NewGuid().ToString("N")),
             (_, _, _, _, _) => { sending.SetResult(); return sentReply.Task; },
-            (_, _, _) => { withdrawals++; return Task.CompletedTask; });
+            (_, _, offline, _) => { Check(offline, "invisibility during publish withdraws immediately"); withdrawals++; return Task.FromResult(offline); },
+            () => current?.Input, TimeProvider.System);
         pending = inFlight.TickAsync();
         await sending.Task;
-        current = state with { Consent = false };
+        current = state with { Visibility = PlayerPresenceVisibilityMode.Invisible };
         beforeWithdrawal = withdrawals;
         var stop = inFlight.StopAsync();
         Check(!stop.IsCompleted && withdrawals == beforeWithdrawal, "stop waits for in-flight publication");

@@ -18,7 +18,7 @@ internal static partial class LegacyPasswordLoginTests
             var oauth = new OAuthPkceClient(new ScmHttpClient(transport), new ScmBackgroundVault(),
                 new("synthetic", uri, uri, uri, "synthetic", "synthetic", "profile.read", "/callback"));
             using var host = new ScmAccountBridgeHost(oauth, new ScmProfileCacheStore(), "integration", () => null,
-                initialSession: new("synthetic", "owner", "Synthetic", "synthetic-read-token", DateTimeOffset.MaxValue, ["profile.read"]),
+                initialSession: new("synthetic", "owner", "Synthetic", "synthetic-read-token", DateTimeOffset.MaxValue, ["profile.read", "profile.write"]),
                 profileAuthorization: new ScmBackgroundAuthorization());
             using var dispatcher = new AccountBridgeDispatcher(host);
             var content = mode switch {

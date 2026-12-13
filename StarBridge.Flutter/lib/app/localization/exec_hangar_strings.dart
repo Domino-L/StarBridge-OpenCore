@@ -100,6 +100,12 @@ const execHangarZhCn = <String, String>{
   'execHangar.lampOff': '熄灭',
   'execHangar.calibrationDetails': '校准详情',
   'execHangar.draftChanged': '有未保存的修改',
+  'execHangar.saveHostBusy': '主机正忙，没有保存。稍后再保存一次。',
+  'execHangar.saveChecking': '不确定有没有保存成功，正在重新读取…',
+  'execHangar.saveUnconfirmed': '保存结果未知，请刷新后再试。',
+  'execHangar.saveNotSaved': '没有保存上，可以再保存一次。',
+  'execHangar.monitorCommandFailed': '未能确认操作结果，请刷新核对。',
+  'execHangar.monitorHostBusy': '主机正忙，操作没有执行。稍后可以重试。',
   'execHangar.rulesSaved': '已保存的提醒偏好',
   'execHangar.saveBeforeStart': '开始监测时会先保存当前提醒修改。',
 
@@ -112,7 +118,7 @@ const execHangarZhCn = <String, String>{
   'execHangar.prediction': "按公开校准配置计时。",
   'execHangar.refresh': "刷新配置",
   'execHangar.unavailable': "当前客户端未连接倒计时服务。请重新启动已更新的客户端。",
-  'execHangar.failed': "读取或保存未完成。请重试；原有设置仍保留。",
+  'execHangar.failed': '读取提醒设置失败，请刷新后再试。',
   'execHangar.offline': "配置刷新失败，正在使用最近一次成功获取的配置。",
   'execHangar.fresh': "配置有效 · 提醒按开启与关闭时刻触发",
   'execHangar.stale': "配置已过期或来源标为过期 · 提醒已暂停",
@@ -281,6 +287,12 @@ const execHangarZhTw = <String, String>{
   'execHangar.lampOff': '熄滅',
   'execHangar.calibrationDetails': '校準詳情',
   'execHangar.draftChanged': '有尚未儲存的修改',
+  'execHangar.saveHostBusy': '主機正忙，沒有儲存。稍後再儲存一次。',
+  'execHangar.saveChecking': '不確定有沒有儲存成功，正在重新讀取…',
+  'execHangar.saveUnconfirmed': '儲存結果未知，請重新整理後再試。',
+  'execHangar.saveNotSaved': '沒有儲存成功，可以再儲存一次。',
+  'execHangar.monitorCommandFailed': '未能確認操作結果，請重新整理後確認。',
+  'execHangar.monitorHostBusy': '主機正忙，操作沒有執行。稍後可以再試一次。',
   'execHangar.rulesSaved': '已儲存的提醒偏好',
   'execHangar.saveBeforeStart': '開始監測時會先儲存目前的提醒修改。',
 
@@ -293,7 +305,7 @@ const execHangarZhTw = <String, String>{
   'execHangar.prediction': "依公開校準配置計時。",
   'execHangar.refresh': "重新整理配置",
   'execHangar.unavailable': "目前客戶端未連線倒計時服務。請重新啟動已更新的客戶端。",
-  'execHangar.failed': "讀取或儲存未完成。請重試；原有設定仍保留。",
+  'execHangar.failed': '讀取提醒設定失敗，請重新整理後再試。',
   'execHangar.offline': "配置更新失敗，正在使用最近一次成功取得的配置。",
   'execHangar.fresh': "配置有效 · 提醒依開啟與關閉時刻觸發",
   'execHangar.stale': "配置已過期或來源標為過期 · 提醒已暫停",
@@ -479,6 +491,15 @@ const execHangarEn = <String, String>{
   'execHangar.lampOff': 'Off',
   'execHangar.calibrationDetails': 'Calibration details',
   'execHangar.draftChanged': 'Unsaved changes',
+  'execHangar.saveHostBusy':
+      'The host is busy. Changes weren’t saved. Try again shortly.',
+  'execHangar.saveChecking': 'Save status is unclear. Checking your settings…',
+  'execHangar.saveUnconfirmed': 'Save result unknown. Refresh and try again.',
+  'execHangar.saveNotSaved': 'Changes weren’t saved. You can save again.',
+  'execHangar.monitorCommandFailed':
+      'Could not confirm the result. Refresh to check.',
+  'execHangar.monitorHostBusy':
+      'The local host is busy. The action did not run. Try again shortly.',
   'execHangar.rulesSaved': 'Saved reminder preferences',
   'execHangar.saveBeforeStart':
       'Starting saves your current reminder changes first.',
@@ -494,7 +515,7 @@ const execHangarEn = <String, String>{
   'execHangar.unavailable':
       "Countdown service is unavailable. Restart the updated client.",
   'execHangar.failed':
-      "Could not read or save. Retry; your previous settings are preserved.",
+      'Could not load reminder settings. Refresh to try again.',
   'execHangar.offline':
       "Refresh failed. Using the last successfully fetched calibration.",
   'execHangar.fresh':

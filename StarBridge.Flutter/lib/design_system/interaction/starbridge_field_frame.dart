@@ -3,6 +3,10 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import 'starbridge_interaction_theme.dart';
 
+// Framed text fields name the shared text menu (context menu step 6).
+export 'starbridge_text_context_menu.dart'
+    show starBridgeTextContextMenu, starBridgeSelectionContextMenu;
+
 /// Paint/focus presentation only. The builder keeps the original native
 /// control, controller, validation, selection/IME, submit and storage owner.
 /// The hierarchy is identical across suites, so changing style cannot dispose

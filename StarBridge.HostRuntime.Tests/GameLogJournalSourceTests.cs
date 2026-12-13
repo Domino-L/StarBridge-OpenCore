@@ -54,7 +54,8 @@ internal static class GameLogJournalSourceTests
         Check(f.Call().Status == "ok" && f.Journal.Entries.Length == 0, "Initial read cannot replay journal");
         Check(events.Take(lease).Length == 0, "Initial parser baseline cannot become shared events");
         f.Add("SetDriver: Local client node accepted 'ANVL_Arrow_45678'");
-        f.Call();
+        var freshRead = f.Call();
+        Check(freshRead.Status == "ok", "Fresh journal read failed: " + freshRead.Error?.Code);
         var e = f.Journal.Entries.Single();
         Check(e.EventType == "PlayerControllingShip" && e.Title.Contains("箭矢"), "Existing parser and catalog used");
         Check(!e.Detail.Contains("45678") && !e.Title.Contains("12345"), "No instance or GEID leakage");

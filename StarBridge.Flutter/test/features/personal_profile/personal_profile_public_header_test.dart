@@ -20,7 +20,10 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_pu
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_trade_strip.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 
-Map<String, Object?> _payload({Object? window = const {}}) => {
+Map<String, Object?> _payload({
+  Object? window = const {},
+  Map<String, Object?>? facts,
+}) => {
   'schemaVersion': 1,
   'editable': false,
   'restricted': true,
@@ -28,6 +31,7 @@ Map<String, Object?> _payload({Object? window = const {}}) => {
   'publicHeader': {
     'callSign': 'Aster',
     'avatarAssetId': null,
+    if (facts != null) ...{'defaulted': true, 'facts': facts},
     'tradeWindow': window == const {}
         ? {
             'days': [1, 1, 1, 1, 1, 0, 0],
@@ -207,8 +211,9 @@ void main() {
     );
     expect(find.text('其余内容未公开'), findsOneWidget);
     expect(find.textContaining('仅好友可见'), findsWidgets);
-    // The organization column stays and says it is not public (2026-10-28).
-    expect(find.text('不公开'), findsOneWidget);
+    expect(find.byKey(const Key('profile-rail-organizations')), findsNothing);
+    expect(find.text('不公开'), findsNothing);
+    expect(find.text('始终公开'), findsOneWidget);
     // No owner tools, no module grid.
     expect(find.byKey(const Key('profile-edit')), findsNothing);
     expect(find.byKey(const Key('profile-preview')), findsNothing);
@@ -220,6 +225,7 @@ void main() {
       'profile-showcase-gameplay',
       'profile-showcase-hours',
       'profile-rail-stats',
+      'profile-rail-play-style',
     ]) {
       expect(find.byKey(Key(key)), findsNothing, reason: key);
     }
@@ -227,47 +233,62 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a never-saved profile: name and avatar, no trade strip claim', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    // The service answers for an owner who never saved a page: SCM name,
-    // RSI avatar, default private visibility and no synced window.
-    final payload = {..._payload(window: null), 'visibility': 'private'};
-    final module = createPersonalProfileModule(
-      _Port(parsePersonalProfileSnapshot(payload)),
-    );
-    addTearDown(module.dispose);
-    await tester.runAsync(module.initialize);
-    const locale = Locale('zh', 'CN');
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: locale,
-        supportedLocales: AppStrings.supportedLocales,
-        localizationsDelegates: const [
-          AppStringsDelegate(),
-          ...GlobalMaterialLocalizations.delegates,
-        ],
-        theme: buildStarBridgeTheme(
-          FutureRestraintStyle.resolve(AppearanceMode.dark),
-          locale,
+  testWidgets(
+    'a never-saved profile shows public facts without a trade window claim',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      // The service answers for an owner who never saved a page: SCM name,
+      // RSI avatar, default private visibility and no synced window.
+      final payload = {
+        ..._payload(
+          window: null,
+          facts: {'reputation': 128, 'siteRegisteredDay': '2025-03-12'},
         ),
-        home: Scaffold(
-          body: PersonalProfilePage(module: module, isVisitor: true),
+        'visibility': 'private',
+      };
+      final module = createPersonalProfileModule(
+        _Port(parsePersonalProfileSnapshot(payload)),
+      );
+      addTearDown(module.dispose);
+      await tester.runAsync(module.initialize);
+      const locale = Locale('zh', 'CN');
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          supportedLocales: AppStrings.supportedLocales,
+          localizationsDelegates: const [
+            AppStringsDelegate(),
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          theme: buildStarBridgeTheme(
+            FutureRestraintStyle.resolve(AppearanceMode.dark),
+            locale,
+          ),
+          home: Scaffold(
+            body: PersonalProfilePage(module: module, isVisitor: true),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Aster'), findsWidgets);
-    // A missing window may only mean "never synced": no strip, no claim.
-    expect(find.byType(ProfileTradeStrip), findsNothing);
-    expect(find.byKey(const Key('profile-trade-missing')), findsNothing);
-    expect(find.text('其余内容未公开'), findsOneWidget);
-    expect(find.textContaining('仅自己可见'), findsWidgets);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Aster'), findsWidgets);
+      // A missing window may only mean "never synced": no strip, no claim.
+      expect(find.byType(ProfileTradeStrip), findsNothing);
+      expect(find.byKey(const Key('profile-trade-missing')), findsNothing);
+      expect(find.text('其余内容未公开'), findsOneWidget);
+      expect(find.textContaining('仅自己可见'), findsNothing);
+      expect(find.byKey(const Key('profile-rail-trade')), findsOneWidget);
+      expect(find.byKey(const Key('profile-trade-summary')), findsOneWidget);
+      expect(
+        find.byKey(const Key('profile-visitor-account-facts')),
+        findsOneWidget,
+      );
+      expect(find.text('SCM 信誉'), findsOneWidget);
+      expect(find.text('SCM 注册'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

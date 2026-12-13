@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_action_button.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -104,13 +106,15 @@ class _AuditState extends State<OfficialFleetAuditSettings> {
             isThreeLine: true,
           ),
         if (_page?['nextOffset'] != null)
-          OutlinedButton(
-            onPressed: _loading ? null : () => _read(next: true),
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            onActivate: _loading ? null : (_) => _read(next: true),
             child: Text(t('load')),
           ),
         if (_error != null)
-          OutlinedButton(
-            onPressed: _loading ? null : _read,
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            onActivate: _loading ? null : (_) => _read(),
             child: Text(t('retry')),
           ),
       ],

@@ -29,16 +29,26 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             cancellationToken.ThrowIfCancellationRequested();
-            return ReadEditorContentCore(workspace);
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = WithSourceFrame(frame =>
+                {
+                    var content = ReadEditorContentCore(workspace, frame);
+                    return frame.IsCurrent ? content : null;
+                });
+                if (result is not null) return result;
+            }
+            return WithSourceFrame(frame => ReadEditorContentCore(workspace, frame)!, isolate: true);
         }, DispatcherPriority.Background, cancellationToken).Task.ConfigureAwait(false);
     }
 
-    private InformationOverlayEditorContent ReadEditorContentCore(InformationOverlayRuntimeWorkspace workspace)
+    private InformationOverlayEditorContent? ReadEditorContentCore(InformationOverlayRuntimeWorkspace workspace, SourceFrame frame)
     {
         var language = workspace.Language;
         var session = SafeReadSession();
         var presence = ReadLocalDisplayPresence();
-        var resolution = OverlaySkinCatalog.ResolveForDrawing(workspace.Settings, SafeReadEntitlements());
+        var resolution = OverlaySkinCatalog.ResolveForDrawing(workspace.Settings, SafeReadEntitlements(), ReadFramePoints);
         var settings = OverlaySkinCatalog.WithShipTheme(resolution.Settings, CurrentShip(session)) with
         {
             EnableStartupTransition = false,
@@ -47,8 +57,10 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
         var (content, modules) = ReadEditorPreviewContent(workspace with { Session = session }, settings, session, presence);
         var sample = content.Scene.Players.Count == 0;
         var players = sample ? EditorPreviewSamplePlayers(language) : content.Scene.Players;
+        var rosterSettings = OverlayRosterSelectionSettings.FromHostPreferences(SafeReadRosterPreferences());
+        if (!frame.IsCurrent) return null;
         using var window = new OverlayCompositionHudWindow(new OverlayAuthorizedRoster(players), content.Chat,
-            ToDesktopLayout(workspace.Layout), settings, ReadRosterSettings(), language, hasFleet: content.Scene.HasContent || sample,
+            ToDesktopLayout(workspace.Layout), settings, rosterSettings, language, hasFleet: content.Scene.HasContent || sample,
             content.Command, presence ?? PlayerPresenceKind.AppOnline, session.Server.Shard ?? string.Empty,
             new System.Windows.Rect(0, 0, 1920, 1080), OverlayStartupTransitionContext.ForLanguage(language), content.Scene.Context, 1.0,
             sample ? null : modules);
@@ -58,7 +70,8 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
         // the events the live overlay shows right now (review CX-OVERLAY-TIDY-R1: real ones first), else samples filling
         // the box (it holds the most at once); chat shows what there is, else samples
         var events = Math.Clamp(settings.EventNotificationMaxVisibleCount, 1, OverlayDisplaySettings.MaxEventNotificationCount);
-        var live = _window?.EditorLiveEvents() ?? [];
+        var live = _presentedSourceFrame?.IsCurrent == true && ReadLocalSource() != InformationOverlayLocalSourceFrame.Unavailable
+            ? _window?.EditorLiveEvents() ?? [] : [];
         var eventsSample = live.Count == 0;
         var chatSample = scene.Chat.Count == 0;
         var deco = scene.Style.Deco;
@@ -90,7 +103,7 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
             {
                 var local = ReadLocalSource();
                 var result = workspace.HasInvalidConfiguration ? null
-                    : local is not null ? local.ReadModules(workspace) : _moduleProvider?.Invoke(workspace);
+                    : local is not null ? local.ReadModules(workspace) : ReadAccountModules(workspace);
                 if (result is { Frame: { } frame, FailureCode: null })
                 {
                     var modules = ProjectModules(frame, workspace.Language, DateTimeOffset.UtcNow, session, presence, local?.Read());

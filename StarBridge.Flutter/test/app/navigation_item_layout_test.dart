@@ -10,11 +10,12 @@ import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 
 void main() {
   for (final selected in [false, true]) {
     testWidgets(
-      'collapsed icon stays centered with changing unread count selected=$selected',
+      'collapsed icon keeps its start inset with changing unread count selected=$selected',
       (tester) async {
         final count = ValueNotifier(0);
         addTearDown(count.dispose);
@@ -61,11 +62,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         final center = tester.getCenter(find.byType(ShellNavigationItem));
+        final itemLeft = tester.getTopLeft(find.byType(ShellNavigationItem)).dx;
+        final tokens = tester.element(find.byType(ShellNavigationItem)).tokens;
         for (final unread in [0, 1, 99, 100, 0]) {
           count.value = unread;
           await tester.pump();
           final icon = tester.getRect(find.byType(StarBridgeIcon));
-          expect(icon.center.dx, closeTo(center.dx, .01));
+          expect(icon.left, closeTo(itemLeft + tokens.space.sm, .01));
           expect(icon.center.dy, closeTo(center.dy, .01));
           if (unread > 0) {
             final badge = tester.getRect(find.byType(AttentionCount));

@@ -54,6 +54,11 @@
     <EmbeddedResource Include="$(StarBridgeShipDisplayReviewPath)"
                       LogicalName="StarBridge.ShipDisplayReview.json"
                       Condition="'$(StarBridgeIncludeRestrictedGameData)' == 'true' and Exists('$(StarBridgeShipDisplayReviewPath)')" />
+    <!-- Daily sign: Java's ship keys as the JavaScript generator wrote them (one rule, no host re-derivation).
+         Untracked restricted data (DATA_RIGHTS.md): present on the packaging machine only. -->
+    <EmbeddedResource Include="../StarBridge.Flutter/assets/daily-sign/ships-v1.json"
+                      LogicalName="StarBridge.DailySignShips.json"
+                      Condition="'$(StarBridgeIncludeRestrictedGameData)' == 'true' and Exists('../StarBridge.Flutter/assets/daily-sign/ships-v1.json')" />
     <EmbeddedResource Include="../StarBridge.Desktop/Data/ship-loaner-matrix.tsv"
                       LogicalName="StarBridge.ShipLoanerMatrix.tsv"
                       Condition="'$(StarBridgeIncludeRestrictedGameData)' == 'true' and Exists('../StarBridge.Desktop/Data/ship-loaner-matrix.tsv')" />

@@ -48,14 +48,19 @@ internal sealed class ExecHangarStore(string dataRoot)
             pending.Kind is not ("beforeOpen" or "beforeClose" or "beforeChange" or "leave"))) throw new InvalidDataException();
         return value;
     }
-    public void Write(ExecHangarDocument value)
+    public void Write(ExecHangarDocument value, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         Guard(); Directory.CreateDirectory(_root); var temp = PathName + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) {
                 JsonSerializer.Serialize(file, value, Options); file.Flush(true);
             }
-            Guard(); File.Move(temp, PathName, true);
+            Guard();
+            token.ThrowIfCancellationRequested();
+            if (!Lifecycle.BridgeReadCancellation.TryBeginExecHangarCommit(token))
+                throw new OperationCanceledException(token);
+            File.Move(temp, PathName, true);
         } finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }

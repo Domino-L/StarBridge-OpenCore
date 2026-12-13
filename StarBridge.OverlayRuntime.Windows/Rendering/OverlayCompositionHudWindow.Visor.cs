@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using StarBridge.Core.Overlay;
 using StarBridge.Core.Presence;
 using System.Windows.Threading;
@@ -17,6 +19,26 @@ namespace StarBridge.Desktop;
 internal sealed partial class OverlayCompositionHudWindow
 {
     private OverlayVisorRenderer? _visorRenderer;
+    private double _visorRenderedAt = double.NegativeInfinity;
+    private DispatcherTimer? _visorRefreshTimer;
+    private DateTimeOffset? _visorRefreshAt;
+    private HwndSource? _visorClockSource;
+    private DispatcherOperation? _visorClockRefresh;
+    private DispatcherTimer? _visorClockTimer;
+    // Notices within 250 ms of the one that opened a coalescing window belong to that window, even when a minute
+    // refresh already ended it early (W1 review R3, folded into W2).
+    private long _visorClockQuietUntil;
+    // the time zone the last clock refresh drew with: a notice in the quiet window that finds a different zone is a real
+    // change after that refresh, so it is not swallowed (W2 review R1)
+    private string? _visorClockZone;
+    internal Func<string> VisorZoneKey { get; set; } = CurrentVisorZoneKey;
+
+    private static string CurrentVisorZoneKey()
+    {
+        TimeZoneInfo.ClearCachedData();
+        var zone = TimeZoneInfo.Local;
+        return zone.Id + "|" + zone.GetUtcOffset(DateTime.UtcNow).Ticks;
+    }
     private IDWriteFactory5? _visorWriteFactory;
     private static readonly System.Diagnostics.Stopwatch VisorClock = System.Diagnostics.Stopwatch.StartNew();
     private static double VisorNow => VisorClock.Elapsed.TotalSeconds;
@@ -54,6 +76,8 @@ internal sealed partial class OverlayCompositionHudWindow
         {
             // not the visor (any more): nothing keeps the last events' rows alive (review CX-VISOR-B86-R3)
             ForgetVisorEvents();
+            StopVisorMusic();
+            ScheduleVisorRefresh(null);
             return false;
         }
         _visorWriteFactory ??= DWrite.DWriteCreateFactory<IDWriteFactory5>(DWriteFactoryType.Shared);
@@ -76,8 +100,43 @@ internal sealed partial class OverlayCompositionHudWindow
         }
         // one reading of the own health for the drawing and the count alike (review CX-HUD-RINGFLICKER-073-R1 P2)
         var local = LocalVitals;
-        var visorScene = BuildVisorScene(state, local) with { OpenAt = _visorOpenAt, CloseAt = _visorCloseAt };
-        _visorRenderer.Render(surfaceBitmap, System.Numerics.Vector2.Zero, visorScene, _pixelWidth, _pixelHeight, VisorNow);
+        var hiding = _visorHideVersion != 0;
+        var visorScene = (hiding && _visorLastScene is { } held ? held : BuildVisorScene(state, local)) with
+        {
+            OpenAt = _visorOpenAt, CloseAt = _visorCloseAt, HideAt = _visorHideAt, RestoreAt = _visorRestoreAt,
+            RestoreFromHidden = _visorRestoreFromHidden
+        };
+        // Clock notifications are detached while hidden or unarmed, so re-read the local zone before arming a new minute; an
+        // appearance's own wake (the band's blink) is not a reason to read it again.
+        if (!_visorDrawnSinceShow)
+        {
+            _visorAppearance = visorScene.Style.Appearance;
+            _visorDrawnSinceShow = true;
+        }
+        if (!hiding) visorScene = AnimateVisorAppearanceChange(visorScene, VisorNow);
+        _visorAppearance = visorScene.Style.Appearance;
+        if (!VisorTransitionAllowed(_visorAppearance))
+            visorScene = visorScene with { OpenAt = double.NegativeInfinity, CloseAt = double.PositiveInfinity };
+        // 夜幕之声's music: read only while it is the look shown (every other look never starts the source)
+        var music = TakeVisorMusic(VisorMusicWanted(_visorAppearance, _isVisible, hiding, _visorClosing, VisorTemporarilyHidden));
+        if (music is not null) visorScene = visorScene with { Music = music };
+        if (_visorZoneStale && _isVisible && !_visorClosing && visorScene.ShowTeam
+            && visorScene.Style.Appearance != OverlayVisorAppearance.Default)
+        {
+            TimeZoneInfo.ClearCachedData();
+            _visorZoneStale = false;
+        }
+        var renderedAt = VisorNow;
+        _visorRenderer.Render(surfaceBitmap, System.Numerics.Vector2.Zero, visorScene, _pixelWidth, _pixelHeight, renderedAt);
+        _visorRenderedAt = renderedAt;
+        if (hiding) _visorHideFrameFinished = !_visorRenderer.GroupMotionBusy;
+        else if (_isVisible && OverlayVisorRenderer.SupportsVisibilityMotion(visorScene.Style.Appearance, visorScene.ModuleMotion))
+            _visorLastScene = visorScene;
+        else _visorLastScene = null;
+        ScheduleVisorRefresh((_isVisible || hiding) && !_visorClosing ? _visorRenderer.NextRefreshAt : null);
+        _visorRefreshIsClock = _visorRenderer.RefreshIsClock;
+        // drawn while hidden (a state update still draws): an appearance's motion (the band's blink) asks for no frames
+        if (!_isVisible && !hiding) _visorRenderer.PauseAppearanceMotion();
         // 11-15 (只有圆环在闪): counts only, why the own health ring goes away and how often it flashes
         _selfRingWatch.Observe(VisorNow, visorScene.ShowTeam, visorScene.Members, state.MemberRows.Count(row => row.Key is not null && row.IsSelf),
             local.Vitals, new OverlayVisorRenderCounts(_visorRenderer.RingFlashes, _visorRenderer.IntroFrames, _visorRenderer.LiveClears,
@@ -85,8 +144,14 @@ internal sealed partial class OverlayCompositionHudWindow
                 OverlayVisorRefreshCounts.Read()));
         // motion that began in this frame (a health ring's flash or growth) asks for the next frames itself: the scheduler
         // is otherwise started before the frame is drawn (review CX-VISOR-INTRO-R3)
-        if (!OverlayVisorRenderer.IntroBusy(_visorOpenAt, _visorCloseAt, VisorNow) && _visorRenderer.Animating(VisorNow))
-            _frameScheduler?.Start(_adaptiveFramePacer.Resolve(ResolveMotionFramesPerSecond(state.AnimationFrameRate), Environment.TickCount64));
+        if (!VisorTemporarilyHidden && !VisorIntroBusy(VisorNow) && _visorRenderer.Animating(VisorNow))
+        {
+            // an appearance's slow motion alone (the band's last-minute blink) needs no more than its cap; this paces only the
+            // overlay's own frames
+            var framesPerSecond = ResolveMotionFramesPerSecond(state.AnimationFrameRate);
+            if (_visorRenderer.MotionFrameCap > 0) framesPerSecond = Math.Min(framesPerSecond, _visorRenderer.MotionFrameCap);
+            _frameScheduler?.Start(_adaptiveFramePacer.Resolve(framesPerSecond, Environment.TickCount64));
+        }
         if (VisorBarrage(state)) DrawVisorBarrage(target, dxgiSurface, state);
         if (state.ShowCrosshair) DrawVisorCrosshair(target, dxgiSurface, state);
         return true;
@@ -170,105 +235,116 @@ internal sealed partial class OverlayCompositionHudWindow
 
     private void ReadVisorAnimationState(ref AppearanceAnimationState state)
     {
-        if (_state is not { VisorStyle: true } || _visorRenderer is not { } renderer) return;
+        if (_glowDevicePathDisabled || _state is not { VisorStyle: true } || _visorRenderer is not { } renderer || VisorTemporarilyHidden) return;
         // opening and closing run at the startup frame rate; other visor motion as ambient motion
-        if (OverlayVisorRenderer.IntroBusy(_visorOpenAt, _visorCloseAt, VisorNow)) state = state with { StartupActive = true };
+        if (VisorIntroBusy(VisorNow)) state = state with { StartupActive = true };
         else if (renderer.Animating(VisorNow)) state = state with { AmbientFlowActive = true };
-    }
-
-    // The visor's own open and close (user, 11-10: "转场动画应该做专属的"; "头盔上线", closing "反着收回"). It replaces the
-    // shared startup cover for the visor, and follows the existing startup transition switch and reduced motion.
-    private bool _visorOpenPending, _visorClosing, _visorOpenAwaitsScheduler;
-    private double _visorOpenAt = double.NegativeInfinity, _visorCloseAt = double.PositiveInfinity;
-    private EventHandler? _visorCloseOnShutdown;
-    private DispatcherTimer? _visorCloseTimer, _visorCloseFallback;
-    private bool VisorMotion => VisorSelected && _settings.EnableStartupTransition && UiMotion.IsEnabled;
-
-    /// <summary>Show: the opening starts with the first visor frame; event cards wait until it is done.</summary>
-    private bool TryBeginVisorIntro(ref bool started, ref double durationMs)
-    {
-        if (!VisorMotion) return false;
-        _visorOpenPending = true;
-        started = true;
-        durationMs = OverlayVisorRenderer.Durations.Open * 1000;
-        return true;
-    }
-
-    /// <summary>
-    /// Close: a shown visor plays the closing, then disposes. A window never shown, or with motion off, closes at once (the
-    /// caller then disposes). Returns true when the closing took over (or the window is already closing or closed).
-    /// </summary>
-    private bool TryBeginVisorClose()
-    {
-        var dispatcher = _renderDispatcher;
-        lock (_disposeLock)
-        {
-            if (_disposed || _visorClosing) return true;
-            if (!VisorMotion || !_isVisible || !FirstFrameCommitted || dispatcher is null || dispatcher.HasShutdownStarted ||
-                dispatcher.HasShutdownFinished || _ownerDispatcher.HasShutdownStarted || _ownerDispatcher.HasShutdownFinished)
-                return false;
-            _visorClosing = true;
-        }
-        // the owner thread is going away: clean up here (a Dispose from another thread may have queued its cleanup too late)
-        _visorCloseOnShutdown = (_, _) => { StopVisorCloseTimers(); Dispose(); };
-        _ownerDispatcher.ShutdownStarted += _visorCloseOnShutdown;
-        // a backstop in case the render thread never starts the closing
-        _visorCloseFallback = StartOwnerTimer(OverlayVisorRenderer.Durations.Close + 1.0);
-        dispatcher.BeginInvoke(() =>
-        {
-            if (_disposed || _renderThreadDisposed) return;
-            _visorCloseAt = VisorNow;
-            _frameScheduler?.Start(_adaptiveFramePacer.Resolve(
-                ResolveStartupTransitionFramesPerSecond(_settings.StartupTransitionFrameRate), Environment.TickCount64));
-            DrawFrame();
-            // the closing has started: dispose once it has played (counted from here, not from Close)
-            _ownerDispatcher.BeginInvoke(() =>
-            {
-                if (_disposed) return;
-                _visorCloseTimer = StartOwnerTimer(OverlayVisorRenderer.Durations.Close + 0.12);
-            });
-        }, DispatcherPriority.Send);
-        return true;
-    }
-
-    /// <summary>
-    /// Render thread, once the frame scheduler exists: an opening that began on a frame drawn before the window was shown
-    /// starts again from here (that frame was its all but empty first moment) and gets its frames.
-    /// </summary>
-    private void StartVisorOpeningFrames()
-    {
-        if (!_visorOpenAwaitsScheduler || _frameScheduler is null) return;
-        _visorOpenAwaitsScheduler = false;
-        if (_visorClosing || _disposed || _renderThreadDisposed) return;
-        _visorOpenAt = VisorNow;
-        _frameScheduler.Start(_adaptiveFramePacer.Resolve(
-            ResolveStartupTransitionFramesPerSecond(_settings.StartupTransitionFrameRate), Environment.TickCount64));
-    }
-
-    /// <summary>An owner-thread timer that disposes the window once (whichever of the closing timers fires first).</summary>
-    private DispatcherTimer StartOwnerTimer(double seconds)
-    {
-        var timer = new DispatcherTimer(DispatcherPriority.Normal, _ownerDispatcher) { Interval = TimeSpan.FromSeconds(seconds) };
-        timer.Tick += (_, _) => Dispose();
-        timer.Start();
-        return timer;
-    }
-
-    /// <summary>Stops the closing timers and the shutdown hook (owner thread); called from Dispose.</summary>
-    private void StopVisorCloseTimers()
-    {
-        _visorCloseTimer?.Stop(); _visorCloseTimer = null;
-        _visorCloseFallback?.Stop(); _visorCloseFallback = null;
-        if (_visorCloseOnShutdown is { } handler) _ownerDispatcher.ShutdownStarted -= handler;
-        _visorCloseOnShutdown = null;
     }
 
     private void DisposeVisorResources()
     {
+        ScheduleVisorRefresh(null);
         _visorRenderer?.Dispose();
         _visorRenderer = null;
         _visorWriteFactory?.Dispose();
         _visorWriteFactory = null;
+    }
+
+    /// <param name="keepZone">Disarming for an appearance's wake only: its timer stops, the clock notices and their hook stay.</param>
+    private void ScheduleVisorRefresh(DateTimeOffset? refreshAt, bool keepZone = false)
+    {
+        if (refreshAt is not null && _visorRefreshAt == refreshAt) return;
+        _visorRefreshAt = refreshAt;
+        _visorRefreshTimer?.Stop();
+        if (refreshAt is not { } due)
+        {
+            // an appearance's wake only (the band's blink): the clock notices stay armed, one already queued still refreshes
+            if (keepZone) return;
+            // the clock notices go with the hook: a zone change from now on is only seen by reading it again
+            _visorZoneStale = true;
+            _visorClockRefresh?.Abort();
+            _visorClockRefresh = null;
+            _visorClockTimer?.Stop();
+            if (_visorClockSource is { } clockSource)
+            {
+                _visorClockSource = null;
+                RunOnNativeWindowThread(() => clockSource.RemoveHook(VisorClockWindowProc));
+            }
+            return;
+        }
+        if (_renderDispatcher is not { } dispatcher) return;
+
+        if (_visorClockSource is null && _source is { } source)
+        {
+            _visorClockSource = source;
+            RunOnNativeWindowThread(() => source.AddHook(VisorClockWindowProc));
+        }
+
+        if (_visorRefreshTimer is null)
+        {
+            _visorRefreshTimer = new DispatcherTimer(DispatcherPriority.Render, dispatcher);
+            _visorRefreshTimer.Tick += (_, _) => RefreshVisorClock(_visorRefreshIsClock);
+        }
+        var delay = due - DateTimeOffset.UtcNow;
+        _visorRefreshTimer.Interval = delay < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : delay;
+        _visorRefreshTimer.Start();
+    }
+
+    private IntPtr VisorClockWindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int timeChange = 0x001E, settingChange = 0x001A, powerBroadcast = 0x0218;
+        // Automatic resume is broadcast even when nobody interacts with the machine.
+        const int resumeAutomatic = 0x0012;
+        var clockChanged = message == timeChange
+            || (message == powerBroadcast && wParam.ToInt64() == resumeAutomatic)
+            || (message == settingChange && lParam != IntPtr.Zero
+                && Marshal.PtrToStringUni(lParam) is "intl" or "TimeZoneInformation");
+        if (!clockChanged) return IntPtr.Zero;
+        if (_nativeWindowDispatcher is not null)
+            _renderDispatcher?.BeginInvoke(QueueVisorClockRefresh, DispatcherPriority.Background);
+        else QueueVisorClockRefresh();
+        return IntPtr.Zero;
+    }
+
+    private void QueueVisorClockRefresh()
+    {
+        if (_nativeWindowDispatcher is not null && (_disposed || _visorClockSource is null)) return;
+        var quiet = Environment.TickCount64 < _visorClockQuietUntil && VisorZoneKey() == _visorClockZone;
+        if (_visorClockRefresh is null && _visorClockTimer?.IsEnabled != true
+            && !quiet && _renderDispatcher is { } dispatcher)
+        {
+            _visorClockQuietUntil = Environment.TickCount64 + VisorClockCoalesceMilliseconds;
+            // Hide and close run at Send priority and can cancel this operation before it arms the timer.
+            _visorClockRefresh = dispatcher.BeginInvoke(() =>
+            {
+                _visorClockRefresh = null;
+                if (_visorClockTimer is null)
+                {
+                    _visorClockTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+                    {
+                        Interval = TimeSpan.FromMilliseconds(VisorClockCoalesceMilliseconds),
+                    };
+                    _visorClockTimer.Tick += (_, _) => RefreshVisorClock(clock: true);
+                }
+                _visorClockTimer.Start();
+            }, DispatcherPriority.Background);
+        }
+    }
+
+    private const int VisorClockCoalesceMilliseconds = 250;
+
+    /// <param name="clock">A module clock's minute or a clock notice (true), or only an appearance's wake such as the band's blink
+    /// (false), which reads no time zone.</param>
+    private void RefreshVisorClock(bool clock = true)
+    {
+        ScheduleVisorRefresh(null, keepZone: !clock);
+        if (clock)
+        {
+            _visorClockZone = VisorZoneKey();
+            _visorZoneStale = true;
+        }
+        if ((_isVisible || _visorHideVersion != 0) && !_disposed && !_renderThreadDisposed && !_visorClosing && _state is { VisorStyle: true })
+            DrawFrame();
     }
 
     private static Color4 VisorColor(HudColor color) => new(color.R / 255f, color.G / 255f, color.B / 255f, 1);
@@ -327,15 +403,63 @@ internal sealed partial class OverlayCompositionHudWindow
     private static OverlayVisorModuleOpacity VisorOpacity(OverlayCompositionModuleStyle style) =>
         new((float)Math.Clamp(style.TextOpacity, 0, 1), (float)Math.Clamp(style.BackgroundOpacity, 0, 1), (float)Math.Clamp(style.DecorationOpacity, 0, 1));
 
+    // when each chat line first reached the visor (renderer clock), so an appearance can play its arrival once
+    private readonly Dictionary<object, double> _visorChatArrivedAt = [];
+
+    /// <summary>Track the complete chat feed before selecting the visible tail. Preview rows have no live arrival.</summary>
+    internal static OverlayVisorChatLine[] ProjectVisorChat(
+        IReadOnlyList<(object? Source, string Title, string Detail, float Opacity, Vortice.Mathematics.Color4? Color)> rows,
+        int visibleCount, Dictionary<object, double>? seen, bool baseline, double now)
+    {
+        double[]? arrivals = null;
+        if (seen is not null)
+        {
+            var occurrences = new Dictionary<(string, string), int>();
+            var keys = new object[rows.Count];
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (row.Source is { } source)
+                {
+                    keys[i] = source;
+                    continue;
+                }
+                var content = (row.Title, row.Detail);
+                var occurrence = occurrences.GetValueOrDefault(content);
+                keys[i] = (row.Title, row.Detail, occurrence);
+                occurrences[content] = occurrence + 1;
+            }
+            arrivals = ChatArrivals(seen, keys, baseline, now);
+        }
+        var skip = Math.Max(0, rows.Count - visibleCount);
+        return rows.Skip(skip).Select((row, i) => new OverlayVisorChatLine(
+            row.Title, row.Detail, Math.Clamp(row.Opacity, 0, 1), row.Color,
+            arrivals?[skip + i] ?? double.NegativeInfinity)).ToArray();
+    }
+
+    internal static double[] ChatArrivals(Dictionary<object, double> seen, IReadOnlyList<object> keys, bool baseline, double now)
+    {
+        var arrivals = new double[keys.Count];
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (!seen.TryGetValue(keys[i], out var at))
+                seen[keys[i]] = at = baseline ? double.NegativeInfinity : now;
+            arrivals[i] = at;
+        }
+        var present = keys.ToHashSet();
+        foreach (var gone in seen.Keys.Where(k => !present.Contains(k)).ToList()) seen.Remove(gone);
+        return arrivals;
+    }
+
     private void ForgetVisorEvents()
     {
         _visorEventReveal.Clear();
         _visorEventLeaveFrom.Clear();
     }
 
-    private OverlayVisorScene BuildVisorScene(OverlayCompositionFrameState state) => BuildVisorScene(state, LocalVitals);
+    private OverlayVisorScene BuildVisorScene(OverlayCompositionFrameState state) => BuildVisorScene(state, LocalVitals, editorPreview: true);
 
-    private OverlayVisorScene BuildVisorScene(OverlayCompositionFrameState state, (OverlayVisorVitals Vitals, float Health) local)
+    private OverlayVisorScene BuildVisorScene(OverlayCompositionFrameState state, (OverlayVisorVitals Vitals, float Health) local, bool editorPreview = false)
     {
         var facts = state.OverviewFacts;
         // only members: the classic list's own lines ("另有 N 人", "暂无可显示成员") carry no member key and stay out of the
@@ -405,8 +529,9 @@ internal sealed partial class OverlayCompositionHudWindow
         var present = eventRows.Select(row => row.Source ?? (row.Title, row.Detail, row.Timestamp)).ToHashSet();
         foreach (var gone in _visorEventReveal.Keys.Where(k => !present.Contains(k)).ToList()) _visorEventReveal.Remove(gone);
         foreach (var gone in _visorEventLeaveFrom.Keys.Where(k => !present.Contains(k)).ToList()) _visorEventLeaveFrom.Remove(gone);
-        var chat = state.ChatRows.Skip(Math.Max(0, state.ChatRows.Count - chatCount)).Select(row => new OverlayVisorChatLine(
-            row.Title, row.Detail, Math.Clamp(row.Opacity, 0, 1))).ToArray();
+        var chat = ProjectVisorChat(state.ChatRows.Select(row => (row.Source, row.Title, row.Detail, row.Opacity,
+                row.ChatSourceColor is { } color ? (Vortice.Mathematics.Color4?)OverlayVisorStyle.Rgb(color) : null)).ToArray(),
+            chatCount, editorPreview ? null : _visorChatArrivedAt, baseline: !_visorDrawnSinceShow, VisorNow);
         var showNotice = state.ShowNotice && !string.IsNullOrWhiteSpace(state.FleetNotice);
         // 0.7.3: a room invite is a reminder card and never takes the top slot (rallies keep the top). The DM badge
         // that marked unread messages and invites is gone (11-13 user: "私信角标 … 整个都不要"); they are seen in the
@@ -417,7 +542,9 @@ internal sealed partial class OverlayCompositionHudWindow
             TeamTitle: string.IsNullOrWhiteSpace(state.MembersTitle) ? VisorText("成员", "成員", "MEMBERS") : state.MembersTitle,
             Online: facts?.Online ?? members.Count(m => m.State is OverlayVisorMemberState.InGame or OverlayVisorMemberState.AppOnly or OverlayVisorMemberState.Away),
             InGame: facts?.InGame ?? members.Count(m => m.State == OverlayVisorMemberState.InGame),
-            SameServer: facts?.OwnShard?.Count ?? members.Count(m => m.SameServer),
+            SameServer: facts is not null ? facts.OwnShard?.Count ?? 0
+                : state.RoomSameServerCount ?? rows.Zip(members).Count(pair => !pair.First.IsSelf && pair.Second.SameServer &&
+                    pair.Second.State == OverlayVisorMemberState.InGame),
             YouAt: youAt,
             Members: members,
             PageLabel: paging.PageCount > 1
@@ -445,12 +572,29 @@ internal sealed partial class OverlayCompositionHudWindow
             Opacity: (float)Math.Clamp(state.Opacity, OverlayVisorStyle.MinimumOpacity, 1),
             Style: OverlayVisorStyle.FromSettings(VisorColor(state.Palette.Title), VisorColor(state.Palette.Text),
                 // 0.7.3 (user, 11-07: "浮层先不做节日"): the holiday gold stays saved but is not drawn.
-                _settings.VisorSize, holidayGold: false, tilt: _settings.VisorTilt, distance: _settings.VisorViewingDistance))
+                _settings.VisorSize, holidayGold: false, tilt: _settings.VisorTilt, distance: _settings.VisorViewingDistance) is var visorStyle
+                ? visorStyle.ForAppearance(SettingsVisorAppearance, _settings.AppearanceOptions.Nightfall) with
+                {
+                    ModuleAtmosphere = _settings.VisorModuleAtmosphere,
+                } : visorStyle)
         {
             // the frame's own size: same aspect as the render target, known before the first swap-chain frame
             ChatPlate = _settings.VisorChatPlate,
-            CountLabels = [VisorText("在线", "線上", "ONLINE"), VisorText("游戏中", "遊戲中", "IN GAME"), VisorText("同服", "同服", "SAME SERVER")],
-            RealtimeUnknown = state.RealtimeStatusUnknown ? VisorText("实时状态未知", "即時狀態未知", "REALTIME STATUS UNKNOWN") : "",
+            // module motion follows the system animation switch (reduced motion: settled looks only)
+            ModuleMotion = VisorModuleMotion,
+            ModuleFrameRateOff = state.AnimationFrameRate == OverlayAnimationFrameRate.Off,
+            NoticeExpiresAt = state.NoticeExpiresAt,
+            PageIndex = paging.PageIndex,
+            PageCount = paging.PageCount,
+            OfficialFleetSameServerSummary = state.OfficialFleetSameServerSummary,
+            CountLabels = _viewModel.MembersLocalOnly ? [] :
+                [VisorText("在线", "線上", "ONLINE"), VisorText("游戏中", "遊戲中", "IN GAME"), VisorText("同服", "同服", "SAME SERVER")],
+            MembersLocalReason = _viewModel.MembersLocalOnly
+                ? VisorText("没有房间；在来源里选主舰队或组织后显示成员", "沒有房間；在來源裡選主艦隊或組織後顯示成員",
+                    "No room. Choose the main fleet or an organization as the source to see members.")
+                : "",
+            RealtimeUnknown = !_viewModel.MembersLocalOnly && state.RealtimeStatusUnknown
+                ? VisorText("实时状态未知", "即時狀態未知", "REALTIME STATUS UNKNOWN") : "",
             MembersAutoWidth = _settings.VisorMembersAutoWidth,
             // 11-10 user: "不希望模块上下自适应了，老是会变位置，就要固定上下高度": the members always keep the set
             // height; the saved adaptive-height switch is kept for older versions but no longer read
@@ -465,7 +609,7 @@ internal sealed partial class OverlayCompositionHudWindow
             ChatCount = chatCount,
             // their places are kept by their settings, so the members never move when events or chat come and go
             EventsPlaced = _settings.ShowEventNotifications,
-            TeamCount = VisorText($"共 {total} 人", $"共 {total} 人", $"{total} TOTAL"),
+            TeamCount = _viewModel.MembersLocalOnly ? "" : VisorText($"共 {total} 人", $"共 {total} 人", $"{total} TOTAL"),
             ModuleOpacity = new Dictionary<string, OverlayVisorModuleOpacity>
             {
                 ["team"] = VisorOpacity(state.MembersStyle),

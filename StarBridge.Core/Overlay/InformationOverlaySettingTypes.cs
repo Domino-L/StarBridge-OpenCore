@@ -79,7 +79,8 @@ public enum OverlaySkin
     // knowing an ID does not make an appearance installed or usable.
     HajiCitizen,
     // Visor projection: open-core appearance drawn with Direct2D effects; the in-game overlay default from 0.7.3.
-    Visor = 5
+    Visor = 5,
+    NightfallSignal = 6
 }
 public enum OverlayCrosshairMode
 {
@@ -186,6 +187,7 @@ public enum OverlayEventNotificationTypes
     PrimaryServer = 1 << 8,
     DeathAndRespawn = 1 << 9,
     LocalPlayReminder = 1 << 10,
+    Contracts = 1 << 11,
     All = MemberPresence |
           MemberServer |
           SameServer |
@@ -194,7 +196,23 @@ public enum OverlayEventNotificationTypes
           OnlineSummary |
           PrimaryServer |
           DeathAndRespawn |
-          LocalPlayReminder
+          LocalPlayReminder |
+          Contracts
+}
+
+[Flags]
+public enum OverlayContractEventTypes
+{
+    None = 0,
+    Teammates = 1 << 0,
+    Completed = 1 << 1,
+    Failed = 1 << 2,
+    Abandoned = 1 << 3,
+    Ended = 1 << 4,
+    Accepted = 1 << 5,
+    LimitReached = 1 << 6,
+    Default = Teammates | Completed | Failed,
+    All = Default | Abandoned | Ended | Accepted | LimitReached
 }
 
 public sealed record OverlayEventNotificationDurationOverrides(

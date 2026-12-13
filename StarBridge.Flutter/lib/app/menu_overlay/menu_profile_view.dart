@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../features/personal_profile/personal_profile_models.dart';
 import '../../features/personal_profile/personal_profile_favorite_modules.dart';
+import 'menu_profile_social.dart';
 
 /// Display-only schema shared by the main broker and auxiliary renderer.
 /// No account context, target refs, grants, URLs, local state or edit capability.
@@ -10,9 +11,13 @@ final class MenuProfileView {
     this.state, {
     this.snapshot,
     this.autoImportPending = false,
+    this.social,
   });
   static const _maxShips = 64;
   final bool autoImportPending;
+
+  /// D117: relationship and command names for a visitor window, if read.
+  final MenuProfileSocial? social;
   final String state;
   final PersonalProfileSnapshot? snapshot;
 
@@ -93,6 +98,7 @@ final class MenuProfileView {
       'timezone': p.timeZoneLabel,
       'minutes': p.gameplayMinutes,
       'rhythm': p.activityRhythm.name,
+      'hasActivityRhythm': p.hasActivityRhythm,
       'roles': p.roles.map(tag).toList(),
       'interests': p.participationInterests.map(tag).toList(),
       'support': p.supportCapabilities.map(tag).toList(),
@@ -111,6 +117,7 @@ final class MenuProfileView {
             'valueKey': s.valueLabelKey,
             'icon': s.catalogIconKey,
             'former': s.formerlyOwned,
+              'delivery': ?s.deliveryStatus,
           },
       ],
       'hangar': {
@@ -215,6 +222,7 @@ final class MenuProfileView {
       return MenuProfileView(
         'ready',
         autoImportPending: d['autoImportPending'] == true,
+        social: MenuProfileSocial.parse(d),
         snapshot: PersonalProfileSnapshot.available(
           allowEditing: false,
           callSign: _text(d, 'name'),
@@ -252,6 +260,9 @@ final class MenuProfileView {
             PersonalProfileActivityRhythm.values,
             d['rhythm'],
           ),
+          hasActivityRhythm: d.containsKey('hasActivityRhythm')
+              ? _bool(d, 'hasActivityRhythm')
+              : false,
           roles: _list(d, 'roles', 64).map(tag).toList(),
           participationInterests: _list(d, 'interests', 64).map(tag).toList(),
           supportCapabilities: _list(d, 'support', 64).map(tag).toList(),
@@ -270,6 +281,7 @@ final class MenuProfileView {
                 valueLabelKey: _text(s, 'valueKey'),
                 catalogIconKey: _optional(s, 'icon'),
                 formerlyOwned: _bool(s, 'former'),
+                  deliveryStatus: _optional(s, 'delivery'),
               ),
           ],
           hangarSummary: PersonalProfileHangarSummary(

@@ -1,8 +1,9 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
@@ -57,24 +58,23 @@ void main() {
         ..open = (context, builder, _) async {
           page = builder(context);
         };
-      await tester.pumpWidget(
-        app(
-          UserInteractionScope(
-            navigation: navigation,
-            port: port,
-            messagePage: null,
-            child: const Center(
-              child: RoomIdentityAvatar(
-                name: '申请者',
-                userRef: reference,
-                avatarData: png,
-              ),
+      final host = app(
+        UserInteractionScope(
+          navigation: navigation,
+          port: port,
+          child: const Center(
+            child: RoomIdentityAvatar(
+              name: '申请者',
+              userRef: reference,
+              avatarData: png,
             ),
           ),
         ),
       );
+      await tester.pumpWidget(host);
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(RoomIdentityAvatar));
+      final avatar = find.byType(RoomIdentityAvatar);
+      await tester.tap(avatar, buttons: kSecondaryButton);
       await tester.pumpAndSettle();
       final action = find.widgetWithText(MenuItemButton, '查看资料');
       expect(tester.widget<MenuItemButton>(action).onPressed, isNotNull);
@@ -86,6 +86,26 @@ void main() {
       expect(port.requested?.source, 'room');
       expect(port.requested?.reference, reference);
       expect(port.requested?.query, '');
+      expect(tester.takeException(), isNull);
+
+      final menuTarget = port.requested!.payload;
+      page = null;
+      port.requested = null;
+      await tester.pumpWidget(host);
+      await tester.pumpAndSettle();
+      final socialReadsBeforeClick = port.interactionSocialReads;
+      await tester.tap(avatar);
+      await tester.pumpAndSettle();
+      expect(port.interactionSocialReads, socialReadsBeforeClick);
+      expect(action, findsNothing);
+      expect(page, isA<UserProfilePage>());
+      await tester.pumpWidget(app(page!));
+      await tester.pumpAndSettle();
+      expect(port.requested?.payload, menuTarget);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byKey(const Key('profile-edit')), findsNothing);
+      expect(find.byKey(const Key('profile-visibility')), findsNothing);
+      expect(port.interactionWrites, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

@@ -1,3 +1,6 @@
+import '../../shared/visible_surface.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -10,10 +13,13 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import '../../platform/host/desktop_notification_port.dart';
 import 'official_fleet_rally.dart';
+import 'official_fleet_activity_rally.dart';
 import 'official_fleet_rally_compose.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
+
+export 'official_fleet_rally_notice.dart';
 
 String _failure(AppStrings strings, String code) => strings.text(
   'officialFleet.rally.failed.${const {'conflict', 'rateLimited', 'notAllowed'}.contains(code) ? code : 'unavailable'}',
@@ -111,27 +117,23 @@ class _OfficialFleetRallyDialogState extends State<OfficialFleetRallyDialog> {
             length > 0 && length <= 40 && rights.remainingThisHour > 0;
         return FocusTraversalGroup(
           policy: OrderedTraversalPolicy(),
-          child: AlertDialog(
+          child: StarBridgeAlertDialog(
             key: const Key('official-fleet-rally-dialog'),
             scrollable: true,
-            title: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(child: Text(rallyCopy(strings, 'start'))),
-                const SizedBox(width: 16),
-                Flexible(
-                  child: Semantics(
-                    container: true,
-                    child: Text(
-                      rallyCopy(strings, 'comeNow'),
-                      textAlign: TextAlign.end,
-                      style: muted,
-                    ),
-                  ),
+            title: rallyCopy(strings, 'start'),
+            maxWidth: 588,
+            titleTrailing: Flexible(
+              child: Semantics(
+                container: true,
+                child: Text(
+                  rallyCopy(strings, 'comeNow'),
+                  textAlign: TextAlign.end,
+                  style: muted,
                 ),
-              ],
+              ),
             ),
             content: SizedBox(
+              key: const Key('official-fleet-rally-content'),
               width: 588,
               child: Builder(
                 builder: (context) {
@@ -305,6 +307,7 @@ class _OfficialFleetRallyDialogState extends State<OfficialFleetRallyDialog> {
             ),
           ),
         ),
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     );
   }
@@ -351,23 +354,44 @@ class _OfficialFleetRallyDialogState extends State<OfficialFleetRallyDialog> {
 /// The page strip: live counts for everyone, answer buttons for members, the
 /// end button for the owner. Counts only, never names.
 class OfficialFleetRallyStrip extends StatefulWidget {
-  const OfficialFleetRallyStrip({required this.controller, super.key});
+  const OfficialFleetRallyStrip({
+    required this.controller,
+    this.activityStage = false,
+    super.key,
+  });
   final OfficialFleetRallyController controller;
+  final bool activityStage;
 
   @override
   State<OfficialFleetRallyStrip> createState() =>
       _OfficialFleetRallyStripState();
 }
 
-class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip> {
+class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip>
+    with VisibleSurface<OfficialFleetRallyStrip> {
   Timer? _minute;
+  Object? _paintedClock;
+  Object? get _clockContent {
+    final rally = widget.controller.current;
+    if (rally == null) return null;
+    final now = widget.controller.now();
+    if (!rally.activeAt(now)) return (false, 0, 0);
+    return (
+      true,
+      rally.minutesLeft(now),
+      widget.activityStage
+          ? now.difference(rally.startedAt).inMinutes.clamp(0, 2147483647)
+          : 0,
+    );
+  }
 
   @override
-  void initState() {
-    super.initState();
-    // Keeps "N minutes left" and expiry honest between reads.
+  void surfaceVisibilityChanged(bool visible, bool initial) {
+    _minute?.cancel();
+    _minute = null;
+    if (!visible) return;
     _minute = Timer.periodic(const Duration(seconds: 20), (_) {
-      if (mounted) setState(() {});
+      if (mounted && _clockContent != _paintedClock) setState(() {});
     });
   }
 
@@ -397,6 +421,7 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip> {
     builder: (context, _) {
       final controller = widget.controller;
       final rally = controller.current, now = controller.now();
+      _paintedClock = _clockContent;
       final owner = controller.canStart;
       if (rally == null || (!rally.activeAt(now) && !owner)) {
         return const SizedBox.shrink();
@@ -423,7 +448,11 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip> {
       Widget answer(OfficialFleetRallyAnswer value, String key) =>
           StarBridgeActionButton(
             controlKey: Key('official-fleet-rally-answer-${value.name}'),
-            kind: rally.answer == value
+            kind:
+                rally.answer == value ||
+                    (widget.activityStage &&
+                        rally.answer == null &&
+                        value == OfficialFleetRallyAnswer.coming)
                 ? StarBridgeActionKind.primary
                 : StarBridgeActionKind.secondary,
             onActivate: controller.busy
@@ -431,6 +460,34 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip> {
                 : (source) => _run(source, () => controller.respond(value)),
             child: Text(strings.text(key)),
           );
+      Widget end() => StarBridgeActionButton(
+        controlKey: const Key('official-fleet-rally-end'),
+        onActivate: controller.busy
+            ? null
+            : (source) => _run(source, controller.end),
+        child: Text(strings.text('officialFleet.rally.end')),
+      );
+      if (widget.activityStage && live) {
+        return OfficialFleetActivityRally(
+          key: const Key('official-fleet-rally-strip'),
+          rally: rally,
+          now: now,
+          actions: [
+            if (owner)
+              end()
+            else if (controller.canRespond) ...[
+              answer(
+                OfficialFleetRallyAnswer.coming,
+                'officialFleet.rally.coming',
+              ),
+              answer(
+                OfficialFleetRallyAnswer.cannot,
+                'officialFleet.rally.cannot',
+              ),
+            ],
+          ],
+        );
+      }
       return Container(
         key: const Key('official-fleet-rally-strip'),
         margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
@@ -465,7 +522,8 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip> {
             ),
             count(rally.coming, 'officialFleet.rally.coming'),
             count(rally.cannot, 'officialFleet.rally.cannot'),
-            count(rally.pending, 'officialFleet.rally.pending'),
+            if (rally.pending case final int pending)
+              count(pending, 'officialFleet.rally.pending'),
             if (live)
               Text(
                 rallyCount(
@@ -477,15 +535,8 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip> {
                   color: tokens.colors.textSecondary,
                 ),
               ),
-            if (live && owner)
-              StarBridgeActionButton(
-                controlKey: const Key('official-fleet-rally-end'),
-                onActivate: controller.busy
-                    ? null
-                    : (source) => _run(source, controller.end),
-                child: Text(strings.text('officialFleet.rally.end')),
-              ),
-            if (live && !owner) ...[
+            if (live && owner) end(),
+            if (controller.canRespond) ...[
               answer(
                 OfficialFleetRallyAnswer.coming,
                 'officialFleet.rally.coming',
@@ -500,149 +551,4 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip> {
       );
     },
   );
-}
-
-/// The shell notice for members on any page, plus one desktop notification
-/// per rally (the Host decides whether it may show, e.g. not over a game).
-class OfficialFleetRallyNotice extends StatefulWidget {
-  const OfficialFleetRallyNotice({
-    required this.controller,
-    this.desktop,
-    this.alertsEnabled,
-    this.alertsChanged,
-    super.key,
-  });
-  final OfficialFleetRallyController controller;
-  final DesktopNotificationPort? desktop;
-  // The rally alerts switch: off consumes the announcement without showing it;
-  // null (settings not known yet) waits for [alertsChanged] and asks again.
-  final bool? Function()? alertsEnabled;
-  final Listenable? alertsChanged;
-
-  @override
-  State<OfficialFleetRallyNotice> createState() =>
-      _OfficialFleetRallyNoticeState();
-}
-
-class _OfficialFleetRallyNoticeState extends State<OfficialFleetRallyNotice> {
-  @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_announce);
-    widget.alertsChanged?.addListener(_announce);
-  }
-
-  @override
-  void didUpdateWidget(OfficialFleetRallyNotice oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_announce);
-      widget.controller.addListener(_announce);
-    }
-    if (!identical(oldWidget.alertsChanged, widget.alertsChanged)) {
-      oldWidget.alertsChanged?.removeListener(_announce);
-      widget.alertsChanged?.addListener(_announce);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_announce);
-    widget.alertsChanged?.removeListener(_announce);
-    super.dispose();
-  }
-
-  void _announce() {
-    final desktop = widget.desktop;
-    if (desktop == null || !mounted) return;
-    final enabled = widget.alertsEnabled == null
-        ? true
-        : widget.alertsEnabled!();
-    if (enabled == null) return;
-    final rally = widget.controller.takeAnnouncement();
-    if (rally == null || !enabled) return;
-    final strings = AppStrings.of(context);
-    unawaited(
-      desktop.show(
-        officialFleetRallyTitle(strings, widget.controller.fleetName, rally),
-        '「${rally.text}」 · '
-        '${rallyCount(strings, 'officialFleet.rally.left', rally.minutesLeft(widget.controller.now()))}',
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
-    builder: (context, _) {
-      final controller = widget.controller;
-      final rally = controller.prompt;
-      if (rally == null) return const SizedBox.shrink();
-      final strings = AppStrings.of(context), tokens = context.tokens;
-      final text = Theme.of(context).textTheme;
-      return Semantics(
-        container: true,
-        liveRegion: true,
-        child: Container(
-          key: const ValueKey('official-fleet-rally-notice'),
-          color: tokens.colors.warningSoft,
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.space.lg,
-            vertical: tokens.space.xs,
-          ),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                officialFleetRallyTitle(strings, controller.fleetName, rally),
-                style: text.labelLarge?.copyWith(color: tokens.colors.warning),
-              ),
-              Text(
-                '「${rally.text}」 · '
-                '${rallyCount(strings, 'officialFleet.rally.left', rally.minutesLeft(controller.now()))}',
-                style: text.bodySmall,
-              ),
-              TextButton(
-                key: const ValueKey('official-fleet-rally-notice-coming'),
-                onPressed: controller.busy
-                    ? null
-                    : () => controller.respond(OfficialFleetRallyAnswer.coming),
-                child: Text(strings.text('officialFleet.rally.coming')),
-              ),
-              TextButton(
-                key: const ValueKey('official-fleet-rally-notice-cannot'),
-                onPressed: controller.busy
-                    ? null
-                    : () => controller.respond(OfficialFleetRallyAnswer.cannot),
-                child: Text(strings.text('officialFleet.rally.cannot')),
-              ),
-              TextButton(
-                key: const ValueKey('official-fleet-rally-notice-later'),
-                onPressed: controller.dismiss,
-                child: Text(strings.text('officialFleet.rally.later')),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
-
-/// "DMNPZ 召集", or with the starter when several leaders may rally:
-/// "DMNPZ · Leader A 召集".
-String officialFleetRallyTitle(
-  AppStrings strings,
-  String? fleet,
-  OfficialFleetRally rally,
-) {
-  final name = rally.starterName;
-  return (name == null
-          ? strings.text('officialFleet.rally.title')
-          : strings
-                .text('officialFleet.rally.titleBy')
-                .replaceAll('{name}', name))
-      .replaceAll('{fleet}', fleet ?? '');
 }

@@ -1,5 +1,5 @@
-// Slice24: the listings row "more" menu (copy as new listing / hide or show)
-// and the inline "reprice" link. Native geometry measured before the change
+// Slice24: the listings row "more" menu (copy as new listing / hide or show /
+// delete, user 11-22 甲) and the inline "reprice" link. Native geometry measured before the change
 // is pinned for the standard suite (button, icon, 112 x 48 items with their
 // 12px inset, the link's own size); every suite keeps one reader action per
 // command, pointer activation and the pending gate.
@@ -71,7 +71,7 @@ void main() {
       );
       await tester.tap(_more(_a));
       await tester.pumpAndSettle();
-      for (final op in ['copy', 'visibility']) {
+      for (final op in ['copy', 'visibility', 'delete']) {
         final item = _entry(op, _a);
         expect(tester.getSize(item), const Size(112, 48));
         final label = find.descendant(of: item, matching: find.byType(Text));
@@ -121,6 +121,76 @@ void main() {
         );
         expect(dialog.initialStep, 2);
         expect(dialog.draft.item['name'], _a);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        c.dispose();
+      }
+    });
+
+    // User 11-22 甲: 删除 in the ⋮ menu for shown and hidden listings, with
+    // the same one confirmation; greyed with its reason during a trade.
+    for (final hidden in [false, true]) {
+      testWidgets('${suite.name}: menu delete asks once, then deletes (hidden: $hidden)', (
+        tester,
+      ) async {
+        final (c, port) = await _page(tester, suite);
+        try {
+          final name = hidden ? 'HG-15 猎人（1.5倍全息）' : _a;
+          await tester.tap(_more(name));
+          await tester.pumpAndSettle();
+          expect(_entry('visibility', name), findsOneWidget);
+          await tester.tap(_entry('delete', name));
+          await tester.pumpAndSettle();
+          expect(find.text('删除后无法恢复。'), findsOneWidget);
+          expect(port.calls, isEmpty, reason: 'nothing is sent before confirming');
+          await tester.tap(find.byKey(const Key('market-listing-delete-confirm')));
+          await tester.pumpAndSettle();
+          expect(port.calls, ['delete:$name']);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          c.dispose();
+        }
+      });
+    }
+
+    testWidgets('${suite.name}: menu delete cancel sends nothing', (tester) async {
+      final (c, port) = await _page(tester, suite);
+      try {
+        await tester.tap(_more(_a));
+        await tester.pumpAndSettle();
+        await tester.tap(_entry('delete', _a));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('market-listing-delete-cancel')));
+        await tester.pumpAndSettle();
+        expect(find.text('删除后无法恢复。'), findsNothing);
+        expect(port.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        c.dispose();
+      }
+    });
+
+    testWidgets('${suite.name}: an ongoing trade greys menu delete with its reason', (
+      tester,
+    ) async {
+      size(tester, const Size(1280, 900));
+      final port = ListingsFixture();
+      port.rows.first['hasOngoingTransactions'] = true;
+      final c = MarketplaceListingsController(port);
+      await tester.pumpWidget(scopedApp(MarketplaceListingsPage(c), suite));
+      await tester.pumpAndSettle();
+      try {
+        await tester.tap(_more(_a));
+        await tester.pumpAndSettle();
+        final entry = _entry('delete', _a);
+        expect(find.descendant(of: entry, matching: find.text('有进行中的交易')), findsOneWidget);
+        await tester.tap(entry, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(find.text('删除后无法恢复。'), findsNothing);
+        expect(port.calls, isEmpty);
         expect(tester.takeException(), isNull);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());

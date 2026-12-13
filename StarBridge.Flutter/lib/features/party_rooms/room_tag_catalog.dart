@@ -120,7 +120,17 @@ final class RoomTagCatalog {
     return null;
   }
 
-  static bool matches(PartyRoom room, Set<String> selected, String query) {
+  static bool matches(PartyRoom room, Set<String> selected, String query) =>
+      matchesTags(room.tags, selected, [room.title, room.goal], query);
+
+  /// D434: the same rule for anything with tags and searchable text (a lobby
+  /// room has a name but no goal).
+  static bool matchesTags(
+    Iterable<RoomTag> tags,
+    Set<String> selected,
+    Iterable<String> texts,
+    String query,
+  ) {
     final gameplay = selected.where(
       (id) => definitions.containsKey(normalize(id)),
     );
@@ -128,21 +138,17 @@ final class RoomTagCatalog {
       (id) => !definitions.containsKey(normalize(id)),
     );
     if (gameplay.isNotEmpty &&
-        !room.tags.any(
+        !tags.any(
           (tag) =>
               tag.isGameplay && gameplay.any((id) => descendant(tag.id, id)),
         )) {
       return false;
     }
     if (context.isNotEmpty &&
-        !room.tags.any((tag) => !tag.isGameplay && context.contains(tag.id))) {
+        !tags.any((tag) => !tag.isGameplay && context.contains(tag.id))) {
       return false;
     }
-    final text = [
-      room.title,
-      room.goal,
-      ...room.tags.map(fullText),
-    ].join(' ').toLowerCase();
+    final text = [...texts, ...tags.map(fullText)].join(' ').toLowerCase();
     return text.contains(query.trim().toLowerCase());
   }
 }

@@ -23,5 +23,7 @@ public enum FleetEventType
     ContractDefined,
     ContractObjective,
     ContractEnded,
-    ContractPlayerJoined
+    ContractPlayerJoined,
+    ContractPlayerLeft,
+    ContractLimitReached
 }

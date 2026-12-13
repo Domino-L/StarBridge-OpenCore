@@ -1,5 +1,6 @@
 #include "menu_local_tools.h"
 #include "menu_browser_options.h"
+#include "menu_browser_data.h"
 #include "menu_image_native.h"
 #include "menu_reference_identity.h"
 #include "menu_reference_decode.h"
@@ -293,6 +294,7 @@ class MenuLocalTools::Impl {
   }
   ~Impl() { *alive_ = false; Reset();
 #ifdef STARBRIDGE_HAS_HANGAR_WEBVIEW
+    menu_browser_data::Cancel(clearing_timer_);
     environment_.Reset();
 #endif
     if (gdiplus_) Gdiplus::GdiplusShutdown(gdiplus_);
@@ -590,6 +592,43 @@ class MenuLocalTools::Impl {
     }
 #endif
     std::wstring initial_url = L"about:blank";
+    if (action == "browserClearData") {
+      // 调度 rules (D344): close the browser first, delete only its own data
+      // folder, and report a failure. The surface has already asked the user.
+      if (clearing_ || environment_opening_) { result->Error("menu.browser_busy", "The browser is starting or clearing"); return; }
+      const auto profile = BrowserProfile();
+      for (const auto& tab : tabs_) CloseController(tab);
+      tabs_.clear(); active_tab_.clear();
+      SyncBrowser();
+      auto job = std::make_shared<ClearJob>();
+      job->reply.reset(result.release());
+      job->profile = profile;
+      ComPtr<ICoreWebView2Environment5> environment;
+      if (environment_ && SUCCEEDED(environment_.As(&environment))) {
+        // The browser process holds the folder until every controller is
+        // closed and it exits; delete only after it has. At most 5 seconds:
+        // past that it reports a failure and deletes nothing (调度).
+        clearing_ = true;
+        clearing_environment_ = environment;
+        const auto life = alive_;
+        const HRESULT hr = environment->add_BrowserProcessExited(
+            Microsoft::WRL::Callback<ICoreWebView2BrowserProcessExitedEventHandler>(
+                [this, life, job](ICoreWebView2Environment*, ICoreWebView2BrowserProcessExitedEventArgs*) -> HRESULT {
+                  if (*life) FinishClear(job, true);
+                  return S_OK;
+                }).Get(), &clearing_token_);
+        environment_.Reset();
+        if (FAILED(hr)) { FinishClear(job, false); return; }
+        clearing_timer_ = menu_browser_data::After(5000, [this, life, job]() {
+          if (*life) FinishClear(job, false);
+        });
+        if (!clearing_timer_) FinishClear(job, false);
+        return;
+      }
+      environment_.Reset();
+      FinishClear(job, true);
+      return;
+    }
     if (action == "browserOpen" || action == "browserNewTab" || action == "browserCloseTab") {
       const auto requested = Text(args, "url", 16384);
       if (!requested.empty()) {
@@ -818,21 +857,27 @@ class MenuLocalTools::Impl {
     if (browser_options_.new_tab) NewTab(url);
     else tab->browser->Navigate(url.c_str());
   }
-  void StartTab(const std::shared_ptr<BrowserTab>& tab) {
-    if (tab->opening || tab->browser) return;
-    tab->opening = true; tab->failed = false; tab->broken = false;
-    if (environment_) { CreateController(tab); return; }
-    if (environment_opening_) return;
-    PWSTR local = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) { tab->opening = false; tab->failed = true; return; }
+  std::wstring BrowserProfile() const {
 #ifdef STARBRIDGE_MENU_BROWSER_TEST
     // Hidden native fixtures use their own disposable profile, never the
     // running acceptance browser's cookies or storage.
-    const std::wstring profile = std::filesystem::absolute(L".artifacts/menu-browser-native-profile").wstring();
+    return std::filesystem::absolute(L".artifacts/menu-browser-native-profile").wstring();
 #else
-    const std::wstring profile = std::wstring(local) + L"\\StarBridge\\MenuBrowser";
-#endif
+    PWSTR local = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) return {};
+    std::wstring profile = std::wstring(local) + L"\\StarBridge\\MenuBrowser";
     CoTaskMemFree(local);
+    return profile;
+#endif
+  }
+  void StartTab(const std::shared_ptr<BrowserTab>& tab) {
+    if (tab->opening || tab->browser) return;
+    if (clearing_) { tab->failed = true; return; }
+    tab->opening = true; tab->failed = false; tab->broken = false;
+    if (environment_) { CreateController(tab); return; }
+    if (environment_opening_) return;
+    const std::wstring profile = BrowserProfile();
+    if (profile.empty()) { tab->opening = false; tab->failed = true; return; }
     environment_opening_ = true;
     const auto life = alive_;
     const auto failed = [this, life]() {
@@ -952,6 +997,33 @@ class MenuLocalTools::Impl {
     return true;
   }
   ComPtr<ICoreWebView2Environment> environment_;
+  // D344: while the data folder is being cleared, no tab may start.
+  bool clearing_ = false;
+  ComPtr<ICoreWebView2Environment5> clearing_environment_;
+  EventRegistrationToken clearing_token_{};
+  UINT_PTR clearing_timer_ = 0;
+  struct ClearJob {
+    std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> reply;
+    std::wstring profile;
+    bool done = false;
+  };
+  // The browser exited ([exited]) or the 5 s deadline passed, whichever came
+  // first. [job] is taken by value: removing the event handler below may free
+  // the handler that called this.
+  void FinishClear(std::shared_ptr<ClearJob> job, bool exited) {
+    if (job->done) return;
+    job->done = true;
+    menu_browser_data::Cancel(clearing_timer_); clearing_timer_ = 0;
+    if (clearing_environment_) clearing_environment_->remove_BrowserProcessExited(clearing_token_);
+    clearing_environment_.Reset(); clearing_ = false;
+    std::wstring failure;
+    // 调度: never delete while the browser environment is still held.
+    const bool released = exited && !environment_ &&
+        std::none_of(tabs_.begin(), tabs_.end(), [](const auto& tab) { return tab->controller || tab->opening; });
+    if (!released) job->reply->Error("menu.browser_clear_failed", "The browser is still running");
+    else if (menu_browser_data::Clear(job->profile, failure)) job->reply->Success();
+    else job->reply->Error("menu.browser_clear_failed", Utf8(failure.c_str()));
+  }
   HWND viewport_ = nullptr;
   std::vector<std::shared_ptr<BrowserTab>> tabs_;
   std::string active_tab_;

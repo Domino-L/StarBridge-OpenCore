@@ -85,7 +85,11 @@ final class OverlaySceneState {
         busy: busy,
         failure: failure,
       );
-  OverlaySceneState pending({bool failed = false}) => OverlaySceneState(
+  // [reason] is the failure status shown: timedOut, readFailed or selectFailed.
+  OverlaySceneState pending({
+    bool failed = false,
+    String reason = 'unavailable',
+  }) => OverlaySceneState(
     revision: revision,
     mode: mode,
     code: code,
@@ -96,7 +100,7 @@ final class OverlaySceneState {
     presetBindingId: presetBindingId,
     temporarySourceId: temporarySourceId,
     resolvedSourceIds: failed ? null : resolvedSourceIds,
-    status: failed ? 'unavailable' : status,
+    status: failed ? reason : status,
     fleetStatus: fleetStatus,
     fleetName: fleetName,
     targets: targets,
@@ -116,13 +120,21 @@ abstract interface class OverlayScenePort {
 }
 
 final class OverlaySceneController {
-  OverlaySceneController(this._port, {bool autoStart = true}) {
+  OverlaySceneController(
+    this._port, {
+    bool autoStart = true,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now {
     _events = _port.invalidations.listen((_) {
       _epoch++;
       _pendingNames.clear();
       _pageId = null;
+      _pageFailedAt = null;
       _focusDirty = false;
       _busy = false;
+      _answered = false;
+      // The old account's request cannot touch the new scope in Host.
+      _inflight = null;
       _view.value = const OverlaySceneState();
       unawaited(refresh());
     });
@@ -135,6 +147,7 @@ final class OverlaySceneController {
     }
   }
   final OverlayScenePort _port;
+  final DateTime Function() _now;
   // Wired by the settings coordinator. A selection is always the remembered
   // account choice and never creates a session-only source (the Host drops a
   // leftover one once no plan fixes a source). A plan's fixed source is
@@ -146,8 +159,18 @@ final class OverlaySceneController {
   Timer? _timer;
   bool _closed = false, _busy = false;
   int _epoch = 0, _failedReads = 0;
+  // 12-03: a read the Host never answers must not keep the source "loading".
+  static const readLimit = Duration(seconds: 10);
+  bool _answered = false;
+  Future<void>? _inflight;
   // The page the user is on, as a source id: 'org:<code>' or 'fleet'.
   String? _pageId;
+  // When the current page's focus last failed. Pages ask again on every
+  // rebuild, so a failed page is asked again only after [pageRetry]: a page
+  // that recovered is focused when reopened, and a page that keeps failing
+  // cannot crowd out ordinary reads (12-03 review round 3).
+  DateTime? _pageFailedAt;
+  static const pageRetry = Duration(seconds: 30);
   bool _focusDirty = false;
   void focusCommunity(String code) {
     if (code.isNotEmpty) _focusPage('org:$code');
@@ -156,8 +179,14 @@ final class OverlaySceneController {
   void focusFleet() => _focusPage('fleet');
 
   void _focusPage(String id) {
-    if (_closed || _pageId == id) return;
+    if (_closed) return;
+    final failedAt = _pageFailedAt;
+    if (_pageId == id &&
+        (failedAt == null || _now().difference(failedAt) < pageRetry)) {
+      return;
+    }
     _pageId = id;
+    _pageFailedAt = null;
     _focusDirty = true;
     unawaited(refresh());
   }
@@ -177,35 +206,65 @@ final class OverlaySceneController {
   }
 
   Future<void> refresh() async {
-    if (_closed || _busy) return;
+    // A timed-out request may still be running in the Host. Nothing new is sent
+    // until it settles, so a late page focus cannot overwrite a newer one there
+    // (12-03 review P1-1); it reads again as soon as it settles.
+    if (_closed || _busy || _inflight != null) return;
     _busy = true;
     final epoch = _epoch;
     final focused = _focusDirty ? _pageId : null;
     _pendingNames.clear();
+    final request = focused == null
+        ? _port.read()
+        : focused == 'fleet'
+        ? _port.focusFleet()
+        : _port.focusCommunity(focused.substring(4));
+    var abandoned = false;
+    late final Future<void> tracked;
+    tracked = request.then<void>((_) {}, onError: (Object _) {}).whenComplete(
+      () {
+        if (!identical(_inflight, tracked)) return;
+        _inflight = null;
+        if (abandoned && !_closed) unawaited(refresh());
+      },
+    );
+    _inflight = tracked;
+    var retryNow = false;
     try {
-      final state = focused == null
-          ? await _port.read()
-          : focused == 'fleet'
-          ? await _port.focusFleet()
-          : await _port.focusCommunity(focused.substring(4));
+      final state = await request.timeout(readLimit);
       if (!_closed && epoch == _epoch) {
         _failedReads = 0;
+        _answered = true;
         _view.value = _mergeNames(state);
         if (focused == _pageId) _focusDirty = false;
       }
-    } catch (_) {
-      // A missed background read keeps the last answer; the timer reads again
-      // in 10 s. Only repeated misses (about half a minute) are shown.
-      if (!_closed &&
-          epoch == _epoch &&
-          focused == null &&
-          ++_failedReads >= 3) {
-        _view.value = _view.value.pending(failed: true);
+    } catch (error) {
+      abandoned = error is TimeoutException;
+      if (_closed || epoch != _epoch) return;
+      if (focused != null) {
+        // A page that cannot be focused (left, removed, unreachable) is
+        // dropped until the page changes, and the account's own source is read
+        // instead, so one bad page never blocks every later read (review P1-2).
+        if (focused == _pageId) {
+          _focusDirty = false;
+          _pageFailedAt = _now();
+        }
+        retryNow = !abandoned;
+        if (abandoned && !_answered) {
+          _view.value = _view.value.pending(failed: true, reason: 'timedOut');
+        }
+      } else if (++_failedReads >= 3 || !_answered) {
+        // A missed background read keeps the last answer; the timer reads
+        // again in 10 s. Only repeated misses (about half a minute) are shown.
+        // With no answer yet there is nothing to keep, so the first miss is.
+        _view.value = _view.value.pending(failed: true, reason: _reason(error));
       }
     } finally {
+      // Only an abandoned (timed-out) request keeps blocking new ones.
+      if (!abandoned && identical(_inflight, tracked)) _inflight = null;
       if (epoch == _epoch) {
         _busy = false;
-        if (!_closed && _focusDirty && focused != _pageId) {
+        if (!_closed && (retryNow || _focusDirty && focused != _pageId)) {
           unawaited(refresh());
         }
       }
@@ -253,16 +312,26 @@ final class OverlaySceneController {
     // read. A manual selection supersedes that read; late results stay stale.
     final epoch = ++_epoch;
     _view.value = before.pending();
+    var writing = true;
     try {
       final written = await work();
+      writing = false;
       if (_closed || epoch != _epoch) return false;
+      // No own limit here: the bridge request has one, and releasing earlier
+      // would let a newer focus overlap an older one (12-03 review round 3).
       final result = written ?? await _port.read();
       if (_closed || epoch != _epoch) return false;
       _view.value = _mergeNames(result);
       return applied(result);
-    } catch (_) {
+    } catch (error) {
       if (!_closed && epoch == _epoch) {
-        _view.value = _mergeNames(before.pending(failed: true));
+        _view.value = _mergeNames(
+          // A refused or uncertain write is not a read problem (review P1-3).
+          before.pending(
+            failed: true,
+            reason: writing ? 'selectFailed' : _reason(error),
+          ),
+        );
       }
       return false;
     } finally {
@@ -275,6 +344,9 @@ final class OverlaySceneController {
       }
     }
   }
+
+  static String _reason(Object error) =>
+      error is TimeoutException ? 'timedOut' : 'readFailed';
 
   void dispose() {
     _closed = true;

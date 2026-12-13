@@ -1,25 +1,42 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../features/account/account_models.dart';
 import '../../features/onboarding/connection_mode_port.dart';
+import '../../features/personal_profile/bridge_profile_wallpaper_packs.dart';
+import '../../features/personal_profile/profile_wallpaper_packs.dart';
+import '../../platform/bridge/activity_protocol.dart';
+import '../../platform/bridge/activity_scope_handoff.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_connection.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import '../../platform/window/menu_bridge_relay.dart';
 import '../../shared/bounded_inline_avatar.dart';
+import '../diagnostics/menu_relay_diagnostics.dart';
+import 'menu_relay_greeting_deadline.dart';
+
+typedef _ActivityIdentity = ({int relay, int account, int? connection});
 
 /// The menu engine's side of the page relay: one real [BridgeClientSession]
 /// whose frames travel through the primary engine. Hiding the menu closes
 /// traffic the way offline mode does, so a hidden hall sends nothing.
 final class MenuPageRelay extends ChangeNotifier
     implements ConnectionModeControl {
-  MenuPageRelay(this._channel);
+  // greetingElapsed is a fake-time seam; production always uses Stopwatch.
+  MenuPageRelay(this._channel, {Duration Function()? greetingElapsed})
+    : _retryDeadline = MenuGreetingDeadline(retryLimit, greetingElapsed);
+  static const retryLimit = Duration(minutes: 5);
+
   final MethodChannel _channel;
+  final MenuGreetingDeadline _retryDeadline;
   int _opening = -1;
+  int _connectRefusedOpening = -2;
+  (int, int, int, bool, bool, bool)? _loggedState;
+  final _generationLog = MenuRelayGenerationDiagnostics();
   bool _enabled = false, _wanted = false, _disposed = false;
 
   /// The primary's online fact, kept while the menu is hidden: hiding is not
@@ -27,9 +44,10 @@ final class MenuPageRelay extends ChangeNotifier
   bool _hostOnline = false;
   _RelayConnection? _connection;
   BridgeClientSession? _session;
-  Future<BridgeClientSession?>? _connecting;
-  int _connectingOpening = -1, _contextRevision = 0;
+  _MenuGreeting? _greeting;
+  int _contextRevision = 0;
   Object? _relay, _epoch;
+  _ActivityIdentity? _activityIdentity;
   Completer<void>? _paused;
   final _exits = <Future<void> Function()>{};
   final _clientOnly = StreamController<String>.broadcast(sync: true);
@@ -41,6 +59,7 @@ final class MenuPageRelay extends ChangeNotifier
   /// The relayed page the user touched last (pages share one session).
   Object? lastTouched;
 
+  int get opening => _opening;
   bool get enabled => _enabled;
   bool get active => _enabled && _wanted;
 
@@ -73,6 +92,39 @@ final class MenuPageRelay extends ChangeNotifier
   /// Moves when the account behind the session changes.
   int get contextRevision => _contextRevision;
 
+  static _ActivityIdentity? _activityIdentityOf(Map<Object?, Object?> state) =>
+      switch ((
+        state['relay'],
+        state['generation'],
+        state['activityConnection'],
+      )) {
+        (final int relay, final int account, final int? connection) => (
+          relay: relay,
+          account: account,
+          connection: connection,
+        ),
+        _ => null,
+      };
+
+  /// Binds a click even before this opening has greeted the primary.
+  bool Function()? captureActivityOpen() {
+    final identity = _activityIdentity;
+    if (!active || identity == null) return null;
+    final opening = _opening, context = _contextRevision;
+    return () {
+      final session = _session;
+      return active &&
+          _opening == opening &&
+          _contextRevision == context &&
+          _activityIdentity == identity &&
+          _relay == identity.relay &&
+          session != null &&
+          !session.isClosed &&
+          session.activeGeneration == identity.account &&
+          ActivityProtocol.of(session).connection.value == identity.connection;
+    };
+  }
+
   /// A page whose network work must have exited before the primary may switch
   /// the connection mode of a hidden menu. Returns the removal.
   void Function() registerExit(Future<void> Function() exited) {
@@ -90,9 +142,17 @@ final class MenuPageRelay extends ChangeNotifier
     _opening = opening;
     _wanted = wanted;
     _enabled = enabled;
+    if (!active || previous != opening) {
+      _stopGreeting();
+      _retryDeadline.reset();
+    }
     if (!enabled) _holders.clear();
     if (!enabled && _session != null) unawaited(release());
     if (!active) _ownProfile = null;
+    if (_session case final session?
+        when wasActive != active || previous != opening) {
+      ActivityProtocol.of(session).windowChanged();
+    }
     if (wasActive != active) notifyListeners();
     if (wasActive && !active) unawaited(_confirmExit(previous));
   }
@@ -120,6 +180,12 @@ final class MenuPageRelay extends ChangeNotifier
       if (_epoch != null) _revoke();
       _epoch = epoch;
     }
+    if (wanted && (!active || opening != _opening)) {
+      final identity = value['pageRelayActivityIdentity'];
+      _activityIdentity = identity is Map
+          ? _activityIdentityOf(identity)
+          : null;
+    }
     update(
       opening: opening,
       wanted: wanted,
@@ -129,45 +195,242 @@ final class MenuPageRelay extends ChangeNotifier
 
   void _revoke() {
     _contextRevision++;
+    _retryDeadline.reset();
     unawaited(release());
   }
 
-  /// The session, greeted for this opening. Null when the menu closed first.
-  /// An older opening's unfinished greeting never answers for this one.
-  Future<BridgeClientSession?> connect({Object? holder}) {
-    if (holder != null) _holders.add(holder);
-    final pending = _connecting;
-    if (pending != null && _connectingOpening == _opening) return pending;
-    _connectingOpening = _opening;
-    late final Future<BridgeClientSession?> work;
-    work = _connect(_opening).whenComplete(() {
-      if (identical(_connecting, work)) _connecting = null;
-    });
-    return _connecting = work;
+  Future<WallpaperImageStatus> readOwnerWallpaper(String id) async {
+    final opening = _opening, revision = _contextRevision;
+    bool current() =>
+        active && opening == _opening && revision == _contextRevision;
+
+    // Already stopped: take the fallback at once instead of adding another
+    // listener to a greeting other pages keep pending (12-05 review P2).
+    if (greetingStopped) return const WallpaperImageStatus('unknown');
+    final holder = Object();
+    try {
+      final connected = connect(holder: holder);
+      final greeting = _greeting;
+      final session = await Future.any<BridgeClientSession?>([
+        connected,
+        if (greeting != null) greeting.stopping.future.then((_) => null),
+      ]);
+      if (session == null && greeting?.stopped == true) {
+        return const WallpaperImageStatus('unknown');
+      }
+      if (session == null || !current()) {
+        throw const BridgeDisconnectedException();
+      }
+      if (!session.hostCapabilities.contains('wallpapers.imageStatus')) {
+        return const WallpaperImageStatus('unknown');
+      }
+      final status = await BridgeProfileWallpaperPacks(session)
+          .image(id, visitor: false);
+      if (!current()) throw const BridgeDisconnectedException();
+      return status;
+    } finally {
+      unawaited(releaseFor(holder));
+    }
   }
 
-  Future<BridgeClientSession?> _connect(int opening) async {
-    if (!active) return null;
+  /// Shares the current opening's greeting, including its temporary retries.
+  /// Null means the greeting was cancelled or the relay cannot serve it.
+  Future<BridgeClientSession?> connect({Object? holder}) {
+    if (!active || _disposed) {
+      if (_connectRefusedOpening != _opening) {
+        _connectRefusedOpening = _opening;
+        MenuRelayDiagnostics.record('connectRefused', {
+          'enabled': _enabled,
+          'wanted': _wanted,
+          'disposed': _disposed,
+        });
+      }
+      return Future.value(null);
+    }
+    if (holder != null) _holders.add(holder);
+    if (_greeting case final pending?) {
+      _deadlineStopped(pending);
+      return pending.result.future;
+    }
+    _retryDeadline.resume();
+    final greeting = _greeting = _MenuGreeting(_opening, _retryDeadline);
+    unawaited(_hello(greeting));
+    return greeting.result.future;
+  }
+
+  /// Why the current greeting has not connected yet; null while none failed.
+  String? get greetingProblem =>
+      _greeting?.problem ?? (greetingStopped ? 'noAnswer' : null);
+
+  bool get greetingStopped => _retryDeadline.stopped;
+
+  /// Restarts a stopped greeting when the user asks to try again.
+  void retryGreeting() {
+    if (!active || _disposed || !greetingStopped) return;
+    _retryDeadline.reset();
+    final greeting = _greeting;
+    if (greeting == null) {
+      notifyListeners();
+      unawaited(connect());
+      return;
+    }
+    if (greeting.stopping.isCompleted) greeting.stopping = Completer<void>();
+    greeting.nextDelay = 1;
+    notifyListeners();
+    unawaited(_hello(greeting));
+  }
+
+  void _noteProblem(_MenuGreeting greeting, String problem) {
+    if (greeting.problem == problem) return;
+    greeting.problem = problem;
+    MenuRelayDiagnostics.record('greetingProblem', {'problem': problem});
+    if (!_disposed) notifyListeners();
+  }
+
+  bool _isCurrent(_MenuGreeting greeting) =>
+      !_disposed &&
+      active &&
+      greeting.opening == _opening &&
+      identical(_greeting, greeting);
+
+  bool _deadlineStopped(_MenuGreeting greeting) {
+    if (!greeting.stopped) return false;
+    _stopRetrying(greeting);
+    return true;
+  }
+
+  Future<void> _hello(_MenuGreeting greeting, {bool retry = false}) async {
+    if (!_isCurrent(greeting) || _deadlineStopped(greeting)) return;
+    if (retry) _retryDeadline.start();
+    _retryDeadline.arm(() => _stopRetrying(greeting));
+    final deadline = greeting.timer = Timer(const Duration(seconds: 5), () {
+      _noteProblem(greeting, 'noAnswer');
+      _retryGreeting(greeting);
+    });
+    // An in-flight platform call may still answer after its deadline.
+    bool awaitingReply() =>
+        _isCurrent(greeting) &&
+        identical(greeting.timer, deadline) &&
+        !_deadlineStopped(greeting);
+
+    String? reply;
     try {
-      final reply = await _channel.invokeMethod<String>('bridgeRelay', {
-        'opening': opening,
+      reply = await _channel.invokeMethod<String>('bridgeRelay', {
+        'opening': greeting.opening,
         'action': 'hello',
       });
-      if (reply == null || _disposed || !active || opening != _opening) {
-        return null;
+    } catch (error, stack) {
+      if (!awaitingReply()) return;
+      switch (error) {
+        case PlatformException(code: 'menu.closed') ||
+            BridgeDisconnectedException() ||
+            TimeoutException() ||
+            BridgeTimeoutException():
+          _noteProblem(greeting, 'noAnswer');
+          _retryGreeting(greeting);
+        // These used to end the greeting for good, so the page said "reopen
+        // the menu" (feedback 15). A primary that is still starting has no
+        // handler yet, and a refusal may clear: keep retrying with back-off
+        // and say why meanwhile.
+        case MissingPluginException():
+          _noteProblem(greeting, 'clientStarting');
+          _retryGreeting(greeting);
+        case PlatformException():
+          _noteProblem(greeting, 'refused');
+          _retryGreeting(greeting);
+        default:
+          _failGreeting(greeting, error, stack);
       }
+      return;
+    }
+    if (!awaitingReply()) return;
+    deadline.cancel();
+    greeting.timer = null;
+    if (reply == null) {
+      _noteProblem(greeting, 'refused');
+      _retryGreeting(greeting);
+      return;
+    }
+    try {
       final state = jsonDecode(reply) as Map;
+      // A reply must name its generation even when a session is cached;
+      // otherwise a stale session would pass as verified (12-03 review).
+      if (state['generation'] is! int) {
+        throw const FormatException('hello reply without a generation');
+      }
       // Another primary composition: its session is not this one.
-      if (_session != null && state['relay'] != _relay) _revoke();
+      if (_session != null && state['relay'] != _relay) {
+        _contextRevision++;
+        unawaited(_closeSession());
+        if (!_isCurrent(greeting)) return;
+      }
       _relay = state['relay'];
+      final newSession = _session == null;
       final session = _session ??= _open(state['generation'] as int);
       _applyState(state);
-      return session;
-    } on PlatformException {
-      return null;
-    } on MissingPluginException {
-      return null;
+      final capabilities = state['capabilities'];
+      MenuRelayDiagnostics.record('hello', {
+        'opening': greeting.opening,
+        ..._generationLog.fields(
+          state['generation'] as int,
+          session.activeGeneration,
+        ),
+        'caps': capabilities is List ? capabilities.length : -1,
+        'read': session.hostCapabilities.contains('communities.read'),
+        'comms':
+            capabilities is List &&
+            capabilities.contains('communities.commands'),
+        'spaces':
+            capabilities is List && capabilities.contains('socialSpaces.core'),
+        'browser':
+            capabilities is List &&
+            capabilities.contains(
+              'applicationPreferences.menu.externalBrowser',
+            ),
+        'accepted': session.hostCapabilities.contains('communities.commands'),
+        'newSession': newSession,
+      });
+      if (_isCurrent(greeting)) _stopGreeting(session);
+    } catch (error, stack) {
+      if (_isCurrent(greeting)) _failGreeting(greeting, error, stack);
     }
+  }
+
+  void _retryGreeting(_MenuGreeting greeting) {
+    if (!_isCurrent(greeting) || _deadlineStopped(greeting)) return;
+    greeting.timer?.cancel();
+    final delay = greeting.nextDelay;
+    greeting.nextDelay = math.min(delay * 2, 30);
+    greeting.timer = Timer(Duration(seconds: delay), () {
+      unawaited(_hello(greeting, retry: true));
+    });
+  }
+
+  void _stopRetrying(_MenuGreeting greeting) {
+    if (!_isCurrent(greeting) || greeting.stopping.isCompleted) return;
+    _retryDeadline.stop();
+    greeting.stopping.complete();
+    MenuRelayDiagnostics.record('greetingStopped', const {});
+    greeting.timer?.cancel();
+    greeting.timer = null;
+    // Page greetings stay pending; wallpaper waits end through stopping.
+    if (!_disposed) notifyListeners();
+  }
+
+  void _stopGreeting([BridgeClientSession? session]) {
+    final greeting = _greeting;
+    _greeting = null;
+    greeting?.timer?.cancel();
+    _retryDeadline.cancelTimer();
+    if (session != null) _retryDeadline.accepted();
+    greeting?.result.complete(session);
+  }
+
+  void _failGreeting(_MenuGreeting greeting, Object error, StackTrace stack) {
+    _greeting = null;
+    greeting.timer?.cancel();
+    _retryDeadline.cancelTimer();
+    greeting.result.completeError(error, stack);
   }
 
   BridgeClientSession _open(int generation) {
@@ -177,8 +440,22 @@ final class MenuPageRelay extends ChangeNotifier
       }),
       sessionGeneration: generation,
     );
+    ActivityScopeHandoff.of(session).menuRelayed = true;
     session.observeGenerationChanges((_, _) {
       _contextRevision++;
+      // A generation reported by this hello is current. An event arriving
+      // while a hello is in flight or backing off starts that greeting again
+      // at once (the shared session is still good): the new attempt's own
+      // deadline makes the older in-flight reply stale.
+      _retryDeadline.reset();
+      if (_greeting case final pending?
+          when pending.timer != null || pending.stopping.isCompleted) {
+        pending.timer?.cancel();
+        pending.timer = null;
+        pending.nextDelay = 1;
+        if (pending.stopping.isCompleted) pending.stopping = Completer<void>();
+        unawaited(_hello(pending));
+      }
       // The session is still retiring the old generation's requests.
       scheduleMicrotask(() {
         if (!_disposed) notifyListeners();
@@ -189,14 +466,57 @@ final class MenuPageRelay extends ChangeNotifier
 
   void _applyState(Map<dynamic, dynamic> state) {
     final session = _session, generation = state['generation'];
-    if (session == null || session.isClosed || generation is! int) return;
+    if (session == null || session.isClosed || generation is! int) {
+      MenuRelayDiagnostics.record('stateDropped', {
+        'reason': session == null
+            ? 'noSession'
+            : session.isClosed
+            ? 'closed'
+            : 'noGeneration',
+      });
+      return;
+    }
     _resume();
     if (generation > session.activeGeneration) {
       session.advanceGeneration(generation);
     }
+    if (generation < session.activeGeneration) {
+      MenuRelayDiagnostics.record('stateIgnored', {
+        ..._generationLog.fields(generation, session.activeGeneration),
+      });
+      return;
+    }
+    _activityIdentity = _activityIdentityOf(state);
+    final activities = ActivityProtocol.of(session);
+    activities.acceptConnection(state['activityConnection'], affectsRead: true);
+    if (state['activityAccountAbsent'] case final bool absent) {
+      activities.observeAccount(absent ? 'signedOut' : 'signedIn');
+    }
+    if (state.containsKey('activityBlock')) {
+      activities.block.value = state['activityBlock'] as String?;
+    }
     final names = state['capabilities'];
     if (names is List) {
       session.acceptHostCapabilities(names.whereType<String>());
+    }
+    final logged = (
+      generation,
+      session.activeGeneration,
+      names is List ? names.length : -1,
+      session.hostCapabilities.contains('communities.commands'),
+      session.hostCapabilities.contains('socialSpaces.core'),
+      session.hostCapabilities.contains('communities.read'),
+    );
+    // Presence and profile pushes repeat the same state: log changes only.
+    if (logged != _loggedState) {
+      _loggedState = logged;
+      MenuRelayDiagnostics.record('state', {
+        ..._generationLog.fields(logged.$1, logged.$2),
+        'caps': logged.$3,
+        'comms': logged.$4,
+        'spaces': logged.$5,
+        'read': logged.$6,
+      });
     }
     if (state['countedOnline'] case final bool counted) {
       _countedOnline = counted;
@@ -290,6 +610,8 @@ final class MenuPageRelay extends ChangeNotifier
         'opening': _opening,
         'action': action,
         'payload': payload,
+        if (_session case final session?)
+          'activityConnection': ActivityProtocol.of(session).connection.value,
       });
 
   /// One page let go. The shared session goes only when no page holds it.
@@ -298,8 +620,13 @@ final class MenuPageRelay extends ChangeNotifier
     if (_holders.isEmpty) await release();
   }
 
-  /// The panel closed or stayed hidden: nothing of the session stays behind.
+  /// Releases traffic, retaining this opening/generation's retry budget.
   Future<void> release() async {
+    _stopGreeting();
+    await _closeSession();
+  }
+
+  Future<void> _closeSession() async {
     final session = _session;
     _session = null;
     _connection = null;
@@ -429,4 +756,18 @@ final class _HostMode extends ChangeNotifier implements ConnectionModeControl {
   bool get canEnterOffline => false;
   @override
   Future<bool> enterOffline() async => false;
+}
+
+final class _MenuGreeting {
+  _MenuGreeting(this.opening, this.deadline);
+  final int opening;
+  final MenuGreetingDeadline deadline;
+  final result = Completer<BridgeClientSession?>();
+  Completer<void> stopping = Completer<void>();
+  // The reply deadline or the delay before the next attempt.
+  Timer? timer;
+  bool get stopped => deadline.stopped;
+  int nextDelay = 1;
+  // clientStarting, refused or noAnswer (existing diagnostic tokens).
+  String? problem;
 }

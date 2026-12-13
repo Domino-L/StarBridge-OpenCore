@@ -84,11 +84,17 @@ public sealed record OverlaySourceResolutionContext(
 {
     public OverlaySourceLease? Fleet { get; init; }
     public bool FocusedFleet { get; init; }
+    public bool CanRequestFleet { get; init; }
+    public string? OnlyCommunityCode { get; init; }
+    public bool AutomaticDirectoryPending { get; init; }
+    public bool FleetReadUnavailable { get; init; }
+    public IReadOnlySet<string>? UnavailableCommunityReads { get; init; }
 }
 
 public sealed record OverlayResolvedSource(OverlaySourceMode Mode, string? Id, bool Available,
     string? UnavailableReason = null)
 {
+    public bool WaitingForAutomaticCandidate { get; init; }
     // Unavailable sources must never be used as resource read keys.
     public string? ResourceKey => Available ? $"{Mode}:{Id ?? ""}" : null;
 }
@@ -191,8 +197,9 @@ public static class OverlayModuleSourceResolver
         {
             if (binding.Mode == OverlaySourceMode.Community && binding.OwnerKey == context.OwnerKey)
                 codes.Add(binding.CommunityCode!);
-            else if (binding.Mode == OverlaySourceMode.Auto && !context.FocusedFleet && !Valid(context.CurrentRoom, OverlaySourceMode.Room, context) &&
-                context.FocusedCommunityCode is { } focused) codes.Add(focused);
+            else if (binding.Mode == OverlaySourceMode.Auto)
+                foreach (var candidate in AutomaticCandidates(context))
+                    if (candidate.Mode == OverlaySourceMode.Community) codes.Add(candidate.CommunityCode!);
         }
         foreach (var module in activeModules)
         {
@@ -212,7 +219,7 @@ public static class OverlayModuleSourceResolver
         return Array.AsReadOnly(codes.Order(StringComparer.Ordinal).ToArray());
     }
 
-    /// <summary>Fleet read intent survives a missing/expired lease, but never joins unfocused auto discovery.</summary>
+    /// <summary>Fleet read intent survives a missing or expired lease.</summary>
     public static bool RequestsFleetRefresh(OverlayPresetSources preset, OverlaySourceResolutionContext context,
         IReadOnlyCollection<OverlaySourceModule> activeModules, OverlaySourceBinding? temporaryChoice = null)
     {
@@ -220,11 +227,27 @@ public static class OverlayModuleSourceResolver
         var inherited = plan.PresetBindingUnavailable ? OverlaySourceBinding.Automatic :
             temporaryChoice ?? (preset.Binding.Mode == OverlaySourceMode.None ? context.AccountChoice : preset.Binding);
         bool Fleet(OverlaySourceBinding binding) => binding.Mode == OverlaySourceMode.Fleet ||
-            binding.Mode == OverlaySourceMode.Auto && context.FocusedFleet && !Valid(context.CurrentRoom, OverlaySourceMode.Room, context);
+            binding.Mode == OverlaySourceMode.Auto && AutomaticCandidates(context).Any(candidate => candidate.Mode == OverlaySourceMode.Fleet);
         return activeModules.Any(module => module == OverlaySourceModule.Chat && preset.ChatSources.Count > 0
             ? preset.ChatSources.Any(Fleet)
             : Fleet(preset.Modules.GetValueOrDefault(module, OverlaySourceBinding.Follow).Mode == OverlaySourceMode.None
                 ? inherited : preset.Modules[module]));
+    }
+
+    /// <summary>Automatic needs a current membership directory even before it knows a candidate code.</summary>
+    public static bool RequestsAutomaticDirectory(OverlayPresetSources preset, OverlaySourceResolutionContext context,
+        IReadOnlyCollection<OverlaySourceModule> activeModules, OverlaySourceBinding? temporaryChoice = null)
+    {
+        if (Valid(context.CurrentRoom, OverlaySourceMode.Room, context)) return false;
+        var plan = Resolve(preset, context, temporaryChoice, activeModules);
+        var inherited = plan.PresetBindingUnavailable ? OverlaySourceBinding.Automatic :
+            temporaryChoice ?? (preset.Binding.Mode == OverlaySourceMode.None ? context.AccountChoice : preset.Binding);
+        return activeModules.Any(module =>
+        {
+            if (module == OverlaySourceModule.Chat && preset.ChatSources.Count > 0) return false;
+            var binding = preset.Modules.GetValueOrDefault(module, OverlaySourceBinding.Follow);
+            return (binding.Mode == OverlaySourceMode.None ? inherited : binding).Mode == OverlaySourceMode.Auto;
+        });
     }
 
     private static OverlayResolvedSource ResolveOne(OverlaySourceBinding choice, OverlaySourceResolutionContext context) =>
@@ -251,13 +274,45 @@ public static class OverlayModuleSourceResolver
 
     private static OverlayResolvedSource Automatic(OverlaySourceResolutionContext context)
     {
+        var waiting = context.AutomaticDirectoryPending;
+        foreach (var candidate in AutomaticCandidates(context))
+        {
+            var source = ResolveOne(candidate, context);
+            if (source.Available)
+                return source with { WaitingForAutomaticCandidate = source.Mode == OverlaySourceMode.Local && waiting };
+            waiting |= candidate.Mode switch
+            {
+                OverlaySourceMode.Fleet => !context.FleetReadUnavailable,
+                OverlaySourceMode.Community => context.UnavailableCommunityReads?.Contains(candidate.CommunityCode!) != true,
+                _ => false
+            };
+        }
+        throw new InvalidOperationException("Automatic resolution requires a local fallback.");
+    }
+
+    // Include unavailable higher-priority candidates so their refreshes can restore
+    // them. Stop requesting fallbacks once a candidate has a valid lease.
+    private static IEnumerable<OverlaySourceBinding> AutomaticCandidates(OverlaySourceResolutionContext context)
+    {
         if (Valid(context.CurrentRoom, OverlaySourceMode.Room, context))
-            return new(OverlaySourceMode.Room, context.CurrentRoom!.Id, true);
-        if (context.FocusedFleet) return ResolveOne(new(OverlaySourceMode.Fleet), context);
-        if (context.FocusedCommunityCode is { } code && context.Communities.TryGetValue(code, out var lease) &&
-            lease.Id == code && Valid(lease, OverlaySourceMode.Community, context))
-            return new(OverlaySourceMode.Community, code, true);
-        return new(OverlaySourceMode.Local, null, true);
+        {
+            yield return new(OverlaySourceMode.Room);
+            yield break;
+        }
+        if (!context.FocusedFleet && context.FocusedCommunityCode is { } recent)
+        {
+            var community = new OverlaySourceBinding(OverlaySourceMode.Community, recent, context.OwnerKey);
+            yield return community;
+            if (ResolveOne(community, context).Available) yield break;
+        }
+        if (context.FocusedFleet || context.CanRequestFleet || Valid(context.Fleet, OverlaySourceMode.Fleet, context))
+        {
+            yield return new(OverlaySourceMode.Fleet);
+            if (Valid(context.Fleet, OverlaySourceMode.Fleet, context)) yield break;
+        }
+        if (context.OnlyCommunityCode is { } only && only != context.FocusedCommunityCode)
+            yield return new(OverlaySourceMode.Community, only, context.OwnerKey);
+        yield return new(OverlaySourceMode.Local);
     }
 }
 

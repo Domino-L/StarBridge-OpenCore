@@ -8,6 +8,8 @@ import '../common/organization_announcement_management_session_test.dart'
 import 'community_announcements_test.dart'
     show announcementRow, announcementAuthor;
 
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -15,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_alert_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_menu_anchor.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
@@ -104,7 +107,9 @@ Future<void> capture(WidgetTester tester, String name) async {
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: 1);
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    final file = File('build/test-artifacts/$name.png');
+    final file = File(
+      "${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build/test-artifacts'}/$name.png",
+    );
     await file.parent.create(recursive: true);
     await file.writeAsBytes(png!.buffer.asUint8List());
     image.dispose();
@@ -178,6 +183,16 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('announcement-withdraw')));
       await tester.pumpAndSettle();
+      final confirm = find.byKey(const Key('announcement-confirm-accept'));
+      expect(
+        find.descendant(of: confirm, matching: find.text('撤下公告')),
+        findsOneWidget,
+      );
+      final button = tester.widget<TextButton>(confirm);
+      expect(
+        button.style!.foregroundColor!.resolve({}),
+        tester.element(confirm).tokens.colors.danger,
+      );
       await tester.tap(find.byKey(const Key('announcement-confirm-accept')));
       await tester.pumpAndSettle();
       expect(port.managed.map((v) => v.action), [
@@ -244,6 +259,16 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('announcement-discard')));
       await tester.tap(find.byKey(const Key('announcement-discard')));
       await tester.pumpAndSettle();
+      final confirm = find.byKey(const Key('announcement-confirm-accept'));
+      expect(
+        find.descendant(of: confirm, matching: find.text('丢弃草稿')),
+        findsOneWidget,
+      );
+      final button = tester.widget<TextButton>(confirm);
+      expect(
+        button.style!.foregroundColor!.resolve({}),
+        tester.element(confirm).tokens.colors.danger,
+      );
       await tester.tap(find.byKey(const Key('announcement-confirm-accept')));
       await tester.pumpAndSettle();
       expect(model.editing, isFalse);
@@ -339,18 +364,37 @@ void main() {
     addTearDown(port.changes.close);
     await openAnnouncements(tester, port);
     final before = port.reads.length;
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    addTearDown(
-      () => tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.resumed,
-      ),
-    );
+    void moveTo(List<AppLifecycleState> states) {
+      for (final state in states) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    const toBackground = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const toFront = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+    moveTo(toBackground);
+    addTearDown(() {
+      if (tester.binding.lifecycleState == AppLifecycleState.paused) {
+        moveTo(toFront);
+      }
+    });
     await tester.pump(const Duration(seconds: 20));
     expect(port.reads.length, before);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    moveTo(toFront);
+    // Coming back reads once at once, then the ten-second pace resumes.
+    await tester.pump(Duration.zero);
+    expect(port.reads.length, before + 1);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    expect(port.reads.length, before + 1);
+    expect(port.reads.length, before + 2);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     final stopped = port.reads.length;
@@ -397,7 +441,7 @@ void main() {
     await capture(tester, 'community-announcements-example');
     await tester.tap(find.text('撤下公告'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, '撤下公告'));
+    await tester.tap(find.byKey(const Key('announcement-confirm-accept')));
     await tester.pumpAndSettle();
     expect(find.text('暂无当前公告'), findsOneWidget);
     expect(
@@ -530,7 +574,17 @@ void main() {
       );
       expect(find.textContaining('历史记录仍会保留。'), findsOneWidget);
       expect(port.writes, isEmpty);
-      await tester.tap(find.widgetWithText(TextButton, '撤下公告'));
+      final confirm = find.byKey(const Key('announcement-confirm-accept'));
+      expect(
+        find.descendant(of: confirm, matching: find.text('撤下公告')),
+        findsOneWidget,
+      );
+      final button = tester.widget<TextButton>(confirm);
+      expect(
+        button.style!.foregroundColor!.resolve({}),
+        tester.element(confirm).tokens.colors.danger,
+      );
+      await tester.tap(find.byKey(const Key('announcement-confirm-accept')));
       await tester.pumpAndSettle();
       expect(port.writes.single.action, 'withdraw');
       expect(find.text('暂无当前公告'), findsOneWidget);
@@ -565,7 +619,17 @@ void main() {
       expect(find.text('待核对草稿'), findsOneWidget);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, '丢弃草稿'));
+      final confirm = find.byKey(const Key('announcement-confirm-accept'));
+      expect(
+        find.descendant(of: confirm, matching: find.text('丢弃草稿')),
+        findsOneWidget,
+      );
+      final button = tester.widget<TextButton>(confirm);
+      expect(
+        button.style!.foregroundColor!.resolve({}),
+        tester.element(confirm).tokens.colors.danger,
+      );
+      await tester.tap(find.byKey(const Key('announcement-confirm-accept')));
       await tester.pumpAndSettle();
       expect(find.byType(CommunityAnnouncementsDialog), findsNothing);
       expect(port.writes, hasLength(1));
@@ -598,6 +662,7 @@ void main() {
       port.changes.add(null);
       await tester.pumpAndSettle();
       expect(find.byType(CommunityAnnouncementsDialog), findsNothing);
+      expect(find.byType(StarBridgeAlertDialog), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.text('私有草稿'), findsNothing);
       expect(port.writes, isEmpty);
@@ -671,6 +736,7 @@ void main() {
     change(() => visible = false);
     await tester.pumpAndSettle();
     expect(find.byType(CommunityAnnouncementsDialog), findsNothing);
+    expect(find.byType(StarBridgeAlertDialog), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('原组织草稿'), findsNothing);
     expect(tester.takeException(), isNull);

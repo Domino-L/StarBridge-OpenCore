@@ -1,7 +1,5 @@
 import 'package:flutter/widgets.dart';
 
-import 'overlay_workspace_en_strings.dart'
-    show windowsSystemHotkeyApi, windowsSystemHotkeyApiCjk;
 
 const _menuFocusCall = 'AttachThreadInput';
 
@@ -121,11 +119,6 @@ const helpSupportZhCn = <String, String>{
   'help.feedback.description': '遇到了问题、有改进建议，或希望添加新功能，都可以告诉我们。',
   'help.feedback.inApp.title': '应用内反馈',
   'help.feedback.inApp.unavailable': '应用内反馈暂时不可用，你可以先通过下面的 QQ 群或邮箱联系我们。',
-  'help.feedback.group.title': 'SCM 星海舰桥反馈群',
-  'help.feedback.group.body': '用于问题交流、使用建议和版本反馈。群内信息依照 QQ 平台及群管理规则处理。',
-  'help.feedback.group.number': '群号：534268220',
-  'help.feedback.group.copy': '复制群号',
-  'help.feedback.group.copied': '星海舰桥反馈群号已复制。',
   'help.feedback.teamGroup.title': 'SCM 团队 QQ 反馈群',
   'help.feedback.teamGroup.body': 'SCM 团队的反馈群。如果希望加入我们，也请进入此群。群内信息依照 QQ 平台及群管理规则处理。',
   'help.feedback.teamGroup.number': '群号：588620092',
@@ -206,11 +199,6 @@ const helpSupportZhTw = <String, String>{
   'help.feedback.description': '遇到了問題、有改進建議，或希望新增功能，都可以告訴我們。',
   'help.feedback.inApp.title': '應用程式內回饋',
   'help.feedback.inApp.unavailable': '應用程式內回饋暫時無法使用，你可以先透過下面的 QQ 群或電子郵件聯絡我們。',
-  'help.feedback.group.title': 'SCM 星海艦橋回饋群',
-  'help.feedback.group.body': '用於問題交流、使用建議和版本回饋。群內資訊依照 QQ 平台及群管理規則處理。',
-  'help.feedback.group.number': '群號：534268220',
-  'help.feedback.group.copy': '複製群號',
-  'help.feedback.group.copied': '星海艦橋回饋群號已複製。',
   'help.feedback.teamGroup.title': 'SCM 團隊 QQ 回饋群',
   'help.feedback.teamGroup.body': 'SCM 團隊的回饋群。如果希望加入我們，也請進入此群。群內資訊依照 QQ 平台及群管理規則處理。',
   'help.feedback.teamGroup.number': '群號：588620092',
@@ -292,11 +280,6 @@ const helpSupportEnUs = <String, String>{
   'help.feedback.description': 'Tell us about a problem, an improvement you would like, or a new feature you need.',
   'help.feedback.inApp.title': 'In-app feedback',
   'help.feedback.inApp.unavailable': 'In-app feedback is temporarily unavailable. You can contact us through a QQ group or by email below.',
-  'help.feedback.group.title': 'SCM StarBridge feedback group',
-  'help.feedback.group.body': 'Use the group for troubleshooting, suggestions, and release feedback. Messages and profiles follow QQ and group moderation rules.',
-  'help.feedback.group.number': 'Group: 534268220',
-  'help.feedback.group.copy': 'Copy group number',
-  'help.feedback.group.copied': 'StarBridge feedback group number copied.',
   'help.feedback.teamGroup.title': 'SCM team QQ feedback group',
   'help.feedback.teamGroup.body': 'The SCM team feedback group. If you would like to join us, please join this group too. Messages and profiles follow QQ and group moderation rules.',
   'help.feedback.teamGroup.number': 'Group: 588620092',
@@ -328,9 +311,9 @@ const rsiToolNoticeEnUsBody =
 What it does
 
 1. Reads Game.log for the game version you choose. When it detects your local identity or imports past play time, it also reads older logs in the logbackups folder next to it. Read only, never modified.
-2. Key bindings: only when you open the Key bindings page, switch the game version or language on it, or press Read again, it reads actionmaps.xml in the selected game version's folder to show your keys. The official build also reads the global.ini for the selected language under data\\Localization in that folder, if there is one, and takes only action names from it. So that you can choose the language, it also lists the languages installed in that folder. These files are read on this computer only. They are not written to, and your keys and localization files are not changed.
+2. Key bindings: when you open the Key bindings page, switch its game version or language, press Read again, or record a rally shortcut, it reads actionmaps.xml in the selected game version's folder to show your keys. The official build also reads the global.ini for the selected language under data\\Localization in that folder, if there is one, and takes only action names from it. So that you can choose the language, it also lists the languages installed in that folder. These files are read on this computer only. They are not written to, and your keys and localization files are not changed.
 3. Checks the Windows process list to see whether the game is running, and opens the game process with limited query rights to read only its program path, start time and whether it has exited.
-4. Receives your shortcuts through Raw Input without blocking keys, so the game still gets them. You can switch to Windows system hotkeys $windowsSystemHotkeyApi in Settings (off by default); when they are on, other programs usually do not receive these key combinations, but testing shows Star Citizen still receives them when it is in front.
+4. Receives your shortcuts through Raw Input without blocking keys, so the game still gets them.
 5. Shows the overlay, in-game menu, reference images and alerts in StarBridge's own separate windows.
 6. When you open the menu with its shortcut (Alt+M by default) and Windows refuses to switch focus, it briefly attaches the menu window's thread to the game window's input queue ($_menuFocusCall) and detaches right after the switch.
 7. When you click Screenshot, it captures the whole display the menu is on, including any other visible windows. Screenshots stay on this device or go to the clipboard; they are not uploaded automatically.
@@ -367,9 +350,9 @@ const rsiToolNoticeZhTwBody =
 會做的事
 
 1. 讀取你選擇的遊戲版本的 Game.log。辨識本機身分或匯入歷史遊玩時間時，也會讀取同目錄 logbackups 裡的舊日誌。唯讀，不修改。
-2. 按鍵查看：只有開啟「按鍵查看」頁面、在頁面裡切換遊戲版本或語言，或點「重新讀取」時，才會讀取所選遊戲版本資料夾裡的 actionmaps.xml，用來顯示你的按鍵。官方版本還會讀取同一資料夾裡 data\\Localization 下所選語言的 global.ini（如果有），只取操作名稱；為了讓你選擇語言，還會列出這個資料夾下已安裝的語言。這些檔案都只在本機讀取，不寫入，不會修改按鍵或本地化檔案。
+2. 按鍵查看：開啟「按鍵查看」頁面、切換遊戲版本或語言、點選「重新讀取」，或錄製召集快捷鍵時，會讀取所選遊戲版本資料夾裡的 actionmaps.xml，用來顯示你的按鍵。官方版本還會讀取同一資料夾裡 data\\Localization 下所選語言的 global.ini（如果有），只取操作名稱；為了讓你選擇語言，還會列出這個資料夾下已安裝的語言。這些檔案都只在本機讀取，不寫入，不會修改按鍵或本地化檔案。
 3. 查詢 Windows 程序清單，判斷遊戲是否在執行；以受限查詢權限開啟遊戲程序，只取程式路徑、啟動時間和是否已結束。
-4. 用 Raw Input 接收你設定的快捷鍵，不攔截按鍵，遊戲照常收到。設定裡可以改用 Windows 系統快捷鍵$windowsSystemHotkeyApiCjk，預設關閉；開啟後，其他程式通常收不到這些組合鍵，但《星際公民》在前景時實測仍會收到。
+4. 用 Raw Input 接收你設定的快捷鍵，不攔截按鍵，遊戲照常收到。
 5. 浮層、遊戲內選單、參考圖和提醒都是星海艦橋自己的獨立視窗。
 6. 用快捷鍵（預設 Alt+M）開啟選單時，如果 Windows 拒絕切換焦點，會短暫把選單視窗的執行緒接入遊戲視窗的輸入佇列（$_menuFocusCall），切換後立即解除。
 7. 你點擊截圖時，擷取選單所在顯示器的整個畫面，螢幕上其他可見視窗也會被擷取進去。截圖只儲存在本機或複製到剪貼簿，不會自動上傳。
@@ -406,9 +389,9 @@ const rsiToolNoticeZhCnBody =
 会做的事
 
 1. 读取你选择的游戏版本的 Game.log。识别本机身份或导入历史游玩时长时，也会读取同目录 logbackups 里的旧日志。只读，不修改。
-2. 按键查看：只有打开“按键查看”页面、在页面里切换游戏版本或语言，或点“重新读取”时，才会读取所选游戏版本文件夹里的 actionmaps.xml，用来显示你的按键。官方版本还会读取同一文件夹里 data\\Localization 下所选语言的 global.ini（如果有），只取操作名称；为了让你选择语言，还会列出这个文件夹下已安装的语言。这些文件都只在本机读取，不写入，不会修改按键或本地化文件。
+2. 按键查看：打开“按键查看”页面、切换游戏版本或语言、点击“重新读取”，或录制召集快捷键时，会读取所选游戏版本文件夹里的 actionmaps.xml，用来显示你的按键。官方版本还会读取同一文件夹里 data\\Localization 下所选语言的 global.ini（如果有），只取操作名称；为了让你选择语言，还会列出这个文件夹下已安装的语言。这些文件都只在本机读取，不写入，不会修改按键或本地化文件。
 3. 查询 Windows 进程列表，判断游戏是否在运行；以受限查询权限打开游戏进程，只取程序路径、启动时间和是否已退出。
-4. 用 Raw Input 接收你设置的快捷键，不拦截按键，游戏照常收到。设置里可以改用 Windows 系统热键$windowsSystemHotkeyApiCjk，默认关闭；开启后，其他程序通常收不到这些组合键，但《星际公民》在前台时实测仍会收到。
+4. 用 Raw Input 接收你设置的快捷键，不拦截按键，游戏照常收到。
 5. 浮层、游戏内菜单、参考图和提醒都是星海舰桥自己的独立窗口。
 6. 用快捷键（默认 Alt+M）打开菜单时，如果 Windows 拒绝切换焦点，会短暂把菜单窗口的线程接入游戏窗口的输入队列（$_menuFocusCall），切换后立即解除。
 7. 你点击截图时，截取菜单所在显示器的整个画面，屏幕上其他可见窗口也会被截进去。截图只保存在本机或复制到剪贴板，不会自动上传。

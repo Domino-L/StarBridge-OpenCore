@@ -100,6 +100,14 @@ final class RemoteImageCachePolicy {
 }
 
 final class RemoteImageFetch {
+  RemoteImageFetch.publicImage(this.bytes)
+    : policy = const RemoteImageCachePolicy(retain: false),
+      isDenied = false,
+      fromDisk = false,
+      etag = null,
+      validatorTarget = null,
+      freshness = Duration.zero;
+
   // Revisit aliases on each read; unchanged final bodies still use their ETag.
   // Do not cache a redirect's authorization or target selection.
   RemoteImageFetch(

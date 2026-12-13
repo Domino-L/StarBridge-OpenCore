@@ -1,8 +1,11 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_inline_avatar.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_avatar_actions.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_style.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_comms_history.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_comms_view.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
@@ -11,6 +14,8 @@ import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3i_test.dart' show scopedApp;
 import 'interaction_batch3ca_test.dart' show fire;
 import 'interaction_batch3bw_test.dart' show frames;
+import 'interaction_batch3aa_test.dart' show reader;
+import '../../support/reader_context_menu.dart';
 
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -189,10 +194,31 @@ void main() {
     }
     for (final source in ['pointer', 'keyboard', 'reader']) {
       testWidgets(
-        '$suite $source portrait menu still requires explicit profile and retires identity',
+        '$suite $source portrait opens profile with exact origin and retires context menu identity',
         (t) async {
           final semantics = t.ensureSemantics();
           final profiles = <InteractionSource>[];
+          Future<void> openMenu() async {
+            if (source == 'reader') {
+              readerContextMenu(t, '白鸦飞行员 · 头像菜单');
+            } else if (source == 'keyboard') {
+              final trigger = t.widget<BridgeMenuAction>(
+                find.byType(BridgeMenuAction),
+              );
+              trigger.focusNode!.requestFocus();
+              await t.pump();
+              await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+              await t.sendKeyEvent(LogicalKeyboardKey.f10);
+              await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            } else {
+              await t.tap(
+                find.byType(MenuInlineAvatar),
+                buttons: kSecondaryButton,
+              );
+            }
+            await frames(t);
+          }
+
           Widget subject(String identity, {bool enabled = true}) => scopedApp(
             Center(
               child: MenuAvatarActions(
@@ -213,19 +239,21 @@ void main() {
               t.getSize(find.byType(MenuInlineAvatar)),
               const Size(40, 40),
             );
-            await fire(t, source, find.byType(MenuInlineAvatar));
+            if (source == 'reader') {
+              reader(t, '白鸦飞行员 · 头像菜单');
+            } else {
+              await fire(t, source, find.byType(MenuInlineAvatar));
+            }
             await frames(t);
-            expect(profiles, isEmpty);
-            await fire(t, source, find.text('查看个人页面'));
-            await frames(t);
-            expect(
-              profiles.single,
+            expect(find.text('查看个人页面'), findsNothing);
+            expect(profiles, [
               source == 'pointer'
                   ? InteractionSource.pointer
                   : InteractionSource.keyboard,
-            );
-            await fire(t, source, find.byType(MenuInlineAvatar));
-            await frames(t);
+            ]);
+            await openMenu();
+            expect(find.text('查看个人页面'), findsOneWidget);
+            expect(profiles, hasLength(1));
             await t.pumpWidget(subject('second', enabled: false));
             await frames(t);
             expect(find.text('查看个人页面'), findsNothing);

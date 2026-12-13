@@ -1,8 +1,10 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_avatar_actions.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_style.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_browser_tool.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_native_popup.dart';
 import 'package:starbridge_flutter/platform/window/native_viewport_visibility.dart';
@@ -13,6 +15,25 @@ import '../../features/friends/social_layout_test.dart' show size;
 import 'interaction_batch3i_test.dart' show scopedApp;
 import 'interaction_batch3bw_test.dart' show frames;
 import 'interaction_batch3ci_test.dart' show row, choose;
+import '../../support/reader_context_menu.dart';
+
+Future<void> openAvatarMenu(WidgetTester t, String input) async {
+  final avatar = find.byKey(const Key('native-avatar'));
+  if (input == 'reader') {
+    readerContextMenu(t, '原生网页旁的用户 · 头像菜单');
+  } else if (input == 'keyboard') {
+    final trigger = t.widget<BridgeMenuAction>(
+      find.descendant(of: avatar, matching: find.byType(BridgeMenuAction)),
+    );
+    trigger.focusNode!.requestFocus();
+    await t.pump();
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.f10);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  } else {
+    await t.tap(avatar, buttons: kSecondaryButton);
+  }
+}
 
 void main() {
   for (final suite in InteractionSuite.values) {
@@ -77,7 +98,7 @@ void main() {
             );
             await frames(t);
             expect(browserVisible(), true);
-            await t.tap(find.byKey(const Key('native-avatar')));
+            await openAvatarMenu(t, exit);
             await frames(t);
             expect(nativeViewportMenus.value, 1);
             expect(browserVisible(), false);
@@ -105,7 +126,7 @@ void main() {
               if (suite != InteractionSuite.standard) {
                 expect(nativeViewportMenus.value, 1);
               }
-              await t.tap(find.byKey(const Key('native-avatar')));
+              await openAvatarMenu(t, exit);
               await t.pump();
               await frames(t);
               expect(nativeViewportMenus.value, 1);

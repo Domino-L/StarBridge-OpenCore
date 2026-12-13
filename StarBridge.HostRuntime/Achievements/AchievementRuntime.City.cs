@@ -84,6 +84,7 @@ internal sealed partial class AchievementRuntime
                     // Receipt admission precedes local cleanup, as in first-entry. Never infer stanton locally.
                     foreach (var earned in receipt.NewlyEarned)
                         if (JourneyAchievementPolicy.IsAward(earned) && current()) _seriesEarned?.Invoke(generation, earned, 0, receipt.EarnedAt[earned]);
+                    if (current()) PublishJourneyProgress(generation, receipt);
                     snapshot = snapshot.MergeConfirmed(receipt.Snapshot);
                 }
                 cleaning = true;
@@ -110,6 +111,30 @@ internal sealed partial class AchievementRuntime
             }
         }
         return snapshot;
+    }
+
+    // D503: a live arrival that adds a sub-goal to an unfinished journey achievement. The finishing
+    // arrival gets only the normal card; a Pyro major station counts for the majors before the full set.
+    private void PublishJourneyProgress(long generation, CityAchievementReceipt receipt)
+    {
+        if (_progressObserved is null) return;
+        foreach (var id in receipt.NewlyEarned)
+        {
+            var place = id["journey-".Length..];
+            var progress = JourneyAchievementPolicy.IsCity(place)
+                ? Count(JourneyAchievementPolicy.StantonId, JourneyAchievementPolicy.Cities)
+                : !JourneyAchievementPolicy.IsStationMarker(id) ? null
+                : JourneyAchievementPolicy.PyroMajorStations.Contains(place) &&
+                  Count(JourneyAchievementPolicy.PyroMajorsId, JourneyAchievementPolicy.PyroMajorStations) is { } majors ? majors
+                : Count(JourneyAchievementPolicy.PyroAllId, JourneyAchievementPolicy.PyroStations);
+            if (progress is { } step) _progressObserved(generation, step.Id, receipt.EarnedAt[id], new(step.Done, step.Total, place));
+
+            (string Id, int Done, int Total)? Count(string award, IReadOnlyList<string> members)
+            {
+                var done = members.Count(member => receipt.EarnedAt.ContainsKey(JourneyAchievementPolicy.Id(member)));
+                return receipt.EarnedAt.ContainsKey(award) || done < 1 || done >= members.Count ? null : (award, done, members.Count);
+            }
+        }
     }
 
     private long? NextCityAttempt(BridgeAccountContext owner)

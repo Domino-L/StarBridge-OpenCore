@@ -7,20 +7,11 @@ import 'menu_feature_view.dart';
 import 'menu_hud_quick_global.dart';
 import 'menu_hud_quick_view.dart';
 import 'menu_tool_page.dart';
-import 'menu_workspace_controller.dart';
 
-/// Quick panel window: 640 wide, horizontally centred near the top on first
-/// open. A moved or restored window keeps its own bounds.
-MenuPanelSpec menuHudPanelSpec() => MenuPanelSpec(
-  id: 'hud',
-  initialBounds: const Rect.fromLTWH(320, 96, 640, 620),
-  viewportBounds: (viewport) {
-    final width = (viewport.width - 48).clamp(320.0, 640.0);
-    final height = (viewport.height - 160).clamp(240.0, 620.0);
-    return Rect.fromLTWH((viewport.width - width) / 2, 96, width, height);
-  },
-  minimumSize: const Size(320, 240),
-);
+extension MenuHudGraphicsAvailability on MenuFeatureView {
+  bool get graphicsUnsupported =>
+      notice == 'menu.hudQuick.graphicsUnsupported';
+}
 
 /// Alt+M → 信息浮层. Every control sends an intent to the primary engine,
 /// which owns the workspace; nothing is applied or saved in this engine.
@@ -100,13 +91,14 @@ class _MenuHudQuickPanelState extends State<MenuHudQuickPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _status(ink, on, busy, quick),
-          if (view.notice.isNotEmpty) ...[
+          if (view.notice.isNotEmpty && !view.graphicsUnsupported) ...[
             const SizedBox(height: 8),
             BridgeCaption(view.notice, color: ink.amber),
           ],
-          if (quick == null || !quick.available) ...[
+          if (view.graphicsUnsupported || quick == null || !quick.available) ...[
             const SizedBox(height: 12),
-            BridgeCaption(_t('menu.hudQuick.unavailable')),
+            if (!view.graphicsUnsupported)
+              BridgeCaption(_t('menu.hudQuick.unavailable')),
             if (_clientLink(ink, 'menu-hud-quick-full-settings', full)
                 case final link?)
               Align(alignment: Alignment.centerLeft, child: link),
@@ -196,11 +188,16 @@ class _MenuHudQuickPanelState extends State<MenuHudQuickPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _t(on ? 'menu.hudQuick.on' : 'menu.hudQuick.off'),
+                _t(widget.view.graphicsUnsupported
+                    ? 'menu.hudQuick.graphicsUnsupportedTitle'
+                    : on ? 'menu.hudQuick.on' : 'menu.hudQuick.off'),
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
+              // The reason sits in the status row itself, not as a second caption below.
               BridgeCaption(
-                _t(on ? 'menu.hudQuick.onDetail' : 'menu.hudQuick.offDetail'),
+                _t(widget.view.graphicsUnsupported
+                    ? 'menu.hudQuick.graphicsUnsupported'
+                    : on ? 'menu.hudQuick.onDetail' : 'menu.hudQuick.offDetail'),
               ),
               if (quick?.hotkey.isNotEmpty ?? false)
                 BridgeCaption(
@@ -213,7 +210,8 @@ class _MenuHudQuickPanelState extends State<MenuHudQuickPanel> {
           key: const ValueKey('menu-hud-quick-toggle'),
           value: on,
           label: _t('menu.hudQuick.toggle'),
-          onChanged: busy || widget.view.hudEnabled == null
+          onChanged: busy || widget.view.hudEnabled == null ||
+                  widget.view.graphicsUnsupported
               ? null
               : (_) => widget.onAction('toggle', ''),
         ),

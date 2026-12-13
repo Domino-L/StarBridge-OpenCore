@@ -9,13 +9,20 @@ public sealed class GuideStateBridgeDispatcher : IBridgeRequestDispatcher
     public const string ReadRequest = "guide.state.read";
     public const string UpdateRequest = "guide.state.update";
     public static bool Handles(string name) => name is ReadRequest or UpdateRequest;
+    private const string Device = "presentation";
     private readonly GuideStateStore _store;
+    private readonly GuideStateStore _presentation;
     private readonly Func<FirstUseModeRuntime.GuideScope?> _scope;
     private readonly Func<long> _generation;
     private readonly object _gate = new();
     private volatile bool _disposed;
     internal GuideStateBridgeDispatcher(string root, Func<FirstUseModeRuntime.GuideScope?> scope, Func<long> generation)
-    { _store = new(root); _scope = scope; _generation = generation; }
+    {
+        _store = new(root);
+        _presentation = new(Path.Combine(root, "device-guide"));
+        _scope = scope;
+        _generation = generation;
+    }
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
 
     public ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token = default)
@@ -35,7 +42,22 @@ public sealed class GuideStateBridgeDispatcher : IBridgeRequestDispatcher
                 if (scope is null) return ValueTask.FromResult(new BridgeDispatchBatch(
                     BridgeEnvelope.Response(request, new { schemaVersion = 1, state = "unavailable" }, preserveRequestAccountContext: false), []));
                 bool Current() => SessionCurrent() && scope == _scope();
-                var value = request.Name == ReadRequest ? _store.Read(scope.ProfileId) : _store.Update(scope.ProfileId, ops, Current);
+                var profile = _store.Read(scope.ProfileId);
+                // Upgrade the currently authorized profile's presentation history once.
+                // An explicit reset writes an empty device file and never reimports it.
+                var seed = new FileInfo(_presentation.StatePath(Device)).Exists ? null
+                    : GuideState.Empty with { Seen = profile.Seen };
+                var seenOps = ops.Where(IsPresentationOp).ToArray();
+                var profileOps = ops.Where(op => !IsPresentationOp(op)).ToArray();
+                _ = GuideStateStore.Apply(profile, profileOps);
+                var presentation = _presentation.Read(Device);
+                var observedPresentation = seed ?? presentation;
+                _ = GuideStateStore.Apply(observedPresentation, seenOps);
+                if (seenOps.Length != 0 || seed?.Seen.Length > 0)
+                    presentation = _presentation.Update(Device, seenOps, Current, seed);
+                if (profileOps.Length != 0)
+                    profile = _store.Update(scope.ProfileId, profileOps, Current);
+                var value = profile with { Seen = presentation.Seen };
                 if (!Current()) return ValueTask.FromResult(Error(request, "guide.context_changed"));
                 return ValueTask.FromResult(new BridgeDispatchBatch(BridgeEnvelope.Response(request, new {
                     schemaVersion = 1, state = "ready", eligible = value.Eligible, seen = value.Seen,
@@ -50,6 +72,9 @@ public sealed class GuideStateBridgeDispatcher : IBridgeRequestDispatcher
             catch { return ValueTask.FromResult(Error(request, "guide.storage_failed")); }
         }
     }
+
+    private static bool IsPresentationOp(JsonElement op) =>
+        op.GetProperty("op").GetString() is "markSeen" or "resetSeen";
 
     private static JsonElement[] Validate(JsonElement payload, bool update)
     {

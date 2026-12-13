@@ -42,6 +42,20 @@ class SettingsPage extends StatefulWidget {
   final DestinationLeaveGuard? confirmPrivacyLeave;
   final DestinationLeaveGuard? confirmNotificationsLeave;
 
+  /// A new route starts at notifications. An already mounted route might
+  /// be showing another tab, so reopen through its normal leave guards.
+  static Future<void> openNotifications(
+    GlobalKey<State<SettingsPage>> key,
+    bool Function() isCurrent,
+  ) async {
+    final state = key.currentState;
+    if (state is! _SettingsPageState || !isCurrent()) return;
+    await state._select(SettingsSection.notifications, isCurrent: isCurrent);
+    if (!isCurrent() || state._selected != SettingsSection.notifications) {
+      throw StateError('Navigation cancelled');
+    }
+  }
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -53,7 +67,10 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _openingResolved = false;
   final _pickerKey = GlobalKey<FormFieldState<SettingsSection>>();
 
-  Future<void> _select(SettingsSection section) async {
+  Future<void> _select(
+    SettingsSection section, {
+    bool Function()? isCurrent,
+  }) async {
     if (_selecting || section == _selected) return;
     _selecting = true;
     try {
@@ -68,7 +85,7 @@ class _SettingsPageState extends State<SettingsPage> {
           !await widget.confirmPrivacyLeave!(context)) {
         return;
       }
-      if (mounted) {
+      if (mounted && isCurrent?.call() != false) {
         setState(() {
           _selectionSource = currentStarBridgeActivationSource;
           _selected = section;

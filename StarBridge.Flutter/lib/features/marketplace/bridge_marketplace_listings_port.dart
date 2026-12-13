@@ -1,5 +1,5 @@
 import 'marketplace_port.dart';
-import 'marketplace_listings_controller.dart';
+import 'marketplace_listing_reads.dart';
 import 'marketplace_details.dart';
 
 /// SCM search rows use itemName/sellOrderCount/qualityInfo; the wizard reads
@@ -20,7 +20,7 @@ MarketRow listingPickable(MarketRow row) {
 }
 
 /// Uses the same authenticated bridge and account generation as trading.
-class BridgeMarketplaceListingsPort implements MarketplaceListingsPort, MarketplaceListingLookup {
+class BridgeMarketplaceListingsPort implements MarketplaceListingsPort, MarketplaceListingLookup, MarketplaceListingResults, MarketplaceListingSections {
   BridgeMarketplaceListingsPort(this.port);
   final BridgeMarketplacePort port;
   @override
@@ -31,32 +31,93 @@ class BridgeMarketplaceListingsPort implements MarketplaceListingsPort, Marketpl
   @override
   Future<MarketRow> nextPage(int page) => port.listings('read', {'page': page});
   @override
+  int get generation => port.generation;
+
+  @override
+  Future<MarketRow> readSection(ListingReadSection section) async {
+    switch (section) {
+      case ListingReadSection.listings:
+        return port.listings('read');
+      case ListingReadSection.profile:
+        final profile = await port.tradeProfile();
+        return {'limit': profile['orderLimit'], 'tradeProfile': profile};
+      case ListingReadSection.timeZones:
+        return {'zones': (await port.read('timezones')).rows};
+      case ListingReadSection.items:
+        return {'items': (await port.read('search')).rows.map(listingPickable).toList()};
+      case ListingReadSection.locations:
+        return {'locations': (await port.read('locations')).rows};
+    }
+  }
+
+  @override
   Future<MarketRow> read() async {
     final generation = port.generation;
-    final data = await port.listings('read');
+    final data = await readSection(ListingReadSection.listings);
     // The profile only feeds the limit and trade window; its failure must not hide the listings.
     MarketRow? profile;
     try {
-      profile = await port.tradeProfile();
+      profile = await readSection(ListingReadSection.profile);
     } on MarketplaceTradeError catch (e) {
       if (e.code == 'marketplace.context_changed') rethrow;
     } on FormatException {
       // Older Host without tradeProfile, or a transient read failure.
     }
-    marketRememberZones((await port.read('timezones')).rows);
-    final items = await port.read('search');
-    final locations = await port.read('locations');
+    marketRememberZones(marketRows((await readSection(ListingReadSection.timeZones))['zones']));
+    final items = await readSection(ListingReadSection.items);
+    final locations = await readSection(ListingReadSection.locations);
     if (generation != port.generation) {
       throw const MarketplaceTradeError('marketplace.context_changed');
     }
-    return {...data, 'items': items.rows.map(listingPickable).toList(), 'locations': locations.rows,
-      'limit': profile?['orderLimit'], 'tradeProfile': profile};
+    return {
+      ...data,
+      ...items,
+      ...locations,
+      'limit': profile?['limit'],
+      'tradeProfile': profile?['tradeProfile'],
+    };
   }
   @override
+  Future<MarketRow> readFirstPage() => nextPage(1);
+
+  @override
+  Future<MarketRow?> readOrder(String id) async {
+    final data = (await port.read('order', keyword: id)).data;
+    if (data['orderNumber'] != id) {
+      throw const MarketplaceTradeError('marketplace.read_failed');
+    }
+    final item = marketRows(data['items']).firstOrNull;
+    return {
+      'id': id,
+      'updateTime': ?data['updateTime'],
+      if (data['status'] == 0 || data['status'] == 1) 'visible': data['status'] == 1,
+      if (data['creatorType'] == 0 || data['creatorType'] == 1) 'creatorType': data['creatorType'],
+      if (data['displayType'] != null) 'displayType': data['displayType'],
+      if (data['locationId'] != null) 'location': data['locationId'],
+      if (data['itemName'] != null) 'name': data['itemName'],
+      if (item?['itemId'] != null) 'itemId': item!['itemId'],
+      if (data['unitPrice'] != null) 'price': data['unitPrice'],
+      if (data['remainingQuantity'] != null) 'quantity': data['remainingQuantity'],
+      if (data['availableQuantity'] != null) 'availableQuantity': data['availableQuantity'],
+      if (data['hasOngoingTransactions'] != null) 'hasOngoingTransactions': data['hasOngoingTransactions'],
+      if (data['locationName'] != null) 'locationName': data['locationName'],
+      if (data['thumbnailUrl'] != null) 'image': data['thumbnailUrl'],
+      if (item?['qualityData'] != null) 'qualityData': item!['qualityData'],
+      if (data['wantedItems'] != null) 'wantedItems': data['wantedItems'],
+    };
+  }
+
+  @override
   Future<void> write(String operation, MarketRow input) async {
+    await writeResult(operation, input);
+  }
+
+  @override
+  Future<MarketRow> writeResult(String operation, MarketRow input) async {
     final result = await port.listings(operation, input);
     if (result['confirmed'] != true) {
       throw const MarketplaceTradeError('marketplace.unknown');
     }
+    return result;
   }
 }

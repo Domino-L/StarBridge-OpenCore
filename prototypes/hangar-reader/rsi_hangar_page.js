@@ -13,6 +13,50 @@ function readRsiHangarPage(documentRoot = document, pageAddress = location.href)
     if ((required && !value) || value.length > limit || /[\u0000-\u001f\u007f]/u.test(value)) fail('field');
     return value || null;
   };
+  const officialNames = (titleColumn, entries, items) => {
+    const scripts = titleColumn.querySelectorAll(':scope > script.js-pledge-nameable-ships[type="application/json"]');
+    if (scripts.length !== 1) return [];
+    let names;
+    try { names = JSON.parse(scripts[0].textContent); }
+    catch { return []; }
+    if (!Array.isArray(names) || names.length > items.length || names.some(name => !name ||
+        typeof name.default_name !== 'string' ||
+        name.custom_name !== null && typeof name.custom_name !== 'string')) return [];
+
+    const ships = items.flatMap((item, index) =>
+      ['ship', '飞船'].includes(item.kind?.toLowerCase()) ? [{ item, entry: entries[index] }] : []);
+    const clean = value => (value ?? '').replace(/[\p{Cc}\ud800-\udfff]/gu, '').trim()
+      .slice(0, 64).replace(/[\ud800-\udbff]$/u, '').trimEnd();
+    if (names.length === 1 && ships.length === 1) {
+      const value = clean(names[0].custom_name);
+      return value ? [[ships[0].item, value]] : [];
+    }
+
+    const attached = new Map();
+    const pending = new Set(names.filter(name => clean(name.custom_name)));
+    const match = predicate => {
+      const candidates = new Map();
+      for (const name of pending) {
+        const matches = ships.filter(ship => predicate(ship, name));
+        if (matches.length !== 1 || attached.has(matches[0].item)) continue;
+        const item = matches[0].item;
+        const claims = candidates.get(item) ?? [];
+        claims.push(name);
+        candidates.set(item, claims);
+      }
+      for (const [item, claims] of candidates) {
+        if (claims.length !== 1) continue;
+        attached.set(item, clean(claims[0].custom_name));
+        pending.delete(claims[0]);
+      }
+    };
+    if (ships.length > 1) {
+      match(({ entry }, name) => entry.classList.contains('has-custom-name') &&
+        entry.querySelector('.custom-name-text')?.textContent === name.custom_name);
+    }
+    match(({ item }, name) => item.title === name.default_name);
+    return attached;
+  };
   const address = (value, isLink = false) => {
     const url = new URL(value, pageAddress);
     if (url.origin !== 'https://robertsspaceindustries.com' || url.username || url.password || url.hash ||
@@ -76,6 +120,7 @@ function readRsiHangarPage(documentRoot = document, pageAddress = location.href)
     if (rows.length === 0) { result.status = 'unconfirmedEmpty'; return result; }
     const keys = new Set();
     let itemCount = 0;
+    const optionalNames = [];
     for (const li of rows) {
       if (li.tagName !== 'LI') fail('row');
       const row = only(li, ':scope > .row');
@@ -105,10 +150,36 @@ function readRsiHangarPage(documentRoot = document, pageAddress = location.href)
         if (kinds.length > 1 || liners.length > 1) fail('item-field');
         items.push({ title: text(only(entry, '.title'), 256, true), kind: text(kinds[0], 64), liner: text(liners[0], 256) });
       }
+      for (const pair of officialNames(keyField.parentElement, entries, items)) optionalNames.push(pair);
       result.pledges.push({ sourceKey, acquiredText, items });
     }
     result.status = 'ready';
-    if (JSON.stringify(result).length > 256 * 1024) fail('payload-limit');
+    const payloadLimit = 256 * 1024;
+    const payload = JSON.stringify(result);
+    let payloadLength = payload.length;
+    if (payloadLength > payloadLimit) fail('payload-limit');
+    if (optionalNames.length > 0) {
+      // The native UTF-8 capture also needs room for its identity envelope.
+      const encoder = new TextEncoder();
+      let bytes = encoder.encode(payload).length;
+      for (const [item, value] of optionalNames) {
+        const field = ',"officialName":' + JSON.stringify(value);
+        const extraBytes = encoder.encode(field).length;
+        if (payloadLength + field.length > payloadLimit || bytes + extraBytes > 590 * 1024) {
+          // Tell the Host the name exists but was left out, so a saved name is kept.
+          const omitted = ',"officialNameOmitted":true';
+          if (payloadLength + omitted.length <= payloadLimit && bytes + omitted.length <= 590 * 1024) {
+            item.officialNameOmitted = true;
+            payloadLength += omitted.length;
+            bytes += omitted.length;
+          }
+          continue;
+        }
+        item.officialName = value;
+        payloadLength += field.length;
+        bytes += extraBytes;
+      }
+    }
     return result;
   } catch (error) {
     result.status = error.message === 'filtered' ? 'filtered' : 'unsupported';

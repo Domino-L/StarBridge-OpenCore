@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_select_form_field.dart';
 import 'tools_style.dart';
 
 import 'catalog_port.dart';
@@ -103,8 +105,9 @@ class _MissionRecordsPageState extends State<MissionRecordsPage> {
             children: [
               Align(
                 alignment: AlignmentDirectional.centerStart,
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                child: StarBridgeActionButton(
+                  kind: StarBridgeActionKind.quiet,
+                  onActivate: (_) => Navigator.of(context).pop(),
                   child: Text('‹ ${strings.text('catalog.back')}'),
                 ),
               ),
@@ -128,11 +131,11 @@ class _MissionRecordsPageState extends State<MissionRecordsPage> {
                 const SizedBox(height: 12),
                 MissionRecordsImport(c),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<MissionRecordsSort>(
-                  key: const Key('mission-record-sort'),
+                StarBridgeSelectFormField<MissionRecordsSort>(
+                  identity: 'mission-record-sort',
+                  controlKey: const Key('mission-record-sort'),
                   initialValue: _sort,
                   isExpanded: true,
-                  itemHeight: null,
                   decoration: InputDecoration(labelText: t('sort')),
                   items: [
                     for (final sort in MissionRecordsSort.values)

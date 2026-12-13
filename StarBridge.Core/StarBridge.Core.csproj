@@ -13,4 +13,9 @@
     <Compile Remove=".altobj\**\*.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="..\data\location-names\location-aliases-unpacked.json" LogicalName="StarBridge.LocationAliasSupplement.json"
+                      Condition="Exists('..\data\location-names\location-aliases-unpacked.json')" />
+    <InternalsVisibleTo Include="StarBridge.Core.Tests" />
+  </ItemGroup>
 </Project>

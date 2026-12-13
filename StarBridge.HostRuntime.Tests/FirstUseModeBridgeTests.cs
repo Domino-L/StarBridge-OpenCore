@@ -8,10 +8,7 @@ internal static partial class FirstUseModeTests
     internal static async Task RunModeBridge()
     {
         await Case("mode bridge observes ordinary readiness without credentials or retirement", ModeBridgeRead);
-        await Case("composed mode bridge exits actual Native leases without holding its own account lease", ModeBridgeOffline);
-        await Case("mode bridge rejects malformed stale and account-scoped writes before effects", ModeBridgeGuards);
-        await Case("mode bridge observer cancellation retains original physical exit and durable intent", ModeBridgeCancel);
-        await Case("mode bridge final write failure exposes recovery instead of offline readiness", ModeBridgeFailure);
+        await Case("mode bridge rejects the retired manual offline request", ModeBridgeOffline);
         await Case("mode bridge borrowed disposal cannot close account or device ownership", ModeBridgeDispose);
         await Case("real connection orders mixed owner events without changing generation or account identity", ModeConnectionSequence);
         await Case("device payload serialization cannot relabel a callback after mode closure", ModeDeviceEpochChange);
@@ -29,7 +26,7 @@ internal static partial class FirstUseModeTests
         var batch = await bridge.DispatchAsync(ModeRequest(mode, FirstUseModeBridgeDispatcher.ReadRequest, new { schemaVersion = 1 }));
         var body = batch.Response.Payload;
         Require(batch.Response.Status == "ok" && body.EnumerateObject().Count() == 6 &&
-            body.GetProperty("state").GetString() == "online" && body.GetProperty("canEnterOffline").GetBoolean() &&
+            body.GetProperty("state").GetString() == "online" && !body.GetProperty("canEnterOffline").GetBoolean() &&
             body.GetProperty("activeMode").GetString() == "online" && !body.GetProperty("publicationSuspended").GetBoolean(),
             "Fixed mode projection reports the real original owner");
         Require(batch.Response.AccountContext is null && batch.Events.Count == 0 &&
@@ -39,88 +36,17 @@ internal static partial class FirstUseModeTests
 
     private static async Task ModeBridgeOffline()
     {
-        using var f = new LocalAccountStopTests.Fixture(sampling: true); var mode = await RootMode(f);
+        using var f = new LocalAccountStopTests.Fixture(sampling: true);
+        var mode = await RootMode(f);
         await using var native = new NativeAccountRuntimeBinding(f.Runtime);
         using var bridge = native.CreateModeDispatcher()!;
-        using var composite = new CompositeBridgeDispatcher(new ModeProbe(), native, new ModeProbe(), firstUseMode: bridge);
-        var batch = await composite.DispatchAsync(OfflineRequest(mode)).AsTask().WaitAsync(FirstUseTestWait.Bound);
-        Require(batch.Response.Status == "ok" && batch.Response.Payload.GetProperty("state").GetString() == "offline" &&
-            batch.Response.Payload.GetProperty("publicationSuspended").GetBoolean() &&
-            !batch.Response.Payload.GetProperty("canEnterOffline").GetBoolean() && mode.LocalMode().Active &&
-            native.Read(owner => ReferenceEquals(owner, f.Runtime), false), "Composed real lifecycle completes and reconstructs local Native");
-        Require(f.Vault.Loads == 0 && f.Vault.Deletions == 0, "Offline is not logout or implicit credential restore");
-        Require((await composite.DispatchAsync(OfflineRequest(mode, 2))).Response.Error?.Code == "firstUse.context_changed",
-            "A second offline write cannot invent another transition");
+        var request = OfflineRequest(mode);
+        var rejected = await bridge.DispatchAsync(request);
+        Require(!FirstUseModeBridgeDispatcher.Handles(request.Name) &&
+            rejected.Response.Error?.Code == "firstUse.invalid_request" &&
+            mode.Current.State == "online" && new FirstUseModeStore(f.Root).Read().Revision == 0,
+            "Manual offline cannot retire the account or persist intent");
     }
-
-    private static async Task ModeBridgeGuards()
-    {
-        using var f = new LocalAccountStopTests.Fixture(sampling: true); var mode = await RootMode(f);
-        await using var native = new NativeAccountRuntimeBinding(f.Runtime);
-        using var bridge = native.CreateModeDispatcher()!;
-        using var duplicate = JsonDocument.Parse("{\"schemaVersion\":1,\"revision\":0,\"revision\":0}");
-        foreach (var request in new[] {
-            OfflineRequest(mode, 1), OfflineRequest(mode) with { SessionGeneration = mode.ControlGeneration + 1 },
-            OfflineRequest(mode) with { AccountContext = f.Host.CurrentContext },
-            ModeRequest(mode, FirstUseModeBridgeDispatcher.OfflineRequest, new { schemaVersion = 2, revision = 0 }),
-            ModeRequest(mode, FirstUseModeBridgeDispatcher.OfflineRequest, new { schemaVersion = 1, revision = 0, token = "synthetic" }),
-            ModeRequest(mode, FirstUseModeBridgeDispatcher.OfflineRequest, duplicate.RootElement.Clone()),
-            ModeRequest(mode, "onboarding.mode.resume", new { schemaVersion = 1, revision = 0 })
-        }) Require((await bridge.DispatchAsync(request)).Response.Status == "error", "Invalid mode input rejected");
-        Require(mode.Current.State == "online" && new FirstUseModeStore(f.Root).Read().Revision == 0 &&
-            native.Generation == f.Host.Generation && f.Vault.Loads == 0 && f.Vault.Deletions == 0,
-            "Rejected protocol cannot select identity, retire runtime or access credentials");
-    }
-
-    private static async Task ModeBridgeCancel()
-    {
-        using var f = new LocalAccountStopTests.Fixture(sampling: true); var mode = await RootMode(f);
-        await using var native = new NativeAccountRuntimeBinding(f.Runtime);
-        using var bridge = native.CreateModeDispatcher()!;
-        var release = RootSignal(); var cancelled = RootSignal();
-        var read = native.ReadAsync(async (_, token) =>
-        { using var registration = token.Register(() => cancelled.TrySetResult()); await release.Task; return true; });
-        using var observer = new CancellationTokenSource();
-        var work = bridge.DispatchAsync(OfflineRequest(mode), observer.Token).AsTask();
-        try
-        {
-            await cancelled.Task.WaitAsync(FirstUseTestWait.Bound); observer.Cancel();
-            Require((await work.WaitAsync(FirstUseTestWait.Bound)).Response.Status == BridgeResponseStatuses.Cancelled &&
-                new FirstUseModeStore(f.Root).Read().Phase == "offlinePending" && !mode.LocalMode().Active,
-                "Cancelled pipe wait cannot abandon or acknowledge the physical transition");
-            var state = await bridge.DispatchAsync(ModeRequest(mode, FirstUseModeBridgeDispatcher.ReadRequest, new { schemaVersion = 1 }));
-            Require(state.Response.Payload.GetProperty("state").GetString() == "switching" &&
-                !state.Response.Payload.GetProperty("canEnterOffline").GetBoolean(), "Independent mode read remains usable during Native drain");
-        }
-        finally { release.TrySetResult(); await Cancelled(read); }
-        using var deadline = new CancellationTokenSource(FirstUseTestWait.Bound);
-        while (mode.Current.State == "switching") await Task.Delay(10, deadline.Token);
-        Require(mode.Current.State == "offline" && mode.LocalMode().Active && f.Vault.Deletions == 0,
-            "Original transition finishes after its observer has left");
-    }
-
-    private static async Task ModeBridgeFailure()
-    {
-        using var f = new LocalAccountStopTests.Fixture(sampling: true); var mode = await RootMode(f);
-        await using var native = new NativeAccountRuntimeBinding(f.Runtime);
-        using var bridge = native.CreateModeDispatcher()!;
-        var release = RootSignal(); var cancelled = RootSignal();
-        var read = native.ReadAsync(async (_, token) =>
-        { using var registration = token.Register(() => cancelled.TrySetResult()); await release.Task; return true; });
-        var work = bridge.DispatchAsync(OfflineRequest(mode)).AsTask();
-        try
-        {
-            await cancelled.Task.WaitAsync(FirstUseTestWait.Bound);
-            using var writer = new FileStream(ModePath(f.Root) + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            release.TrySetResult(); await Cancelled(read);
-            var batch = await work.WaitAsync(FirstUseTestWait.Bound);
-            Require(batch.Response.Status == "ok" && batch.Response.Payload.GetProperty("state").GetString() == "recoveryRequired" &&
-                !batch.Response.Payload.GetProperty("canEnterOffline").GetBoolean() && !mode.LocalMode().Active && f.Vault.Deletions == 0,
-                "Protocol success transports actual recovery, not a successful mode switch");
-        }
-        finally { release.TrySetResult(); try { await read; } catch (OperationCanceledException) { } }
-    }
-
     private static async Task ModeBridgeDispose()
     {
         using var f = new LocalAccountStopTests.Fixture(sampling: true); var mode = await RootMode(f);

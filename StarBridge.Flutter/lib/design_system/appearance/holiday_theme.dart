@@ -4,6 +4,7 @@ import '../styles/holiday_xmas_palette.dart';
 import '../tokens/color_tokens.dart';
 import '../tokens/starbridge_tokens.dart';
 import 'surface_print.dart';
+import 'shell_frame_backdrop.dart';
 
 /// 一年里的某一天（本地日期），不带年份。
 @immutable
@@ -71,6 +72,7 @@ final class HolidayMarkArt {
     required this.lightSurface,
     this.smallDarkSurface,
     this.smallLightSurface,
+    this.startupTransparent,
   });
 
   /// 实际像素小于它时用小图：小图去掉了这么小看不清的细节。
@@ -80,6 +82,10 @@ final class HolidayMarkArt {
   final String lightSurface;
   final String? smallDarkSurface;
   final String? smallLightSurface;
+
+  /// Flutter 启动页五段星标动画用的透明大图（和平时的 `starbridge_mark_transparent.png`
+  /// 同尺寸同形状，只是轨迹换色）；没有就用平时的。
+  final String? startupTransparent;
 
   String resolve({
     required Brightness surfaceBrightness,
@@ -109,12 +115,14 @@ final class HolidayTheme {
     required this.light,
     required this.printDark,
     required this.printLight,
+    this.frameBackdrop,
   });
 
   /// 稳定的标识，用于设置、日志和以后服务器下发时对上号。
   final String id;
 
-  /// 生效区间，两端都算在内，按本地日期。可以跨年（例如 12-18 到 01-02）。
+  /// 生效区间，两端都算在内，按本机本地日期。
+  /// 可以跨年（end 早于 start 即跨年）。
   final HolidayDate start;
   final HolidayDate end;
 
@@ -131,6 +139,7 @@ final class HolidayTheme {
   final HolidayPalette light;
   final SurfacePrintSpec printDark;
   final SurfacePrintSpec printLight;
+  final ShellFrameBackdrop? frameBackdrop;
 
   bool get crossesYearEnd => end.compareTo(start) < 0;
 
@@ -211,16 +220,18 @@ final class HolidayTheme {
   int get hashCode => id.hashCode;
 }
 
-/// 圣诞（H3 定稿）。生效 12-18 到 01-02。
+/// 圣诞（H3 定稿）。生效 12-11 到 12-31（含），按本机本地日期（用户 D652 12-11 周五起，D653 12-31 止；元旦另做 0.7.4.x）。
 final HolidayTheme xmasHolidayTheme = HolidayTheme(
   id: 'xmas',
-  start: HolidayDate(12, 18),
-  end: HolidayDate(1, 2),
+  frameBackdrop: const ShellFrameBackdrop(randomSnow: true),
+  start: HolidayDate(12, 11),
+  end: HolidayDate(12, 31),
   iconVariant: 'xmas',
   blessingKey: 'home.holiday.xmas',
   mark: const HolidayMarkArt(
     darkSurface: 'assets/brand/holiday/xmas_mark_dark_surface.png',
     lightSurface: 'assets/brand/holiday/xmas_mark_light_surface.png',
+    startupTransparent: 'assets/brand/holiday/xmas_mark_transparent.png',
   ),
   dark: HolidayPalette(
     accent: HolidayXmasPalette.accentDark,

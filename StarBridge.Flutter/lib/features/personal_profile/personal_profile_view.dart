@@ -14,14 +14,12 @@ import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
-import 'personal_profile_main_role.dart';
 import 'personal_profile_editor.dart';
 import '../gameplay_time/gameplay_time_controller.dart';
 import '../gameplay_time/gameplay_account_total.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_read_status.dart';
 import 'personal_profile_draft.dart';
-import 'personal_profile_public_facts.dart';
 import 'personal_profile_public_header.dart';
 import 'personal_profile_trade_strip.dart';
 import 'personal_profile_module_grid.dart';
@@ -48,6 +46,7 @@ class PersonalProfileView extends StatelessWidget {
     this.gameplayTime,
     required this.visitorPreview,
     this.isVisitor = false,
+    this.visitorActions,
     this.offline = false,
     this.readOnlyOwnerImportPending = false,
     required this.editing,
@@ -55,7 +54,6 @@ class PersonalProfileView extends StatelessWidget {
     required this.onPreview,
     required this.onExitPreview,
     required this.onEdit,
-    required this.onEditPositions,
     required this.onCancelEdit,
     required this.onSaved,
     required this.onSave,
@@ -77,6 +75,7 @@ class PersonalProfileView extends StatelessWidget {
   final ValueListenable<ShellChromeProjection>? presence;
   final bool visitorPreview;
   final bool isVisitor;
+  final Widget Function(PersonalProfileProjection)? visitorActions;
   final bool offline;
   final bool readOnlyOwnerImportPending;
   final bool editing;
@@ -84,7 +83,6 @@ class PersonalProfileView extends StatelessWidget {
   final VoidCallback onPreview;
   final VoidCallback onExitPreview;
   final VoidCallback onEdit;
-  final VoidCallback onEditPositions;
   final GlobalKey<PersonalProfileEditorPanelState> editorKey;
   final VoidCallback onCancelEdit;
   final VoidCallback onSaved;
@@ -98,6 +96,13 @@ class PersonalProfileView extends StatelessWidget {
   /// editing).
   final List<String>? achievementPicks;
   final ValueChanged<List<String>>? onAchievementPicksChanged;
+
+  Widget? get _visitorTradeStrip {
+    final window = projection.publicTradeWindow;
+    return window == null
+        ? null
+        : ProfileTradeStrip(data: window.toStripData(), isSelf: false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,6 +170,7 @@ class PersonalProfileView extends StatelessWidget {
               projection: projection,
               isSelf: !isVisitor,
               publicOnly: true,
+              actions: isVisitor ? visitorActions?.call(projection) : null,
             ),
             main: PersonalProfileShield(
               visibility: projection.visibility,
@@ -175,47 +181,16 @@ class PersonalProfileView extends StatelessWidget {
               projection: projection,
               isSelf: false,
               publicOnly: true,
+              ownerFacts: visitorPreview && projection.defaultedPage
+                  ? ownerFacts
+                  : null,
               // A real visitor gets the window from the profile service; the
               // owner's preview reads it from the trading hall as usual.
               // No synced window may only mean the owner never opened
               // StarBridge since setting it on SCM: show nothing rather than
               // claim "not set" (user decision 2026-10-21, conservative).
               trade: projection.restricted
-                  ? switch ((
-                      projection.publicFacts,
-                      projection.publicTradeWindow,
-                    )) {
-                      // The same strip, numbers and account order as the
-                      // owner's own page (user 11-08).
-                      (final facts?, final window) =>
-                        personalProfileTradeThenAccount(
-                          context,
-                          trade: window == null
-                              ? null
-                              : ProfileTradeStrip(
-                                  data: window.toStripData(),
-                                  isSelf: false,
-                                ),
-                          account: PersonalProfilePublicFactsBlock(
-                            facts: facts,
-                          ),
-                        ),
-                      (null, final window?) => ProfileTradeStrip(
-                        data: window.toStripData(),
-                        isSelf: false,
-                      ),
-                      (null, null) => null,
-                    }
-                  : projection.defaultedPage && ownerFacts != null
-                  ? Column(
-                      children: [
-                        ?ProfileTradeStripScope.build(
-                          context,
-                          ProfileTradeStripView.restrictedVisitor,
-                        ),
-                        PersonalProfilePublicFactsBlock(facts: ownerFacts!),
-                      ],
-                    )
+                  ? _visitorTradeStrip
                   : ProfileTradeStripScope.build(
                       context,
                       ProfileTradeStripView.restrictedVisitor,
@@ -233,6 +208,7 @@ class PersonalProfileView extends StatelessWidget {
               onCancel: onCancelEdit,
               onSaved: onSaved,
               moduleLayout: layout,
+              onLayoutChanged: onLayoutChanged,
               achievementShowcase: achievementPicks,
               onWallpaperChanged: onWallpaperChanged,
             ),
@@ -250,14 +226,9 @@ class PersonalProfileView extends StatelessWidget {
                     ? ownerFacts
                     : projection.accountFacts,
                 showAchievementCount: !isVisitor && !visitorPreview,
-                showMainRoleHint:
-                    !isVisitor &&
-                    !visitorPreview &&
-                    !offline &&
-                    !editing &&
-                    projection.allowEditing &&
-                    ProfileMainRole.editable(projection),
-                actions: !offline && !visitorPreview && !isVisitor && !editing
+                actions: isVisitor
+                    ? visitorActions?.call(projection)
+                    : !offline && !visitorPreview && !editing
                     ? PersonalProfileSectionHeading(
                         projection: projection,
                         showOwnerActions: true,
@@ -281,13 +252,6 @@ class PersonalProfileView extends StatelessWidget {
                   editing: editing,
                   layout: layout,
                   onLayoutChanged: onLayoutChanged,
-                  onEditPositions:
-                      projection.canEdit &&
-                          editing &&
-                          !visitorPreview &&
-                          projection.local != null
-                      ? onEditPositions
-                      : null,
                   isVisitor: isVisitor,
                   includeLocalTime: !visitorPreview && !isVisitor,
                   gameplayTime: isVisitor ? null : gameplayTime,
@@ -303,17 +267,11 @@ class PersonalProfileView extends StatelessWidget {
                 projection: projection,
                 isSelf: !isVisitor && !visitorPreview,
                 ownerFacts: !isVisitor && !offline ? ownerFacts : null,
-                tradeIncludesFacts: !isVisitor,
+                tradeIncludesSummary: !isVisitor && !offline,
                 presence: visitorPreview || isVisitor ? null : presence,
                 gameplayHours: hours,
                 trade: isVisitor
-                    ? switch (projection.publicTradeWindow) {
-                        final window? => ProfileTradeStrip(
-                          data: window.toStripData(),
-                          isSelf: false,
-                        ),
-                        null => null,
-                      }
+                    ? _visitorTradeStrip
                     : ProfileTradeStripScope.build(
                         context,
                         visitorPreview

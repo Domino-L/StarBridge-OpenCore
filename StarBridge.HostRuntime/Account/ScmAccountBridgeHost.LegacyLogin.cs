@@ -21,6 +21,7 @@ internal sealed partial class ScmAccountBridgeHost
                     return new LegacyPasswordLoginResult(1, "sessionChanged");
                 _legacyLoginCancellation = operation;
             }
+            using var selection = BeginSignInAuthority();
             var attempt = await _legacyPasswordLogin.VerifyAsync(payload, operation.Token);
             lock (_loginGate)
             {
@@ -29,14 +30,20 @@ internal sealed partial class ScmAccountBridgeHost
                     return new LegacyPasswordLoginResult(1, "sessionChanged");
                 // No await between the final context check and protected persistence.
                 // Publish only the distinct Relay identity, never an SCM session or scope.
-                var result = _legacyPasswordLogin.SaveVerified(attempt);
+                var result = _legacyPasswordLogin.SaveVerified(attempt, () => selection?.CredentialStored());
                 if (result.Outcome == "verified" && attempt.Credential is not null)
+                {
+                    selection?.Complete("relay");
+                    NotifyManualSignInAccepted();
                     PublishLegacySession(attempt.Credential, displayName: attempt.DisplayName, identity: attempt.Identity, avatarImageData: attempt.AvatarImageData, entitlements: attempt.Entitlements);
+                }
                 return result;
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && !_disposed)
         { return new LegacyPasswordLoginResult(1, "unavailable"); }
+        catch (Exception error) when (AuthorityStorageFailure(error))
+        { return new LegacyPasswordLoginResult(1, "storageUnavailable"); }
         finally
         {
             lock (_loginGate)

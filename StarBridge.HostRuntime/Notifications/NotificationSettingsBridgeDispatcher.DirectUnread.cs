@@ -19,7 +19,8 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             _lastDirectUnread = null;
         }
         var current = generation();
-        if (!reset && _directUnreadPublished && _directUnreadGeneration == current && _lastDirectUnread == unread) return;
+        if (!reset && _directUnreadPublished && _directUnreadGeneration == current &&
+            _lastDirectUnread?.Conversations == unread?.Conversations && _lastDirectUnread?.Callsign == unread?.Callsign) return;
         try {
             directUnread?.UpdateDirectUnread(unread);
             if (!reset) {
@@ -68,7 +69,11 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             if (request.SessionGeneration != generation()) {
                 PublishDirectUnread(null, reset: true); return;
             }
-            PublishDirectUnread(count == 0 ? null : new(count, count == 1 ? callsign : ""));
+            // Keep the latest authorized projection so native rendering can restore the mark silently.
+            PublishDirectUnread(count == 0 ? null : new(count, count == 1 ? callsign : "")
+            {
+                CanShow = quiet is null ? null : () => !_disposed && generation() == current && PeekQuiet(QuietKind.OverlayDirectBadge)
+            });
         } catch (Exception) {
             // Failed settings/policy reads and malformed snapshots are best effort.
             // No message text is retained, and the original response is preserved.

@@ -50,7 +50,7 @@ internal sealed partial class FirstUseModeRuntime
                 if (!NativeLocal() && !await offline.Original.Graph.RestoreNativeAsync(offline.Epoch).ConfigureAwait(false) ||
                     !offline.OwnsTransition || store.Read() != local) return new("recoveryRequired", local.Revision);
                 offline.LocalRestored = true;
-                return new("offline", local.Revision, "local", true);
+                return new(local.Phase, local.Revision, "local", true);
             }
             if (_onlineCommit is { Committed: null, LocalRestored: false } commit)
             {

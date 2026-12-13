@@ -1,12 +1,17 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace StarBridge.Core.Hangar;
 
-public sealed record HangarItemObservation(string Title, string? Kind, string? Liner);
+public sealed record HangarItemObservation(string Title, string? Kind, string? Liner,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OfficialName = null,
+    // The page had a name for this item but left it out to stay within its payload budget.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OfficialNameOmitted = false);
 public sealed record HangarPledgeObservation(string SourceKey, string? AcquiredText, IReadOnlyList<HangarItemObservation> Items);
 public sealed record HangarPageObservation(int Page, int? TotalPages, int? NextPage, bool Unfiltered, IReadOnlyList<HangarPledgeObservation> Pledges);
-public sealed record CollectedHangarShip(string PledgeKey, int ItemIndex, string Title, string? Liner, string? AcquiredText);
+public sealed record CollectedHangarShip(string PledgeKey, int ItemIndex, string Title, string? Liner, string? AcquiredText, string? OfficialName = null,
+    bool OfficialNameOmitted = false);
 
 public enum HangarScanState { Collecting, VerifyingFirstPage, Complete, NeedsReview, Invalid, Cancelled, TimedOut }
 public enum HangarScanIssue { None, InvalidObservation, Filtered, UnconfirmedEmpty, PaginationChanged, MissingPaginationProof, DuplicatePledge, PageChanged, LimitExceeded }
@@ -75,7 +80,8 @@ public sealed class HangarScanSession
                     var item = pledge.Items[index];
                     var kind = item.Kind?.Trim().ToLowerInvariant();
                     if (kind is "ship" or "飞船")
-                        ships.Add(new(pledge.SourceKey, index, item.Title, item.Liner, pledge.AcquiredText));
+                        ships.Add(new(pledge.SourceKey, index, item.Title, item.Liner, pledge.AcquiredText, item.OfficialName,
+                            item.OfficialNameOmitted && item.OfficialName is null));
                     else if (kind is not ("fps equipment" or "skin" or "insurance")) unclassified++;
                 }
             }
@@ -92,7 +98,13 @@ public sealed class HangarScanSession
         var issue = Validate(observation);
         if (issue != HangarScanIssue.None) return Fail(issue);
         var page = Freeze(observation);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(page);
+        // Optional display metadata does not change page identity or the completeness budget.
+        var identityPage = page.Pledges.Any(p => p.Items.Any(i => i.OfficialName is not null || i.OfficialNameOmitted))
+            ? page with { Pledges = page.Pledges.Select(p => p with {
+                Items = p.Items.Select(i => i with { OfficialName = null, OfficialNameOmitted = false }).ToArray()
+            }).ToArray() }
+            : page;
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(identityPage);
         if (bytes.Length > MaximumPageBytes) return Fail(HangarScanIssue.LimitExceeded);
         var fingerprint = Convert.ToHexString(SHA256.HashData(bytes));
         if (_totalPages is not null && page.TotalPages is not null && page.TotalPages != _totalPages)
@@ -149,6 +161,8 @@ public sealed class HangarScanSession
     { _state = HangarScanState.Invalid; _issue = issue; _pendingFingerprint = null; return Snapshot; }
     private static bool Text(string? value, int maximum, bool required = false) =>
         (!required || !string.IsNullOrWhiteSpace(value)) && (value is null || value.Length <= maximum && !value.Any(char.IsControl));
+    public static bool IsValidOfficialName(string? value) =>
+        value is null || Text(value, 64, required: true);
     private static HangarScanIssue Validate(HangarPageObservation page)
     {
         if (page is null || page.Page < 1 || page.TotalPages is < 1 || page.TotalPages < page.Page ||
@@ -168,7 +182,8 @@ public sealed class HangarScanSession
             if (pledge.Items.Count > MaximumItemsPerPage || (count += pledge.Items.Count) > MaximumItemsPerPage)
                 return HangarScanIssue.LimitExceeded;
             foreach (var item in pledge.Items)
-                if (item is null || !Text(item.Title, 256, true) || !Text(item.Kind, 64) || !Text(item.Liner, 256))
+                if (item is null || !Text(item.Title, 256, true) || !Text(item.Kind, 64) || !Text(item.Liner, 256) ||
+                    !IsValidOfficialName(item.OfficialName))
                     return HangarScanIssue.InvalidObservation;
         }
         return HangarScanIssue.None;

@@ -1,7 +1,8 @@
+import '../../shared/visible_surface.dart';
 import 'community_initial_read_wait.dart';
 import 'community_activity_section.dart';
+import 'community_workspace_management_frame.dart';
 import '../common/organization_workspace_frame.dart';
-import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
 
@@ -9,11 +10,16 @@ import 'community_workspace_members.dart';
 import 'community_workspace_information.dart';
 
 import 'package:flutter/material.dart';
+
+import '../../platform/bridge/activity_protocol.dart';
+import 'community_bridge_transport.dart';
+
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:flutter/services.dart';
 
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../common/social_read_activity.dart';
 
@@ -23,10 +29,8 @@ import 'community_workspace_controller.dart';
 import 'community_activity_port.dart';
 import 'community_workspace_session.dart';
 import 'community_workspace_copy.dart';
-import 'community_announcements_port.dart';
 import 'community_workspace_port.dart';
 import 'community_settings_workspace.dart';
-import 'community_workspace_management_chrome.dart';
 import 'community_visible_refresh.dart';
 import 'community_ownership_exit_port.dart';
 import 'community_ownership_exit_dialog.dart';
@@ -44,11 +48,19 @@ import 'community_holo_workspace.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 export 'community_workspace_image.dart';
 
+import 'community_workspace_activity.dart';
+import '../../design_system/controls/semantic_action_style.dart';
+import '../common/revocable_user_interaction_port.dart';
+
 class CommunityWorkspaceView extends StatefulWidget {
   const CommunityWorkspaceView({
     required this.port,
     required this.targetRef,
     this.organizationKey,
+    this.logo,
+    this.activityOpen,
+    this.consumeActivityDestination,
+    this.opening,
     this.session,
     this.actions,
     this.onGovernanceChanged,
@@ -58,14 +70,17 @@ class CommunityWorkspaceView extends StatefulWidget {
     super.key,
   });
 
-  /// The main fleet's two-screen holo shell (joined communities on the
-  /// community page, user decision 2026-10-23).
+  /// The main fleet's holo shell for joined communities (user 2026-10-23).
   final bool holo;
   final CommunityWorkspacePort port;
   final String targetRef;
 
   /// Stable directory identity, distinct from the short-lived access reference.
   final String? organizationKey;
+  final String? logo; // Joined-list logo, shown until the workspace logo loads.
+  final int? activityOpen;
+  final bool Function(int)? consumeActivityDestination;
+  final ActivityOpening? opening;
   final CommunityWorkspaceSession? session;
   final Widget? actions;
   final Future<void> Function()? onGovernanceChanged;
@@ -76,7 +91,11 @@ class CommunityWorkspaceView extends StatefulWidget {
 }
 
 class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
-    with CommunityVisibleRefresh<CommunityWorkspaceView> {
+    with
+        VisibleSurface<CommunityWorkspaceView>,
+        CommunityVisibleRefresh<CommunityWorkspaceView>,
+        CommunitySectionSelection {
+  @override
   late CommunityWorkspaceController model;
   late SocialReadActivityBinding _readActivity;
   ValueGetter<InteractionSource>? _membershipSource;
@@ -85,7 +104,6 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
   final search = TextEditingController();
   bool _leaving = false, _refreshingMembership = false;
   bool _automaticRenewalAttempted = false;
-  String _section = 'members';
   String get _organization => widget.organizationKey ?? model.targetRef;
   StarBridgeDialogRoute<void>? _detailsRoute;
   StarBridgeDialogRoute<bool>? _ownershipRoute, _disbandRoute;
@@ -127,7 +145,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       _sectionPreparation = null;
       if (!mounted) return;
       if (isCommunityVisible &&
-          _section != 'manage' &&
+          workspaceSection != 'manage' &&
           !_refreshingMembership &&
           !_leaving) {
         unawaited(model.prepareNextSection(communityShipsCulture(context)));
@@ -156,6 +174,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       widget.port is CommunityActivityPort &&
       (widget.port as CommunityActivityPort).activityHealthy;
 
+  @override
   Future<bool> confirmLeave() async =>
       await (_settingsKey.currentState?.confirmLeave() ??
           _chatKey.currentState?.confirmLeave() ??
@@ -198,28 +217,12 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
     }
   }
 
-  Future<void> _selectSection(String section) => runStarBridgeActivation(
-    StarBridgeActivationOrigin.sourceOf(context),
-    () => _selectSectionWithOrigin(section),
-  );
-
-  Future<void> _selectSectionWithOrigin(String section) async {
-    if (section == _section) return;
-    final current = model;
-    if (!await confirmLeave() || !mounted || current != model) return;
-    setState(() {
-      _section = section;
-      _setSectionSource(currentStarBridgeActivationSource);
-      if (section != 'manage') model.selectedSection = section;
-      // High-frequency navigation keeps the same compact overview and hit targets.
-    });
-  }
-
   final _assignmentInvalidations = StreamController<void>.broadcast();
   bool _headerExpanded = false;
   InteractionSource? _sectionSource;
   int _sectionSourceRevision = 0;
-  void _setSectionSource(InteractionSource source) {
+  @override
+  void setSectionSource(InteractionSource source) {
     _sectionSource = source;
     final revision = ++_sectionSourceRevision;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -235,6 +238,8 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
   }
 
   void _start() {
+    sectionOpening = null;
+    sectionNavigation++;
     _sectionSource = null;
     _sectionSourceRevision++;
     _ownsModel = widget.session == null;
@@ -246,7 +251,9 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
         ) ??
         CommunityWorkspaceController(widget.port, widget.targetRef);
     search.text = model.query;
-    _section = model.selectedSection;
+    workspaceSection = model.selectedSection;
+    openedActivitySerial = null;
+    acceptActivityDestination();
     _readActivity = SocialReadActivityBinding(
       model,
       () => model.showProgress,
@@ -300,6 +307,10 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
   @override
   void didUpdateWidget(covariant CommunityWorkspaceView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.activityOpen != oldWidget.activityOpen &&
+        oldWidget.organizationKey == widget.organizationKey) {
+      acceptActivityDestination();
+    }
     if (oldWidget.session != widget.session ||
         oldWidget.port != widget.port ||
         oldWidget.targetRef != widget.targetRef ||
@@ -320,8 +331,10 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
           sameOrganization &&
           model.workspace != null &&
           model.error == null) {
-        if (_section != 'ships') _section = 'members';
-        model.selectedSection = _section;
+        if (workspaceSection != 'ships' && workspaceSection != 'broadcast') {
+          workspaceSection = 'members';
+        }
+        model.selectedSection = workspaceSection;
         _dismissDetails();
         unawaited(model.renewReference(widget.targetRef));
         return;
@@ -333,7 +346,9 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       search.clear();
       // Keep the ship tab on reference renewal, never on organization switches.
       // Chat and management retain their existing reset/confirmation semantics.
-      if (!sameOrganization || _section != 'ships') _section = 'members';
+      if (!sameOrganization || workspaceSection != 'ships') {
+        workspaceSection = 'members';
+      }
       _dismissDetails();
       _start();
     }
@@ -368,36 +383,24 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
     await showStarBridgeDialog<void>(
       context,
       useRootNavigator: false,
-      builder: (context) => AlertDialog(
+      builder: (context) => StarBridgeAlertDialog(
         key: const Key('community-details-dialog'),
-        title: Text(workspaceText(context, 'details')),
-        content: SizedBox(
-          width: 760,
-          child: SingleChildScrollView(child: details),
-        ),
+        title: workspaceText(context, 'details'),
+        maxWidth: 760,
+        content: SizedBox(width: 760, child: details),
         actions: [
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+          StarBridgeDialogAction(
+            label: workspaceText(context, 'refresh'),
+            kind: StarBridgeActionKind.primary,
             controlKey: const Key('community-details-refresh'),
             onActivate: (source) {
               dismissStarBridgeDialog(context, source: source);
               unawaited(_refreshWorkspace());
             },
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const StandardIcon(StandardIconSemantic.refresh, size: 18),
-                const SizedBox(width: 8),
-                Text(workspaceText(context, 'refresh')),
-              ],
-            ),
           ),
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+          StarBridgeDialogAction.close(
+            label: MaterialLocalizations.of(context).closeButtonLabel,
             controlKey: const Key('community-workspace-details-close'),
-            onActivate: (source) =>
-                dismissStarBridgeDialog(context, source: source),
-            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
           ),
         ],
       ),
@@ -501,14 +504,36 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       message = 'contactCopyFailed';
     }
     if (mounted && model == current && model.workspace == currentWorkspace) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(starBridgeTimedSnackBar(content: Text(t(message))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        starBridgeTimedSnackBar(
+          tone: message == 'contactCopyFailed'
+              ? ActionTone.danger
+              : ActionTone.success,
+          content: Text(t(message)),
+        ),
+      );
     }
   }
 
+  // 0.7.4 TODO 83: profile pages opened here withdraw on member data loss.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => RevocableUserInteractionScope(
+    revocations: model.memberDataRevocations,
+    child: _buildWithActivity(context),
+  );
+
+  Widget _buildWithActivity(BuildContext context) {
+    final port = widget.port;
+    if (port is! CommunityBridgeTransport) return _buildWorkspaceView(context);
+    return ListenableBuilder(
+      listenable: ActivityProtocol.of(
+        (port as CommunityBridgeTransport).session,
+      ),
+      builder: (context, _) => _buildWorkspaceView(context),
+    );
+  }
+
+  Widget _buildWorkspaceView(BuildContext context) {
     // Only visible workspaces announce navigation, never prefetch or hidden tabs.
     final code = model.workspace?.code;
     if (code != null &&
@@ -591,11 +616,11 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
         (widget.port as CommunityShipsPort).shipsAvailable;
     final canOpenActivity = communityActivityAvailable(widget.port);
     final section =
-        (_section == 'chat' && !canOpenChat) ||
-            (_section == 'ships' && !canOpenShips) ||
-            (_section == 'broadcast' && !canOpenActivity)
+        (workspaceSection == 'chat' && !canOpenChat) ||
+            (workspaceSection == 'ships' && !canOpenShips) ||
+            (workspaceSection == 'broadcast' && !canOpenActivity)
         ? 'members'
-        : _section;
+        : workspaceSection;
     final information = CommunityWorkspaceInformation(
       context: context,
       model: model,
@@ -612,64 +637,27 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       contextInvalidations: _assignmentInvalidations.stream,
       openDialog: _openMemberDialog,
       onGovernanceChanged: () async => await widget.onGovernanceChanged?.call(),
-      refreshingIndicator: model.showProgress
-          ? KeyedSubtree(
-              key: ValueKey((model, _readActivity.revision)),
-              child: ExcludeSemantics(
-                child: SocialReadActivity(
-                  source: _readActivity.source,
-                  opening: false,
-                  label: t('loading'),
-                ),
-              ),
-            )
-          : null,
+      refreshingIndicator: communityMemberRefreshProgress(
+        model,
+        _readActivity,
+        t('loading'),
+      ),
     ).build();
-    final showOwnershipExit =
-        workspace.access['isOwner'] == true &&
-        widget.port is CommunityOwnershipExitPort &&
-        (widget.port as CommunityOwnershipExitPort).ownershipExitAvailable;
-    final showDisband =
-        workspace.access['isOwner'] == true &&
-        widget.port is CommunityDisbandPort &&
-        (widget.port as CommunityDisbandPort).disbandAvailable;
-    final management = CommunitySettingsWorkspace(
-      key: _settingsKey,
+    final manageView = communityWorkspaceManagement(
+      context,
       port: widget.port,
       workspace: workspace,
-      targetRef: model.targetRef,
-      images: model.image,
-      logoLoading: model.imageLoading('logo'),
-      logoFailed: model.imageFailed('logo'),
+      model: model,
+      settingsKey: _settingsKey,
+      requestedTab: settingsRequest,
       contextInvalidations: _assignmentInvalidations.stream,
-      onMembers: () => _selectSection('members'),
       onNameConfirmed: widget.onNameConfirmed,
-      onWorkspaceChanged: (images) =>
-          unawaited(model.load(refreshImages: images)),
-      hasDangerActions: showOwnershipExit || showDisband,
-      dangerActions: communityWorkspaceDangerActions(
-        context,
-        showOwnershipExit: showOwnershipExit,
-        showDisband: showDisband,
-        busy: _leaving,
-        onOwnershipExit: _leaveWithSuccessor,
-        onDisband: _disband,
-      ),
-    );
-    final manageView = Column(
-      key: const Key('community-internal-workspace'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        communityWorkspaceManagementHeader(
-          context,
-          name: workspace.name,
-          onBack: () => _selectSection('members'),
-          onRefresh: _refreshWorkspace,
-        ),
-        const Divider(height: 24),
-        _refreshProgress(),
-        Expanded(child: management),
-      ],
+      busy: _leaving,
+      onMembers: () => selectWorkspaceSection('members'),
+      onRefresh: _refreshWorkspace,
+      progress: _refreshProgress(),
+      onOwnershipExit: _leaveWithSuccessor,
+      onDisband: _disband,
     );
     final sections = communityWorkspaceSections(
       chat: canOpenChat,
@@ -684,7 +672,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       chatUnreadCount: model.chatUnreadCount,
       sections: sections,
       selected: section,
-      onSelected: _selectSection,
+      onSelected: selectWorkspaceSection,
       changeSource: _sectionSource,
     );
     Widget frame(Widget header, {bool tabs = true}) {
@@ -718,21 +706,22 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
                 port: widget.port,
                 targetRef: model.targetRef,
                 avatars: model.avatars,
-                onAllMembers: () => _selectSection('members'),
+                onAllMembers: () => selectWorkspaceSection('members'),
                 chat: CommunityChatPanel(
                   key: _chatKey,
                   controller: model.chat,
                   avatars: model.avatars,
+                  mentionMembers: () => model.workspace?.members ?? const [],
                   port: widget.port as CommunityChatPort,
                   targetRef: model.targetRef,
                   name: workspace.name,
                   onBack: () => setState(() {
-                    _section = 'members';
+                    workspaceSection = 'members';
                     model.selectedSection = 'members';
                   }),
                   onBackSource: (source) => setState(() {
-                    _setSectionSource(source);
-                    _section = 'members';
+                    setSectionSource(source);
+                    workspaceSection = 'members';
                     model.selectedSection = 'members';
                   }),
                 ),
@@ -747,15 +736,16 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
                 name: workspace.name,
                 onRefreshMembership: _refreshWorkspace,
                 onBack: () => setState(() {
-                  _section = 'members';
+                  workspaceSection = 'members';
                   model.selectedSection = 'members';
                 }),
               ),
             if (canOpenActivity)
               'broadcast': (_) => CommunityActivitySection(
                 key: ValueKey('activity:$_organization'),
-                port: widget.port as CommunityAnnouncementsPort,
+                port: widget.port,
                 model: model,
+                opening: sectionOpening ?? widget.opening,
               ),
             'members': (_) => members,
           },
@@ -770,12 +760,15 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
         workspace: workspace,
         section: section,
         sections: sections,
-        onSection: _selectSection,
+        onSection: selectWorkspaceSection,
         tabs: navigation,
         actions: widget.actions,
         onRefresh: _refreshWorkspace,
         onDetails: _openDetails,
         information: information,
+        activityOpen: openedActivitySerial,
+        organizationKey: widget.organizationKey,
+        listLogo: widget.logo,
         body: (context, {required tabsInBar}) => section == 'manage'
             ? manageView
             : frame(const SizedBox.shrink(), tabs: !tabsInBar),

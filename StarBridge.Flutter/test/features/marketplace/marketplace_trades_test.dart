@@ -90,11 +90,12 @@ void main() {
     p.writeGate!.completeError(TimeoutException('secret'));
     expect(await write, isNull);
     expect(c.writeUncertain, isTrue);
-    expect(c.writeError, contains('不要重复提交'));
+    expect(c.writeError, '结果还在确认中');
     await c.refresh();
-    expect(c.writeError, contains('不要重复提交'));
+    expect(c.writeError, '结果还在确认中');
     await c.submit('ship', {'transactionNumber': 'T1'});
     expect(p.writes, 1);
+    p.row = {...p.row, 'deliveryStatus': 2};
     expect(await c.inspectUncertainWrite('T1'), isTrue);
     expect(p.writes, 1);
     expect(c.writeUncertain, isFalse);

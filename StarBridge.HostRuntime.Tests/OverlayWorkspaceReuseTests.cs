@@ -68,7 +68,8 @@ internal static class OverlayWorkspaceReuseTests
         var a = new InformationOverlayCommunityContent("A", "First", []);
         var b = new InformationOverlayCommunityContent("B", "Second", []);
         source.ObserveDirectory(owner, 1, 1, now, [b, a]);
-        Check(source.Read()?.Code == "A", "directory order cannot change automatic source selection");
+        Check(source.Read() is null, "an unordered multi-organization directory does not select a source");
+        source.Select("A");
         var continuity = source.Read()!.ContinuityId;
         now += TimeSpan.FromSeconds(10);
         source.ObserveDirectory(owner, 1, 2, now, [a, b]);

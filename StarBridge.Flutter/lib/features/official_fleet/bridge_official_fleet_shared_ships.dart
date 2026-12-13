@@ -271,7 +271,13 @@ final class BridgeOfficialFleetSharedShips
         ),
         intent,
       );
-    } catch (_) {
+    } catch (error) {
+      if (isCommunityPreDispatchFailure(error)) {
+        return const CommunityShipReportOutcome(
+          'rejected',
+          error: 'unavailable',
+        );
+      }
       return const CommunityShipReportOutcome(
         'unknown',
         error: 'outcomeUnknown',
@@ -406,6 +412,8 @@ final class _OfficialShipsTransport extends CommunityBridgeTransport
     Map<String, Object?> payload, {
     Duration? timeout,
     bool Function()? officialAnnouncementCurrent,
+    // Only the menu organization directory read uses this scope.
+    bool Function()? menuDirectoryCurrent,
   }) async {
     final command = const {
       'communities.ships': 'officialFleet.ships',
@@ -418,7 +426,7 @@ final class _OfficialShipsTransport extends CommunityBridgeTransport
     final source = sourceRef();
     if (source == null ||
         !RegExp(r'^officialFleet:[1-9][0-9]{0,18}$').hasMatch(source)) {
-      throw const CommunityFailure('identityUnavailable');
+      throw const CommunityFailure.beforeDispatch('identityUnavailable');
     }
     final Map<String, Object?> result;
     try {

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/friends/friends_module.dart';
 import 'package:starbridge_flutter/features/friends/bridge_friends_adapter.dart';
@@ -34,16 +33,16 @@ class CommandPort extends fixtures.PendingPort implements FriendsCommandPort {
 
 void main() {
   for (final entry in {
-    'send': ('none', FriendsSection.outgoing),
-    'accept': ('incoming', FriendsSection.friends),
-    'reject': ('incoming', FriendsSection.incoming),
-    'cancel': ('outgoing', FriendsSection.outgoing),
-    'remove': ('friend', FriendsSection.friends),
-    'block': ('friend', FriendsSection.blocked),
-    'unblock': ('blocked', FriendsSection.blocked),
+    'send': ('none', null),
+    'accept': ('incoming', null),
+    'reject': ('incoming', null),
+    'cancel': ('outgoing', null),
+    'remove': ('friend', null),
+    'block': ('friend', null),
+    'unblock': ('blocked', null),
   }.entries) {
     test(
-      'example ${entry.key} confirms authoritative group and leaves a new instance untouched',
+      'example ${entry.key} stays in place, reports on its row and leaves a new instance untouched',
       () async {
         final module = FriendsModule(ExampleFriendsAdapter());
         if (entry.value.$1 == 'none') module.editQuery('示例用户');
@@ -60,11 +59,17 @@ void main() {
                 .key,
           );
         }
+        final section = module.section;
         await module.execute(row, entry.key);
         expect(module.feedback, 'success.${entry.key}');
-        expect(module.section, entry.value.$2);
-        expect(module.query, isEmpty);
+        // D118 甲: no jump to another list or out of the search.
+        expect(module.section, section);
+        expect(module.query, entry.value.$1 == 'none' ? '示例用户' : isEmpty);
+        expect(module.outcome?.action, entry.key);
+        expect(module.outcome?.success, isTrue);
+        expect(module.outcomeFor(row), isNotNull);
         expect(module.canExecute(row, entry.key), isFalse);
+        await Future<void>.delayed(Duration.zero);
         final other = FriendsModule(ExampleFriendsAdapter());
         await other.refresh();
         expect(other.snapshot!.groups[FriendsSection.friends], hasLength(1));
@@ -141,59 +146,4 @@ void main() {
       );
     }
   });
-  testWidgets(
-    'remove and block require explicit confirmation; cancel preserves relationship',
-    (tester) async {
-      await tester.pumpWidget(
-        fixtures.page(const Locale('zh', 'CN'), ExampleFriendsAdapter.new),
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('不影响真实好友'), findsOneWidget);
-      await tester.tap(find.text('删除好友'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('不会改变对方资料或舰队关系'), findsOneWidget);
-      await tester.tap(find.text('保留好友'));
-      await tester.pumpAndSettle();
-      expect(find.text('示例好友  @Example'), findsOneWidget);
-      await tester.tap(find.text('屏蔽用户'));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.widgetWithText(TextButton, '屏蔽用户'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('用户已屏蔽。'), findsOneWidget);
-      expect(find.text('解除屏蔽'), findsNWidgets(2));
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
-  testWidgets(
-    'switching account dismisses confirmation and clears the old identity',
-    (tester) async {
-      final port = CommandPort();
-      await tester.pumpWidget(
-        fixtures.page(const Locale('zh', 'CN'), () => port),
-      );
-      for (var i = 0; i < 10 && port.requests.isEmpty; i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      port.requests.single.complete(actionable());
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('删除好友'));
-      await tester.pumpAndSettle();
-      port.events.add(null);
-      port.requests.last.complete(
-        const FriendsReadResult(FriendsReadState.signedOut),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('呼号  @Example'), findsNothing);
-      expect(port.commands, isEmpty);
-      expect(find.textContaining('登录 SCM'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
 }

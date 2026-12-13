@@ -306,7 +306,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       LocalHangarMakerLogos.instance.debugUse({
-        LocalHangarMakerLogos.asset('anvil', dark: true),
+        LocalHangarMakerLogos.asset('anvil'),
       });
       addTearDown(() => LocalHangarMakerLogos.instance.debugUse(const {}));
       final h = _harness(extra: [_d], presentation: remotePage);

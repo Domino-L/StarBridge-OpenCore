@@ -20,6 +20,15 @@ abstract interface class OnboardingPort {
   Future<OnboardingReply> finish(OnboardingCheckpoint checkpoint);
 }
 
+/// Optional first-use completion extension for the detailed local records choice.
+abstract interface class OnboardingLocalRecordsPort {
+  bool get supportsLocalRecordsChoice;
+  Future<OnboardingReply> finishWithLocalRecords(
+    OnboardingCheckpoint checkpoint,
+    bool enabled,
+  );
+}
+
 /// Index of the latest Host-issued observation; never a renderer-provided path.
 abstract interface class OnboardingLogCandidatePort {
   Future<OnboardingReply> selectLogCandidate(

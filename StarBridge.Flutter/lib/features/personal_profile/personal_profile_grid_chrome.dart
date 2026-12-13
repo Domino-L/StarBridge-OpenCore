@@ -6,16 +6,19 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'personal_profile_module_controls.dart';
+import 'personal_profile_favorite_modules.dart';
 
 class PersonalProfileLayoutToolbar extends StatelessWidget {
   const PersonalProfileLayoutToolbar({
     required this.hiddenModuleIds,
     required this.onAdd,
+    this.favoriteLimit = ProfileFavoriteModules.maxModules,
     super.key,
   });
 
   final List<String> hiddenModuleIds;
   final ValueChanged<String> onAdd;
+  final int favoriteLimit;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +36,7 @@ class PersonalProfileLayoutToolbar extends StatelessWidget {
           final add = PersonalProfileAddModuleButton(
             key: const Key('profile-layout-add-module'),
             hiddenModuleIds: hiddenModuleIds,
+            favoriteLimit: favoriteLimit,
             onSelected: onAdd,
           );
           // A narrow column puts the add button under the hint.

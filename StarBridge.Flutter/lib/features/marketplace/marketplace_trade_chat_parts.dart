@@ -1,80 +1,32 @@
+import 'marketplace_control_label.dart';
 import 'package:flutter/material.dart';
+
+import '../../shared/conversation_drafts.dart';
+import '../../shared/draft_save_notice.dart';
+import '../../shared/composer_draft_binding.dart';
+import '../../shared/auxiliary_window_memory.dart';
+
 import 'package:flutter/services.dart';
 
+import '../common/chat_reply_widgets.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/styles/marketplace_palette.dart';
+import '../../design_system/styles/attention_badge_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_chat_controller.dart';
+import 'marketplace_chat_viewport.dart';
 import 'marketplace_copy.dart';
 import 'marketplace_details.dart';
+import 'marketplace_trade_chat_avatar.dart';
+export 'marketplace_trade_chat_avatar.dart';
 import 'marketplace_port.dart';
 import 'marketplace_records_page.dart' show marketRecordTime;
 import 'marketplace_surfaces.dart';
 import 'marketplace_trade_chat_copy.dart';
+import 'marketplace_trade_chat_pending_notice.dart';
 import 'marketplace_widgets.dart';
-
-/// Initial square with the SCM presence dot (online / away / offline).
-class TradeChatAvatar extends StatelessWidget {
-  const TradeChatAvatar(this.name, this.online, {this.size = 36, super.key});
-  final String name;
-  final Object? online;
-  final double size;
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final status = (online as num?)?.toInt();
-    return SizedBox.square(
-      dimension: size,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: MarketplacePalette.artBackdrop,
-              border: Border.all(color: marketLine(context)),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                color: t.colors.textSecondary,
-              ),
-            ),
-          ),
-          if (status != null)
-            Positioned(
-              right: -3,
-              bottom: -3,
-              child: Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: status == 1
-                      ? t.colors.success
-                      : status == 2
-                      ? MarketplacePalette.attention
-                      : t.colors.textDisabled,
-                  border: Border.all(color: t.surfaces.panel.fill, width: 2),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-String tradeChatPresence(BuildContext context, Object? online) =>
-    switch ((online as num?)?.toInt()) {
-      1 => chatText(context, '在线'),
-      2 => chatText(context, '离开'),
-      0 => chatText(context, '离线'),
-      _ => '',
-    };
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// One row of the 交易消息 list: full handle (as on SCM), last line, time,
 /// unread count and a ban-history hint.
@@ -112,7 +64,11 @@ class TradeChatConversationRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            TradeChatAvatar('${row['name'] ?? ''}', row['online']),
+            TradeChatAvatar(
+              '${row['name'] ?? ''}',
+              row['online'],
+              avatar: row['avatar'] as String?,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -178,7 +134,7 @@ class TradeChatCount extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 4),
     alignment: Alignment.center,
     decoration: BoxDecoration(
-      color: MarketplacePalette.heart,
+      color: AttentionBadgePalette.background,
       borderRadius: BorderRadius.circular(8),
     ),
     child: Text(
@@ -187,7 +143,7 @@ class TradeChatCount extends StatelessWidget {
         fontSize: 10,
         fontWeight: FontWeight.w700,
         fontFamily: context.tokens.typography.monoFamily,
-        color: MarketplacePalette.onHeart,
+        color: AttentionBadgePalette.foreground,
       ),
     ),
   );
@@ -196,9 +152,28 @@ class TradeChatCount extends StatelessWidget {
 /// A message: SCM's order card when quoted, the risky-link warning, the time
 /// and (for mine) read state.
 class TradeChatBubble extends StatelessWidget {
-  const TradeChatBubble(this.message, {this.openOrder, super.key});
+  const TradeChatBubble(
+    this.message, {
+    this.openOrder,
+    this.contextMenu = true,
+    this.viewport,
+    super.key,
+  });
   final MarketRow message;
   final ValueChanged<String>? openOrder;
+
+  /// The shared right-click menu (copy). The in-game menu overlay keeps the
+  /// plain selectable text this version (context menu plan 3.5).
+  final bool contextMenu;
+  final TradeChatViewport? viewport;
+
+  Widget _content(Widget child) => viewport == null
+      ? child
+      : TradeChatMessageExposure(
+          viewport: viewport!,
+          message: message,
+          child: child,
+        );
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
@@ -231,25 +206,45 @@ class TradeChatBubble extends StatelessWidget {
                   bottomRight: Radius.circular(mine ? 2 : 8),
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if ('${message['content'] ?? ''}'.isNotEmpty)
-                    SelectableText(
-                      '${message['content']}',
-                      style: const TextStyle(fontSize: 13, height: 1.5),
-                    ),
-                  if (quote is Map) ...[
-                    const SizedBox(height: 6),
-                    TradeChatOrderCard(quote.cast<String, Object?>(), openOrder: openOrder),
+              child: _content(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Right-click: copy (or the selection). The counterpart
+                    // has no StarBridge profile to open from here.
+                    if ('${message['content'] ?? ''}'.isNotEmpty &&
+                        !contextMenu)
+                      SelectableText(
+                        '${message['content']}',
+                        style: const TextStyle(fontSize: 13, height: 1.5),
+                        contextMenuBuilder: starBridgeTextContextMenu,
+                      )
+                    else if ('${message['content'] ?? ''}'.isNotEmpty)
+                      ChatHoverActions(
+                        onReply: null,
+                        copyText: '${message['content']}',
+                        child: ChatMentionText(
+                          '${message['content']}',
+                          style: const TextStyle(fontSize: 13, height: 1.5),
+                        ),
+                      ),
+                    if (quote is Map) ...[
+                      const SizedBox(height: 6),
+                      TradeChatOrderCard(
+                        quote.cast<String, Object?>(),
+                        openOrder: openOrder,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
             if (message['attachmentMissing'] == true)
-              Text(chatText(context, '订单没有附上'),
-                  style: TextStyle(fontSize: 11, color: t.colors.danger)),
+              Text(
+                chatText(context, '订单没有附上'),
+                style: TextStyle(fontSize: 11, color: t.colors.danger),
+              ),
             if (message['risky'] == true)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
@@ -295,8 +290,16 @@ class TradeChatOrderCard extends StatelessWidget {
         '${(en ? quote['itemNameEn'] : null) ?? quote['itemName'] ?? chatText(context, '订单')}';
     final kind = quote['displayType'];
     final number = quote['orderNo'];
-    final validNumber = number is String && number.length <= 64 &&
-        RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(number) && !number.endsWith('\n');
+    final validNumber =
+        number is String &&
+        number.length <= 64 &&
+        RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(number) &&
+        !number.endsWith('\n');
+    final reason = !validNumber
+        ? 'attachmentInvalidOrder'
+        : openOrder == null
+        ? 'attachmentOrderUnavailable'
+        : null;
     final card = Container(
       constraints: const BoxConstraints(minWidth: 260),
       padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
@@ -333,12 +336,19 @@ class TradeChatOrderCard extends StatelessWidget {
                 [
                   if (quote['orderNo'] != null) '#${quote['orderNo']}',
                   chatText(context, switch ('${quote['status']}') {
-                    '1' => '上架中', '0' => '已下架', _ => '状态未知',
+                    '1' => '上架中',
+                    '0' => '已下架',
+                    _ => '状态未知',
                   }),
                 ].join(' · '),
                 style: TextStyle(fontSize: 11, color: t.colors.textSecondary),
               ),
             ],
+          ),
+          DefaultTextStyle.merge(
+            style: TextStyle(fontSize: 11, color: t.colors.textSecondary),
+            child: MarketControlLabel(reason == null ? '' : chatText(context, reason),
+              reserve: [chatText(context, 'attachmentInvalidOrder'), chatText(context, 'attachmentOrderUnavailable')]),
           ),
         ],
       ),
@@ -347,7 +357,9 @@ class TradeChatOrderCard extends StatelessWidget {
       controlKey: ValueKey<(String, Object?)>(('trade-chat-order', number)),
       kind: StarBridgeActionKind.quiet,
       padding: EdgeInsets.zero,
-      onActivate: validNumber && openOrder != null ? (_) => openOrder!(number) : null,
+      onActivate: validNumber && openOrder != null
+          ? (_) => openOrder!(number)
+          : null,
       child: card,
     );
   }
@@ -455,11 +467,88 @@ class TradeChatComposer extends StatefulWidget {
 }
 
 class _ComposerState extends State<TradeChatComposer> {
+  void _sendChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.c.addListener(_sendChanged);
+  }
+
+  late final _savedDraft = ComposerDraftBinding(
+    _text,
+    extras: () => {
+      if (widget.c.attachment case final order?)
+        'order': {'number': order.orderNumber, 'label': order.label},
+    },
+    restore: (value) {
+      final order = value['order'];
+      widget.c.attachment = order is Map
+          ? MarketChatAttachment(
+              order['number'] as String,
+              order['label'] as String,
+            )
+          : null;
+    },
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
+  void _bindDraft() {
+    final attach = widget.c.attachment;
+    _savedDraft.bind(
+      ConversationDraftScope.maybeOf(context),
+      widget.c.openRef == null ? null : 'trade:${widget.c.openRef}',
+      seed: attach == null
+          ? {}
+          : {
+              'order': {'number': attach.orderNumber, 'label': attach.label},
+            },
+    );
+    widget.c.restorePendingDrafts(
+      ConversationDraftScope.maybeOf(context),
+      widget.c.openRef == null ? null : 'trade:${widget.c.openRef}',
+      _savedDraft.confirm,
+    );
+  }
+
+  @override
+  void didUpdateWidget(TradeChatComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.c != widget.c) {
+      oldWidget.c.removeListener(_sendChanged);
+      widget.c.addListener(_sendChanged);
+    }
+    _bindDraft();
+  }
+
+  AuxiliaryWindowMemory? _windowMemory;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _bindDraft();
+    _windowMemory?.remove(this);
+    _windowMemory = AuxiliaryWindowScope.maybeOf(context);
+    _windowMemory?.readers[this] = _savedDraft.capture;
+    _windowMemory?.draftCaptures[this] = () =>
+        _savedDraft.enabled && _savedDraft.loaded
+        ? 'trade:${widget.c.openRef}'
+        : null;
+    _windowMemory?.blockers[this] = () => _savedDraft.enabled
+        ? !_savedDraft.loaded
+        : (_text.text.isNotEmpty || widget.c.attachment != null);
+  }
+
   final _text = TextEditingController();
   final _focus = FocusNode();
 
   @override
   void dispose() {
+    widget.c.removeListener(_sendChanged);
+    _windowMemory?.remove(this);
+    _savedDraft.dispose();
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -470,11 +559,28 @@ class _ComposerState extends State<TradeChatComposer> {
   bool get _tooLong =>
       _text.text.trim().length > MarketplaceChatController.maxLength;
 
-  void _send() {
+  Future<void> _send() async {
     final text = _text.text.trim();
-    if (!widget.enabled || text.isEmpty || _tooLong) return;
-    setState(_text.clear);
-    widget.c.send(text);
+    if (!widget.c.pendingDraftsLoaded ||
+        !widget.enabled ||
+        text.isEmpty ||
+        _tooLong) {
+      return;
+    }
+    if (!_savedDraft.enabled) {
+      setState(_text.clear);
+      await widget.c.send(text);
+      return;
+    }
+    final order = widget.c.attachment;
+    final token = _savedDraft.submission(
+      MarketChatOutgoing(text).clientMessageId,
+    );
+    await widget.c.send(
+      text,
+      orderNumber: order?.orderNumber,
+      submission: token,
+    );
   }
 
   Future<void> _pickOrder() async {
@@ -507,7 +613,10 @@ class _ComposerState extends State<TradeChatComposer> {
           ),
       ],
     );
-    if (picked != null && mounted) setState(() => widget.c.attachment = picked);
+    if (picked != null && mounted) {
+      setState(() => widget.c.attachment = picked);
+      _savedDraft.save();
+    }
   }
 
   @override
@@ -523,6 +632,8 @@ class _ComposerState extends State<TradeChatComposer> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          DraftSaveNotice('trade:${widget.c.openRef}'),
+          TradeChatPendingNotice(widget.c),
           if (attach != null)
             Align(
               alignment: Alignment.centerLeft,
@@ -557,8 +668,10 @@ class _ComposerState extends State<TradeChatComposer> {
                       semanticLabel: chatText(context, '移除'),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       minHeight: 22,
-                      onActivate: (_) =>
-                          setState(() => widget.c.attachment = null),
+                      onActivate: (_) {
+                        setState(() => widget.c.attachment = null);
+                        _savedDraft.save();
+                      },
                       child: Text(
                         '✕',
                         style: TextStyle(color: t.colors.textSecondary),
@@ -574,6 +687,7 @@ class _ComposerState extends State<TradeChatComposer> {
               Expanded(
                 child: Focus(
                   onKeyEvent: (node, event) {
+                    if (event is KeyDownEvent) widget.c.activity.userActivity();
                     if (event is KeyDownEvent &&
                         (event.logicalKey == LogicalKeyboardKey.enter ||
                             event.logicalKey ==
@@ -589,10 +703,17 @@ class _ComposerState extends State<TradeChatComposer> {
                     key: const Key('trade-chat-input'),
                     controller: _text,
                     focusNode: _focus,
+                    onTap: widget.c.activity.userActivity,
                     enabled: widget.enabled,
                     minLines: 2,
                     maxLines: 4,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) {
+                      widget.c.activity.userActivity();
+                      setState(() {
+                        if (_text.text.isEmpty) widget.c.attachment = null;
+                      });
+                      _savedDraft.save();
+                    },
                     style: const TextStyle(fontSize: 13),
                     decoration: InputDecoration(
                       hintText: chatText(
@@ -601,6 +722,7 @@ class _ComposerState extends State<TradeChatComposer> {
                       ),
                       isDense: true,
                     ),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 ),
               ),
@@ -618,7 +740,10 @@ class _ComposerState extends State<TradeChatComposer> {
                   StarBridgeActionButton(
                     controlKey: const Key('trade-chat-send'),
                     kind: StarBridgeActionKind.primary,
-                    onActivate: widget.enabled && !_tooLong
+                    onActivate:
+                        widget.c.pendingDraftsLoaded &&
+                            widget.enabled &&
+                            !_tooLong
                         ? (_) => _send()
                         : null,
                     child: Text(chatText(context, '发送')),

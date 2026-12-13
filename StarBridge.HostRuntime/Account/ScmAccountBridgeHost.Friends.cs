@@ -1,5 +1,6 @@
 namespace StarBridge.HostRuntime.Account;
 
+using System.Diagnostics;
 using System.Text.Json;
 using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.Friends;
@@ -7,6 +8,14 @@ using StarBridge.NativeBridge;
 
 internal sealed partial class ScmAccountBridgeHost
 {
+    // Two-minute friend-identity results; emptied with the owner (see the generation exchange).
+    private FriendIdentityCache? _friendIdentityCache;
+    private FriendIdentityCache _friendIdentities =>
+        LazyInitializer.EnsureInitialized(ref _friendIdentityCache, () => new FriendIdentityCache(FriendIdentityTime));
+
+    /// Tests advance this clock to expire friend-identity results.
+    internal TimeProvider? FriendIdentityTime { get; init; }
+
     public async Task<object> WaitSocialActivityAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token)
         => await WaitActivityAsync(context, payload, token, false);
 
@@ -34,6 +43,26 @@ internal sealed partial class ScmAccountBridgeHost
 
     public async Task<FriendsView> ReadFriendsAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token)
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            var result = await ReadFriendsCoreAsync(context, payload, token);
+            FriendsReadProbeDiagnostics.RecordResult(FriendsProbePhase.HostBoundary,
+                System.Diagnostics.Stopwatch.GetElapsedTime(started), result.Friends.Length);
+            return result;
+        }
+        catch (Exception error)
+        {
+            FriendsReadProbeDiagnostics.RecordResult(FriendsProbePhase.HostBoundary,
+                System.Diagnostics.Stopwatch.GetElapsedTime(started), 0, error);
+            throw;
+        }
+    }
+
+    private async Task<FriendsView> ReadFriendsCoreAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token)
+    {
+        // Refresh and any 401 retry share the budget from entry to this read.
+        var searchStartedAt = Stopwatch.GetTimestamp();
         var query = FriendsReader.ParseQuery(payload);
         var session = RequireRelaySession(context);
         var generation = Generation;
@@ -57,18 +86,21 @@ internal sealed partial class ScmAccountBridgeHost
             var result = await SendRelayRequestAsync(session,
                 (active, ct) => query is not null && active.Scm is { } scm
                     ? reader.ReadScmSearchAsync(active.AccessToken, query, (q, cancellation) => _oauth.SearchParticipantsAsync(scm, q, cancellation),
-                        ct, FriendScope(context, generation), CurrentSearch)
+                        ct, FriendScope(context, generation), CurrentSearch, searchStartedAt: searchStartedAt)
                     : query is null && active.Scm is { } directoryScm
-                        ? reader.ReadScmDirectoryAsync(active.AccessToken, (id, cancellation) => _oauth.ReadFriendIdentityAsync(directoryScm, id, cancellation),
+                        ? reader.ReadScmDirectoryAsync(active.AccessToken, (id, cancellation) => _friendIdentities.ReadAsync(FriendScope(context, generation), id,
+                                (friend, ct2) => _oauth.ReadFriendIdentityAsync(directoryScm, friend, ct2), cancellation),
                             ct, FriendScope(context, generation), observe, CurrentSearch)
                         : reader.ReadAsync(active.AccessToken, query, ct, FriendScope(context, generation), observe, sharing: true), token);
             if (_disposed || generation != Generation) throw new BridgeStaleGenerationException(generation, Generation);
             RequireSameRelaySession(RequireRelaySession(context), result.ActiveSession);
             CommitSharingSession(session, result.ActiveSession);
             if (observe) PublishPlayerActivity(context, generation, sequence, Notifications.PlayerActivitySources.Friends(result.Result));
-            displayResult = result.Result;
+            displayResult = !UnifiedDirectEnabled ? result.Result : query is null
+                ? WithPreparedCoreChat(context, reader, result.ActiveSession.AccessToken, generation, result.Result)
+                : await WithCoreChatAsync(context, reader, result.ActiveSession.AccessToken, generation, result.Result, token);
             displayOutcome = OfflineFriendsReadOutcome.Success;
-            return result.Result;
+            return displayResult;
         }
         catch (ScmApiAuthenticationException)
         { displayOutcome = OfflineFriendsReadOutcome.Rejected; throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired); }
@@ -88,6 +120,7 @@ internal sealed partial class ScmAccountBridgeHost
 
     public async Task<object> ReadDirectMessagesAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token)
     {
+        if (UnifiedDirectEnabled) return await ReadUnifiedDirectAsync(context, payload, token);
         FriendsReader.ParseChatRead(payload);
         var session = RequireRelaySession(context); var generation = Generation;
         if (_credentialTemporarilyUnavailable && !_reauthorizationRequired)
@@ -107,6 +140,7 @@ internal sealed partial class ScmAccountBridgeHost
 
     public async Task<object> MarkDirectMessagesReadAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token)
     {
+        if (UnifiedDirectEnabled) return await MarkUnifiedDirectReadAsync(context, payload, token);
         FriendsReader.ParseChatMarkRead(payload);
         var session = RequireRelaySession(context); var generation = Generation;
         if (_credentialTemporarilyUnavailable && !_reauthorizationRequired)
@@ -129,6 +163,7 @@ internal sealed partial class ScmAccountBridgeHost
 
     public async Task<object> SendDirectMessageAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token)
     {
+        if (UnifiedDirectEnabled) return await SendUnifiedDirectAsync(context, payload, token);
         FriendsReader.ParseChatSend(payload);
         var session = RequireRelaySession(context); var generation = Generation;
         if (_credentialTemporarilyUnavailable && !_reauthorizationRequired)
@@ -175,7 +210,9 @@ internal sealed partial class ScmAccountBridgeHost
                     active.Scm is { } scm ? (q, cancellation) => _oauth.SearchParticipantsAsync(scm, q, cancellation) : null), token);
             Current();
             _session = result.ActiveSession.Scm;
-            displayResult = result.Result.Directory;
+            displayResult = result.Result.Directory is { } directory && UnifiedDirectEnabled
+                ? await WithCoreChatAsync(context, reader, result.ActiveSession.AccessToken, generation, directory, token)
+                : result.Result.Directory;
             displayOutcome = result.Result.Status switch {
                 "accepted" when displayResult is not null => OfflineFriendsReadOutcome.ConfirmedWrite,
                 "rejected" when result.Result.Error is "busy" or "rateLimited" or "cooldown" or "tooManyPending" or "rejected"
@@ -183,7 +220,7 @@ internal sealed partial class ScmAccountBridgeHost
                 "rejected" when result.Result.Error is "identityUnavailable" or "forbidden" => OfflineFriendsReadOutcome.Rejected,
                 _ => OfflineFriendsReadOutcome.Abandoned
             };
-            return result.Result;
+            return result.Result with { Directory = displayResult };
         } catch (ScmApiAuthenticationException) {
             displayOutcome = OfflineFriendsReadOutcome.Rejected;
             throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired);

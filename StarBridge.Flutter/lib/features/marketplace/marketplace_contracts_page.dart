@@ -1,6 +1,10 @@
+import 'marketplace_control_label.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_change_text.dart';
+import 'marketplace_copy.dart' show marketTextN;
 
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/styles/marketplace_palette.dart';
@@ -42,7 +46,12 @@ class _ContractsState extends State<MarketplaceContractsPage> {
     final port = widget.market.port;
     if (port is MarketplaceContractsPort &&
         (port as MarketplaceContractsPort).contractsSupported) {
-      c = MarketplaceContractsController(port as MarketplaceContractsPort);
+      final market = widget.market, account = widget.market.contextRevision;
+      c = MarketplaceContractsController(port as MarketplaceContractsPort,
+          pendingWrites: market.contractPendingWrites,
+          onReceipt: (receipt) {
+            if (account == market.contextRevision) market.trades.acknowledgeWrite(receipt);
+          });
       unawaited(c!.loadPublic());
       unawaited(c!.loadMine('created'));
       unawaited(c!.loadMine('participated'));
@@ -104,6 +113,12 @@ class _ContractsState extends State<MarketplaceContractsPage> {
             'n': '${contracts.attention}${contracts.attentionIncomplete ? '+' : ''}',
           })),
           const SizedBox(height: 8),
+          for (final write in contracts.pendingCreates)
+            MarketplacePendingActions(
+              label: ((write.input['contract'] as Map?)?['title'])?.toString(),
+              onCheck: contracts.acting == null ? () => contracts.inspectUnknownCreate(write) : null,
+              onAbandon: () => contracts.abandonUncertainWrite(write),
+            ),
           Expanded(
             child: view == 0
                 ? _public(context, contracts)
@@ -196,11 +211,17 @@ class _ContractsState extends State<MarketplaceContractsPage> {
             ),
             const SizedBox(height: 12),
             Expanded(
-              child: _states(
+              child: MarketMotionCollection<MarketRow>(
+                rows: sorted,
+                identity: (row) => row['id']!,
+                replaces: (row) => row['replaces'],
+      pending: (row) => row['pending'] == true,
+                builder: (context, shown, motion) => _states(
                 context,
                 contracts.public,
+                visible: shown.isNotEmpty,
                 retry: contracts.loadPublic,
-                child: sorted.isEmpty ? Column(
+                child: shown.isEmpty ? Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(contractText(context, '这一页没有符合条件的合约')),
@@ -212,7 +233,7 @@ class _ContractsState extends State<MarketplaceContractsPage> {
                       key: const Key('market-contracts-more'),
                       onPressed: contracts.public.more && !contracts.public.loading
                           ? () => contracts.loadPublic(more: true) : null,
-                      child: Text(contractText(context, '加载更多'))),
+                      child: MarketControlLabel(contractText(context, contracts.public.loading ? 'processing' : contracts.public.more ? '加载更多' : 'lastPage'), reserve: [contractText(context, 'processing'), contractText(context, '加载更多'), contractText(context, 'lastPage')])),
                   ],
                 ) : GridView(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -222,12 +243,12 @@ class _ContractsState extends State<MarketplaceContractsPage> {
                     mainAxisSpacing: 14,
                   ),
                   children: [
-                    for (final row in sorted)
-                      ContractCard(row, onOpen: () => _open(row)),
+                    for (final row in shown)
+                      motion.wrap(row, ContractCard(row, onOpen: () => _open(row))),
                   ],
                 ),
                 more: () => contracts.loadPublic(more: true),
-              ),
+              )),
             ),
           ],
         );
@@ -333,6 +354,13 @@ class _ContractsState extends State<MarketplaceContractsPage> {
 
   Widget _mine(BuildContext context, MarketplaceContractsController contracts) {
     final list = view == 1 ? contracts.created : contracts.participated;
+    return MarketMotionCollection<MarketRow>(
+      key: ValueKey(view),
+      rows: list.rows,
+      identity: (row) => row['id']!,
+      replaces: (row) => row['replaces'],
+          pending: (row) => row['pending'] == true,
+      builder: (context, shown, motion) {
     final groups = <(String, List<MarketRow>)>[
       for (final (label, states) in [
         ('招募中', {1}),
@@ -343,7 +371,7 @@ class _ContractsState extends State<MarketplaceContractsPage> {
         (
           label,
           [
-            for (final row in list.rows)
+            for (final row in shown)
               if (states.contains((row['status'] as num?)?.toInt())) row,
           ],
         ),
@@ -351,6 +379,7 @@ class _ContractsState extends State<MarketplaceContractsPage> {
     return _states(
       context,
       list,
+      visible: shown.isNotEmpty,
       retry: () => contracts.loadMine(view == 1 ? 'created' : 'participated'),
       more: () => contracts.loadMine(
         view == 1 ? 'created' : 'participated',
@@ -375,7 +404,7 @@ class _ContractsState extends State<MarketplaceContractsPage> {
               child: Column(
                 children: [
                   for (final row in rows)
-                    ContractRow(row, mine: view == 1, onOpen: () => _open(row)),
+                    motion.wrap(row, ContractRow(row, mine: view == 1, onOpen: () => _open(row))),
                 ],
               ),
             ),
@@ -383,6 +412,8 @@ class _ContractsState extends State<MarketplaceContractsPage> {
           ],
         ],
       ),
+    );
+      },
     );
   }
 
@@ -392,11 +423,12 @@ class _ContractsState extends State<MarketplaceContractsPage> {
     required VoidCallback retry,
     required VoidCallback more,
     required Widget child,
+    bool visible = false,
   }) {
     if (list.failed && marketplaceNeedsLogin(list.error)) {
       return MarketplaceAuthNotice(list.error, login: widget.market.login);
     }
-    if (list.rows.isEmpty) {
+    if (list.rows.isEmpty && !visible) {
       if (list.loading) {
         return const Align(
           alignment: Alignment.topCenter,
@@ -510,6 +542,8 @@ class ContractCard extends StatelessWidget {
       contractText(context, '名额 {n}', {
         'n': '${row['taken'] ?? 0} / ${row['slots'] ?? '—'}',
       }),
+      if (row['applications'] != null)
+        marketTextN(context, 'instantApplications', row['applications']!),
       contractText(context, '信誉 ≥ {n}', {'n': '${row['minReputation'] ?? 0}'}),
       if (row['location'] != null) '${row['location']}',
       contractRemaining(context, row['expireTime']),
@@ -549,7 +583,7 @@ class ContractCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              Text(
+              MarketChangeText(
                 '${row['title'] ?? ''}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -562,8 +596,8 @@ class ContractCard extends StatelessWidget {
               const SizedBox(height: 8),
               SizedBox(height: 22, child: ContractReward(row)),
               const SizedBox(height: 6),
-              Text(
-                facts,
+              MarketChangeText(
+                facts, numeric: true,
                 maxLines: 1,
                 overflow: fadeOverflow(context),
                 softWrap: false,
@@ -641,8 +675,8 @@ class ContractPerson extends StatelessWidget {
         ],
         if (reputation != null) ...[
           const SizedBox(width: 6),
-          Text(
-            '★ $reputation',
+          MarketChangeText(
+            '★ $reputation', numeric: true,
             style: TextStyle(fontSize: 11, color: t.colors.textSecondary),
           ),
         ],
@@ -728,7 +762,7 @@ class ContractRow extends StatelessWidget {
             SizedBox(width: 120, child: ContractReward(row, size: 14)),
             SizedBox(
               width: 120,
-              child: Text(
+              child: MarketChangeText(
                 contractStatusLabel(context, status),
                 textAlign: TextAlign.right,
                 style: TextStyle(

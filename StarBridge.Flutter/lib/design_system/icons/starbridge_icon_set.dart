@@ -215,6 +215,11 @@ abstract final class StarBridgeIconSet {
           family: StarBridgeIconFamily.system,
           matchTextDirection: true,
         ),
+        StarBridgeIconSemantic.back => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.back,
+          family: StarBridgeIconFamily.system,
+          matchTextDirection: true,
+        ),
         StarBridgeIconSemantic.windowMinimize => const StarBridgeIconGlyph(
           semantic: StarBridgeIconSemantic.windowMinimize,
           family: StarBridgeIconFamily.system,
@@ -235,8 +240,36 @@ abstract final class StarBridgeIconSet {
           semantic: StarBridgeIconSemantic.pending,
           family: StarBridgeIconFamily.system,
         ),
+        StarBridgeIconSemantic.inventory => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.inventory,
+          family: StarBridgeIconFamily.identity,
+        ),
+        StarBridgeIconSemantic.columns => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.columns,
+          family: StarBridgeIconFamily.identity,
+        ),
+        StarBridgeIconSemantic.celebration => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.celebration,
+          family: StarBridgeIconFamily.identity,
+        ),
+        StarBridgeIconSemantic.category => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.category,
+          family: StarBridgeIconFamily.identity,
+        ),
+        StarBridgeIconSemantic.points => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.points,
+          family: StarBridgeIconFamily.system,
+        ),
+        StarBridgeIconSemantic.quiet => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.quiet,
+          family: StarBridgeIconFamily.system,
+        ),
         StarBridgeIconSemantic.menuDown => const StarBridgeIconGlyph(
           semantic: StarBridgeIconSemantic.menuDown,
+          family: StarBridgeIconFamily.system,
+        ),
+        StarBridgeIconSemantic.menu => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.menu,
           family: StarBridgeIconFamily.system,
         ),
       };

@@ -1,14 +1,19 @@
+import 'marketplace_control_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../common/dialog_fixed_feedback.dart';
 import 'marketplace_contracts_controller.dart';
+import 'marketplace_copy.dart';
+import 'marketplace_recovery.dart';
 import 'marketplace_contracts_copy.dart';
 import 'marketplace_trade_feedback.dart';
 import 'marketplace_trade_style.dart';
 import 'marketplace_widgets.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// 发布合约 (approved preview): the same dialog look as publishing a listing.
 /// SCM's own limits are checked here and again by the Host; the contract is
@@ -97,7 +102,7 @@ class _PublishState extends State<_PublishDialog> {
         'requirements': ?text(requirements),
         'expireTime': DateTime.now().add(deadline).millisecondsSinceEpoch,
       },
-    });
+    }, deadline);
     if (!mounted) return;
     if (ok) {
       dismissStarBridgeDialog<void>(
@@ -108,7 +113,9 @@ class _PublishState extends State<_PublishDialog> {
     }
     setState(() {
       sending = false;
-      error = contractText(context, 'SCM 未接受这个操作，详情已按 SCM 的最新状态刷新。');
+      error = widget.c.resultUnknown
+          ? recoveryText(context, '上一次的结果还在确认中')
+          : marketText(context, 'contractWriteRejected');
     });
   }
 
@@ -157,6 +164,7 @@ class _PublishState extends State<_PublishDialog> {
         isDense: true,
         counterText: '',
       ),
+      contextMenuBuilder: starBridgeTextContextMenu,
     );
     Widget chips(
       String group,
@@ -180,8 +188,8 @@ class _PublishState extends State<_PublishDialog> {
       title: Text(contractText(context, '发布合约')),
       content: SizedBox(
         width: 560,
-        child: SingleChildScrollView(
-          child: Column(
+        child: DialogFormWithFeedback(
+          form: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               row(
@@ -292,16 +300,18 @@ class _PublishState extends State<_PublishDialog> {
                   ],
                 ),
               ),
-              if (error != null)
-                Align(
-                  alignment: Alignment.centerLeft,
+            ],
+          ),
+          feedback: error == null
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     error!,
+                    key: const Key('market-contract-publish-error'),
                     style: TextStyle(fontSize: 12, color: t.colors.danger),
                   ),
                 ),
-            ],
-          ),
         ),
       ),
       actions: [
@@ -315,12 +325,25 @@ class _PublishState extends State<_PublishDialog> {
             child: Text(contractText(context, '取消')),
           ),
         ),
+        if (widget.c.lastPendingCreate case final write?)
+          if (widget.c.pendingCreates.contains(write))
+            MarketplacePendingActions(
+              onCheck: sending ? null : () async {
+                final confirmed = await widget.c.inspectUnknownCreate(write);
+                if (confirmed && context.mounted) Navigator.of(context).pop();
+              },
+              onAbandon: sending ? null : () => setState(() {
+                widget.c.abandonUncertainWrite(write);
+                error = recoveryText(context, '可能已经提交，请先到列表核对');
+              }),
+            ),
         marketButtonAction(
           key: const Key('market-contract-publish-submit'),
           FilledButton(
             style: tradePrimaryStyle(context),
             onPressed: sending ? null : _submit,
-            child: Text(contractText(context, '发布合约')),
+            child: MarketControlLabel(contractText(context, sending ? 'publishing' : '发布合约'),
+              reserve: [contractText(context, 'publishing'), contractText(context, '发布合约')]),
           ),
         ),
       ],

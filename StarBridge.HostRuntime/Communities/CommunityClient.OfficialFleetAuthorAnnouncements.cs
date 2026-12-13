@@ -14,8 +14,11 @@ internal sealed partial class CommunityClient
         Author = item.Author with { Callsign = "", GameId = "", RoleTitle = "", RoleColor = "#9DAAB3", HasAvatar = false, Avatar = null },
         Editor = item.Editor with { Callsign = "", GameId = "", RoleTitle = "", RoleColor = "#9DAAB3", HasAvatar = false, Avatar = null }
     };
-    private async Task<OfficialAnnouncementRead> ReadOfficialAnnouncementAuthors(string bearer, Target target, JsonElement body, string scope, int offset, long? expectedRevision, CancellationToken token)
+    private async Task<OfficialAnnouncementRead> ReadOfficialAnnouncementAuthors(string bearer, Target target, JsonElement body, string scope, int offset, long? expectedRevision, Action current, CancellationToken token)
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var displayEpoch = CaptureOfficialChatDisplayEpoch(scope);
+        current(); token.ThrowIfCancellationRequested();
         var known = new List<(string Reference, AnnouncementTarget Address)>(); var refresh = false;
         foreach (var value in body.GetProperty("observeAnnouncementRefs").EnumerateArray())
         {
@@ -23,18 +26,8 @@ internal sealed partial class CommunityClient
             if (!_announcementTargets.TryGetValue(reference, out var address)) { refresh = true; continue; }
             if (address.Code != target.Code || address.Scope != scope || !address.OfficialFleet) throw Invalid(); known.Add((reference, address));
         }
-        var source = "officialFleet:" + target.Code["OFFICIALFLEET:".Length..];
-        var root = await OfficialAuthorJson(bearer, "/api/official-fleets/announcements/read", new
-        {
-            schemaVersion = 2,
-            sourceRef = source,
-            fleetCode = target.Code,
-            mode = "page",
-            offset,
-            expectedRevision,
-            observedAnnouncements = known.Select(row => new { announcementId = row.Address.Record.Id, revision = row.Address.Record.Revision }).ToArray()
-        }, 400 * 1024, token);
-        if (root.ValueKind != JsonValueKind.Object || Number(root, "schemaVersion", 2, 2) != 2 || Text(root, "sourceRef", 64) != source) throw Invalid();
+        var root = await ReadOfficialAnnouncementPageEnvelopeAsync(bearer, target.Code, offset, expectedRevision,
+            known.Select(row => (row.Address.Record.Id, row.Address.Record.Revision)), token);
         var page = root.GetProperty("page"); var wrappers = Rows(page, "history", 20).ToList();
         if (page.GetProperty("current").ValueKind != JsonValueKind.Null) wrappers.Add(page.GetProperty("current"));
         var expected = new HashSet<string>(StringComparer.Ordinal);
@@ -64,19 +57,41 @@ internal sealed partial class CommunityClient
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException or AccountBridgeHostException) { valid = false; refresh = true; }
         var identities = valid ? AuthorIdentities(root, expected) : new Dictionary<string, OfficialAuthorObservation>();
+        current(); token.ThrowIfCancellationRequested();
+        RecordRevokedOfficialChatAuthors(scope, displayEpoch, started, identities);
         if (!valid) { refresh = true; updates = updates.Select(row => row with { Found = false }).ToArray(); }
         var read = new OfficialAnnouncementRead(page, identities, updates, refresh);
-        return await ReauthorizeOfficialAnnouncement(bearer, target, read, token);
+        return await ReauthorizeOfficialAnnouncement(bearer, target, read, displayEpoch, current, token);
     }
+    private async Task<JsonElement> ReadOfficialAnnouncementPageEnvelopeAsync(string bearer, string code, int offset,
+        long? expectedRevision, IEnumerable<(string Id, int Revision)> observed, CancellationToken token)
+    {
+        var source = "officialFleet:" + code["OFFICIALFLEET:".Length..];
+        var root = await OfficialAuthorJson(bearer, "/api/official-fleets/announcements/read", new
+        {
+            schemaVersion = 2,
+            sourceRef = source,
+            fleetCode = code,
+            mode = "page",
+            offset,
+            expectedRevision,
+            observedAnnouncements = observed.Select(item => new { announcementId = item.Id, revision = item.Revision }).ToArray()
+        }, 400 * 1024, token);
+        if (root.ValueKind != JsonValueKind.Object || Number(root, "schemaVersion", 2, 2) != 2 ||
+            Text(root, "sourceRef", 64) != source) throw Invalid();
+        return root;
+    }
+
     private void ApplyOfficialPerson(JsonObject person, OfficialAuthorObservation? observation, bool preserveLapsedVisible = false)
     {
         var visible = observation?.Current(_identityClock.GetUtcNow()) == true;
-        if (!visible) person["memberRef"] = null;
+        if (!visible || !observation!.ProfileEntryAllowed) person["memberRef"] = null;
         // Chat detail may carry a lapsed display observation, never a member permission.
         visible |= preserveLapsedVisible && observation?.State == "visible";
         person["callsign"] = visible ? observation!.Callsign : ""; person["gameId"] = ""; person["roleTitle"] = ""; person["roleColor"] = "#9DAAB3";
         person["hasAvatar"] = visible && observation!.AvatarVersion is not null; person["avatarVersion"] = visible ? observation!.AvatarVersion : null;
         person["identityState"] = visible ? "visible" : observation?.State == "hidden" ? "hidden" : "unavailable";
+        if (visible && !observation!.ProfileEntryAllowed) person["profileEntryAllowed"] = false;
         person["identityVersion"] = visible ? observation!.IdentityVersion : null;
         person["identityObservedAtUtc"] = visible ? JsonValue.Create(observation!.Observed) : null;
         person["identityValidUntilUtc"] = visible ? JsonValue.Create(observation!.Until) : null;

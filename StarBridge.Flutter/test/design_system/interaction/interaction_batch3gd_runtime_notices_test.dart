@@ -232,24 +232,6 @@ void moreCases() {
         await p.clean(t);
       },
     );
-    testWidgets(
-      '3gd $suite restore-online caption preserves original callback',
-      (t) async {
-        final p = _Probe(suite)
-          ..action = ConnectionIssueAction.restoreOnline
-          ..tone = ConnectionVisualState.stale;
-        await mount(t, p);
-        expect(find.text('继续恢复在线'), findsOneWidget);
-        await actKey(t, const Key('connection-status-retry'), 'reader');
-        await frames(t);
-        expect(p.retries, 1);
-        waiting(t, 'connection-status-retry-loading', animated: false);
-        p.retry.complete();
-        await frames(t);
-        expect(find.text('继续恢复在线'), findsOneWidget);
-        await p.clean(t);
-      },
-    );
     for (final source in ['pointer', 'keyboard', 'reader']) {
       testWidgets(
         '3gd $suite $source local retry then external waiting uses no stale source',

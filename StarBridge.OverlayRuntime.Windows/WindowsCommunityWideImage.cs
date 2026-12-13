@@ -10,18 +10,31 @@ public static class WindowsCommunityWideImage
 {
     public const int MaximumBytes = 2 * 1024 * 1024;
 
+    public const string PreviewPrefix = "data:image/jpeg;base64,";
+    // Same budget as a crop result: 2 MiB of JPEG as a base64 data URL.
+    public const int MaximumPreviewLength = 2796236;
+
+    /// <summary>
+    /// Display-only preview for the crop dialog. The longest side is at most
+    /// 2048 px so a wide dialog on a high-DPI screen is not upscaled; the crop
+    /// itself always reads the retained original, never this preview.
+    /// </summary>
     public static string Preview(BitmapSource image)
     {
-        for (var dimension = 1024; dimension >= 64; dimension /= 2)
+        for (var dimension = 2048; dimension >= 64; dimension /= 2)
         {
             var scale = Math.Min(1, (double)dimension / Math.Max(image.PixelWidth, image.PixelHeight));
+            // Resize draws on white, so the JPEG carries no alpha or hidden RGB.
             var resized = Resize(image, Math.Max(1, (int)(image.PixelWidth * scale)), Math.Max(1, (int)(image.PixelHeight * scale)));
-            using var stream = new MemoryStream();
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(resized));
-            encoder.Save(stream);
-            var data = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
-            if (data.Length <= 700000) return data;
+            foreach (var quality in new[] { 90, 80 })
+            {
+                using var stream = new MemoryStream();
+                var encoder = new JpegBitmapEncoder { QualityLevel = quality };
+                encoder.Frames.Add(BitmapFrame.Create(resized));
+                encoder.Save(stream);
+                var data = PreviewPrefix + Convert.ToBase64String(stream.ToArray());
+                if (data.Length <= MaximumPreviewLength) return data;
+            }
         }
         throw new InvalidDataException();
     }

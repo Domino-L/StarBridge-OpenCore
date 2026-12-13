@@ -19,8 +19,7 @@ internal sealed record OverlayWorkspacePresetSnapshot(
 internal sealed record OverlayWorkspaceHotkeySnapshot(
     string Binding,
     bool Enabled,
-    string RuntimeState,
-    bool? UseRegisteredHotkey = null);
+    string RuntimeState);
 
 internal sealed record OverlayWorkspaceReadResult(
     int SchemaVersion,
@@ -35,7 +34,9 @@ internal sealed record OverlayWorkspaceReadResult(
     bool RemovedOrganizationBindings = false,
     bool SourcePresetsEnabled = false,
     // 0.7.3 overlay v2: the earlier overlay was used here and the "settings reset" line is unseen.
-    bool VisorSwitchNotice = false);
+    bool VisorSwitchNotice = false,
+    // 0.7.4 W5: this user's earlier 夜影 was switched to the new 夜影 and the one-time line is unseen.
+    bool NightShadowNotice = false, bool VerdictNotice = false);
 
 internal enum OverlayWorkspaceMutationKind
 {

@@ -4,7 +4,7 @@ namespace StarBridge.HostRuntime;
 
 // One borrowed connection owns transport event ordering across actual domain
 // owners. Sequence is freshness only: generation, context and payload stay exact.
-internal sealed class BridgeConnectionWriter(IBridgeConnection connection) : IDisposable
+internal sealed partial class BridgeConnectionWriter(IBridgeConnection connection) : IDisposable
 {
     private readonly SemaphoreSlim _writer = new(1, 1);
     private long _sequence;
@@ -13,6 +13,7 @@ internal sealed class BridgeConnectionWriter(IBridgeConnection connection) : IDi
         await _writer.WaitAsync(token).ConfigureAwait(false);
         try
         {
+            if (await TrySendActivityAsync(connection, envelope, token).ConfigureAwait(false)) return;
             if (envelope.MessageType == BridgeMessageTypes.Event)
                 envelope = envelope with { Sequence = checked(++_sequence) };
             await connection.SendAsync(envelope, token).ConfigureAwait(false);

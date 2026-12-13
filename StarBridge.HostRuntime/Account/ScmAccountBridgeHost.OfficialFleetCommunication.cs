@@ -9,7 +9,8 @@ internal sealed partial class ScmAccountBridgeHost
     public Task<object> OfficialFleetCommunicationAsync(BridgeAccountContext context, JsonElement body, CancellationToken token) =>
         ObserveOfficialAnnouncement(OfficialAnnouncementStage(body), () => OfficialFleetCommunicationCoreAsync(context, body, token));
 
-    private async Task<object> OfficialFleetCommunicationCoreAsync(BridgeAccountContext context, JsonElement body, CancellationToken token)
+    private async Task<object> OfficialFleetCommunicationCoreAsync(BridgeAccountContext context, JsonElement body, CancellationToken token,
+        bool overlayChat = false)
     {
         _ = RequireSession(context); // Official facts never use a legacy session.
         var session = RequireRelaySession(context);
@@ -46,6 +47,9 @@ internal sealed partial class ScmAccountBridgeHost
                 _ = RequireSession(context);
                 RequireSameRelaySession(RequireRelaySession(context), session);
             }
+            async Task<object> ReadOverlayChat(string bearer, CancellationToken ct) =>
+                await client.ReadOverlayFleetChatAsync(bearer, payload, scope, Current, ct, JsonSerializer.Serialize(context));
+
             Current();
             if (action == "open")
             {
@@ -61,6 +65,7 @@ internal sealed partial class ScmAccountBridgeHost
                 "chatAuthorRenewal" => client.ReadChatAuthorRenewalAsync(active.AccessToken, payload, scope, Current, ct, JsonSerializer.Serialize(context)),
                 "sendChat" => client.SendChatAsync(active.AccessToken, payload, scope, Current, ct),
                 "markChatRead" => client.MarkChatReadAsync(active.AccessToken, payload, scope, Current, ct),
+                "chat" when overlayChat => ReadOverlayChat(active.AccessToken, ct),
                 _ => client.ReadChatAsync(active.AccessToken, payload, scope, Current, ct, JsonSerializer.Serialize(context)),
             }, token);
             Current();

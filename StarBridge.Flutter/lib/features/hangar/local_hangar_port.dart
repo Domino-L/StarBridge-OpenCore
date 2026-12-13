@@ -1,16 +1,8 @@
 import '../../shared/ships/ship_reviewed_display.dart';
 
-/// Reads the Host's `yyyy-MM-dd` pledge date as a local calendar date.
-DateTime? parseAcquiredOn(Object? value) {
-  if (value is! String) return null;
-  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(value);
-  if (match == null) return null;
-  final year = int.parse(match[1]!), month = int.parse(match[2]!);
-  final day = int.parse(match[3]!);
-  if (year <= 1 || month < 1 || month > 12 || day < 1) return null;
-  final date = DateTime(year, month, day);
-  return date.month == month && date.day == day ? date : null;
-}
+import 'local_hangar_log_data.dart';
+
+export 'local_hangar_log_data.dart' show parseAcquiredOn;
 
 class LocalHangarShip {
   const LocalHangarShip({
@@ -24,6 +16,8 @@ class LocalHangarShip {
     this.addedAt,
     this.acquiredOn,
     this.removedAt,
+    this.logFacts,
+    this.fromLog = false,
     this.catalogId,
     this.category,
     this.sizeClass,
@@ -35,9 +29,14 @@ class LocalHangarShip {
     this.isFavorite = false,
     this.nickname,
     this.notes,
+    this.officialName,
+    this.imageScope,
   });
   final String id, title;
-  final String? nickname, notes;
+  final String? nickname, notes, officialName;
+
+  /// `catalog` when others only see the catalog image; null for own image.
+  final String? imageScope;
   final String? liner, cn, tw, size;
 
   /// The catalog's maker, in the catalog's English spelling.
@@ -50,6 +49,9 @@ class LocalHangarShip {
   /// time; null when RSI showed none (user 11-12: never the import time).
   final DateTime? acquiredOn;
   final DateTime? removedAt;
+  final LocalHangarLogFacts? logFacts;
+  final bool fromLog;
+  DateTime? get currentAcquiredOn => logFacts?.currentSince ?? acquiredOn;
   String get modelKey => catalogId?.trim().isNotEmpty == true
       ? 'catalog:${catalogId!.trim().toLowerCase()}'
       : 'name:${title.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase()}';
@@ -112,6 +114,7 @@ bool isRecoverableLocalHangarRead(Object error) =>
     const {
       'bridge.timeout',
       'bridge.disconnected',
+      'hangar.read_timeout',
       'hangar.read_unavailable',
       'hangar.storage_busy',
       'hangar.unavailable',

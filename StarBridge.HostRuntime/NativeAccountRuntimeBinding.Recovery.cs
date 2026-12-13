@@ -35,11 +35,11 @@ public sealed partial class NativeAccountRuntimeBinding
                 !CanRestore(stopped, localGeneration) ||
                 !_root.HasCurrentFirstUseLocalSources(localGeneration)) return false;
             var restored = new Slot(_root);
-            restored.Handler = envelope => Publish(restored, envelope);
-            restored.Subscribe();
+            SubscribeSlot(restored);
             _current = restored;
             _pending = null;
             _preparation = null;
+            NotifyPointsOwnershipChanged(restored);
             return true;
         }
     }

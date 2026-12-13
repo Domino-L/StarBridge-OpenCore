@@ -267,7 +267,10 @@ internal static class BackgroundRetirementTests
         using var temp = new Temp(); ConfigureActivity(temp.Root); using var sink = new DesktopSink();
         var original = SHA256.HashData(File.ReadAllBytes(Path.Combine(temp.Root, "notification.settings.json")));
         var known = true;
-        using var module = new PlayerActivityRuntime(temp.Root, () => 1, sink, () => new(known, true, false, false));
+        // 0.7.4 #67/#68: the game edge normally settles for 20 seconds.
+        // This fixture isolates retirement of immediate and retried native submissions.
+        using var module = new PlayerActivityRuntime(temp.Root, () => 1, sink, () => new(known, true, false, false))
+            { GameSettle = TimeSpan.Zero };
         await module.ObserveAsync(Observation(1, "online"));
         Task observation;
         if (retry) { known = false; observation = module.ObserveAsync(Observation(2, "inGame")); await observation; known = true; }
@@ -285,7 +288,10 @@ internal static class BackgroundRetirementTests
     {
         ConfigureActivity(root); using var sink = new DesktopSink();
         var original = SHA256.HashData(File.ReadAllBytes(Path.Combine(root, "notification.settings.json")));
-        using var module = new PlayerActivityRuntime(root, () => host.Generation, sink, () => new(true, true, false, false));
+        // 0.7.4 #67/#68: bypass game settling to hold the native submission
+        // before testing the composed account stop and its drain order.
+        using var module = new PlayerActivityRuntime(root, () => host.Generation, sink, () => new(true, true, false, false))
+            { GameSettle = TimeSpan.Zero };
         Check(runtime.ConfigurePlayerActivity(module), "actual account composition installs its device observation owner");
         await module.ObserveAsync(Observation(1, "online", host.Generation));
         var output = module.ObserveAsync(Observation(2, "inGame", host.Generation));

@@ -9,7 +9,9 @@ import 'community_sharing_test.dart' show target;
 class JoinHangarFixture implements CommunityHangarSharingPort {
   int reads = 0, writes = 0;
   bool available = true;
+  int revision = 0;
   bool explicit = true;
+  final options = <String>{'A', 'B', 'C'};
   final selected = <String>{'A'};
   final events = StreamController<void>.broadcast();
   CommunityHangarSharingOutcome outcome = const CommunityHangarSharingOutcome(
@@ -28,8 +30,9 @@ class JoinHangarFixture implements CommunityHangarSharingPort {
       'editRef': reads.toRadixString(16).padLeft(32, '0'),
       'usesExplicitTargets': explicit,
       'maximumTargets': 64,
+      'version': revision.toRadixString(16).padLeft(64, '0'),
       'options': [
-        for (final code in ['A', 'B', 'C'])
+        for (final code in options)
           {
             'targetRef': (code.codeUnitAt(0) - 64)
                 .toRadixString(16)
@@ -51,6 +54,7 @@ class JoinHangarFixture implements CommunityHangarSharingPort {
     writes++;
     savedRefs = List.of(refs);
     if (outcome.status == 'accepted') {
+      revision++;
       selected.clear();
       for (final code in ['A', 'B', 'C']) {
         if (refs.contains(

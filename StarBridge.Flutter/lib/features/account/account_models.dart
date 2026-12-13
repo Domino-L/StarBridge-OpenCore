@@ -228,6 +228,7 @@ final class AccountHostSnapshot {
     this.cachedAt,
     this.retainedReadId,
     this.retainedPreviousReadId,
+    this.missingAuthorizationScopes = const [],
     this.supportsPreferenceWrite = false,
     this.supportsCacheClear = false,
   });
@@ -256,6 +257,7 @@ final class AccountHostSnapshot {
   final List<String> localeOptions;
   final List<AccountTimeZoneOption> timeZoneOptions;
 
+  final List<String> missingAuthorizationScopes;
   final bool supportsPreferenceWrite;
   final bool supportsCacheClear;
 
@@ -271,6 +273,7 @@ final class AccountHostSnapshot {
     List<AccountTimeZoneOption>? timeZoneOptions,
     bool? supportsPreferenceWrite,
     bool? supportsCacheClear,
+    List<String>? missingAuthorizationScopes,
   }) => AccountHostSnapshot(
     generation: generation,
     sessionState: sessionState,
@@ -284,6 +287,8 @@ final class AccountHostSnapshot {
     compatibility: compatibility ?? this.compatibility,
     localeOptions: localeOptions ?? this.localeOptions,
     timeZoneOptions: timeZoneOptions ?? this.timeZoneOptions,
+    missingAuthorizationScopes:
+        missingAuthorizationScopes ?? this.missingAuthorizationScopes,
     supportsPreferenceWrite:
         supportsPreferenceWrite ?? this.supportsPreferenceWrite,
     supportsCacheClear: supportsCacheClear ?? this.supportsCacheClear,
@@ -340,6 +345,7 @@ final class AccountDisplayHandoff {
 @immutable
 final class AccountProjection {
   const AccountProjection({
+    this.route,
     required this.sessionState,
     required this.operation,
     required this.generation,
@@ -354,6 +360,7 @@ final class AccountProjection {
     this.retainedReadId,
     this.retainedPreviousReadId,
     this.notice,
+    this.missingAuthorizationScopes = const [],
     this.supportsPreferenceWrite = false,
     this.supportsCacheClear = false,
     this.preparingDisplay = false,
@@ -373,6 +380,9 @@ final class AccountProjection {
       );
 
   final AccountSessionState sessionState;
+
+  /// Stable local persistence owner, never serialized into auxiliary windows.
+  final AccountRoute? route;
   final AccountOperation operation;
   final int generation;
   final AccountProfile? profile;
@@ -386,6 +396,7 @@ final class AccountProjection {
   final String? retainedReadId;
   final String? retainedPreviousReadId;
   final AccountNotice? notice;
+  final List<String> missingAuthorizationScopes;
   final bool supportsPreferenceWrite;
   final bool supportsCacheClear;
 
@@ -413,11 +424,21 @@ final class AccountProjection {
   bool get isLegacyAccount =>
       sessionState == AccountSessionState.legacySignedIn ||
       sessionState == AccountSessionState.legacyUnavailable;
+  bool get needsAuthorizationUpgrade =>
+      isSignedIn && missingAuthorizationScopes.isNotEmpty;
+  // A status read in flight never blocks an explicit sign-in (feedback 3):
+  // the sign-in supersedes it, including a first read that never settles.
   bool get canLogin =>
-      !isBusy &&
+      (!isBusy || operation == AccountOperation.refreshing) &&
       (isLegacyAccount ||
+          needsAuthorizationUpgrade ||
           sessionState == AccountSessionState.signedOut ||
-          sessionState == AccountSessionState.reauthorizationRequired);
+          sessionState == AccountSessionState.reauthorizationRequired ||
+          operation == AccountOperation.refreshing &&
+              sessionState == AccountSessionState.loading &&
+              // A remembered account being restored is never offered sign-in.
+              !preparingDisplay &&
+              retainedReadId == null);
   bool get canRetrySessionRestore =>
       !isBusy &&
       sessionState == AccountSessionState.credentialTemporarilyUnavailable;
@@ -480,6 +501,7 @@ final class AccountProjection {
                     AccountSessionState.loading &&
                 (operation ?? this.operation) != AccountOperation.none);
     return AccountProjection(
+      route: generation == null || generation == this.generation ? route : null,
       sessionState: sessionState ?? this.sessionState,
       operation: operation ?? this.operation,
       generation: generation ?? this.generation,
@@ -509,6 +531,12 @@ final class AccountProjection {
       timeZoneOptions: timeZoneOptions ?? this.timeZoneOptions,
       failure: clearFailure ? null : failure ?? this.failure,
       notice: clearNotice ? null : notice ?? this.notice,
+      missingAuthorizationScopes:
+          (generation == null || generation == this.generation) &&
+              (sessionState ?? this.sessionState) ==
+                  AccountSessionState.signedIn
+          ? missingAuthorizationScopes
+          : const [],
       supportsPreferenceWrite: supportsPreferenceWrite,
       supportsCacheClear: supportsCacheClear,
     );
@@ -521,6 +549,7 @@ final class AccountProjection {
     AccountNotice? notice,
   }) {
     return AccountProjection(
+      route: snapshot.route,
       sessionState: snapshot.sessionState,
       operation: operation,
       generation: snapshot.generation,
@@ -535,6 +564,7 @@ final class AccountProjection {
       timeZoneOptions: List.unmodifiable(snapshot.timeZoneOptions),
       failure: failure,
       notice: notice,
+      missingAuthorizationScopes: snapshot.missingAuthorizationScopes,
       supportsPreferenceWrite: snapshot.supportsPreferenceWrite,
       supportsCacheClear: snapshot.supportsCacheClear,
     );

@@ -468,11 +468,15 @@ void main() {
           suite,
           (key, value) => calls.add('$key:$value'),
         );
-        final tooltip = find.byWidgetPredicate(
-          (w) =>
-              w is StarBridgeTooltip && w.message == 'Long owner display name',
+        final tooltip = find.ancestor(
+          of: find.text('Long owner display name'),
+          matching: find.byType(StarBridgeTooltip),
         );
         expect(tooltip, findsOneWidget);
+        expect(
+          t.widget<StarBridgeTooltip>(tooltip).message,
+          '没有这位成员的标识，无法打开个人页',
+        );
         expect(
           find.descendant(
             of: tooltip,

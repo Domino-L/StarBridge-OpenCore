@@ -1,8 +1,12 @@
+import '../routing/chat_window_entry.dart';
 import '../../features/marketplace/marketplace_chat_controller.dart';
 import '../../features/marketplace/marketplace_port.dart';
 
 import 'dart:async';
 
+import 'conversation_draft_composition.dart';
+import '../social_windows/window_draft_authority.dart';
+import '../../features/settings/sharing_consent_view.dart';
 import '../../shared/remote_image_loader.dart';
 import '../../features/settings/image_cache_maintenance_controller.dart';
 import '../../shared/downloadable_image_cache.dart';
@@ -10,18 +14,13 @@ import 'remote_image_owner.dart';
 import 'app_composition_disposal.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/native_remote_image_disk_cache.dart';
-
 import '../../platform/window/taskbar_attention_binding.dart';
 import 'taskbar_attention_composition.dart';
 import 'friend_request_refresh.dart';
 import 'menu_sources_composition.dart';
-
 import 'app_feature_registry.dart';
 import '../menu_overlay/menu_friends_session.dart';
-import '../../features/common/bridge_user_interaction.dart';
-
-import 'package:flutter/foundation.dart';
-
+import 'user_interaction_composition.dart';
 import '../presence/connected_manual_presence.dart';
 import '../runtime/sharing_status_monitor.dart';
 import '../../features/account/account_models.dart';
@@ -76,7 +75,8 @@ import '../../features/overlay_settings/host_unavailable_overlay_settings_adapte
 import '../../features/overlay_settings/in_memory_overlay_settings_adapter.dart';
 import '../../features/overlay_settings/overlay_workspace_port.dart';
 import '../../features/party_rooms/party_rooms_module.dart';
-import '../../features/party_rooms/bridge_party_rooms_adapter.dart';
+import 'app_room_features.dart';
+import 'trade_chat_composition.dart';
 import '../../features/party_rooms/example_party_rooms_adapter.dart';
 import '../../features/personal_profile/in_memory_personal_profile_adapter.dart';
 import 'personal_profile_bridge_composition.dart';
@@ -86,6 +86,7 @@ import '../../features/settings/host_unavailable_notification_settings_adapter.d
 import '../../features/settings/host_unavailable_sync_privacy_adapter.dart';
 import '../../features/settings/in_memory_notification_settings_adapter.dart';
 import '../../features/settings/in_memory_sync_privacy_adapter.dart';
+import '../global_quiet/global_quiet_source.dart';
 import '../../features/settings/notification_settings_module.dart';
 import '../../features/settings/notification_audio_controller.dart';
 import '../../features/settings/continuous_play_controller.dart';
@@ -141,6 +142,7 @@ final class AppComposition {
     this.tradeChat,
     this.tradeChatPort,
     this.localPrivacy,
+    required this.globalQuiet,
     required this.notificationSettings,
     required this.notificationInbox,
     required this.applicationSupport,
@@ -150,7 +152,6 @@ final class AppComposition {
     this.directMessageRefresh,
     this.friendRequestRefresh,
     this.socialActivity,
-    this.directMessageRequests,
     this.notificationReminders = const Stream.empty(),
     required this.overlaySettings,
     required this.ownsPreferences,
@@ -164,12 +165,13 @@ final class AppComposition {
     required this.remoteImageOwner,
     required this.imageMaintenance,
   });
-
   final FeatureRegistry features;
   final WindowChromePort windowChrome;
   final ShellChromePort shellChrome;
   final AppPreferencesPort preferences;
   final AccountModule account;
+  WindowDraftAuthority get conversationDrafts =>
+      conversationDraftAuthority(account);
   final HandleMismatchModule handleMismatch;
   final PersonalProfileModule personalProfile;
   final OfficialFleetModule officialFleet;
@@ -189,20 +191,20 @@ final class AppComposition {
           controller: localPrivacy!,
           presence: manualPresence?.source.controller,
         );
+  final GlobalQuietSource globalQuiet;
   final NotificationSettingsModule notificationSettings;
   final NotificationInboxController notificationInbox;
-
-  /// 0.7.2 G9: the app-wide SCM trade chat, shared by the trading hall (its
-  /// count, 私信对方) and the messages page (交易消息). Live for the session.
   final MarketplaceChatController? tradeChat;
   final BridgeMarketplacePort? tradeChatPort;
+  Future<void> Function(Conversation)? openMessagesWindow;
+  Future<void> Function(OpenChatWindowIntent)? openChatWindow;
+  bool get unifiedDirectEnabled => tradeChat?.unified ?? false;
   DirectMessagesPort _createMessagesPort(String? Function() ownAvatar) {
     final port = _nativeHost == null
         ? UnavailableDirectMessages()
         : BridgeDirectMessages(_nativeHost.session, ownAvatar: ownAvatar);
     return directMessageRefresh?.borrow(port) ?? port;
   }
-
   DirectMessagesPort createWindowMessagesPort() => _createMessagesPort(
     () =>
         account.projection.value.profile?.avatarImageData ??
@@ -214,7 +216,6 @@ final class AppComposition {
   final DesktopNotificationPort? desktopNotifications;
   final DirectMessageRefresh? directMessageRefresh;
   final SocialActivity? socialActivity;
-  final ValueNotifier<int>? directMessageRequests;
   final Stream<LocalRoomReminder?> notificationReminders;
   final OverlaySettingsModule overlaySettings;
   final AccountShellChrome _accountShellChrome;
@@ -234,7 +235,7 @@ final class AppComposition {
   );
   late final userInteractions = _nativeHost == null
       ? null
-      : BridgeUserInteraction(_nativeHost.session);
+      : composeUserInteractions(_nativeHost.session, account.projection);
   DirectMessagesPort createUserMessages() =>
       _createMessagesPort(() => account.projection.value.profile?.avatarUrl);
   final BridgeGamePresence? gamePresence;
@@ -242,7 +243,6 @@ final class AppComposition {
   final GameplayTimeController? gameplayTime;
   final GameLogController? gameLog;
   final AppActivityPresence appActivity;
-
   Future<AccountActionResult> resolveAccountIssue() {
     if (account.projection.value.sessionState ==
         AccountSessionState.reauthorizationRequired) {
@@ -250,7 +250,6 @@ final class AppComposition {
     }
     return account.refresh();
   }
-
   factory AppComposition.forProductShell({
     required AppPreferencesPort preferences,
     MenuWindowLifetime? menuLifetime,
@@ -277,7 +276,6 @@ final class AppComposition {
       overlaySettingsPort: HostUnavailableOverlaySettingsAdapter(),
     );
   }
-
   factory AppComposition.forConnectedProduct({
     required NativeHostLease nativeHost,
     MenuWindowLifetime? menuLifetime,
@@ -299,7 +297,7 @@ final class AppComposition {
         inventoryOrigin: HangarReadOrigin.profile,
       ),
       officialFleetPort: BridgeOfficialFleetAdapter(nativeHost.session),
-      partyRoomsPort: BridgePartyRoomsAdapter(
+      partyRoomsPort: createAppRoomsPort(
         nativeHost.session,
         onReminder: notifications.onRoomReminder,
       ),
@@ -316,7 +314,6 @@ final class AppComposition {
       nativeHost: nativeHost,
     );
   }
-
   factory AppComposition.forShellReview({
     MenuWindowLifetime? menuLifetime,
     WindowChromePort? windowChrome,
@@ -373,7 +370,6 @@ final class AppComposition {
       overlayWorkspacePort: overlayWorkspacePort,
     );
   }
-
   factory AppComposition.forTest({
     required WindowChromePort windowChrome,
     MarketplacePort Function()? marketplacePortFactory,
@@ -386,6 +382,7 @@ final class AppComposition {
     AccountPort? accountPort,
     PersonalProfilePort? personalProfilePort,
     OfficialFleetPort? officialFleetPort,
+    OfficialFleetRallyController? officialFleetRally,
     PartyRoomsPort? partyRoomsPort,
     OfficialFleetOverviewPort? officialFleetOverviewPort,
     OfficialFleetMembersPort? officialFleetMembersPort,
@@ -395,12 +392,14 @@ final class AppComposition {
     OrganizationCommunicationFactory? officialFleetCommunicationFactory,
     SyncPrivacyPort? syncPrivacyPort,
     NotificationSettingsPort? notificationSettingsPort,
+    BridgeClientSession? inboxSession,
     OverlaySettingsPort? overlaySettingsPort,
     OverlayWorkspacePort? overlayWorkspacePort,
   }) {
     return AppComposition._withAdapters(
       windowChrome: windowChrome,
       officialFleetSharedShipsPort: officialFleetSharedShipsPort,
+      officialFleetRally: officialFleetRally,
       officialFleetHangarSharingPort: officialFleetHangarSharingPort,
       officialFleetCommunicationFactory: officialFleetCommunicationFactory,
       marketplacePortFactory: marketplacePortFactory,
@@ -436,9 +435,9 @@ final class AppComposition {
       overlaySettingsPort:
           overlaySettingsPort ?? InMemoryOverlaySettingsAdapter(),
       overlayWorkspacePort: overlayWorkspacePort,
+      inboxSession: inboxSession,
     );
   }
-
   factory AppComposition._withAdapters({
     MarketplacePort Function()? marketplacePortFactory,
     RemoteImageLoader? remoteImagesOverride,
@@ -451,6 +450,7 @@ final class AppComposition {
     required AccountPort accountPort,
     required PersonalProfilePort personalProfilePort,
     required OfficialFleetPort officialFleetPort,
+    OfficialFleetRallyController? officialFleetRally,
     PartyRoomsPort? partyRoomsPort,
     FriendsPort Function()? friendsPortFactory,
     CommunitiesPort Function()? communitiesPortFactory,
@@ -467,12 +467,13 @@ final class AppComposition {
     required OverlaySettingsPort overlaySettingsPort,
     OverlayWorkspacePort? overlayWorkspacePort,
     NativeHostLease? nativeHost,
+    BridgeClientSession? inboxSession,
   }) {
     final account = createAccountModule(accountPort);
-    unawaited(
-      account.initialize(),
-    ); // Claim the display root before feature reads.
-    final applicationSupport = composeApplicationSupport(nativeHost?.session);
+    bindConversationDrafts(account, preferences);
+    unawaited(account.initialize()); // Claim the display root first.
+    final session = nativeHost?.session;
+    final applicationSupport = composeApplicationSupport(session);
     final partyRooms = PartyRoomsModule(
       partyRoomsPort ?? UnavailablePartyRoomsPort(),
     );
@@ -480,14 +481,14 @@ final class AppComposition {
       personalProfilePort,
       onSaveSettled: () => unawaited(account.refresh()),
     );
-    // The lazy communication factory runs after composition has connected the
-    // existing mode owner; keep a single owner, never a second mode projection.
+    // Lazy factory: runs once the single existing mode owner is connected.
     ConnectedManualPresence? manualPresence;
     final officialFleet = createOfficialFleetModule(
       officialFleetPort,
       officialFleetOverviewPort,
       officialFleetMembersPort,
       officialFleetShipsPort,
+      rereadOnReconnect: true,
       communicationFactory:
           officialFleetCommunicationFactory ??
           (nativeHost == null
@@ -498,13 +499,12 @@ final class AppComposition {
                   connectionMode: manualPresence?.connectionMode,
                   ownProfile: () => account.projection.value.profile,
                 )),
-      // Rally reads count this client as online unless it shows invisible or
-      // offline (member board rule: manual offline is offline in the fleet).
-      rally: nativeHost == null
-          ? null
+      // The rally counts invisible and manually offline members as offline.
+      rally: session == null
+          ? officialFleetRally
           : OfficialFleetRallyController(
               BridgeOfficialFleetRallyPort(
-                nativeHost.session,
+                session,
                 onlineTrafficAllowed: () =>
                     manualPresence?.connectionMode.allowsOnlineTraffic ?? true,
               ),
@@ -512,19 +512,18 @@ final class AppComposition {
                 'presence.invisible',
                 'presence.offline',
               }.contains(manualPresence?.source.value.selfKey),
-              hotkeys: officialFleetRallyHotkeys(nativeHost.session),
+              hotkeys: officialFleetRallyHotkeys(session),
             ),
     );
     final syncPrivacy = createSyncPrivacyModule(syncPrivacyPort);
-    final localPrivacy = composeLocalPrivacy(
-      nativeHost?.session,
-      officialFleet,
-    );
+    final localPrivacy = composeLocalPrivacy(session, officialFleet);
+    final globalQuiet = GlobalQuietSource(nativeHost?.session);
     final notificationSettings = createNotificationSettingsModule(
       notificationSettingsPort,
     );
-    final notificationInbox = NotificationInboxController(nativeHost?.session)
-      ..start();
+    final notificationInbox = NotificationInboxController(
+      inboxSession ?? nativeHost?.session,
+    )..start();
     final notificationAudio = nativeHost == null
         ? null
         : NotificationAudioController(
@@ -558,6 +557,7 @@ final class AppComposition {
           : () => composeMenuNotices(
               port: notificationSettingsPort,
               settings: notificationSettings,
+              quiet: globalQuiet,
               account: account,
               preferences: preferences,
               session: nativeHost?.session,
@@ -615,15 +615,12 @@ final class AppComposition {
       manualPresence,
       localPrivacy,
     );
-    final tradeChatPort = nativeHost == null
-        ? null
-        : BridgeMarketplacePort(
-            nativeHost.session,
-            manualPresence?.connectionMode,
-          );
-    final tradeChat = tradeChatPort == null
-        ? null
-        : MarketplaceChatController(tradeChatPort);
+    late AppComposition composition;
+    final (:tradeChatPort, :tradeChat) = composeTradeChat(
+      nativeHost?.session,
+      manualPresence?.connectionMode,
+      (conversation) => openComposedConversation(composition, conversation),
+    );
     final (:sharedShips, :ownSharing) = composeOfficialFleetSharing(
       nativeHost?.session,
       officialFleet,
@@ -655,7 +652,13 @@ final class AppComposition {
         overlaySettings.scenes?.renameCommunity(code, name);
       },
       onWorkspaceFocused: overlaySettings.scenes?.focusCommunity,
+      activityImageCache: remoteImages.diskCache,
     );
+    bindSharingConsentViews(localPrivacy, [
+      nativeHost?.session,
+      communities.port,
+      ownSharing,
+    ], manualPresence?.source.controller);
     final imageMaintenance = ImageCacheMaintenanceController(
       nativeHost?.session,
       caches: [
@@ -680,14 +683,13 @@ final class AppComposition {
     unawaited(socialPrivacy?.initialize());
     unawaited(notificationSettings.initialize());
     unawaited(overlaySettings.initialize());
-    final directMessageRequests = ValueNotifier<int>(0);
     directMessageRefresh = nativeHost == null
         ? null
         : DirectMessageRefresh(
             BridgeDirectMessages(nativeHost.session),
             account.projection,
           );
-    return AppComposition._(
+    return composition = AppComposition._(
       accountShellChrome,
       features: createAppFeatureRegistry(
         account,
@@ -723,7 +725,6 @@ final class AppComposition {
           return directMessageRefresh?.borrow(port) ?? port;
         },
         applicationSupport,
-        directMessageRequests,
         directMessageRefresh?.unread,
         manualPresence?.source.controller,
         manualPresence?.connectionMode,
@@ -747,9 +748,9 @@ final class AppComposition {
       syncPrivacy: syncPrivacy,
       socialPrivacy: socialPrivacy,
       localPrivacy: localPrivacy,
+      globalQuiet: globalQuiet,
       notificationSettings: notificationSettings,
       applicationSupport: applicationSupport,
-      directMessageRequests: directMessageRequests,
       socialActivity: nativeHost == null
           ? null
           : SocialActivity(nativeHost.session),
@@ -788,7 +789,6 @@ final class AppComposition {
       handleMismatch: handleMismatch,
     );
   }
-
   void dispose() {
     disposeAppComposition(
       this,

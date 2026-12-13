@@ -12,10 +12,10 @@ import 'overlay_appearance_preview_page_test.dart' show Workspace;
 // 0.7.3 overlay v2 (user, 11-07): for users of the earlier overlay, the first visit
 // to the overlay settings says once that the overlay was upgraded and its settings are back to defaults.
 final class _Port implements OverlayWorkspacePort, OverlayVisorNoticePort {
-  _Port({required this.notice});
+  _Port({required this.notice, this.nightShadow = false});
   final _base = Workspace();
-  bool notice;
-  int dismissals = 0;
+  bool notice, nightShadow;
+  int dismissals = 0, nightShadowDismissals = 0;
   void Function()? onDismiss;
 
   @override
@@ -35,7 +35,20 @@ final class _Port implements OverlayWorkspacePort, OverlayVisorNoticePort {
       appearanceConfigurations: s.appearanceConfigurations,
       appearanceOptions: s.appearanceOptions,
       visorSwitchNotice: notice,
+      nightShadowNotice: nightShadow,
     );
+  }
+
+  int failNightShadowDismissals = 0;
+
+  @override
+  Future<void> dismissNightShadowNotice() async {
+    if (failNightShadowDismissals > 0) {
+      failNightShadowDismissals--;
+      throw StateError('host unavailable');
+    }
+    nightShadowDismissals++;
+    nightShadow = false;
   }
 
   @override
@@ -157,6 +170,75 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('overlay-visor-switch-notice')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    module.dispose();
+  });
+
+  // 0.7.4 W5 (effects spec 12): the earlier 夜影 users see "夜影已更新为新样式" once.
+  test('the 夜影 line: a read shows it, closing tells the Host once', () async {
+    final port = _Port(notice: false, nightShadow: true);
+    final first = OverlayWorkspaceModule(port);
+    await first.initialize();
+    await Future<void>.delayed(Duration.zero);
+    expect(first.visorNotice.nightShadowVisible.value, isTrue);
+    expect(first.visorNotice.visible.value, isFalse);
+    expect(port.nightShadowDismissals, 0, reason: 'a read must not write');
+    first.visorNotice.closeNightShadow();
+    await Future<void>.delayed(Duration.zero);
+    expect(first.visorNotice.nightShadowVisible.value, isFalse);
+    expect(port.nightShadowDismissals, 1);
+    expect(port.dismissals, 0, reason: 'the other line is not touched');
+    first.dispose();
+
+    final later = OverlayWorkspaceModule(port);
+    await later.initialize();
+    expect(later.visorNotice.nightShadowVisible.value, isFalse);
+    later.visorNotice.closeNightShadow();
+    await Future<void>.delayed(Duration.zero);
+    expect(port.nightShadowDismissals, 1, reason: 'nothing to close');
+    later.dispose();
+  });
+
+  test('R1 P2: a failed close of the 夜影 line is told again later', () async {
+    final port = _Port(notice: false, nightShadow: true)
+      ..failNightShadowDismissals = 1;
+    final module = OverlayWorkspaceModule(port);
+    await module.initialize();
+    module.visorNotice.closeNightShadow();
+    await Future<void>.delayed(Duration.zero);
+    expect(port.nightShadowDismissals, 0, reason: 'the first try failed');
+    final notice =
+        module.projection.value.settings!.values['showNotice'] == true;
+    module.updateSetting('showNotice', !notice);
+    module.discardChanges();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(port.nightShadowDismissals, 1, reason: 'told again when idle');
+    module.dispose();
+  });
+
+  testWidgets('the 夜影 line links to the appearance center, which ends it', (
+    tester,
+  ) async {
+    await tester.runAsync(loadFonts);
+    size(tester, const Size(1440, 900));
+    final port = _Port(notice: false, nightShadow: true);
+    final module = OverlayWorkspaceModule(port);
+    await module.initialize();
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: app(OverlayWorkspacePage(module: module)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('overlay-nightshade-notice')), findsOneWidget);
+    expect(find.text('夜影已更新为新样式。想换回面罩投影，可以在外观中心切换。'), findsOneWidget);
+    await capture(tester, key, 'overlay-nightshade-notice');
+    await tester.tap(find.byKey(const Key('overlay-nightshade-notice-open')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('overlay-appearance-center')), findsOneWidget);
+    expect(port.nightShadowDismissals, 1);
     await tester.pumpWidget(const SizedBox());
     module.dispose();
   });

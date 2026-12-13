@@ -13,6 +13,9 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
     private long _menuRequest;
     private string _menuPhase = "closed";
     private IntPtr _menuWindow;
+    // The menu's default-browser small window (D346 A), a window of the
+    // browser's process. Alt+M over it closes the menu; it never opens one.
+    private IntPtr _menuCompanion;
     private long _menuOpeningTicks;
     private bool MenuActive => _menuPhase is "opening" or "visible";
 
@@ -28,6 +31,20 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
             _ => false
         };
 
+    // A companion handle counts only for the current request while the menu
+    // is visible, and only while that window still exists.
+    internal static bool MenuCompanionAccepted(long request, long currentRequest, string phase,
+        long window, bool windowExists) =>
+        request > 0 && request == currentRequest && phase == "visible" && window > 0 && windowExists;
+
+    // Close only from the menu itself (client process, the reported menu
+    // window) or from the registered companion window or one of its own
+    // popups. Opening is decided elsewhere and only over the game.
+    internal static bool MenuHotkeyMayClose(IntPtr foregroundRoot, uint foregroundPid, int clientProcessId,
+        IntPtr menuWindow, IntPtr foregroundRootOwner, IntPtr companion, bool companionExists) =>
+        (menuWindow != IntPtr.Zero && foregroundPid == clientProcessId && foregroundRoot == menuWindow) ||
+        (companion != IntPtr.Zero && companionExists && foregroundRootOwner == companion);
+
     private void ExpireStaleMenuState()
     {
         if (!MenuStateStale(_menuPhase,
@@ -36,6 +53,7 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
         DesktopRuntimeDiagnostics.WriteDiagnosticLog("native-menu-shortcut | stage=state result=expired-" + _menuPhase);
         _menuPhase = "closed";
         _menuWindow = IntPtr.Zero;
+        _menuCompanion = IntPtr.Zero;
         _window?.SetMenuAbove(IntPtr.Zero);
     }
 
@@ -58,6 +76,7 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
                 _menuRequest = 0;
                 _menuPhase = "closed";
                 _menuWindow = IntPtr.Zero;
+                _menuCompanion = IntPtr.Zero;
                 _menuHotkeyGate.Reset();
             }
             _menuHotkey = registration;
@@ -85,10 +104,12 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
                 _menuPhase = phase;
                 _menuOpeningTicks = Environment.TickCount64;
                 _menuWindow = IntPtr.Zero;
+                _menuCompanion = IntPtr.Zero;
                 _appearanceFocusTimer?.Stop();
                 _appearanceFocusTimer = null;
                 _window?.SetMenuAbove(IntPtr.Zero);
-                _window?.StopStartupCover();
+                // a band window still playing its disappear goes at once when the menu opens
+                DropFadingRallyBanner();
                 return;
             }
             // Closed is terminal for this request; late visibility cannot
@@ -102,9 +123,27 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
                 _menuWindow = handle;
                 _window?.SetMenuAbove(handle);
             }
-            if (phase == "closed") _menuWindow = IntPtr.Zero;
+            if (phase == "closed") _menuWindow = _menuCompanion = IntPtr.Zero;
             _menuPhase = phase;
             if (phase == "closed") _window?.SetMenuAbove(IntPtr.Zero);
+        }, DispatcherPriority.Send, cancellationToken).Task.ConfigureAwait(false);
+    }
+
+    // The Host forwards the runner's companion handle (menuHotkey.companion);
+    // 0 clears it when the runner lets the window go.
+    public async ValueTask UpdateMenuCompanionAsync(MenuHotkeyRegistration registration,
+        long request, long window, CancellationToken cancellationToken = default)
+    {
+        var dispatcher = _dispatcher;
+        if (_disposed || dispatcher is null || dispatcher.HasShutdownStarted) return;
+        await dispatcher.InvokeAsync(() =>
+        {
+            if (_disposed || !ReferenceEquals(_menuHotkey, registration) || !registration.IsCurrent()) return;
+            // Stale or late reports never replace the current request's window.
+            if (request != _menuRequest || _menuPhase != "visible") return;
+            var handle = new IntPtr(window);
+            _menuCompanion = MenuCompanionAccepted(request, _menuRequest, _menuPhase, window,
+                window > 0 && MenuIsWindow(handle)) ? handle : IntPtr.Zero;
         }, DispatcherPriority.Send, cancellationToken).Task.ConfigureAwait(false);
     }
 
@@ -116,7 +155,7 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
         {
             _ = CloseCore();
             _menuPhase = "closed";
-            _menuWindow = IntPtr.Zero;
+            _menuWindow = _menuCompanion = IntPtr.Zero;
             return false;
         }
         // Menu focus is not the game going into background. Keep current HUD
@@ -142,9 +181,10 @@ public sealed partial class NativeInformationOverlayRuntime : IMenuHotkeyRuntime
         if (_menuPhase == "visible")
         {
             _ = MenuGetWindowThreadProcessId(foreground, out var pid);
-            if (!registration.CloseWithHotkey || _menuWindow == IntPtr.Zero ||
-                pid != registration.ClientProcessId ||
-                MenuGetAncestor(foreground, 2) != _menuWindow) return;
+            var companion = _menuCompanion;
+            if (!registration.CloseWithHotkey || !MenuHotkeyMayClose(MenuGetAncestor(foreground, 2), pid,
+                    registration.ClientProcessId, _menuWindow, MenuGetAncestor(foreground, 3), companion,
+                    companion != IntPtr.Zero && MenuIsWindow(companion))) return;
             intent = new("close", _menuRequest, 0, 0);
         }
         else

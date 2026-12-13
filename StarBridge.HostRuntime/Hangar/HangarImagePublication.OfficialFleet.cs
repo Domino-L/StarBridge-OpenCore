@@ -19,10 +19,12 @@ internal static partial class HangarImagePublication
         var ships = CommunityHangarPublication.Build(snapshot);
         if (selected.Count > 10000 || selected.Distinct(StringComparer.Ordinal).Count() != selected.Count ||
             selected.Except(ships.Select(ship => ship.Id), StringComparer.Ordinal).Any()) throw InvalidImage();
+        var catalogOnly = LocalHangarStore.CatalogImageIds(snapshot).ToHashSet(StringComparer.Ordinal);
         var requests = new List<(ShipMediaUploadRequestContract Image, string Hash, int Length)>();
         foreach (var ship in ships.Where(ship => selected.Contains(ship.Id, StringComparer.Ordinal)))
         {
             current(); token.ThrowIfCancellationRequested();
+            if (catalogOnly.Contains(ship.Id)) continue;
             var data = readImage(ship.Id); if (data is null) continue;
             const string prefix = "data:image/png;base64,";
             if (!data.StartsWith(prefix, StringComparison.Ordinal) || data.Length > 700000 || requests.Count >= ShipMediaPolicy.MaximumUploadsPerHour) throw InvalidImage();

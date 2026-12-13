@@ -17,6 +17,7 @@ class GameLogView {
     this.expectedHandle,
     this.match = 'unknown',
     this.enabled = false,
+    this.localIdentityConfirmed,
     this.channel = 'LIVE',
     this.selection = 'automatic',
     this.channels = const ['LIVE', 'PTU'],
@@ -38,6 +39,7 @@ class GameLogView {
     this.observedAt,
   });
   final bool visible, busy, enabled;
+  final bool? localIdentityConfirmed;
   final DateTime? observedAt;
   final String state, match, channel, selection, sessionState;
   final String serverState, locationState, shipState;
@@ -104,7 +106,10 @@ class GameLogController extends ValueNotifier<GameLogView> {
   int _epoch = 0;
   bool _disposed = false, _busy = false;
   String? _identity;
-  bool get _hasLocalAccount =>
+  bool get _signedOut =>
+      account.value.sessionState == AccountSessionState.signedOut;
+  bool get _canReadLocalLog =>
+      _signedOut ||
       account.value.sessionState == AccountSessionState.signedIn ||
       account.value.sessionState == AccountSessionState.legacySignedIn;
   static const states = {
@@ -135,7 +140,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
     _timer?.cancel();
     value = GameLogView(
       visible:
-          _hasLocalAccount && projection.generation == session.activeGeneration,
+          _canReadLocalLog && projection.generation == session.activeGeneration,
       error: session.hostCapabilities.contains('gameLog.local')
           ? null
           : 'unsupported',
@@ -146,7 +151,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
   bool _current(int epoch) =>
       !_disposed &&
       epoch == _epoch &&
-      _hasLocalAccount &&
+      _canReadLocalLog &&
       account.value.generation == session.activeGeneration;
   Future<void> pick(Future<String?> Function() picker) =>
       _pick(picker, command: 'select');
@@ -158,7 +163,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
     Future<String?> Function() picker, {
     required String command,
   }) async {
-    if (_busy || !value.visible) return;
+    if (_busy || _signedOut || !value.visible) return;
     _timer?.cancel();
     final epoch = _epoch;
     _busy = true;
@@ -188,6 +193,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
     path: value.path,
     state: value.state,
     enabled: value.enabled,
+    localIdentityConfirmed: value.localIdentityConfirmed,
     channel: value.channel,
     selection: value.selection,
     channels: value.channels,
@@ -218,6 +224,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
     expectedHandle: value.expectedHandle,
     match: value.match,
     enabled: value.enabled,
+    localIdentityConfirmed: value.localIdentityConfirmed,
     channel: value.channel,
     selection: value.selection,
     channels: value.channels,
@@ -242,16 +249,21 @@ class GameLogController extends ValueNotifier<GameLogView> {
     String? path,
     String? channel,
   }) async {
-    if (_disposed || _busy || !value.visible || value.error == 'unsupported') {
+    final signedOut = _signedOut;
+    if (_disposed ||
+        _busy ||
+        !value.visible ||
+        value.error == 'unsupported' ||
+        signedOut && command != 'read') {
       return;
     }
     final epoch = _epoch;
     _busy = true;
     _timer?.cancel();
-    if (command != 'read' || _context == null) _displayBusy();
+    if (command != 'read' || !signedOut && _context == null) _displayBusy();
     try {
       var context = _context;
-      if (context == null) {
+      if (!signedOut && context == null) {
         final current = await session.request(
           'account.getCurrent',
           payload: const {'schemaVersion': 1},
@@ -289,12 +301,14 @@ class GameLogController extends ValueNotifier<GameLogView> {
           : null;
       final shipNames = ship is Map<String, dynamic> ? ship['names'] : null;
       if (response.sessionGeneration != account.value.generation ||
-          response.accountContext?.environment != context.environment ||
-          response.accountContext?.authority != context.authority ||
-          response.accountContext?.subject != context.subject ||
+          response.accountContext?.environment != context?.environment ||
+          response.accountContext?.authority != context?.authority ||
+          response.accountContext?.subject != context?.subject ||
           body['schemaVersion'] != 1 ||
           !states.contains(body['state']) ||
           body['enabled'] is! bool ||
+          body.containsKey('localIdentityConfirmed') &&
+              body['localIdentityConfirmed'] is! bool ||
           body['channel'] is! String ||
           !RegExp(r'^[A-Z0-9_-]{2,32}$').hasMatch(body['channel'] as String) ||
           !const {'automatic', 'manual'}.contains(body['selection']) ||
@@ -389,6 +403,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
       final retainedError =
           command == 'read' &&
               value.error != 'unavailable' &&
+              value.error != 'ownerPending' &&
               value.error != 'accountChanged'
           ? value.error
           : null;
@@ -400,6 +415,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
         error: retainedError,
         state: body['state'] as String,
         enabled: body['enabled'] as bool,
+        localIdentityConfirmed: body['localIdentityConfirmed'] as bool?,
         channel: body['channel'] as String,
         selection: body['selection'] as String,
         channels: List<String>.unmodifiable(
@@ -442,6 +458,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
                 'gameLog.path',
                 'gameLog.notFound',
                 'gameLog.storage',
+                'gameLog.ownerPending',
                 'gameLog.accountChanged',
               }.contains(error.code)
               ? error.code.substring(8)

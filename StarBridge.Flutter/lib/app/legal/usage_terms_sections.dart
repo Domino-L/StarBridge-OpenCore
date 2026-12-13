@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../localization/help_support_strings.dart';
 import '../runtime/test_build_notice_copy.dart';
 import 'cig_fankit_notice.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// The terms and notices themselves, shown once to accept and any time to read.
 /// [license] is the caller's view of the full client license.
@@ -36,13 +37,17 @@ class UsageTermsSections extends StatelessWidget {
         heading('使用风险与非官方声明', '使用風險與非官方聲明', 'Risks and unofficial status'),
         Text(testBuildNoticeBody(locale)),
         heading(notice.title, notice.title, notice.title),
-        SelectableText(notice.body, key: const Key('usage-terms-rsi-notice')),
+        SelectableText(
+          notice.body,
+          key: const Key('usage-terms-rsi-notice'),
+          contextMenuBuilder: starBridgeTextContextMenu,
+        ),
         heading('数据与可选功能', '資料與可選功能', 'Data and optional features'),
         Text(
           t(
-            '登录、消息及其他联网功能需要连接相应服务。同意本页条款不会自动开启游玩时长统计、地点代码贡献或在线共享；这些选择仍在对应设置中单独确认。',
-            '登入、訊息及其他連線功能需要連接相應服務。同意本頁條款不會自動開啟遊玩時長統計、地點代碼貢獻或線上分享；這些選擇仍在對應設定中單獨確認。',
-            'Sign-in, messaging and other online features connect to their services. Accepting these terms does not enable play-time recording, location-code contributions or online sharing. Those choices remain separate.',
+            '登录、消息及其他联网功能需要连接相应服务。游玩时长统计和启用状态共享须单独确认。启用状态共享后，从未设置过的好友共享和活动事件共享默认开启，可在「设置 › 同步与隐私」中关闭。从未设置过的组织和主舰队机库共享会在保存完整扫描后默认开启，只共享舰船清单和图鉴图，可在「我的共享设置」中关闭。',
+            '登入、訊息及其他連線功能需要連接相應服務。遊玩時長統計和啟用狀態共享須另外確認。啟用狀態共享後，從未設定過的好友共享和活動事件分享預設開啟，可在「設定 › 同步與隱私」中關閉。從未設定過的組織和主艦隊機庫共享會在儲存完整掃描後預設開啟，只共享艦船清單和圖鑑圖，可在「我的共享設定」中關閉。',
+            'Sign-in, messaging and other online features connect to their services. Play-time recording and enabling status sharing require separate confirmation. After you enable status sharing, friend and activity event sharing default to on if you have never chosen settings for them. You can turn them off in Settings › Sync & Privacy. If you have never set up hangar sharing with your organizations and main fleet, saving a complete scan turns it on for your ship list with catalog images. You can turn it off in My sharing settings.',
           ),
         ),
         const SizedBox(height: 8),

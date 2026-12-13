@@ -57,7 +57,9 @@ class SharingStatusIndicator extends StatelessWidget {
           controlKey: const Key('sharing-status-indicator'),
           kind: StarBridgeActionKind.quiet,
           onActivate: (_) => onOpenSettings(),
-          nativeStyle: TextButton.styleFrom(foregroundColor: color),
+          nativeStyle: ButtonStyle(
+            foregroundColor: WidgetStatePropertyAll(color),
+          ),
           semanticLabel: tooltip,
           child: Row(
             mainAxisSize: MainAxisSize.min,

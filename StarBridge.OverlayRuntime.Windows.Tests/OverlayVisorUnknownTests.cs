@@ -49,8 +49,68 @@ internal static class OverlayVisorUnknownTests
         StaleSourceWithLocalSelf();
         BatchedRecoveryStartsFresh();
         NeverKnownMemberStillCounted();
+        LocalMembersReason();
+        AutomaticMembersWaitForCandidates();
         if (_failures != 0) throw new InvalidOperationException($"Visor unknown-state failures: {_failures}");
         Console.WriteLine("PASS visor unknown state: 未知 drawn like offline, 实时状态未知 only when all are unknown, placeholder rows stay out");
+    }
+
+    private static void AutomaticMembersWaitForCandidates()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var settings = OverlayDisplaySettings.Default with { EnableStartupTransition = false, ShowMembers = true, Skin = OverlaySkin.Visor };
+        var layout = OverlayLayoutItem.ParseMany(InformationOverlayDefaults.DefaultLayoutPayload).ToArray();
+        foreach (var (recent, fleet) in new (string?, bool)[] { ("org-a", false), (null, true) })
+        {
+            var context = new OverlaySourceResolutionContext("fixture", 1, now, OverlaySourceBinding.Automatic,
+                null, recent, new Dictionary<string, OverlaySourceLease>()) { CanRequestFleet = fleet };
+            OverlayVisorScene Render(OverlaySourceResolutionContext state)
+            {
+                var frame = InformationOverlayModuleFrame.Capture(OverlayPresetSources.Default, state,
+                    _ => null, () => true, _ => false);
+                var modules = NativeInformationOverlayRuntime.ProjectModules(frame, "en", now);
+                using var window = new OverlayCompositionHudWindow(new(modules.Members.Scene.Players), [], layout,
+                    settings, new OverlayRosterSelectionSettings(), "en", false, modules.Notice.Command,
+                    PlayerPresenceKind.Offline, "", new Rect(0, 0, W, H), OverlayStartupTransitionContext.ForLanguage("en"),
+                    modules.Members.Scene.Context, modules: modules);
+                return Scene(window);
+            }
+            var loading = Render(context);
+            var local = Render(context with { FocusedCommunityCode = null, CanRequestFleet = false });
+            var candidate = fleet ? "fleet" : "recent organization";
+            Check(loading.ShowTeam && loading.MembersLocalReason.Length == 0 && loading.TeamCount.Length > 0 &&
+                loading.CountLabels.Count == 3, $"Waiting for {candidate} keeps the existing members presentation");
+            Check(local.MembersLocalReason == "No room. Choose the main fleet or an organization as the source to see members." &&
+                local.CountLabels.Count == 0 && local.TeamCount.Length == 0, $"Confirmed {candidate} absence shows the local reason");
+        }
+    }
+
+    private static void LocalMembersReason()
+    {
+        var settings = OverlayDisplaySettings.Default with { EnableStartupTransition = false, ShowMembers = true, Skin = OverlaySkin.Visor };
+        var layout = OverlayLayoutItem.ParseMany(InformationOverlayDefaults.DefaultLayoutPayload).ToArray();
+        foreach (var (language, reason) in new[]
+        {
+            ("zh", "没有房间；在来源里选主舰队或组织后显示成员"),
+            ("zh-TW", "沒有房間；在來源裡選主艦隊或組織後顯示成員"),
+            ("en", "No room. Choose the main fleet or an organization as the source to see members.")
+        })
+        {
+            using var local = new OverlayCompositionHudWindow(new([]), [], layout, settings, new OverlayRosterSelectionSettings(),
+                language, false, new OverlayCommandState(null, null, null, null, null, null), PlayerPresenceKind.Offline, "",
+                new Rect(0, 0, W, H), OverlayStartupTransitionContext.ForLanguage(language),
+                OverlaySceneContext.Local(OverlayScenePreference.Auto));
+            var scene = Scene(local);
+            Check(scene.ShowTeam && scene.TeamHeading == scene.TeamTitle && scene.TeamCount.Length == 0 &&
+                scene.CountLabels.Count == 0 && scene.MembersLocalReason == reason && !scene.MembersAutoHeight,
+                $"local visor members show the reason and keep title and fixed height ({language})");
+            if (language == "en") OverlayVisorTests.DrawLocalMembersLooks(scene);
+        }
+        using var social = OverlayVisorTests.Window(3, W, H);
+        var socialScene = Scene(social);
+        Check(socialScene.MembersLocalReason.Length == 0 && socialScene.TeamCount == "共 3 人" &&
+            socialScene.CountLabels.Count == 3 && socialScene.Members.Count == 3,
+            "regular visor roster keeps the total and status counters");
     }
 
     private static void OneUnknownMember()

@@ -7,6 +7,8 @@ internal static class OverlayModuleSourcesTests
     internal static void RunAll()
     {
         PriorityAndOverrides();
+        AutomaticSourceOrder();
+        AutomaticLocalWaitsForCandidates();
         AuthorizationAndExpiry();
         LimitAndDeduplication();
         AutomaticOverridesShareResolvedSource();
@@ -24,6 +26,65 @@ internal static class OverlayModuleSourcesTests
     }
 
     private static readonly DateTimeOffset Now = new(2026, 10, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private static void AutomaticLocalWaitsForCandidates()
+    {
+        const string recent = "test-org-a";
+        var context = Context() with { CurrentRoom = null, FocusedCommunityCode = recent,
+            Communities = new Dictionary<string, OverlaySourceLease>(), CanRequestFleet = true };
+        OverlayResolvedSource Members(OverlaySourceResolutionContext value) =>
+            OverlayModuleSourceResolver.Resolve(OverlayPresetSources.Default, value).Modules[OverlaySourceModule.Members];
+
+        Check(Members(context) is { Mode: OverlaySourceMode.Local, WaitingForAutomaticCandidate: true },
+            "Cold automatic fallback waits for the recent organization and fleet.");
+        var unavailable = context with { UnavailableCommunityReads = new HashSet<string> { recent }, FleetReadUnavailable = true };
+        Check(Members(unavailable) is { Mode: OverlaySourceMode.Local, WaitingForAutomaticCandidate: false },
+            "Once all candidate reads fail, the local fallback is settled.");
+        var directory = unavailable with { FocusedCommunityCode = null, CanRequestFleet = false, AutomaticDirectoryPending = true };
+        Check(Members(directory).WaitingForAutomaticCandidate, "The first directory read can still discover a sole organization.");
+        Check(!Members(directory with { AutomaticDirectoryPending = false }).WaitingForAutomaticCandidate,
+            "An empty confirmed directory settles the automatic fallback.");
+    }
+
+    private static void AutomaticSourceOrder()
+    {
+        var context = Context() with { FocusedCommunityCode = "test-org-a", OnlyCommunityCode = "test-org-b",
+            Fleet = new(OverlaySourceMode.Fleet, "fleet", "test-owner-a", 7, Now.AddMinutes(1)), CanRequestFleet = true };
+        var policy = OverlayPresetSources.Default;
+        OverlayResolvedSource Resolve(OverlaySourceResolutionContext value) =>
+            OverlayModuleSourceResolver.Resolve(policy, value).PresetSource;
+        string[] Organizations(OverlaySourceResolutionContext value) =>
+            OverlayModuleSourceResolver.RequestedCommunities(policy, value, [OverlaySourceModule.Members]).ToArray();
+        bool Fleet(OverlaySourceResolutionContext value) =>
+            OverlayModuleSourceResolver.RequestsFleetRefresh(policy, value, [OverlaySourceModule.Members]);
+
+        Check(Resolve(context).Mode == OverlaySourceMode.Room && Organizations(context).Length == 0 && !Fleet(context),
+            "Automatic uses the current room ahead of the recent page and skips lower-priority reads.");
+        var noRoom = context with { CurrentRoom = null, OnlyCommunityCode = null };
+        Check(Resolve(noRoom).Id == "test-org-a" && Organizations(noRoom).SequenceEqual(["test-org-a"]) && !Fleet(noRoom),
+            "Automatic uses the recent organization ahead of the main fleet.");
+        Check(Resolve(noRoom with { FocusedFleet = true }).Mode == OverlaySourceMode.Fleet,
+            "Automatic supports the main fleet as the recent page.");
+        var expired = noRoom with { Communities = noRoom.Communities.Where(row => row.Key != "test-org-a")
+            .ToDictionary(row => row.Key, row => row.Value) };
+        Check(Resolve(expired).Mode == OverlaySourceMode.Fleet && Organizations(expired).SequenceEqual(["test-org-a"]) && Fleet(expired),
+            "A recent organization without a lease requests renewal and falls back to the member's fleet.");
+        Check(Resolve(expired with { FocusedCommunityCode = null }).Mode == OverlaySourceMode.Fleet,
+            "Without a recent page automatic uses the member's fleet.");
+        var twoOrganizations = noRoom with { FocusedCommunityCode = null, Fleet = null, CanRequestFleet = false };
+        Check(Resolve(twoOrganizations).Mode == OverlaySourceMode.Local && Organizations(twoOrganizations).Length == 0 &&
+            !Fleet(twoOrganizations), "No fleet and multiple organizations fall back to local.");
+        var oneOrganization = twoOrganizations with { OnlyCommunityCode = "test-org-b" };
+        Check(Resolve(oneOrganization).Id == "test-org-b" && Organizations(oneOrganization).SequenceEqual(["test-org-b"]),
+            "Automatic uses and requests the only organization.");
+        var pending = oneOrganization with { CanRequestFleet = true, Communities = new Dictionary<string, OverlaySourceLease>() };
+        Check(Resolve(pending).Mode == OverlaySourceMode.Local && Fleet(pending) &&
+            Organizations(pending).SequenceEqual(["test-org-b"]), "Pending reads do not grant access.");
+        Check(OverlayModuleSourceResolver.RequestsAutomaticDirectory(policy, twoOrganizations, [OverlaySourceModule.Members]) &&
+            !OverlayModuleSourceResolver.RequestsAutomaticDirectory(policy, context, [OverlaySourceModule.Members]) &&
+            !OverlayModuleSourceResolver.RequestsAutomaticDirectory(new(new(OverlaySourceMode.Room)), twoOrganizations,
+                [OverlaySourceModule.Members]), "Directory discovery can start without a code and respects room priority and manual choices.");
+    }
 
     private static void LocalScopeWithoutSocialLeases()
     {

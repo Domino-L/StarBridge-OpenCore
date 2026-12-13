@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -43,6 +44,9 @@ final class ExecHangarMonitorPanel extends StatefulWidget {
     required this.canStart,
     required this.onCommand,
     this.dirty = false,
+    this.commandError,
+    this.draftConflict = false,
+    this.saveUnconfirmed = false,
     this.experience,
     this.previewRules,
   });
@@ -50,6 +54,9 @@ final class ExecHangarMonitorPanel extends StatefulWidget {
   final DateTime? now;
   final bool busy, canStart;
   final bool dirty;
+  final String? commandError;
+  final bool draftConflict;
+  final bool saveUnconfirmed;
   final ExecHangarExperiencePort? experience;
   final ExecHangarReminders? previewRules;
   final void Function(ExecHangarAction action, int minutes, bool onlyNext)
@@ -241,6 +248,11 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
   @override
   Widget build(BuildContext context) {
     final plan = widget.snapshot?.plan, now = widget.now;
+    final saveBlockReason = widget.saveUnconfirmed
+        ? 'saveUnconfirmed'
+        : widget.draftConflict
+        ? 'startConflict'
+        : null;
     final expired =
         plan?.endsAt != null && now != null && now.isAfter(plan!.endsAt!);
     final complete =
@@ -372,7 +384,7 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
             child: ExecHangarMotionButton(
               OutlinedButton(
                 key: const Key('exec-extend'),
-                onPressed: widget.busy
+                onPressed: widget.busy || saveBlockReason != null
                     ? null
                     : () => widget.onCommand(ExecHangarAction.extend, 0, false),
                 child: Text(
@@ -382,6 +394,7 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
             ),
           ),
         ],
+        if (saveBlockReason != null) Text(t(saveBlockReason)),
         if (active || legacy)
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -514,11 +527,31 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
                     child: Text(t('continuousHint')),
                   ),
                 if (_duration != -1)
-                  execHangarCheckbox(
-                    CheckboxListTile(
-                      key: const Key('exec-only-next'),
-                      controlAffinity: ListTileControlAffinity.leading,
+                  StarBridgeCheckboxTile(
+                    controlKey: const Key('exec-only-next'),
+                    value: _onlyNext,
+                    label: t('onlyNext'),
+                    subtitle: t('onlyNextHint'),
+                    onChanged: widget.busy
+                        ? null
+                        : (value) {
+                            setState(() => _onlyNext = value);
+                            _queuePreview(
+                              source: captureStarBridgeActivationSource()(),
+                            );
+                          },
+                    rowBuilder: (control) => ListTile(
                       contentPadding: EdgeInsets.zero,
+                      enabled: !widget.busy,
+                      leading: SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: OverflowBox(
+                          maxWidth: 48,
+                          maxHeight: 48,
+                          child: control,
+                        ),
+                      ),
                       title: Text(t('onlyNext')),
                       subtitle: Text(
                         t('onlyNextHint'),
@@ -526,31 +559,20 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
                           color: context.tokens.colors.textSecondary,
                         ),
                       ),
-                      value: _onlyNext,
-                      onChanged: widget.busy
-                          ? null
-                          : (v) {
-                              setState(() => _onlyNext = v!);
-                              _queuePreview(
-                                source: captureStarBridgeActivationSource()(),
-                              );
-                            },
                     ),
                   ),
-                if (widget.dirty)
+                if (widget.dirty && saveBlockReason == null)
                   Text(
                     t('saveBeforeStart'),
                     style: Theme.of(context).textTheme.bodySmall
                         ?.copyWith(color: context.tokens.colors.warning),
                   ),
-                if (!widget.canStart)
+                if (!widget.canStart && saveBlockReason == null)
                   Text(
                     t(
                       widget.snapshot?.reliable != true
                           ? 'startPaused'
-                          : widget.previewRules?.hasRules == false
-                          ? 'startNoRules'
-                          : 'startConflict',
+                          : 'startNoRules',
                     ),
                   ),
                 if (widget.experience != null)
@@ -613,6 +635,14 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
             ),
           ),
         ],
+        if (widget.commandError case final message?)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              message,
+              style: TextStyle(color: context.tokens.colors.danger),
+            ),
+          ),
         if (widget.experience != null) ...[
           Align(
             alignment: AlignmentDirectional.centerStart,

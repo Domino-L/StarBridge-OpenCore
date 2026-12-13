@@ -7,9 +7,12 @@ internal static class DirectMessageOverlayTests
     private sealed class Sink : IInformationOverlayReminderSink
     {
         internal readonly List<InformationOverlayReminder> Notices = [];
-        internal bool Accepted = true, Throw;
+        internal Func<CancellationToken, ValueTask<bool>>? Present;
         public ValueTask<bool> TryPresentAsync(InformationOverlayReminder reminder, CancellationToken token)
-        { Notices.Add(reminder); if (Throw) throw new OperationCanceledException(); return ValueTask.FromResult(Accepted); }
+        {
+            Notices.Add(reminder);
+            return Present?.Invoke(token) ?? ValueTask.FromResult(true);
+        }
         public void ClearReminder() { }
     }
     private sealed class Desktop : IDesktopNotificationSink
@@ -37,7 +40,7 @@ internal static class DirectMessageOverlayTests
                 Check(result.Response.Status == "ok", "Notification preferences save."); revision++;
             }
             var time = DateTimeOffset.UtcNow;
-            async Task Read(int second, long sequence)
+            async Task Read(int second, long sequence, CancellationToken token = default)
             {
                 var request = BridgeEnvelope.Request("directMessages.read", Guid.NewGuid().ToString("N"), generation,
                     new { schemaVersion = 1 }, account);
@@ -47,7 +50,7 @@ internal static class DirectMessageOverlayTests
                         new { conversationKey = new string('a', 64), latestSequence = sequence, unreadCount = 1,
                             lastMessageIncoming = true, lastMessageAt = time.AddSeconds(second), callsign = "Fixture", preview = "Private fixture" }
                     }
-                }), default);
+                }), token);
             }
             await Read(0, 1);
             Check(sink.Notices.Count == 0, "Initial private-message directory is a quiet baseline.");
@@ -73,15 +76,33 @@ internal static class DirectMessageOverlayTests
             await Read(8, 7); Check(sink.Notices.Count == before, "Muted source never reaches overlay.");
             policies.Save(account, 1, Guid.NewGuid().ToString("N"), [], () => true);
             await Read(9, 7); Check(sink.Notices.Count == before, "Unmuting does not replay.");
-            sink.Accepted = false; await Read(10, 8);
+            sink.Present = _ => ValueTask.FromResult(false);
+            await Read(10, 8);
             Check(desktop.Count == 2, "Explicit renderer rejection permits existing desktop fallback.");
-            sink.Throw = true; await Read(11, 9);
-            Check(desktop.Count == 2, "Uncertain overlay delivery cannot duplicate on desktop.");
-            sink.Throw = false; sink.Accepted = true;
-            before = sink.Notices.Count; await Read(60, 10);
+            sink.Present = async token =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return false;
+            };
+            await Read(11, 9);
+            Check(desktop.Count == 3, "Overlay timeout falls back to exactly one desktop card.");
+            sink.Present = _ => throw new InvalidOperationException("Fixture overlay failure.");
+            await Read(12, 10);
+            Check(desktop.Count == 4, "Overlay failure falls back to exactly one desktop card.");
+            using var outerCancellation = new CancellationTokenSource();
+            sink.Present = token =>
+            {
+                outerCancellation.Cancel();
+                return ValueTask.FromCanceled<bool>(token);
+            };
+            await Read(13, 11, outerCancellation.Token);
+            Check(outerCancellation.IsCancellationRequested && desktop.Count == 4,
+                "Cancelling the outer request during overlay submission suppresses desktop fallback.");
+            sink.Present = null;
+            before = sink.Notices.Count; await Read(60, 12);
             Check(sink.Notices.Count == before, "Reconnect gap establishes a quiet baseline.");
-            await Read(61, 11); var active = sink.Notices.Last();
-            owner.Reset(); generation++; await Read(62, 12);
+            await Read(61, 13); var active = sink.Notices.Last();
+            owner.Reset(); generation++; await Read(62, 14);
             Check(!active.IsCurrent() && sink.Notices.Last() == active, "Account generation change retires content and restarts baseline.");
         }
         finally { Directory.Delete(root, true); }

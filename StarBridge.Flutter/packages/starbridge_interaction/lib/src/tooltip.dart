@@ -18,6 +18,17 @@ import 'suite.dart';
 /// Rail: a short offset along the anchor direction plus a lit top edge.
 /// Scan: short corner marks frame the bubble. Glow: a soft fade with a hint
 /// of light. Standard: a plain fade. Exit is a quick fade in every suite.
+/// Where the bubble sits relative to its anchor.
+enum SuiteTooltipPlacement {
+  /// Centred below (above when there is no room). The default.
+  below,
+
+  /// Beside the anchor's end edge, vertically centred on it (before its
+  /// start edge when there is no room): an icon rail's names, so the bubble
+  /// never covers the next icon.
+  end,
+}
+
 class SuiteTooltip extends StatefulWidget {
   const SuiteTooltip({
     required this.message,
@@ -27,10 +38,12 @@ class SuiteTooltip extends StatefulWidget {
     this.showDuration = const Duration(milliseconds: 1500),
     this.onVisibilityChanged,
     this.consumeEscape = true,
+    this.placement = SuiteTooltipPlacement.below,
     super.key,
   });
 
   final String message;
+  final SuiteTooltipPlacement placement;
   final Widget child;
   final Duration waitDuration;
   final bool excludeFromSemantics;
@@ -331,6 +344,7 @@ class SuiteTooltipState extends State<SuiteTooltip>
                   message: widget.message,
                   animation: _anim,
                   data: data,
+                  placement: widget.placement,
                 ),
                 child: widget.child,
               ),
@@ -349,8 +363,10 @@ class _Bubble extends StatelessWidget {
     required this.message,
     required this.animation,
     required this.data,
+    this.placement = SuiteTooltipPlacement.below,
   });
 
+  final SuiteTooltipPlacement placement;
   final Rect anchor;
   final Size overlaySize;
   final String message;
@@ -362,6 +378,7 @@ class _Bubble extends StatelessWidget {
     final rect = anchor;
     // Below the anchor; flip above when there is no room.
     final below = rect.bottom + 40 < overlaySize.height;
+    final beside = placement == SuiteTooltipPlacement.end;
     final p = data.palette;
     final bubble = Container(
       constraints: const BoxConstraints(maxWidth: 260),
@@ -383,7 +400,9 @@ class _Bubble extends StatelessWidget {
       child: IgnorePointer(
         child: ExcludeSemantics(
           child: CustomSingleChildLayout(
-            delegate: _BubbleLayout(rect, below),
+            delegate: beside
+                ? _BesideLayout(rect, Directionality.of(context))
+                : _BubbleLayout(rect, below),
             child: AnimatedBuilder(
               animation: animation,
               child: bubble,
@@ -399,7 +418,9 @@ class _Bubble extends StatelessWidget {
                   InteractionSuite.rail => Opacity(
                     opacity: c,
                     child: Transform.translate(
-                      offset: Offset(0, -4 * dir * (1 - c)),
+                      offset: beside
+                          ? Offset(-4 * (1 - c), 0)
+                          : Offset(0, -4 * dir * (1 - c)),
                       child: marks,
                     ),
                   ),
@@ -459,6 +480,52 @@ class _BubbleLayout extends SingleChildLayoutDelegate {
   @override
   bool shouldRelayout(_BubbleLayout old) =>
       old.anchor != anchor || old.below != below;
+}
+
+/// [SuiteTooltipPlacement.end]: beside the anchor's end edge, vertically
+/// centred on it, flipping to the start side when the window has no room.
+class _BesideLayout extends SingleChildLayoutDelegate {
+  _BesideLayout(this.anchor, this.direction);
+  final Rect anchor;
+  final TextDirection direction;
+  static const _inset = 8.0;
+  // Clears an icon rail's own inset, so the bubble starts past its edge.
+  static const gap = 12.0;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(
+        Size(
+          (constraints.maxWidth - 2 * _inset).clamp(0, double.infinity),
+          (constraints.maxHeight - 2 * _inset).clamp(0, double.infinity),
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    final after = anchor.right + gap;
+    final before = anchor.left - gap - child.width;
+    final fitsAfter = after + child.width <= size.width - _inset;
+    final fitsBefore = before >= _inset;
+    final x = direction == TextDirection.ltr
+        ? (fitsAfter || !fitsBefore ? after : before)
+        : (fitsBefore || !fitsAfter ? before : after);
+    final y = anchor.center.dy - child.height / 2;
+    return Offset(
+      x.clamp(
+        _inset,
+        (size.width - _inset - child.width).clamp(_inset, double.infinity),
+      ),
+      y.clamp(
+        _inset,
+        (size.height - _inset - child.height).clamp(_inset, double.infinity),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_BesideLayout old) =>
+      old.anchor != anchor || old.direction != direction;
 }
 
 class _BubbleMarks extends CustomPainter {

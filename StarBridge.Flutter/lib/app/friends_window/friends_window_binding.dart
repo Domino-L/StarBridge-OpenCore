@@ -1,4 +1,9 @@
 import 'dart:async';
+
+import '../../shared/guide/guide_scope.dart';
+
+import '../social_windows/window_idle_reclaim.dart';
+
 import 'dart:convert';
 
 import '../../shared/diagnostics/loading_metrics.dart';
@@ -19,16 +24,20 @@ import '../../platform/window/menu_profile_navigation.dart';
 /// One authenticated primary-engine lease; the auxiliary engine only renders
 /// bounded snapshots and returns opaque UI keys. No second Host or account.
 final class FriendsWindowBinding {
+  late final _idleReclaim = WindowIdleReclaim(channel);
   FriendsWindowBinding({
     required MenuFriendsSession Function(void Function(Map<String, Object?>))
     create,
     required this.openChat,
     required this.openMessages,
+    this.onOpeningFailed,
     required this.openProfile,
     this.preferences,
+    this.guide,
     this.channel = const MethodChannel('starbridge/friends-primary'),
   }) {
     _session = create(_publish);
+    _session.onRequestSent = () => guide?.controller.markDone('friend');
     channel.setMethodCallHandler(_receive);
     preferences?.projection.addListener(_presentationChanged);
     _unregisterTour = LoadingDiagnostics.registerTourWindow(
@@ -38,9 +47,11 @@ final class FriendsWindowBinding {
   }
 
   final MethodChannel channel;
+  GuideHub? guide;
   final AppPreferencesPort? preferences;
   final Future<void> Function(MenuChatTarget, bool Function()) openChat;
   final Future<void> Function(bool Function()) openMessages;
+  final void Function()? onOpeningFailed;
   final Future<void> Function(MenuProfileTarget) openProfile;
   late final MenuFriendsSession _session;
   void Function()? _unregisterTour;
@@ -53,14 +64,36 @@ final class FriendsWindowBinding {
     'revision': _revision,
     'openingSource': _openingSource,
     if (preferences != null)
+      'frame': encodeWindowFrame(
+        preferences!.projection.value.effective,
+        'friends',
+      ),
+    if (preferences != null)
       'presentation': encodeWindowPresentation(
         preferences!.projection.value.effective,
       ),
     'view': jsonEncode(_view),
   };
 
+  /// D561 idle warm-up: build the hidden native window and engine now so the
+  /// first click only shows it. Never shows, focuses or sends a snapshot.
+  Future<bool> prepare() async {
+    if (_disposed) return false;
+    _idleReclaim.pause();
+    try {
+      return await channel.invokeMethod<bool>('prepare') == true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    } finally {
+      if (!_disposed && !_visible) _idleReclaim.resume();
+    }
+  }
+
   Future<bool> open() async {
     if (_disposed) return false;
+    _idleReclaim.cancel();
     if (_openingNow) return true;
     _openingNow = true;
     final starting = !_visible;
@@ -74,7 +107,7 @@ final class FriendsWindowBinding {
     try {
       final shown = await channel.invokeMethod<bool>('show', _snapshot) == true;
       if (!shown && !_disposed) _hide();
-      // Native answers show only after it revealed the painted window.
+      // Native answers once chrome or already painted content is visible.
       if (shown && starting) _recordOpening(LoadingAuxiliaryPhase.shown);
       return shown;
     } on PlatformException {
@@ -106,7 +139,7 @@ final class FriendsWindowBinding {
     } on PlatformException {
       // Closing/replacing the primary shell must never replay a command.
     } on MissingPluginException {
-      // Non-Windows tests and preview shells use the ordinary friends page.
+      // A missing native window never opens a main-window social page.
     }
   }
 
@@ -118,6 +151,15 @@ final class FriendsWindowBinding {
   Future<Object?> _receive(MethodCall call) async {
     final args = call.arguments;
     if (_disposed || args is! Map || args['opening'] != _opening) return false;
+    if (call.method == 'contentShown') {
+      _recordOpening(LoadingAuxiliaryPhase.contentPainted);
+      return true;
+    }
+    if (call.method == 'openingFailed' && _visible) {
+      _hide();
+      onOpeningFailed?.call();
+      return true;
+    }
     if (call.method == 'engineCreated') {
       final from = args['beginWallUs'], to = args['endWallUs'];
       if (from is int && to is int) {
@@ -130,6 +172,7 @@ final class FriendsWindowBinding {
       return true;
     }
     if (call.method == 'hidden') {
+      _idleReclaim.hidden();
       _hide();
       return true;
     }
@@ -166,6 +209,9 @@ final class FriendsWindowBinding {
         decodeWindowOpeningSource(args['motionSource']),
         () => openMessages(current),
       );
+    } else if (action == 'openMain') {
+      // The retained add-friend icon still sends this retired action.
+      return false;
     } else if (action == 'profile') {
       final target = _session.profileTarget(key);
       if (target == null) return false;
@@ -184,6 +230,7 @@ final class FriendsWindowBinding {
 
   void dispose() {
     if (_disposed) return;
+    _idleReclaim.dispose();
     _disposed = true;
     _visible = false;
     _unregisterTour?.call();

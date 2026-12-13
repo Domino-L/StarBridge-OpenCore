@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-// Account-local preference and ONE last address, never a browsing history or part
+// Per-device-mode or account preference and one last address, never a browsing history or part
 // of the device UI preferences/shareable presets. No legacy file migration.
 internal sealed class MenuBrowserResumeStore(string root)
 {
@@ -17,6 +17,7 @@ internal sealed class MenuBrowserResumeStore(string root)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
+    internal const string DeviceOwner = "device";
     internal static bool ValidOwner(string? owner) => owner is { Length: 64 } && owner.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F');
     internal static bool ValidUrl(string? url) => url is { Length: > 0 and <= 4096 } &&
         url == url.Trim() && !url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) && !url.Contains('\\') &&
@@ -24,7 +25,7 @@ internal sealed class MenuBrowserResumeStore(string root)
         !string.IsNullOrWhiteSpace(uri.Host) && !uri.Host.Contains('%') && string.IsNullOrEmpty(uri.UserInfo);
     private string PathFor(string owner)
     {
-        if (!ValidOwner(owner)) throw new ArgumentException("Invalid browser owner");
+        if (owner != DeviceOwner && !ValidOwner(owner)) throw new ArgumentException("Invalid browser owner");
         return Path.Combine(_directory, owner + ".bin");
     }
     private static byte[] Entropy(string owner) => Encoding.UTF8.GetBytes("StarBridge.menu-browser-resume.v1:" + owner);

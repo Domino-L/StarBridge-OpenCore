@@ -2,6 +2,7 @@ namespace StarBridge.Core.TrustSafety;
 
 public static class NotificationCategories
 {
+    public const string Activities = "activities";
     public const string Social = "social";
     public const string Fleet = "fleet";
     public const string Room = "room";

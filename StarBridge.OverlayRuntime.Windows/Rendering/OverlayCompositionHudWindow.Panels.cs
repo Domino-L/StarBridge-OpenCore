@@ -13,9 +13,7 @@ internal sealed partial class OverlayCompositionHudWindow
     {
         var rect = state.NoticeRect;
         var style = state.NoticeStyle;
-        {
-            DrawPanelFrame(target, rect, state, 42, 150, 18, 60, style.BackgroundOpacity, style.DecorationOpacity, moduleKey: "Notice");
-        }
+        DrawPanelFrame(target, rect, state, 42, 150, 18, 60, style.BackgroundOpacity, style.DecorationOpacity);
         DrawNoticePanelContent(target, state, rect);
     }
 
@@ -67,14 +65,12 @@ internal sealed partial class OverlayCompositionHudWindow
         var rect = state.SquadsRect;
         var style = state.SquadsStyle;
         var textOpacity = state.Opacity * style.TextOpacity;
-        var nightShadowJoin = NightShadowPanelJoin.None;
-        const bool useNightShadowLayout = false;
-        DrawPanelFrame(target, rect, state, 30, 120, 34, 120, style.BackgroundOpacity, style.DecorationOpacity, nightShadowJoin, "Squads");
-        var left = (float)rect.X + (useNightShadowLayout ? 28 : 20);
-        var titleLeft = (float)rect.X + (useNightShadowLayout ? 28 : 20);
-        var top = (float)rect.Y + (useNightShadowLayout ? 18 : 16);
-        var contentWidth = (float)Math.Max(1, rect.Width - (useNightShadowLayout ? 56 : 34));
-        var rowY = top + (useNightShadowLayout ? 34 : 31);
+        DrawPanelFrame(target, rect, state, 30, 120, 34, 120, style.BackgroundOpacity, style.DecorationOpacity);
+        var left = (float)rect.X + 20;
+        var titleLeft = (float)rect.X + 20;
+        var top = (float)rect.Y + 16;
+        var contentWidth = (float)Math.Max(1, rect.Width - 34);
+        var rowY = top + 31;
         var squadsTitleFormat = _titleFormat;
         var primaryFormat = _textFormat;
         var standardMetricFormat = _textRightFormat;
@@ -279,14 +275,12 @@ internal sealed partial class OverlayCompositionHudWindow
         var rect = state.MembersRect;
         var style = state.MembersStyle;
         var textOpacity = state.Opacity * style.TextOpacity;
-        var nightShadowJoin = NightShadowPanelJoin.None;
-        const bool useNightShadowLayout = false;
-        DrawPanelFrame(target, rect, state, 36, 150, 32, 110, style.BackgroundOpacity, style.DecorationOpacity, nightShadowJoin, "Members");
-        var left = (float)rect.X + (useNightShadowLayout ? 28 : 20);
-        var titleLeft = (float)rect.X + (useNightShadowLayout ? 28 : 20);
-        var top = (float)rect.Y + (useNightShadowLayout ? 18 : 16);
-        var contentWidth = (float)Math.Max(1, rect.Width - (useNightShadowLayout ? 56 : 34));
-        var rowY = top + (useNightShadowLayout ? 34 : 32);
+        DrawPanelFrame(target, rect, state, 36, 150, 32, 110, style.BackgroundOpacity, style.DecorationOpacity);
+        var left = (float)rect.X + 20;
+        var titleLeft = (float)rect.X + 20;
+        var top = (float)rect.Y + 16;
+        var contentWidth = (float)Math.Max(1, rect.Width - 34);
+        var rowY = top + 32;
         var clipRect = RectF((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
         var rowsBottom = (float)rect.Bottom - 8;
         var membersTitleFormat = _titleFormat;

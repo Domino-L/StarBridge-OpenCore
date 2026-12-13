@@ -88,7 +88,7 @@ internal sealed partial class FirstUseModeRuntime
                 transition.Callbacks.Context, transition.Callbacks.Generation);
             store.BeginRootOffline(transition);
             result = new("recoveryRequired", transition.Pending!.Revision);
-            var deviceExit = DeviceNetwork.PauseAsync();
+            var deviceExit = PauseNetworkAsync();
             var accountExit = ExitRootOnlineAsync(transition);
             await Task.WhenAll(deviceExit, accountExit).ConfigureAwait(false);
             if (!await accountExit.ConfigureAwait(false) || !transition.CompleteCurrent()) return;

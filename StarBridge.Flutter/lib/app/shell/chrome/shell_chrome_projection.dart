@@ -4,7 +4,7 @@ enum ConnectionVisualState { normal, pending, limited, disconnected, stale }
 
 enum ConnectionStatusDomain { host, game, identity, network }
 
-enum ConnectionIssueAction { retry, restoreOnline }
+enum ConnectionIssueAction { retry }
 
 enum GamePresenceState { unknown, notRunning, running }
 
@@ -140,9 +140,11 @@ final class ShellChromeProjection {
     required this.friendAttentionCount,
     required this.notificationCount,
     this.accountSignedIn = false,
+    this.accountNeedsAuthorizationUpgrade = false,
     this.accountIdentityUnconfirmed = false,
     this.accountAvatarImageData,
     this.accountBusy = false,
+    this.accountActivityKey,
     this.connectionIssueUsesAccountAction = false,
     this.connectionIssue,
     this.accountIssue,
@@ -171,9 +173,13 @@ final class ShellChromeProjection {
   final int friendAttentionCount;
   final int notificationCount;
   final bool accountSignedIn;
+  final bool accountNeedsAuthorizationUpgrade;
   // Presentation only: uncertainty is not evidence of logout or authentication.
   final bool accountIdentityUnconfirmed;
   final bool accountBusy;
+
+  /// What the account is busy with (string key), shown while not signed in.
+  final String? accountActivityKey;
   final bool connectionIssueUsesAccountAction;
 
   /// By content: the top bar, account menu and home page all listen, so a poll
@@ -193,8 +199,11 @@ final class ShellChromeProjection {
       other.friendAttentionCount == friendAttentionCount &&
       other.notificationCount == notificationCount &&
       other.accountSignedIn == accountSignedIn &&
+      other.accountNeedsAuthorizationUpgrade ==
+          accountNeedsAuthorizationUpgrade &&
       other.accountIdentityUnconfirmed == accountIdentityUnconfirmed &&
       other.accountBusy == accountBusy &&
+      other.accountActivityKey == accountActivityKey &&
       other.connectionIssueUsesAccountAction ==
           connectionIssueUsesAccountAction;
 
@@ -212,8 +221,10 @@ final class ShellChromeProjection {
     friendAttentionCount,
     notificationCount,
     accountSignedIn,
+    accountNeedsAuthorizationUpgrade,
     accountIdentityUnconfirmed,
     accountBusy,
+    accountActivityKey,
     connectionIssueUsesAccountAction,
   );
 
@@ -230,8 +241,11 @@ final class ShellChromeProjection {
     int? friendAttentionCount,
     int? notificationCount,
     bool? accountSignedIn,
+    bool? accountNeedsAuthorizationUpgrade,
     bool? accountIdentityUnconfirmed,
     bool? accountBusy,
+    String? accountActivityKey,
+    bool clearAccountActivity = false,
     bool? connectionIssueUsesAccountAction,
     ConnectionIssueProjection? connectionIssue,
     bool clearConnectionIssue = false,
@@ -251,9 +265,15 @@ final class ShellChromeProjection {
       friendAttentionCount: friendAttentionCount ?? this.friendAttentionCount,
       notificationCount: notificationCount ?? this.notificationCount,
       accountSignedIn: accountSignedIn ?? this.accountSignedIn,
+      accountNeedsAuthorizationUpgrade:
+          accountNeedsAuthorizationUpgrade ??
+          this.accountNeedsAuthorizationUpgrade,
       accountIdentityUnconfirmed:
           accountIdentityUnconfirmed ?? this.accountIdentityUnconfirmed,
       accountBusy: accountBusy ?? this.accountBusy,
+      accountActivityKey: clearAccountActivity
+          ? null
+          : accountActivityKey ?? this.accountActivityKey,
       connectionIssueUsesAccountAction:
           connectionIssueUsesAccountAction ??
           this.connectionIssueUsesAccountAction,

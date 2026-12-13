@@ -23,9 +23,32 @@ namespace StarBridge.Desktop;
 /// is a rectangle on its plane, so its shape follows from where it sits. The rally at the top and the DM badge at
 /// the bottom stay flat.
 /// </remarks>
-internal sealed class OverlayVisorRenderer : IDisposable
+internal sealed partial class OverlayVisorRenderer : IDisposable
 {
     public const float Pad = 40;
+    /// <summary>
+    /// The room round each group's content in its layer (design units): <see cref="Pad"/>, or more for an appearance whose
+    /// parts reach outside the module (0.7.4 夜幕之声: its hologram, light box and record). The default look and every other
+    /// appearance keep <see cref="Pad"/>, so their layers and pixels do not change.
+    /// </summary>
+    internal static float LayerPad(OverlayVisorAppearance appearance)
+    {
+        if (appearance == OverlayVisorAppearance.Default) return Pad;
+        var pad = Pad;
+        DescribeAppearanceLayerPad(appearance, ref pad);
+        return float.IsFinite(pad) ? Math.Clamp(pad, Pad, 400) : Pad;
+    }
+    static partial void DescribeAppearanceLayerPad(OverlayVisorAppearance appearance, ref float pad);
+    partial void ConfigureAppearanceModule(OverlayVisorScene scene, string id, ref OverlayVisorDraw.ModuleChrome? chrome);
+
+    private OverlayVisorDraw.ModuleChrome? ModuleChromeFor(OverlayVisorScene scene, string id, DateTimeOffset localTime)
+    {
+        var chrome = OverlayVisorDraw.DescribeModule(scene, id, localTime);
+        ConfigureAppearanceModule(scene, id, ref chrome);
+        return chrome;
+    }
+    /// <summary>The padding the current layers were built with (see <see cref="LayerPad"/>).</summary>
+    private float _pad = Pad;
     /// <summary>Overall size matches the current overlay (member panel ~255 px wide at 1080p, 35 px rows).</summary>
     // 11-05: the user's own screenshot of today's overlay sets the size. At this scale member names
     // match the current overlay (about 10 units at 1080p) and a 480-unit group is about as wide as
@@ -71,6 +94,8 @@ internal sealed class OverlayVisorRenderer : IDisposable
     private string _builtStyle = "";
     private string _noticeKey = "";
     private double _noticeAt = double.NegativeInfinity;
+    private (Layer Layer, GroupTimes Times, OverlayVisorScene Scene)? _retiringBand;
+    private OverlayVisorScene? _lastRallyBandScene;
 
     public Dictionary<string, (float X, float Y)> Positions { get; private set; } = [];
     public Dictionary<string, (float W, float H)> Sizes { get; private set; } = [];
@@ -81,8 +106,92 @@ internal sealed class OverlayVisorRenderer : IDisposable
     /// neighbour's glow never lands in its image); layout and effects are unchanged.</summary>
     internal string? Only { get; set; }
     public int Redraws { get; private set; }
+    internal int ChatRedraws { get; private set; }
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+    internal DateTimeOffset? NextRefreshAt { get; private set; }
 
-    private sealed class Layer : IDisposable
+    partial void DrawAppearanceScreenEdges(OverlayVisorScene scene, int width, int height);
+    partial void DrawAppearanceTransition(OverlayVisorScene scene, double open, double close,
+        int width, int height, ref bool handled);
+    partial void ComposeAppearanceTransition(string id, Layer layer, OverlayVisorScene scene,
+        float scale, double open, double close, ref bool handled);
+    partial void InvalidateAppearanceTransitionShapes(Layer layer, Matrix3x2 transform, bool customPlate,
+        float decoration, Func<OverlayVisorDraw> createDraw, Action<OverlayVisorDraw> draw);
+    partial void PrepareAppearanceTransition(OverlayVisorScene scene, bool opening, bool closing, double now);
+    static partial void DescribeAppearanceTransitionEnd(OverlayVisorAppearance appearance, ref double openEnd);
+    /// <summary>
+    /// An appearance's own composition of one group it draws chrome for, outside the opening and closing: while the group shows,
+    /// and after it has gone for as long as the appearance keeps it busy. The transform is at the group's corner (layer pixels).
+    /// </summary>
+    partial void ComposeAppearanceGroup(string id, Layer layer, OverlayVisorScene scene, float scale, double now, GroupTimes times,
+        GroupFrame frame);
+    static partial void DescribeAppearanceVisibilityMotion(OverlayVisorAppearance appearance, ref bool supported);
+    static partial void DescribeAppearanceBandDisappear(OverlayVisorAppearance appearance, ref double seconds);
+
+    /// <summary>
+    /// How long the appearance's rally band takes to disappear on its own once its notice is gone (seconds; 0: it has no disappear of
+    /// its own). The standalone band window waits this long after the rally ends, then goes; it never plays the visor's closing.
+    /// </summary>
+    internal static double BandDisappearSeconds(OverlayVisorAppearance appearance)
+    {
+        if (appearance == OverlayVisorAppearance.Default) return 0;
+        var seconds = 0d;
+        DescribeAppearanceBandDisappear(appearance, ref seconds);
+        return Math.Max(0, seconds);
+    }
+
+    internal static bool HasOwnBandDisappear(OverlayVisorAppearance appearance) => BandDisappearSeconds(appearance) > 0;
+    partial void SampleAppearanceSideFrame(string id, OverlayVisorScene scene, double now, ref bool active);
+
+    partial void TimeAppearanceEvents(ref OverlayVisorScene scene, GroupTimes? times, double shownAt, double now, ref bool busy);
+
+    internal static bool SupportsVisibilityMotion(OverlayVisorAppearance appearance, bool moduleMotion)
+    {
+        if (!moduleMotion || appearance == OverlayVisorAppearance.Default) return false;
+        var supported = false;
+        DescribeAppearanceVisibilityMotion(appearance, ref supported);
+        return supported;
+    }
+
+    /// <summary>
+    /// When a group an appearance draws chrome for came, changed and went (seconds on the render clock; NaN: not since it
+    /// came). Content and timer are the notice band's (title and body; the minutes left), title the members' source title.
+    /// The default look never has any.
+    /// </summary>
+    internal sealed class GroupTimes
+    {
+        public bool Visible, Placed, Holding;
+        public double ShownAt = double.NaN, ContentAt = double.NaN, TimerAt = double.NaN, TitleAt = double.NaN, GoneAt = double.NaN;
+        public double PreviousGoneAt = double.NaN;
+        public string Content = "", Timer = "", Title = "";
+        /// <summary>Where the group was last composed (screen pixels), for composing it after it has gone.</summary>
+        public (float X, float Y) Corner;
+    }
+
+    /// <summary>What an appearance's composition of a group asks of this frame.</summary>
+    internal sealed class GroupFrame
+    {
+        /// <summary>The appearance composed the group itself (the plain composition is skipped).</summary>
+        public bool Handled;
+        /// <summary>It moves: another frame is wanted. A group that has gone is kept until it is no longer busy.</summary>
+        public bool Busy;
+        /// <summary>When it next needs a frame while still (the renderer's NextRefreshAt takes the earliest).</summary>
+        public DateTimeOffset? Wake;
+        /// <summary>The most frames a second its motion needs; 0: no cap.</summary>
+        public int FrameCap;
+    }
+
+    private Dictionary<string, GroupTimes>? _groupTimes;
+    private bool _groupBusy, _topPulse = true, _topFade;
+    internal bool GroupMotionBusy => _groupBusy;
+    /// <summary>The frame rate cap while the only motion is an appearance's slow one (0: none). Only the overlay's own frames.</summary>
+    internal int MotionFrameCap { get; private set; }
+    /// <summary>NextRefreshAt is a module clock's minute (false: only an appearance's wake, which needs no time zone read).</summary>
+    internal bool RefreshIsClock { get; private set; }
+    /// <summary>The render target's size in the current frame (pixels).</summary>
+    internal (int Width, int Height) ComposedSize { get; private set; }
+
+    private sealed partial class Layer : IDisposable
     {
         /// <summary>Shapes: the frame only. Text: the text only. Combined / TextCombined: each with its effects, flat.</summary>
         public required ID2D1Bitmap1 Shapes, Text, Combined, TextCombined, HazeMask;
@@ -97,6 +206,8 @@ internal sealed class OverlayVisorRenderer : IDisposable
         public required ID2D1Effect Dissolve;
         public required ID2D1Effect Persp, TextPersp, MarqueePersp;
         public required Opacity Fade, TextFade, MarqueeFade;
+        /// <summary>Decoration over text opacity, for shapes painted inside the scrolling layer.</summary>
+        public float ShapeOverText = 1;
         /// <summary>The scrolling fields: drawn flat into Marquee when an offset moves, with the text's own shadow.</summary>
         public required ID2D1Bitmap1 Marquee, MarqueeCombined;
         public required Shadow MarqueeShadow;
@@ -111,12 +222,26 @@ internal sealed class OverlayVisorRenderer : IDisposable
         public bool RingLive;
         public double ScrollAt = double.NegativeInfinity;
         public string Signature = "";
+        public OverlayVisorDraw.ModuleChrome? Chrome;
+        public OverlayVisorModuleMotion Motion = OverlayVisorModuleMotion.None;
         /// <summary>Where the camera was last set up for this group (screen position, angle, screen size).</summary>
         public string SpaceKey = "";
         public bool Right, Tilt;
         public float ContentH = 100;
+        /// <summary>The plate's height (design units): with a fixed members height it is that height; an adaptive members plate ends at its last drawn row (D361); others equal ContentH.</summary>
+        public float PlateH = 100;
+        /// <summary>Where the content starts across the layer (design units, the padding and a right group's shift) and how wide it is.</summary>
+        public float ContentLeft = Pad, ContentWidth = OverlayVisorDraw.Width;
+        /// <summary>The group's camera as last placed (layer pixels; depth 0: drawn flat), for ProjectLayer.</summary>
+        public float ProjDepth, ProjOx, ProjOy, ProjHinge, ProjRot;
+        public OverlayVisorCamera? DrawCamera;
+        public OverlayVisorCamera? Camera(float scale, float x, float y) =>
+            ProjDepth > 0 ? new(ProjDepth, ProjOx, ProjOy, ProjHinge, ProjRot, scale, x, y) : null;
+        partial void DisposeAppearanceLayers();
         public void Dispose()
         {
+            DisposeAppearanceLayers();
+            StaticShapes?.Dispose();
             foreach (var d in new IDisposable[] { Shapes, Text, Combined, TextCombined, HazeMask, Both, Shadow, Bed, TextShadow, Bright, Near, HazeBlur, Persp, TextPersp, Fade, TextFade,
                 MarqueePersp, MarqueeFade, Marquee, MarqueeCombined, MarqueeShadow, TextBright, TextNear, GameShapeGlow, GameTextGlow, DissolveMask, Dissolve })
                 d.Dispose();
@@ -141,7 +266,25 @@ internal sealed class OverlayVisorRenderer : IDisposable
     internal static bool IntroBusy(double openAt, double closeAt, double now) =>
         double.IsFinite(openAt) && now - openAt < Durations.Open + 0.11 || double.IsFinite(closeAt) && now >= closeAt && now - closeAt < Durations.Close + 0.11;
 
-    private (double OpenAt, double CloseAt) _intro = (double.NegativeInfinity, double.PositiveInfinity);
+    private static double AppearanceTransitionEnd(OverlayVisorAppearance appearance)
+    {
+        var end = 0d;
+        DescribeAppearanceTransitionEnd(appearance, ref end);
+        return end;
+    }
+
+    internal static bool HasExactTransition(OverlayVisorAppearance appearance) => AppearanceTransitionEnd(appearance) > 0;
+
+    internal static bool IntroBusy(OverlayVisorAppearance appearance, double openAt, double closeAt, double now)
+    {
+        var end = AppearanceTransitionEnd(appearance);
+        if (end == 0) return IntroBusy(openAt, closeAt, now);
+        return double.IsFinite(closeAt) && now >= closeAt ? now < closeAt + Durations.Close
+            : double.IsFinite(openAt) && now >= openAt && now < openAt + end;
+    }
+
+    private (OverlayVisorAppearance Appearance, double OpenAt, double CloseAt) _intro =
+        (OverlayVisorAppearance.Default, double.NegativeInfinity, double.PositiveInfinity);
 
     /// <summary>A panel's light at one moment of the opening or closing: plate and text alpha, exposure, and the flash.</summary>
     internal readonly record struct Fx(float Panel, float Text, float Exposure, float Flash)
@@ -152,6 +295,7 @@ internal sealed class OverlayVisorRenderer : IDisposable
     // the effects for a panel's light, made once and reused (only used while opening or closing)
     private ColorMatrix? _fxPanelGain, _fxTextGain, _fxMarqueeGain;
     private Composite? _fxJoin;
+    private uint _fxJoinInputCount;
     private GaussianBlur? _fxGlow;
 
     private void EnsureFx()
@@ -160,6 +304,7 @@ internal sealed class OverlayVisorRenderer : IDisposable
         _fxPanelGain = new ColorMatrix(_dc); _fxTextGain = new ColorMatrix(_dc); _fxMarqueeGain = new ColorMatrix(_dc);
         _fxJoin = new Composite(_dc);
         _fxJoin.InputCount = 3;
+        _fxJoinInputCount = 3;
         _fxGlow = new GaussianBlur(_dc) { Optimization = GaussianBlurOptimization.Speed };
     }
 
@@ -174,7 +319,11 @@ internal sealed class OverlayVisorRenderer : IDisposable
     private static Matrix5x4 Gain(float exposure, float alpha) =>
         new(exposure, 0, 0, 0, 0, exposure, 0, 0, 0, 0, exposure, 0, 0, 0, 0, alpha, 0, 0, 0, 0);
 
-    /// <summary>Draws one group with its light for this moment (the transform is already at the group's corner, in layer pixels).</summary>
+    /// <summary>
+    /// Draws one group with its light for this moment (the transform is already at the group's corner, in layer pixels). The live
+    /// layer (scrolling fields and rings) is composed only when it holds something, as the settled frame does: a group that never
+    /// had any (the rally band) keeps a bitmap that was never cleared, which showed as a black block in the opening (todo 57).
+    /// </summary>
     private void DrawFx(Layer l, Fx fx, float kL, Matrix3x2 at)
     {
         EnsureFx();
@@ -184,7 +333,14 @@ internal sealed class OverlayVisorRenderer : IDisposable
         Chain(_fxPanelGain, l.Fade); Chain(_fxTextGain, l.TextFade); Chain(_fxMarqueeGain, l.MarqueeFade);
         using (var a = _fxPanelGain.Output) _fxJoin!.SetInput(0, a, true);
         using (var b = _fxTextGain.Output) _fxJoin.SetInput(1, b, true);
-        using (var m = _fxMarqueeGain.Output) _fxJoin.SetInput(2, m, true);
+        var live = l.Scrolls.Length > 0 || l.Rings.Length > 0;
+        var inputCount = live ? 3u : 2u;
+        if (_fxJoinInputCount != inputCount)
+        {
+            _fxJoin.InputCount = inputCount;
+            _fxJoinInputCount = inputCount;
+        }
+        if (live) using (var m = _fxMarqueeGain.Output) _fxJoin.SetInput(2, m, true);
         _dc.Transform = at;
         DrawOutput(_fxJoin, interpolationMode: InterpolationMode.HighQualityCubic);
         if (fx.Flash > 0.02f)
@@ -226,11 +382,11 @@ internal sealed class OverlayVisorRenderer : IDisposable
             DrawOutput(l.Fade, interpolationMode: InterpolationMode.HighQualityCubic);
             _dc.PopAxisAlignedClip();
             var edge = l.Right ? x0 : width;
-            var h = (l.ContentH + 2 * Pad) * kL;
+            var h = (l.ContentH + 2 * _pad) * kL;
             using var glow = _dc.CreateSolidColorBrush(_bracketAccent);
             using var white = _dc.CreateSolidColorBrush(new Color4(0.86f, 0.97f, 1, 1));
-            glow.Opacity = 0.4f * l.Fade.Value; _dc.DrawLine(new Vector2(edge, Pad * kL * 0.5f), new Vector2(edge, h - Pad * kL * 0.5f), glow, 10 * kL);
-            white.Opacity = 0.95f * l.Fade.Value; _dc.DrawLine(new Vector2(edge, Pad * kL * 0.5f), new Vector2(edge, h - Pad * kL * 0.5f), white, 1.6f * kL);
+            glow.Opacity = 0.4f * l.Fade.Value; _dc.DrawLine(new Vector2(edge, _pad * kL * 0.5f), new Vector2(edge, h - _pad * kL * 0.5f), glow, 10 * kL);
+            white.Opacity = 0.95f * l.Fade.Value; _dc.DrawLine(new Vector2(edge, _pad * kL * 0.5f), new Vector2(edge, h - _pad * kL * 0.5f), white, 1.6f * kL);
             return;
         }
         var fx = closing
@@ -573,8 +729,106 @@ internal sealed class OverlayVisorRenderer : IDisposable
     }
 
     /// <summary>True while the visor has its own motion running (notice pulse and sweep); the frame scheduler keeps ticking.</summary>
-    public bool Animating(double now) => OverlayVisorDraw.TopAnimating(now - _noticeAt) || _scrolling || _ringsBusy || _columns.Busy || _groupDebounce.Values.Any(d => d.Busy) ||
-        IntroBusy(_intro.OpenAt, _intro.CloseAt, now);
+    private bool NoticeAnimating(double now) => _topPulse && OverlayVisorDraw.TopAnimating(now - _noticeAt)
+        || _topFade && now - _noticeAt is >= 0 and < OverlayVisorDraw.NoticeFadeSpan;
+
+    public bool Animating(double now) =>
+        !(HasExactTransition(_intro.Appearance) && double.IsFinite(_intro.CloseAt) && now >= _intro.CloseAt + Durations.Close) &&
+        (NoticeAnimating(now) || _groupBusy || _scrolling || _ringsBusy || _columns.Busy || _groupDebounce.Values.Any(d => d.Busy) ||
+         IntroBusy(_intro.Appearance, _intro.OpenAt, _intro.CloseAt, now) || _motionBusy);
+
+    // ---- module motion inputs (neutral: an appearance reads them only through ModuleChrome.MotionSpan and Motion) ----
+    private sealed class ModuleMotionState
+    {
+        public double Change = double.NaN, Chat = double.NaN;
+        public string[] Changed = [];
+    }
+
+    // made on first use by an appearance with module motion, so the default look keeps nothing
+    private Dictionary<string, ModuleMotionState>? _motion;
+    private OverlayVisorAppearance _lastAppearance;
+    private Dictionary<string, string>? _lastMembers;
+    private int _lastPage = -1;
+    private string? _lastChatLine;
+    // the chat module was on with no line yet (an empty chat's first line is a new line; lines already there at start are not)
+    private bool _chatWasEmpty;
+    private bool _hasModuleFrame;
+    private bool _motionBusy;
+
+    /// <summary>
+    /// Notes member rows whose ship, place, status or state changed on the same page and new last chat lines. Nothing
+    /// is noted while module motion is off, and nothing at all for a look without module chrome. A page turn, a hidden
+    /// module or a change of look ends what was playing; a name shown twice is never taken for a change.
+    /// </summary>
+    private void NoteModuleMotion(OverlayVisorScene s, List<string> vis, double now, bool active)
+    {
+        if (!active)
+        {
+            _lastMembers = null; _lastChatLine = null; _chatWasEmpty = false; _hasModuleFrame = false; _lastPage = -1; _motion = null;
+            return;
+        }
+        _motion ??= new() { ["team"] = new(), ["events"] = new(), ["chat"] = new() };
+        if (_lastAppearance != s.Style.Appearance)
+        {
+            _lastAppearance = s.Style.Appearance;
+            Clear();
+            _lastMembers = null; _lastChatLine = null; _chatWasEmpty = false; _lastPage = -1;
+        }
+        var showsTeam = vis.Contains("team");
+        var members = showsTeam
+            ? s.Members.GroupBy(m => m.Name).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g =>
+            {
+                var m = g.First();
+                return $"{m.Ship}\u0001{m.Place}\u0001{m.Status}\u0001{m.State}\u0001{m.SameServer}";
+            })
+            : null;
+        var chatLine = vis.Contains("chat") && s.Chat.Count > 0 ? $"{s.Chat[^1].Who}\u0001{s.Chat[^1].Text}" : null;
+        foreach (var (id, state) in _motion)
+            if (!vis.Contains(id)) { state.Change = state.Chat = double.NaN; state.Changed = []; }
+        // A page turn clears the motion tied to the old page.
+        if (_lastPage != s.PageIndex)
+        {
+            _motion["team"].Change = double.NaN; _motion["team"].Changed = [];
+            if (_groupTimes?.TryGetValue("team", out var group) == true && group.Visible)
+                group.ShownAt = double.NaN;
+        }
+        // a lit name that is no longer shown once on the panel (gone, or now shared by two rows) stops lighting
+        if (_motion["team"].Changed.Length > 0)
+        {
+            _motion["team"].Changed = members is null ? [] : [.. _motion["team"].Changed.Where(members.ContainsKey)];
+            if (_motion["team"].Changed.Length == 0) _motion["team"].Change = double.NaN;
+        }
+        if (!s.ModuleMotion) Clear();
+        else
+        {
+            if (members is not null && _lastMembers is not null && _lastPage == s.PageIndex)
+            {
+                var changed = members.Where(kv => _lastMembers.TryGetValue(kv.Key, out var was) && was != kv.Value)
+                    .Select(kv => kv.Key).ToArray();
+                if (changed.Length > 0) { _motion["team"].Change = now; _motion["team"].Changed = changed; }
+            }
+            if (chatLine is not null && (_lastChatLine is not null ? chatLine != _lastChatLine : _chatWasEmpty)) _motion["chat"].Chat = now;
+        }
+        _lastMembers = members;
+        _lastPage = s.PageIndex;
+        _lastChatLine = chatLine;
+        _chatWasEmpty = s.ShowChat && s.Chat.Count == 0;
+
+        void Clear()
+        {
+            foreach (var state in _motion!.Values) { state.Change = state.Chat = double.NaN; state.Changed = []; }
+        }
+    }
+
+    /// <summary>The module's motion inputs now, or None once its appearance's span has passed (or it asks for none).</summary>
+    private OverlayVisorModuleMotion ModuleMotionAt(string id, OverlayVisorDraw.ModuleChrome? chrome, double now)
+    {
+        if (chrome is not { MotionSpan: > 0 } || _motion is null || !_motion.TryGetValue(id, out var state)) return OverlayVisorModuleMotion.None;
+        double Since(double at) => double.IsNaN(at) || now - at < 0 || now - at >= chrome.MotionSpan ? double.NaN : now - at;
+        var motion = new OverlayVisorModuleMotion(Since(state.Change),
+            double.IsNaN(Since(state.Change)) ? [] : state.Changed, Since(state.Chat));
+        return motion.IsNone ? OverlayVisorModuleMotion.None : motion;
+    }
     private bool _ringsBusy;
 
     /// <summary>
@@ -661,6 +915,15 @@ internal sealed class OverlayVisorRenderer : IDisposable
         return (new(OverlayVisorVitals.Alive, r.Shown, 1, flash, glow), flash > 0 || glowing || r.Shown < target || r.Reviving);
     }
     private bool _scrolling;
+    private readonly Dictionary<string, MarqueePlayback> _marqueePlayback = [];
+
+    // Layer rebuilds and temporary clipping leave playback tied to the original text.
+    private sealed class MarqueePlayback((int Row, int Order, string Text)[] content)
+    {
+        public readonly (int Row, int Order, string Text)[] Content = content;
+        public double? StartedAt;
+    }
+
     /// <summary>How many text fields scroll now, and how many times a scroll layer was redrawn.</summary>
     public int ScrollFields { get; private set; }
     public int ScrollRedraws { get; private set; }
@@ -668,75 +931,84 @@ internal sealed class OverlayVisorRenderer : IDisposable
     /// <param name="k">Layer pixels per design unit (already supersampled).</param>
     private void Build(float k, OverlayVisorStyle st)
     {
-        var styleKey = $"{st.Bloom}|{st.BloomThreshold}|{st.Haze}";
+        var pad = LayerPad(st.Appearance);
+        var styleKey = $"{st.Bloom}|{st.BloomThreshold}|{st.Haze}|{pad}";
         if (MathF.Abs(_builtK - k) < 0.0001f && _builtStyle == styleKey && _layers.Count > 0) return;
         foreach (var l in _layers.Values) l.Dispose();
         _layers.Clear();
-        _builtK = k; _builtStyle = styleKey;
-        foreach (var id in Order)
+        ClearRetiringBand();
+        _lastRallyBandScene = null;
+        _groupTimes = null;
+        _hasModuleFrame = false;
+        _builtK = k; _builtStyle = styleKey; _pad = pad;
+        foreach (var id in Order) _layers[id] = CreateLayer(id, k, st);
+    }
+
+    private Layer CreateLayer(string id, float k, OverlayVisorStyle st)
+    {
+        var (bw, bh) = Box[id];
+        var size = new SizeI((int)MathF.Ceiling((bw + _pad * 2) * k), (int)MathF.Ceiling((bh + _pad * 2) * k));
+        // a step that throws must not leave the effects and bitmaps made so far holding the device (review CX-D3D-RELEASE-R1)
+        var made = new List<IDisposable>();
+        try
         {
-            var (bw, bh) = Box[id];
-            var size = new SizeI((int)MathF.Ceiling((bw + Pad * 2) * k), (int)MathF.Ceiling((bh + Pad * 2) * k));
-            // a step that throws must not leave the effects and bitmaps made so far holding the device (review CX-D3D-RELEASE-R1)
-            var made = new List<IDisposable>();
-            try
+            ID2D1Bitmap1 Target() => _dc.CreateBitmap(size, IntPtr.Zero, 0, new BitmapProperties1(_pf, 96, 96, BitmapOptions.Target));
+            var shapes = Target(); made.Add(shapes); var text = Target(); made.Add(text); var combined = Target(); made.Add(combined); var textCombined = Target(); made.Add(textCombined); var haze = Target(); made.Add(haze);
+            var bloom = id == "top" ? st.Bloom + 0.1f : st.Bloom;
+            // the dark bed sits behind the frame and the text together
+            var both = new Composite(_dc); made.Add(both); both.SetInput(0, shapes, true); both.SetInput(1, text, true);
+            var shadow = new Shadow(_dc); made.Add(shadow); shadow.BlurStandardDeviation = 4.5f * k; shadow.Color = new Vector4(0, 0, 0, 0.95f); shadow.SetInput(0, shapes, true);
+            var bed = new Shadow(_dc); made.Add(bed); bed.BlurStandardDeviation = 22f * k; bed.Color = new Vector4(0, 0, 0, 0.75f); Chain(bed, both);
+            var bright = new ColorMatrix(_dc); made.Add(bright); bright.Matrix = new Matrix5x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, bloom, -st.BloomThreshold, -st.BloomThreshold, -st.BloomThreshold, 0); bright.SetInput(0, shapes, true);
+            var near = new GaussianBlur(_dc); made.Add(near); near.StandardDeviation = 3f * k; Chain(near, bright);
+            var hazeBlur = new GaussianBlur(_dc); made.Add(hazeBlur); hazeBlur.StandardDeviation = (id == "top" ? 46f : 34f) * k; hazeBlur.SetInput(0, haze, true);
+            var textShadow = new Shadow(_dc); made.Add(textShadow); textShadow.BlurStandardDeviation = 4.5f * k; textShadow.Color = new Vector4(0, 0, 0, 0.95f); textShadow.SetInput(0, text, true);
+            var dissolveMask = Target(); made.Add(dissolveMask);
+            var dissolve = new ID2D1Effect(_dc.CreateEffect(EffectGuids.AlphaMask)); made.Add(dissolve); dissolve.SetInput(0, combined, true); dissolve.SetInput(1, dissolveMask, true);
+            var persp = new ID2D1Effect(_dc.CreateEffect(EffectGuids.PerspectiveTransform3D)); made.Add(persp);
+            Chain(persp, dissolve);
+            var textPersp = new ID2D1Effect(_dc.CreateEffect(EffectGuids.PerspectiveTransform3D)); made.Add(textPersp); textPersp.SetInput(0, textCombined, true);
+            var fade = new Opacity(_dc); made.Add(fade); fade.Value = 1f; Chain(fade, persp);
+            var textFade = new Opacity(_dc); made.Add(textFade); textFade.Value = 1f; Chain(textFade, textPersp);
+            var marquee = Target(); made.Add(marquee); var marqueeCombined = Target(); made.Add(marqueeCombined);
+            var marqueeShadow = new Shadow(_dc); made.Add(marqueeShadow); marqueeShadow.BlurStandardDeviation = 4.5f * k; marqueeShadow.Color = new Vector4(0, 0, 0, 0.95f); marqueeShadow.SetInput(0, marquee, true);
+            var textBright = new ColorMatrix(_dc); made.Add(textBright); textBright.Matrix = bright.Matrix; textBright.SetInput(0, text, true);
+            var textNear = new GaussianBlur(_dc); made.Add(textNear); textNear.StandardDeviation = 3f * k; Chain(textNear, textBright);
+            var gameShapeGlow = new Opacity(_dc); made.Add(gameShapeGlow); gameShapeGlow.Value = 0.35f; Chain(gameShapeGlow, near);
+            var gameTextGlow = new Opacity(_dc); made.Add(gameTextGlow); gameTextGlow.Value = 0.3f; Chain(gameTextGlow, textNear);
+            // the game look (user, 11-07: "参考游戏"): a tight shadow, a little dark right behind the text, the tint stays a
+            // plate, a thin dark edge on the text
+            shadow.BlurStandardDeviation = 1.2f * k; shadow.Color = new Vector4(0, 0, 0, 0.8f);
+            bed.BlurStandardDeviation = 5f * k; bed.Color = new Vector4(0, 0, 0, 0.55f);
+            hazeBlur.StandardDeviation = 2.5f * k;
+            textShadow.BlurStandardDeviation = marqueeShadow.BlurStandardDeviation = 1.3f * k / Compact;
+            textShadow.Color = marqueeShadow.Color = new Vector4(0, 0, 0, 1);
+            var marqueePersp = new ID2D1Effect(_dc.CreateEffect(EffectGuids.PerspectiveTransform3D)); made.Add(marqueePersp); marqueePersp.SetInput(0, marqueeCombined, true);
+            var marqueeFade = new Opacity(_dc); made.Add(marqueeFade); marqueeFade.Value = 1f; Chain(marqueeFade, marqueePersp);
+            return new Layer
             {
-                ID2D1Bitmap1 Target() => _dc.CreateBitmap(size, IntPtr.Zero, 0, new BitmapProperties1(_pf, 96, 96, BitmapOptions.Target));
-                var shapes = Target(); made.Add(shapes); var text = Target(); made.Add(text); var combined = Target(); made.Add(combined); var textCombined = Target(); made.Add(textCombined); var haze = Target(); made.Add(haze);
-                var bloom = id == "top" ? st.Bloom + 0.1f : st.Bloom;
-                // the dark bed sits behind the frame and the text together
-                var both = new Composite(_dc); made.Add(both); both.SetInput(0, shapes, true); both.SetInput(1, text, true);
-                var shadow = new Shadow(_dc); made.Add(shadow); shadow.BlurStandardDeviation = 4.5f * k; shadow.Color = new Vector4(0, 0, 0, 0.95f); shadow.SetInput(0, shapes, true);
-                var bed = new Shadow(_dc); made.Add(bed); bed.BlurStandardDeviation = 22f * k; bed.Color = new Vector4(0, 0, 0, 0.75f); Chain(bed, both);
-                var bright = new ColorMatrix(_dc); made.Add(bright); bright.Matrix = new Matrix5x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, bloom, -st.BloomThreshold, -st.BloomThreshold, -st.BloomThreshold, 0); bright.SetInput(0, shapes, true);
-                var near = new GaussianBlur(_dc); made.Add(near); near.StandardDeviation = 3f * k; Chain(near, bright);
-                var hazeBlur = new GaussianBlur(_dc); made.Add(hazeBlur); hazeBlur.StandardDeviation = (id == "top" ? 46f : 34f) * k; hazeBlur.SetInput(0, haze, true);
-                var textShadow = new Shadow(_dc); made.Add(textShadow); textShadow.BlurStandardDeviation = 4.5f * k; textShadow.Color = new Vector4(0, 0, 0, 0.95f); textShadow.SetInput(0, text, true);
-                var dissolveMask = Target(); made.Add(dissolveMask);
-                var dissolve = new ID2D1Effect(_dc.CreateEffect(EffectGuids.AlphaMask)); made.Add(dissolve); dissolve.SetInput(0, combined, true); dissolve.SetInput(1, dissolveMask, true);
-                var persp = new ID2D1Effect(_dc.CreateEffect(EffectGuids.PerspectiveTransform3D)); made.Add(persp);
-                Chain(persp, dissolve);
-                var textPersp = new ID2D1Effect(_dc.CreateEffect(EffectGuids.PerspectiveTransform3D)); made.Add(textPersp); textPersp.SetInput(0, textCombined, true);
-                var fade = new Opacity(_dc); made.Add(fade); fade.Value = 1f; Chain(fade, persp);
-                var textFade = new Opacity(_dc); made.Add(textFade); textFade.Value = 1f; Chain(textFade, textPersp);
-                var marquee = Target(); made.Add(marquee); var marqueeCombined = Target(); made.Add(marqueeCombined);
-                var marqueeShadow = new Shadow(_dc); made.Add(marqueeShadow); marqueeShadow.BlurStandardDeviation = 4.5f * k; marqueeShadow.Color = new Vector4(0, 0, 0, 0.95f); marqueeShadow.SetInput(0, marquee, true);
-                var textBright = new ColorMatrix(_dc); made.Add(textBright); textBright.Matrix = bright.Matrix; textBright.SetInput(0, text, true);
-                var textNear = new GaussianBlur(_dc); made.Add(textNear); textNear.StandardDeviation = 3f * k; Chain(textNear, textBright);
-                var gameShapeGlow = new Opacity(_dc); made.Add(gameShapeGlow); gameShapeGlow.Value = 0.35f; Chain(gameShapeGlow, near);
-                var gameTextGlow = new Opacity(_dc); made.Add(gameTextGlow); gameTextGlow.Value = 0.3f; Chain(gameTextGlow, textNear);
-                // the game look (user, 11-07: "参考游戏"): a tight shadow, a little dark right behind the text, the tint stays a
-                // plate, a thin dark edge on the text
-                shadow.BlurStandardDeviation = 1.2f * k; shadow.Color = new Vector4(0, 0, 0, 0.8f);
-                bed.BlurStandardDeviation = 5f * k; bed.Color = new Vector4(0, 0, 0, 0.55f);
-                hazeBlur.StandardDeviation = 2.5f * k;
-                textShadow.BlurStandardDeviation = marqueeShadow.BlurStandardDeviation = 1.3f * k / Compact;
-                textShadow.Color = marqueeShadow.Color = new Vector4(0, 0, 0, 1);
-                var marqueePersp = new ID2D1Effect(_dc.CreateEffect(EffectGuids.PerspectiveTransform3D)); made.Add(marqueePersp); marqueePersp.SetInput(0, marqueeCombined, true);
-                var marqueeFade = new Opacity(_dc); made.Add(marqueeFade); marqueeFade.Value = 1f; Chain(marqueeFade, marqueePersp);
-                _layers[id] = new Layer
-                {
-                    Shapes = shapes, Text = text, Combined = combined, TextCombined = textCombined, HazeMask = haze, Both = both,
-                    Shadow = shadow, Bed = bed, TextShadow = textShadow, Bright = bright, Near = near, HazeBlur = hazeBlur,
-                    Persp = persp, TextPersp = textPersp, Fade = fade, TextFade = textFade,
-                    Marquee = marquee, MarqueeCombined = marqueeCombined, MarqueeShadow = marqueeShadow, MarqueePersp = marqueePersp, MarqueeFade = marqueeFade,
-                    TextBright = textBright, TextNear = textNear, GameShapeGlow = gameShapeGlow, GameTextGlow = gameTextGlow, DissolveMask = dissolveMask, Dissolve = dissolve,
-                };
-            }
-            catch
-            {
-                for (var n = made.Count - 1; n >= 0; n--) made[n].Dispose();
-                throw;
-            }
+                Shapes = shapes, Text = text, Combined = combined, TextCombined = textCombined, HazeMask = haze, Both = both,
+                Shadow = shadow, Bed = bed, TextShadow = textShadow, Bright = bright, Near = near, HazeBlur = hazeBlur,
+                Persp = persp, TextPersp = textPersp, Fade = fade, TextFade = textFade,
+                Marquee = marquee, MarqueeCombined = marqueeCombined, MarqueeShadow = marqueeShadow, MarqueePersp = marqueePersp, MarqueeFade = marqueeFade,
+                TextBright = textBright, TextNear = textNear, GameShapeGlow = gameShapeGlow, GameTextGlow = gameTextGlow, DissolveMask = dissolveMask, Dissolve = dissolve,
+            };
+        }
+        catch
+        {
+            for (var n = made.Count - 1; n >= 0; n--) made[n].Dispose();
+            throw;
         }
     }
 
     private static string Sig(OverlayVisorScene s, string id) => id switch
     {
-        "team" => $"{s.TeamHeading}|{s.Online}|{s.InGame}|{s.SameServer}|{s.RealtimeUnknown}|{s.YouAt}|{s.PageLabel}|" +
+        "team" => $"{s.TeamHeading}|{s.Online}|{s.InGame}|{s.SameServer}|{s.OfficialFleetSameServerSummary}|{s.TeamStatusText}|{s.YouAt}|{s.PageLabel}|" +
             string.Join(";", s.Members.Select(m => $"{m.Name},{m.Ship},{m.Place},{m.Status},{m.State},{m.Pinned},{m.SameServer}")),
         "events" => s.EventsTitle + "|" + string.Join(";", s.Events.Select(e => $"{e.Title},{e.Detail},{e.Time},{MathF.Round(e.Reveal, 3)},{MathF.Round(e.Opacity, 3)},{MathF.Round(e.Leave, 3)}")),
-        "chat" => s.ChatTitle + "|" + string.Join(";", s.Chat.Select(c => $"{c.Who},{c.Text},{MathF.Round(c.Opacity, 3)}")),
+        "chat" => s.ChatTitle + "|" + string.Join(";", s.Chat.Select(c =>
+            $"{c.Who},{c.Text},{MathF.Round(c.Opacity, 3)}" + (c.SourceColor is { } color
+                ? FormattableString.Invariant($",{color.R:R},{color.G:R},{color.B:R}") : ""))),
         "top" => $"{s.NoticeTitle}|{s.NoticeBody}|{s.NoticeTimer}|{s.NoticeHint}|{s.NoticeIsRally}",
         _ => s.DirectMessage ?? "",
     };
@@ -758,8 +1030,8 @@ internal sealed class OverlayVisorRenderer : IDisposable
         if (opacity <= 0.001f) return;
         _dc.PushLayer(new LayerParameters1 { ContentBounds = new Vortice.RawRectF(-1e6f, -1e6f, 1e6f, 1e6f), MaskAntialiasMode = AntialiasMode.PerPrimitive,
             MaskTransform = Matrix3x2.Identity, Opacity = opacity, LayerOptions = LayerOptions1.None }, null);
-        draw();
-        _dc.PopLayer();
+        try { draw(); }
+        finally { _dc.PopLayer(); }
     }
 
     /// <summary>
@@ -771,60 +1043,114 @@ internal sealed class OverlayVisorRenderer : IDisposable
 
     private const float PlateShade = 0.09f;
 
-    /// <summary>
-    /// The plate for a background opacity (0..1, its real opacity since 11-13): up to 15% the faint decoration-colour tint
-    /// the visor always had (at 15% exactly the old 100%), above it a dark plate that is solid at 100%, the tint on top.
-    /// </summary>
+    /// <summary>Composes the theme tint over a dark plate with the requested total coverage.</summary>
     internal static (float Dark, float Tint) Plate(float background)
     {
         var v = Math.Clamp(background, 0, 1);
-        return (MathF.Max(0, (v - LegacyBackground) / (1 - LegacyBackground)), 0.13f * MathF.Min(1, v / LegacyBackground));
+        var tint = 0.13f * BackgroundBedScale(v);
+        return (MathF.Max(0, (v - tint) / (1 - tint)), tint);
     }
 
-    /// <summary>The rally's haze for a background opacity: its old strength at 15%, solid at 100%.</summary>
-    internal static float TopHaze(float old, float background)
+    private static float BackgroundBedScale(float background) =>
+        Math.Clamp(background / (float)StarBridge.Core.Overlay.InformationOverlayDefaults.BackgroundOpacity, 0, 1);
+
+    /// <summary>
+    /// The dark bed behind the default visor's text follows the background slider, full from the 35 % default down, but
+    /// never under half strength, so text stays readable over a bright scene with no plate (D375 user: "照建议" A).
+    /// </summary>
+    internal const float TextBedFloor = 0.5f;
+
+    internal static float TextBedStrength(float background) => MathF.Max(TextBedFloor, BackgroundBedScale(background));
+
+    internal static float TopHaze(float background) => Math.Clamp(background, 0, 1);
+
+
+    /// <summary>How far 夜幕之声's opening has got (0..1; 1 when it is not opening), from the scene's open time.</summary>
+    internal static float NightfallIntroAt(OverlayVisorScene s, double now)
     {
-        var v = Math.Clamp(background, 0, 1);
-        return v <= LegacyBackground ? old * v / LegacyBackground : old + (1 - old) * (v - LegacyBackground) / (1 - LegacyBackground);
+        var end = AppearanceTransitionEnd(OverlayVisorAppearance.Alternate3);
+        if (!double.IsFinite(s.OpenAt) || end <= 0 || !s.ModuleMotion) return 1;
+        return (float)Math.Clamp((now - s.OpenAt) / end, 0, 1);
     }
-
-    private const float LegacyBackground = (float)StarBridge.Core.Overlay.InformationOverlayDefaults.LegacyBackgroundScale;
 
     private float DrawLayer(string id, Layer l, OverlayVisorScene s, float k, double now)
     {
-        var st = s.Style;
+        var chrome = l.Chrome;
+        var st = OverlayVisorDraw.ModuleStyle(s.Style, chrome);
         var side = id is "team" or "events" or "chat";
         var drawWidth = id switch { "top" => OverlayVisorDraw.TopWidth, "team" => _teamWidth, "events" or "chat" => _groupWidth[id], _ => OverlayVisorDraw.Width };
         // a side group on the right edge stays against its own box's edge
         var shift = !side || !l.Right ? 0 : id == "team" ? _teamBox.W - drawWidth : _groupBox[id] - drawWidth;
-        var tr = Matrix3x2.CreateTranslation(Pad + shift, Pad) * Matrix3x2.CreateScale(k);
+        var tr = Matrix3x2.CreateTranslation(_pad + shift, _pad) * Matrix3x2.CreateScale(k);
+        var camera = l.DrawCamera = side && chrome is not null &&
+            s.Style.Appearance == OverlayVisorAppearance.Alternate3 ? l.Camera(k, _pad + shift, _pad) : null;
         var h = 0f;
-        foreach (var (bitmap, pass) in new[] { (l.Shapes, OverlayVisorPass.Shapes), (l.Text, OverlayVisorPass.Text) })
+        var teamPlateHeight = 0f;
+        List<(OverlayVisorRun Run, float X, float Y)>? unshadowedText = null;
+        var split = l.SplitMusic && chrome is not null;
+        OverlayVisorDraw ModuleDraw(bool trackScrollContent = false, bool drawingPlate = false) => new(_p, st, l.Right, now, drawWidth)
+        {
+            MusicPart = split ? OverlayVisorMusicPart.Static : OverlayVisorMusicPart.All,
+            Columns = _teamColumns, Narrowing = id == "team" ? _columns.Narrowing : side && _groupDebounce.TryGetValue(id, out var d) && d.Narrowing,
+            Bare = id == "chat" && !s.ChatPlate,
+            FixedHeight = s.MembersAutoHeight ? 0 : _teamBox.H,
+            Chrome = chrome, StatusStyle = s.Style, Motion = l.Motion, Camera = camera, Music = s.Music,
+            Intro = s.Style.Appearance == OverlayVisorAppearance.Alternate3 ? NightfallIntroAt(s, now) : 1,
+            PlateScene = drawingPlate ? s : null,
+            ScrollContent = trackScrollContent ? [] : null,
+        };
+        foreach (var (bitmap, pass) in new[] { (split ? StaticShapesFor(l) : l.Shapes, OverlayVisorPass.Shapes), (l.Text, OverlayVisorPass.Text) })
         {
             _dc.Target = bitmap; _dc.BeginDraw(); _dc.Clear(new Color4(0, 0, 0, 0));
             _dc.Transform = tr; _p.Base = tr; _p.Alpha = 1; _p.Pass = pass;
-            var g = new OverlayVisorDraw(_p, st, l.Right, now, drawWidth)
-            {
-                Columns = _teamColumns, Narrowing = id == "team" ? _columns.Narrowing : side && _groupDebounce.TryGetValue(id, out var d) && d.Narrowing,
-                Bare = id == "chat" && !s.ChatPlate,
-                FixedHeight = s.MembersAutoHeight ? 0 : _teamBox.H,
-            };
+            var g = ModuleDraw(pass == OverlayVisorPass.Text && chrome is not null);
             h = DrawGroup(id, g, s, now);
+            teamPlateHeight = g.TeamPlateHeight;
             if (pass == OverlayVisorPass.Shapes) l.Rings = [.. g.Rings];
-            if (pass == OverlayVisorPass.Text) { l.Scrolls = [.. g.Scrolls]; l.ScrollTransform = tr; l.ScrollKey = ""; }
+            if (pass == OverlayVisorPass.Text)
+            {
+                unshadowedText = g.UnshadowedText;
+                if (g.ScrollContent is { } content)
+                {
+                    if (!_marqueePlayback.TryGetValue(id, out var playback) || !playback.Content.SequenceEqual(content))
+                        _marqueePlayback[id] = new([.. content]);
+                }
+                else _marqueePlayback.Remove(id);
+                if (chrome is null || l.ScrollTransform != tr || !l.Scrolls.SequenceEqual(g.Scrolls))
+                {
+                    l.Scrolls = [.. g.Scrolls]; l.ScrollTransform = tr; l.ScrollKey = "";
+                }
+            }
             _p.Pass = OverlayVisorPass.All;
             _dc.Transform = Matrix3x2.Identity; _p.Base = Matrix3x2.Identity;
             _dc.EndDraw().CheckError();
         }
         h = MathF.Min(h, Box[id].H);
+        if (split)
+        {
+            // the moving parts over the static shapes: the same group geometry, this frame's music (12-03 perf)
+            var right = l.Right; var cols = _teamColumns; var narrowing = _columns.Narrowing; var fixedH = s.MembersAutoHeight ? 0 : _teamBox.H;
+            l.DynamicTransform = tr; l.DynamicHeight = teamPlateHeight;
+            l.DynamicDraw = (scene, t) => new(_p, st, right, t, drawWidth)
+            {
+                MusicPart = OverlayVisorMusicPart.Dynamic, Columns = cols, Narrowing = narrowing, FixedHeight = fixedH,
+                Chrome = chrome, StatusStyle = scene.Style, Camera = camera, Music = scene.Music, Intro = 1,
+            };
+            ComposeSplitShapes(id, l, s, now);
+        }
+        else { l.StaticShapes?.Dispose(); l.StaticShapes = null; l.DynamicDraw = null; }
 
         var dissolving = side;
         // the module's background opacity is the plate's real opacity (11-13 user, "背景可以"; 100% is solid)
         var look = s.ModuleOpacity.GetValueOrDefault(id, OverlayVisorModuleOpacity.Full);
         _dc.Target = l.HazeMask; _dc.BeginDraw(); _dc.Clear(new Color4(0, 0, 0, 0));
         _dc.Transform = tr;
-        if (id == "top") _p.Fill(OverlayVisorDraw.TopWidth / 2 - 240, 56, 480, 96, new Color4(0, 0, 0, 1), TopHaze(st.Haze * 0.85f, look.Background));
-        else if (id != "dm")
+        var plateHeight = id == "team" ? MathF.Min(teamPlateHeight, Box[id].H) : h;
+        var customPlate = chrome is not null && ModuleDraw(drawingPlate: true).PaintPlate(plateHeight);
+        l.CustomPlate = customPlate; l.Decoration = look.Decoration;
+        if (!customPlate && id == "top") _p.Fill((OverlayVisorDraw.TopWidth - OverlayVisorDraw.NoticePlateWidth) / 2,
+            56, OverlayVisorDraw.NoticePlateWidth, 96, new Color4(0, 0, 0, 1), TopHaze(look.Background));
+        else if (!customPlate && id != "dm")
         {
             const float e = 10;
             // when dissolving, the haze reaches further toward the centre so there is something to fade out
@@ -835,36 +1161,73 @@ internal sealed class OverlayVisorRenderer : IDisposable
             if (!(id == "chat" && !s.ChatPlate))
             {
                 var (dark, tint) = Plate(look.Background);
-                if (dark > 0) _p.Fill(left, -e, drawWidth + 2 * e + reach, h + 2 * e, PlateColor(st.Deco), dark);
-                _p.Fill(left, -e, drawWidth + 2 * e + reach, h + 2 * e, st.Deco, tint);
+                if (dark > 0) _p.Fill(left, -e, drawWidth + 2 * e + reach, plateHeight + 2 * e, PlateColor(s.Style.Deco), dark);
+                _p.Fill(left, -e, drawWidth + 2 * e + reach, plateHeight + 2 * e, s.Style.Deco, tint);
             }
         }
         _dc.Transform = Matrix3x2.Identity;
         _dc.EndDraw().CheckError();
         DrawDissolveMask(l, tr, drawWidth, h, dissolving);
 
-        // the frame: haze, the dark bed, its tight shadow, the frame itself and its glow. The module's background opacity
-        // takes the haze, its decoration opacity the rest (user, 11-10: "分模块都让面罩用上")
+        // The background controls the plate and its dark bed. Decoration controls the frame and its effects.
         _dc.Target = l.Combined; _dc.BeginDraw(); _dc.Clear(new Color4(0, 0, 0, 0));
-        DrawOutput(l.HazeBlur);
+        if (!customPlate) DrawOutput(l.HazeBlur); else _dc.DrawImage(l.HazeMask);
+        if (chrome is null) WithOpacity(TextBedStrength(look.Background), () => DrawOutput(l.Bed));
         WithOpacity(look.Decoration, () =>
         {
-            DrawOutput(l.Bed);
-            DrawOutput(l.Shadow); _dc.DrawImage(l.Shapes);
-            DrawOutput(l.GameShapeGlow, compositeMode: CompositeMode.Plus);
+            if (chrome is null) DrawOutput(l.Shadow);
+            _dc.DrawImage(l.Shapes);
+            if (chrome is null) DrawOutput(l.GameShapeGlow, compositeMode: CompositeMode.Plus);
+            else if (chrome.Bloom > 0) DrawAppearanceBloom(l, Math.Clamp(chrome.Bloom, 0, 1));
         });
         _dc.EndDraw().CheckError();
         // the text: a thin dark edge and a faint glow
         _dc.Target = l.TextCombined; _dc.BeginDraw(); _dc.Clear(new Color4(0, 0, 0, 0));
-        DrawOutput(l.TextShadow); _dc.DrawImage(l.Text);
-        DrawOutput(l.GameTextGlow, compositeMode: CompositeMode.Plus);
+        DrawOutput(l.TextShadow);
+        _dc.DrawImage(l.Text);
+        if (chrome is null || chrome.Bloom > 0)
+        {
+            l.GameTextGlow.Value = chrome is null ? 0.3f : 0.3f * Math.Clamp(chrome.Bloom, 0, 1);
+            DrawOutput(l.GameTextGlow, compositeMode: CompositeMode.Plus);
+        }
+        if (unshadowedText is not null)
+        {
+            _dc.Transform = tr; _p.Alpha = 1;
+            foreach (var (run, x, y) in unshadowedText) _p.Draw(run, x, y);
+            _dc.Transform = Matrix3x2.Identity;
+        }
         _dc.EndDraw().CheckError();
         _dc.Target = null;
+        if (HasExactTransition(st.Appearance))
+            InvalidateAppearanceTransitionShapes(l, tr, customPlate, look.Decoration, () => ModuleDraw(), g => DrawGroup(id, g, s, now));
 
-        // flat groups never turn; side groups get their camera once they have a place on screen (Place)
-        foreach (var persp in new[] { l.Persp, l.TextPersp, l.MarqueePersp }) persp.SetValue((int)PerspectiveTransform3DProperties.Rotation, new Vector3(0, 0, 0));
-        l.ContentH = h; l.SpaceKey = ""; Redraws++;
+        if (chrome is null)
+        {
+            foreach (var persp in new[] { l.Persp, l.TextPersp, l.MarqueePersp })
+                persp.SetValue((int)PerspectiveTransform3DProperties.Rotation, Vector3.Zero);
+            l.SpaceKey = "";
+        }
+        l.ContentH = h; l.PlateH = plateHeight; Redraws++;
+        if (id == "chat") ChatRedraws++;
+        l.ContentLeft = _pad + shift; l.ContentWidth = drawWidth;
         return h;
+    }
+
+    /// <summary>
+    /// An appearance's real glow (0.7.4 夜幕之声, <see cref="OverlayVisorDraw.ModuleChrome.Bloom"/>): the shapes' bright part
+    /// added twice, a tight blur and a wide one, scaled by <paramref name="bloom"/>.
+    /// </summary>
+    private void DrawAppearanceBloom(Layer l, float bloom)
+    {
+        var tight = l.GameShapeGlow.Value;
+        l.GameShapeGlow.Value = 0.6f * bloom;
+        try { DrawOutput(l.GameShapeGlow, compositeMode: CompositeMode.Plus); }
+        finally { l.GameShapeGlow.Value = tight; }
+        using var wide = new GaussianBlur(_dc) { StandardDeviation = 10f * _builtK, Optimization = GaussianBlurOptimization.Speed };
+        Chain(wide, l.Bright);
+        using var wideFade = new Opacity(_dc) { Value = 0.5f * bloom };
+        Chain(wideFade, wide);
+        DrawOutput(wideFade, compositeMode: CompositeMode.Plus);
     }
 
     private static List<string> Visible(OverlayVisorScene s)
@@ -881,36 +1244,54 @@ internal sealed class OverlayVisorRenderer : IDisposable
     /// <summary>Redraws what changed and draws the frame into <paramref name="target"/> (pixel units, DPI 96).</summary>
     public void Render(ID2D1Bitmap1 target, Vector2 offset, OverlayVisorScene s, int pixelWidth, int pixelHeight, double now)
     {
+        // Frame rate Off settles only a look that composes its own module motion (the clock is not needed to ask).
+        var moduleFrameRateOff = s.ModuleFrameRateOff && OverlayVisorDraw.DescribeModule(s, "team", default) is { ComposeMotion: true };
+        var exactEnd = AppearanceTransitionEnd(s.Style.Appearance);
+        if (exactEnd > 0 && !s.ModuleMotion)
+            s = s with { OpenAt = double.NegativeInfinity, CloseAt = double.PositiveInfinity };
         var scale = pixelHeight / 1080f;
         var layoutWidth = pixelWidth / scale;
         var g = Compact * s.Style.SizeFactor;
         var k = scale * g;
         var kL = k * Supersample;
         Build(kL, s.Style);
+        RetainRallyBand(s, kL, now);
         var noticeKey = s.ShowNotice ? $"{s.NoticeTitle}|{s.NoticeBody}" : "";
         if (noticeKey != _noticeKey) { _noticeKey = noticeKey; _noticeAt = noticeKey.Length > 0 ? now : double.NegativeInfinity; }
 
         var vis = Visible(s);
+        var localTime = s.Style.Appearance == OverlayVisorAppearance.Default ? default : Clock.GetLocalNow();
+        var teamChrome = ModuleChromeFor(s, "team", localTime);
+        // only a look that draws its own module chrome can have module motion
+        NoteModuleMotion(moduleFrameRateOff ? s with { ModuleMotion = false } : s, vis, now, teamChrome is not null);
+        _motionBusy = false;
+        if (_hasModuleFrame && s.ModuleMotion && !moduleFrameRateOff && vis.Contains("events") && !IntroBusy(s.OpenAt, s.CloseAt, now))
+        {
+            GroupTimes? events = null;
+            _groupTimes?.TryGetValue("events", out events);
+            TimeAppearanceEvents(ref s, events, events is { Visible: true } ? events.ShownAt : now, now, ref _motionBusy);
+        }
+        // A composing look with its motion off shows events settled: when only leaving rows are left, the module is
+        // already empty, so it hides at once instead of drawing an empty frame for the leave beat.
+        else if ((!s.ModuleMotion || moduleFrameRateOff) && vis.Contains("events") && s.Events.All(e => e.Leave > 0) &&
+                 OverlayVisorDraw.DescribeModule(s, "events", localTime) is { ComposeMotion: true })
+            vis.Remove("events");
+        NextRefreshAt = null;
+        RefreshIsClock = false;
+        var nightfallEvents = vis.Contains("events") && s.Style.Appearance == OverlayVisorAppearance.Alternate3 &&
+            OverlayVisorDraw.DescribeModule(s, "events", localTime) is not null;
+        if (nightfallEvents && (!s.ModuleMotion || s.ModuleFrameRateOff) && s.Events.All(e => e.Leave > 0))
+            vis.Remove("events");
+        ComposedSize = (pixelWidth, pixelHeight);
         // a hidden members group has nothing to wait for: the columns start again from its content when it comes back
-        if (vis.Contains("team")) Columns(s, now); else _columns.Reset();
+        if (vis.Contains("team")) Columns(s, now, teamChrome); else _columns.Reset();
         foreach (var id in new[] { "events", "chat" })
             if (vis.Contains(id)) GroupWidth(id, s, now); else _groupDebounce[id].Reset();
         var eff = new Dictionary<string, OverlayVisorSpot>(s.Spots);
+        (float X, float Y) Corner((float X, float Y) pos) => (MathF.Round(pos.X * scale - _pad * k), MathF.Round(pos.Y * scale - _pad * k));
         for (var pass = 0; pass < 2; pass++)
         {
-            foreach (var id in vis)
-            {
-                var l = _layers[id];
-                var right = id switch { "top" => false, "dm" => s.Badge.RightAligned, _ => eff[id].RightAligned };
-                // side panels tilt toward their edge; a group the user placed freely tilts toward its anchored side
-                var tilt = id is "team" or "events" or "chat" && (eff[id].Free || OverlayVisorLayout.IsSideSlot(eff[id].Slot!));
-                // The style is part of the key: a palette or look change redraws once; an idle scene still redraws nothing.
-                var look = s.ModuleOpacity.GetValueOrDefault(id, OverlayVisorModuleOpacity.Full);
-                var sig = Sig(s, id) + $"|{right}|{tilt}|{kL}|{s.Style.GetHashCode()}|{s.ChatPlate}|{look.Background:F3}|{look.Decoration:F3}" +
-                    (id == "team" ? $"|{string.Join(",", _teamColumns.Select(c => c.ToString("F1")))}|{_columns.Narrowing}|{_teamBox}|{s.MembersAutoHeight}" : "") +
-                    (id is "events" or "chat" ? $"|{_groupWidth[id]:F1}|{_groupBox[id]}|{_groupDebounce[id].Narrowing}" : "") + (id == "top" && OverlayVisorDraw.TopAnimating(now - _noticeAt) ? $"|{now:F3}" : "");
-                if (right != l.Right || tilt != l.Tilt || sig != l.Signature) { l.Right = right; l.Tilt = tilt; l.Signature = sig; DrawLayer(id, l, s, kL, now); }
-            }
+            var placed = new Dictionary<string, OverlayVisorSpot>(eff);
             // the members are placed by their box (the maximum, or the fixed size) and the events, whenever they are on,
             // by their three-line height, so nothing moves when members or events come and go (review R4)
             // events and chat (11-07 "2放") by their width box and the height of their most lines, whenever they are on.
@@ -926,8 +1307,84 @@ internal sealed class OverlayVisorRenderer : IDisposable
                 "events" => (s.EventsWidth * g, OverlayVisorDraw.EventsBoxHeight(s.EventsCount) * g),
                 _ => (s.ChatWidth * g, MathF.Max(OverlayVisorLayout.ChatMinHeight, OverlayVisorDraw.ChatBoxHeight(s.ChatCount) * g)),
             });
-            Positions = OverlayVisorLayout.Arrange(eff, sizes, layoutWidth);
+            Positions = OverlayVisorLayout.Arrange(placed, sizes, layoutWidth);
             Sizes = sizes;
+            foreach (var id in vis)
+            {
+                var l = _layers[id];
+                var right = id switch { "top" => false, "dm" => s.Badge.RightAligned, _ => eff[id].RightAligned };
+                // side panels tilt toward their edge; a group the user placed freely tilts toward its anchored side
+                var tilt = id is "team" or "events" or "chat" && (eff[id].Free || OverlayVisorLayout.IsSideSlot(eff[id].Slot!));
+                // The style is part of the key: a palette or look change redraws once; an idle scene still redraws nothing.
+                var look = s.ModuleOpacity.GetValueOrDefault(id, OverlayVisorModuleOpacity.Full);
+                var chrome = id == "team" ? teamChrome : ModuleChromeFor(s, id, localTime);
+                if (chrome?.RefreshAt is { } wake && (NextRefreshAt is null || wake < NextRefreshAt)) { NextRefreshAt = wake; RefreshIsClock = true; }
+                // with module motion off an appearance's events do not move: their progress is not part of the key
+                var keyed = chrome is not null && id == "events" && (!s.ModuleMotion || moduleFrameRateOff || (nightfallEvents && s.ModuleFrameRateOff))
+                    ? s with { Events = [.. s.Events.Where(e => e.Leave <= 0).Select(e => e.Reveal < 1 ? e with { Reveal = 1 } : e)] }
+                    : s;
+                string? dynamicKey = null;
+                var sig = Sig(keyed, id) + $"|{right}|{tilt}|{kL}|{s.Style.GetHashCode()}|{s.ChatPlate}|{look.Background:F3}|{look.Decoration:F3}" +
+                    (id == "team" ? $"|{string.Join(",", _teamColumns.Select(c => c.ToString("F1")))}|{_columns.Narrowing}|{_teamBox}|{s.MembersAutoHeight}" : "") +
+                    (id is "events" or "chat" ? $"|{_groupWidth[id]:F1}|{_groupBox[id]}|{_groupDebounce[id].Narrowing}" : "");
+                if (id == "top")
+                {
+                    sig += $"|{s.ModuleMotion}";
+                    if (s.ModuleMotion && chrome is null && OverlayVisorDraw.TopAnimating(now - _noticeAt)) sig += $"|{now:F3}";
+                }
+                if (chrome is not null && id == "events")
+                    sig += "|" + string.Join(";", keyed.Events.Select(e => $"{e.Tone},{e.LeaveFrom}"));
+                if (chrome is not null && s.Style.Appearance == OverlayVisorAppearance.Alternate3)
+                {
+                    // 夜幕之声's opening redraws its modules as they power on (N6), at most 45 steps over the opening
+                    var intro = NightfallIntroAt(s, now);
+                    if (intro < 1) sig += FormattableString.Invariant($"|intro{MathF.Round(intro * 45)}");
+                    if (MusicSplitKey(id, s, chrome, right, now, out dynamicKey) is { } staticKey) sig += "|mk" + staticKey;
+                    else if (s.Music is { } music)
+                        sig += music.Playing ? $"|music{music.Version}" :
+                            music.HasMedia ? $"|paused{music.Title}|{music.CoverRevision}|{music.Position.Ticks}|{music.Duration.Ticks}|{music.BeatCount}" : "";
+                    if (id == "chat")
+                    {
+                        var receiving = false;
+                        SampleAppearanceSideFrame(id, s, now, ref receiving);
+                        if (receiving)
+                            sig += FormattableString.Invariant($"|rx{now:R}|") +
+                                string.Join(",", s.Chat.Select(c => c.ArrivedAt.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+                    }
+                }
+                var motion = ModuleMotionAt(id, chrome, now);
+                // A composing appearance samples motion separately from the static layer's signature.
+                if (chrome is { ComposeMotion: true }) l.Motion = motion;
+                else if (!motion.IsNone) { _motionBusy = true; sig += FormattableString.Invariant($"|motion{now:F4}"); }
+                // the members' title source changed: an appearance that folds the old content away keeps it for its hold
+                if (id == "team" && chrome is { SceneHold: > 0 } && HoldScene(l, s, chrome, now)) continue;
+                var alignmentChanged = right != l.Right || tilt != l.Tilt;
+                l.Right = right;
+                l.Tilt = tilt;
+                var cameraChanged = false;
+                if (id is "team" or "events" or "chat" && chrome is not null && s.Style.Appearance == OverlayVisorAppearance.Alternate3)
+                {
+                    if (tilt && Positions.TryGetValue(id, out var at) && right == placed[id].RightAligned)
+                        Place(l, Corner(at), s.Style.Tilt, s.Style.Distance, scale, pixelWidth, pixelHeight);
+                    else l.ProjDepth = 0;
+                    var shift = !right ? 0 : id == "team" ? _teamBox.W - _teamWidth :
+                        id is "events" or "chat" ? _groupBox[id] - _groupWidth[id] : 0;
+                    cameraChanged = l.DrawCamera != l.Camera(kL, _pad + shift, _pad);
+                }
+                if (alignmentChanged || cameraChanged || sig != l.Signature || chrome != l.Chrome)
+                {
+                    l.Signature = sig; l.Chrome = chrome; l.Motion = motion;
+                    l.SplitMusic = dynamicKey is not null && motion.IsNone; l.DynamicKey = dynamicKey;
+                    DrawLayer(id, l, chrome is { ComposeMotion: true } || (id == "events" && nightfallEvents) ? keyed : s, kL, now);
+                }
+                // only the music moved: the cached static shapes plus this frame's moving parts (12-03 perf)
+                else if (l.SplitMusic && dynamicKey is not null && dynamicKey != l.DynamicKey)
+                {
+                    l.DynamicKey = dynamicKey;
+                    RedrawSplitMusic(id, l, chrome is { ComposeMotion: true } || (id == "events" && nightfallEvents) ? keyed : s, now);
+                }
+            }
+            eff = placed;
             if (!vis.Any(id => id is "team" or "events" or "chat" && eff[id].RightAligned != _layers[id].Right)) break;
         }
         // Top centre, or bottom centre: the band's lower edge just above the game's speed readout (starts at
@@ -942,13 +1399,20 @@ internal sealed class OverlayVisorRenderer : IDisposable
             Sizes["dm"] = (w, h);
         }
 
+        NoteGroupTimes(s, vis, now);
+        _hasModuleFrame = teamChrome is not null;
         float Calm(string id) => id switch { "team" => s.TeamCalm, "events" => s.EventsCalm, "chat" => s.ChatCalm, "top" => s.NoticeCalm, _ => 1 };
-        _intro = (s.OpenAt, s.CloseAt);
+        _intro = (s.Style.Appearance, s.OpenAt, s.CloseAt);
         foreach (var id in vis)
         {
             // the module's text opacity takes its text (and the live layer: scrolling text, the health ring)
             var shown = Math.Clamp(Calm(id) * s.Opacity, 0, 1);
-            var text = s.ModuleOpacity.GetValueOrDefault(id, OverlayVisorModuleOpacity.Full).Text;
+            shown *= _layers[id].Chrome?.Visibility ?? 1;
+            if (id == "top" && s.ModuleMotion && _layers[id].Chrome?.UseDefaultNoticeFade == true)
+                shown *= OverlayVisorDraw.NoticeFade(now - _noticeAt);
+            var look = s.ModuleOpacity.GetValueOrDefault(id, OverlayVisorModuleOpacity.Full);
+            var text = look.Text;
+            _layers[id].ShapeOverText = text > 0.001f ? Math.Clamp(look.Decoration, 0, 1) / Math.Clamp(text, 0.001f, 1) : 0;
             _layers[id].Fade.Value = shown;
             _layers[id].TextFade.Value = _layers[id].MarqueeFade.Value = shown * Math.Clamp(text, 0, 1);
         }
@@ -970,8 +1434,20 @@ internal sealed class OverlayVisorRenderer : IDisposable
                 if (l.LiveDrawn) ClearLive(l);
                 continue;
             }
-            if (l.Scrolls.Length > 0) { _scrolling = true; ScrollFields += l.Scrolls.Length; }
-            var offsets = ScrollOffsets(l.Scrolls, now);
+            var playback = l.Chrome is not null ? _marqueePlayback[id] : null;
+            var scrollBusy = l.Scrolls.Length > 0 && (id != "top" || s.ModuleMotion);
+            float[] offsets;
+            if (!scrollBusy)
+                offsets = new float[l.Scrolls.Length];
+            else if (playback is null)
+                offsets = ScrollOffsets(l.Scrolls, now);
+            else
+            {
+                playback.StartedAt ??= now;
+                offsets = ScrollOffsets(l.Scrolls, now - playback.StartedAt.Value, fromStart: true);
+            }
+            _scrolling |= scrollBusy;
+            ScrollFields += l.Scrolls.Length;
             if (l.Rings.Length > 0) current ??= s.Members.GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
             var rings = new OverlayVisorDraw.HealthLook[l.Rings.Length];
             var ringsMoving = false;
@@ -991,39 +1467,91 @@ internal sealed class OverlayVisorRenderer : IDisposable
         }
 
         // whole pixels, so the scaled-down layers do not shimmer between frames
-        (float X, float Y) Corner((float X, float Y) pos) => (MathF.Round(pos.X * scale - Pad * k), MathF.Round(pos.Y * scale - Pad * k));
         Tilted.Clear();
+        ComposedGroups = vis;
         foreach (var id in vis)
+        {
+            if (!_layers[id].Tilt) _layers[id].ProjDepth = 0;
             if (_layers[id].Tilt && Positions.TryGetValue(id, out var at))
             {
                 Place(_layers[id], Corner(at), s.Style.Tilt, s.Style.Distance, scale, pixelWidth, pixelHeight);
                 Tilted[id] = _layers[id].Right;
             }
+        }
 
-        _dc.Target = target; _dc.BeginDraw(); _dc.Clear(new Color4(0, 0, 0, 0));
-        var off = Matrix3x2.CreateTranslation(offset);
         // the opening or closing: the frame first (behind the panels), then each group on its beat
         var openT = double.IsFinite(s.OpenAt) ? now - s.OpenAt : double.PositiveInfinity;
         var closeT = double.IsFinite(s.CloseAt) ? now - s.CloseAt : double.NegativeInfinity;
-        var opening = openT >= 0 && openT < Durations.Open + 0.1;
-        var closingNow = closeT >= 0 && closeT < Durations.Close + 0.1;
-        if (opening || closingNow)
+        var opening = openT >= 0 && (exactEnd > 0 ? now < s.OpenAt + exactEnd : openT < Durations.Open + 0.1);
+        var closed = exactEnd > 0 && closeT >= 0 && now >= s.CloseAt + Durations.Close;
+        var closingNow = closeT >= 0 && (exactEnd > 0 ? !closed : closeT < Durations.Close + 0.1);
+        PrepareAppearanceTransition(s, opening && !closed, closingNow, now);
+        _dc.Target = target; _dc.BeginDraw(); _dc.Clear(new Color4(0, 0, 0, 0));
+        var off = Matrix3x2.CreateTranslation(offset);
+        _dc.Transform = off;
+        // 0.7.4: an appearance's screen-edge decoration follows its switch (夜影, effects spec 9)
+        if (s.Style.Appearance != OverlayVisorAppearance.Default) DrawAppearanceScreenEdges(s, pixelWidth, pixelHeight);
+        if (!closed && (opening || closingNow))
         {
-            _dc.Transform = off;
-            DrawBracket(s, opening ? openT : double.PositiveInfinity, closingNow ? closeT : double.NegativeInfinity, pixelWidth, pixelHeight);
+            var handled = false;
+            if (s.Style.Appearance != OverlayVisorAppearance.Default)
+                DrawAppearanceTransition(s, openT, closeT, pixelWidth, pixelHeight, ref handled);
+            if (!handled) DrawBracket(s, opening ? openT : double.PositiveInfinity, closingNow ? closeT : double.NegativeInfinity, pixelWidth, pixelHeight);
         }
+        _groupBusy = false;
+        var frameCap = 0;
+        var cappedOnly = true;
         foreach (var id in Order)
         {
-            if (!vis.Contains(id) || !Positions.TryGetValue(id, out var pos)) continue;
+            if (closed) break;
+            (float X, float Y) pos = default;
+            var visible = vis.Contains(id) && Positions.TryGetValue(id, out pos);
+            GroupTimes? times = null;
+            _groupTimes?.TryGetValue(id, out times);
+            // a group an appearance keeps after it has gone is composed where it last was
+            var leaving = !vis.Contains(id) && times is { Placed: true } && !double.IsNaN(times.GoneAt);
+            if (!visible && !leaving && !(id == "top" && _retiringBand is not null)) continue;
             if (Only is not null && id != Only) continue;
-            var (x, y) = Corner(pos);
+            if (id == "top" && _retiringBand is { } retiring)
+            {
+                var frame = new GroupFrame();
+                var corner = retiring.Times.Corner;
+                _dc.Transform = Matrix3x2.CreateScale(1f / Supersample) * Matrix3x2.CreateTranslation(corner.X, corner.Y) * off;
+                ComposeAppearanceGroup(id, retiring.Layer, retiring.Scene, kL, now, retiring.Times, frame);
+                if (frame.Busy) { _groupBusy = true; cappedOnly = false; }
+                else ClearRetiringBand();
+            }
+            if (!visible && !leaving) continue;
+            var (x, y) = visible ? Corner(pos) : times!.Corner;
+            if (visible && times is not null) { times.Corner = (x, y); times.Placed = true; }
             _dc.Transform = Matrix3x2.CreateScale(1f / Supersample) * Matrix3x2.CreateTranslation(x, y) * off;
             if (closeT >= 0 || opening)
             {
                 if (id == "team") IntroFrames++;
-                if (id is "team" or "events" or "chat") DrawPanelOnBeat(_layers[id], kL, _dc.Transform, openT, closeT);
-                else if (CentreGroupFx(openT, closeT) is var fx && (fx.Panel > 0 || fx.Text > 0)) DrawFx(_layers[id], fx, kL, _dc.Transform);
+                var layer = _layers[id];
+                var handled = false;
+                if (s.Style.Appearance != OverlayVisorAppearance.Default)
+                    ComposeAppearanceTransition(id, layer, s, kL, openT, closeT, ref handled);
+                if (handled) continue;
+                if (!visible) continue;
+                if (id is "team" or "events" or "chat") DrawPanelOnBeat(layer, kL, _dc.Transform, openT, closeT);
+                else if (CentreGroupFx(openT, closeT) is var fx && (fx.Panel > 0 || fx.Text > 0)) DrawFx(layer, fx, kL, _dc.Transform);
                 continue;
+            }
+            if (times is not null)
+            {
+                var frame = new GroupFrame();
+                ComposeAppearanceGroup(id, _layers[id], s, kL, now, times, frame);
+                if (frame.Busy)
+                {
+                    _groupBusy = true;
+                    if (frame.FrameCap > 0) frameCap = frameCap == 0 ? frame.FrameCap : Math.Min(frameCap, frame.FrameCap);
+                    else cappedOnly = false;
+                }
+                if (frame.Wake is { } wake && (NextRefreshAt is null || wake < NextRefreshAt)) { NextRefreshAt = wake; RefreshIsClock = false; }
+                // gone and still: it has played out and is no longer composed
+                if (!visible && !frame.Busy) times.GoneAt = double.NaN;
+                if (frame.Handled || !visible) continue;
             }
             DrawOutput(_layers[id].Fade, interpolationMode: InterpolationMode.HighQualityCubic);
             DrawOutput(_layers[id].TextFade, interpolationMode: InterpolationMode.HighQualityCubic);
@@ -1038,6 +1566,118 @@ internal sealed class OverlayVisorRenderer : IDisposable
         _dc.Transform = Matrix3x2.Identity;
         _dc.EndDraw().CheckError();
         _dc.Target = null;
+        // the visor's own band pulse belongs to the default look only (an appearance's band composes its own motion)
+        _layers.TryGetValue("top", out var band);
+        _topPulse = s.ModuleMotion && band?.Chrome is null;
+        _topFade = !closed && s.ShowNotice && s.ModuleMotion && band?.Chrome?.UseDefaultNoticeFade == true;
+        MotionFrameCap = 0;
+        // only when an appearance's capped motion runs (never on the default look) is the rest of the motion looked at
+        if (_groupBusy && cappedOnly && frameCap > 0 && !(NoticeAnimating(now) || _scrolling || _ringsBusy ||
+                _columns.Busy || _groupDebounce.Values.Any(d => d.Busy) || IntroBusy(s.Style.Appearance, s.OpenAt, s.CloseAt, now) || _motionBusy))
+            MotionFrameCap = frameCap;
+    }
+
+    // The announcement can take the live slot immediately while the previous Verdict rally folds out behind it.
+    private void RetainRallyBand(OverlayVisorScene scene, float scale, double now)
+    {
+        var eligible = scene.Style.Appearance == OverlayVisorAppearance.Alternate2 && scene.ModuleMotion &&
+            !IntroBusy(scene.Style.Appearance, scene.OpenAt, scene.CloseAt, now);
+        if (!eligible || (scene.ShowNotice && scene.NoticeIsRally)) ClearRetiringBand();
+        if (eligible && scene.ShowNotice && !scene.NoticeIsRally && _lastRallyBandScene is { } rally &&
+            _groupTimes is { } groups && groups.GetValueOrDefault("top") is { Placed: true } times)
+        {
+            // If an empty frame already started the exit, carry its original start time across.
+            var goneAt = times.Visible ? now : times.GoneAt;
+            if (now < goneAt + BandDisappearSeconds(scene.Style.Appearance))
+            {
+                var next = CreateLayer("top", scale, scene.Style);
+                _retiringBand = (_layers["top"], new GroupTimes { Corner = times.Corner, GoneAt = goneAt }, rally);
+                _layers["top"] = next;
+                groups.Remove("top");
+            }
+        }
+        if (!eligible || (scene.ShowNotice && !scene.NoticeIsRally)) _lastRallyBandScene = null;
+        else if (scene.ShowNotice && scene.NoticeIsRally) _lastRallyBandScene = scene;
+    }
+
+    private void ClearRetiringBand()
+    {
+        if (_retiringBand is { } retiring) retiring.Layer.Dispose();
+        _retiringBand = null;
+    }
+
+    /// <summary>The window was hidden: an appearance's motion under way (the band's blink) asks for no more frames.</summary>
+    internal void PauseAppearanceMotion()
+    {
+        _groupBusy = false;
+        _motionBusy = false;
+        MotionFrameCap = 0;
+    }
+
+    /// <summary>
+    /// The lifecycle of the groups an appearance draws chrome for (none on the default look, which allocates nothing here): when
+    /// each came (not when the opening brought it), when the band's content or minutes changed while it showed, when it went.
+    /// </summary>
+    private void NoteGroupTimes(OverlayVisorScene s, List<string> vis, double now)
+    {
+        if (s.Style.Appearance == OverlayVisorAppearance.Default) { _groupTimes = null; return; }
+        var intro = IntroBusy(s.Style.Appearance, s.OpenAt, s.CloseAt, now);
+        foreach (var id in Order)
+        {
+            if (!_layers.TryGetValue(id, out var l) || l.Chrome is null) { _groupTimes?.Remove(id); continue; }
+            _groupTimes ??= [];
+            if (!_groupTimes.TryGetValue(id, out var t)) _groupTimes[id] = t = new GroupTimes();
+            var visible = vis.Contains(id);
+            var content = id == "top" ? $"{s.NoticeTitle}|{s.NoticeBody}" : "";
+            var timer = id == "top" ? s.NoticeTimer : "";
+            if (visible && !t.Visible)
+            {
+                t.ShownAt = intro || id != "top" && (!_hasModuleFrame || !s.ModuleMotion) ? double.NaN : now;
+                t.PreviousGoneAt = t.GoneAt;
+                t.GoneAt = t.ContentAt = t.TimerAt = double.NaN;
+                t.Content = content; t.Timer = timer;
+            }
+            else if (visible)
+            {
+                if (content != t.Content) { t.Content = content; t.Timer = timer; t.ContentAt = now; }
+                else if (timer != t.Timer) { t.Timer = timer; t.TimerAt = now; }
+            }
+            // (also in the closing: a band cleared as its own window closes still plays its disappear)
+            else if (t.Visible)
+            {
+                t.GoneAt = now;
+                // a scene change under way is forgotten with the module
+                t.TitleAt = double.NaN;
+                t.Holding = false;
+            }
+            t.Visible = visible;
+        }
+    }
+
+    /// <summary>
+    /// The members' title source changed (squad or command, whose information) while they show: the old layer stays for the
+    /// chrome's hold so the appearance can fold it away, then the new content is drawn. True while it holds.
+    /// </summary>
+    private bool HoldScene(Layer l, OverlayVisorScene s, OverlayVisorDraw.ModuleChrome chrome, double now)
+    {
+        _groupTimes ??= [];
+        if (!_groupTimes.TryGetValue("team", out var t)) _groupTimes["team"] = t = new GroupTimes();
+        if (!t.Visible || l.Chrome is null || IntroBusy(s.OpenAt, s.CloseAt, now) || !s.ModuleMotion)
+        {
+            t.Title = s.TeamTitle; t.Holding = false; t.TitleAt = double.NaN;
+            return false;
+        }
+        if (s.TeamTitle == t.Title)
+        {
+            // switched back before the old content had folded away: no change to play
+            if (t.Holding) t.TitleAt = double.NaN;
+            t.Holding = false;
+            return false;
+        }
+        if (!t.Holding) { t.Holding = true; t.TitleAt = now; }
+        if (now - t.TitleAt < chrome.SceneHold) return true;
+        t.Title = s.TeamTitle; t.Holding = false;
+        return false;
     }
 
     /// <summary>How far (design units) the dissolve runs past the content toward the screen centre.</summary>
@@ -1066,6 +1706,20 @@ internal sealed class OverlayVisorRenderer : IDisposable
         _dc.Target = null;
     }
 
+    /// <summary>A point of a group's flat layer (layer pixels) where its 3D placement shows it; vertical lines stay vertical.</summary>
+    private static Vector2 ProjectLayer(Layer l, float x, float y)
+    {
+        if (l.ProjDepth <= 0) return new(x, y);
+        var r = l.ProjRot * MathF.PI / 180;
+        var X = l.ProjHinge + (x - l.ProjHinge) * MathF.Cos(r);
+        var Z = -(x - l.ProjHinge) * MathF.Sin(r);
+        var f = l.ProjDepth / MathF.Max(1, l.ProjDepth - Z);
+        return new(l.ProjOx + (X - l.ProjOx) * f, l.ProjOy + (y - l.ProjOy) * f);
+    }
+
+    /// <summary>The groups composed in the current frame, for an appearance's opening and closing.</summary>
+    private IReadOnlyCollection<string> ComposedGroups { get; set; } = [];
+
     /// <summary>
     /// Sets up the one camera for a side group whose layer's top-left lands at <paramref name="corner"/> (screen
     /// pixels): the hinge is the screen edge on the group's side, the perspective origin the screen centre, the depth
@@ -1078,10 +1732,11 @@ internal sealed class OverlayVisorRenderer : IDisposable
         int pixelHeight)
     {
         var key = $"{corner.X}|{corner.Y}|{degrees}|{distance}|{scale}|{pixelWidth}|{pixelHeight}|{l.Right}";
-        if (key == l.SpaceKey) return;
-        l.SpaceKey = key;
         var hinge = ((l.Right ? pixelWidth : 0) - corner.X) * Supersample;
         var centre = new Vector2((pixelWidth / 2f - corner.X) * Supersample, (pixelHeight / 2f - corner.Y) * Supersample);
+        (l.ProjDepth, l.ProjOx, l.ProjOy, l.ProjHinge, l.ProjRot) = (distance * scale * Supersample, centre.X, centre.Y, hinge, l.Right ? -degrees : degrees);
+        if (key == l.SpaceKey) return;
+        l.SpaceKey = key;
         foreach (var persp in new[] { l.Persp, l.TextPersp, l.MarqueePersp })
         {
             persp.SetValue((int)PerspectiveTransform3DProperties.Depth, distance * scale * Supersample);
@@ -1102,7 +1757,7 @@ internal sealed class OverlayVisorRenderer : IDisposable
     /// width. Width fixed: the group keeps the width and the columns share it in the caps' proportion; longer entries
     /// scroll either way.
     /// </remarks>
-    private void Columns(OverlayVisorScene s, double now)
+    private void Columns(OverlayVisorScene s, double now, OverlayVisorDraw.ModuleChrome? chrome)
     {
         _teamBox = (s.MembersWidth, s.MembersHeight);
         var specs = OverlayVisorDraw.MemberColumns;
@@ -1116,7 +1771,7 @@ internal sealed class OverlayVisorRenderer : IDisposable
             _teamWidth = s.MembersWidth;
             return;
         }
-        var measure = new OverlayVisorDraw(_p, s.Style, false, now);
+        var measure = new OverlayVisorDraw(_p, s.Style, false, now) { Chrome = chrome, Music = s.Music };
         var natural = measure.NaturalColumns(s.Members);
         var target = natural.Select((w, i) => MathF.Ceiling(MathF.Min(w, caps[i]))).ToArray();
         // a lower maximum applies at once (review R3); only content getting shorter waits before narrowing
@@ -1147,9 +1802,9 @@ internal sealed class OverlayVisorRenderer : IDisposable
     /// <summary>
     /// Scroll offsets for a group's fields at <paramref name="now"/>. The fields are dealt, in row order, to
     /// <see cref="MaxScrolling"/> lanes and each lane plays its fields in turn, so at most that many move at once;
-    /// lanes start 2.3 s apart.
+    /// lanes are staggered by 2.3 s. An appearance with a content-relative clock starts both lanes at rest.
     /// </summary>
-    internal static float[] ScrollOffsets(IReadOnlyList<OverlayVisorDraw.ScrollField> fields, double now)
+    internal static float[] ScrollOffsets(IReadOnlyList<OverlayVisorDraw.ScrollField> fields, double now, bool fromStart = false)
     {
         var offsets = new float[fields.Count];
         var lanes = fields.Select((f, i) => (f, i)).OrderBy(x => x.f.Row).ThenBy(x => x.f.Order)
@@ -1160,7 +1815,8 @@ internal sealed class OverlayVisorRenderer : IDisposable
         {
             var turn = lane.ToArray();
             var total = turn.Sum(x => Cycle(x.f));
-            var phase = (float)((now + lane.Key * 2.3) % total);
+            var laneTime = fromStart ? Math.Max(0, now - lane.Key * 2.3) : now + lane.Key * 2.3;
+            var phase = (float)(laneTime % total);
             foreach (var (f, i) in turn)
             {
                 var c = Cycle(f);
@@ -1209,10 +1865,18 @@ internal sealed class OverlayVisorRenderer : IDisposable
             var top = f.Y - 4; var bottom = f.Y + OverlayVisorPainter.DrawnSize(f.Run.Size) * 1.7f + 4;
             _dc.PushLayer(new LayerParameters1 { ContentBounds = new Vortice.RawRectF(f.X, top, f.X + f.W, bottom), MaskAntialiasMode = AntialiasMode.PerPrimitive,
                 MaskTransform = Matrix3x2.Identity, Opacity = 1, OpacityBrush = mask, LayerOptions = LayerOptions1.None }, null);
-            _p.Draw(f.Run, f.X - o, f.Y);
+            _p.Alpha = f.Alpha;
+            if (f.Paint is null) _p.Draw(f.Run, f.X - o, f.Y);
+            else
+            {
+                var draw = new OverlayVisorDraw(_p, OverlayVisorDraw.ModuleStyle(st, l.Chrome), false, 0, OverlayVisorDraw.TopWidth);
+                _p.ShapeAlpha = l.ShapeOverText;
+                f.Paint(draw, f.Run, f.X - o, f.Y);
+                _p.ShapeAlpha = 1;
+            }
             _dc.PopLayer();
         }
-        _dc.Transform = Matrix3x2.Identity; _p.Base = Matrix3x2.Identity;
+        _dc.Transform = Matrix3x2.Identity; _p.Base = Matrix3x2.Identity; _p.Alpha = 1;
         _dc.EndDraw().CheckError();
         _dc.Target = l.MarqueeCombined; _dc.BeginDraw(); _dc.Clear(new Color4(0, 0, 0, 0));
         DrawOutput(l.MarqueeShadow); _dc.DrawImage(l.Marquee);
@@ -1244,9 +1908,15 @@ internal sealed class OverlayVisorRenderer : IDisposable
         to.SetInput(0, output, true);
     }
 
+    /// <summary>How many times any layer's haze blur was evaluated; tests use it to prove motion frames reuse a cached haze.</summary>
+    internal int HazeBlurDraws { get; private set; }
+
     private void DrawOutput(ID2D1Effect effect, InterpolationMode interpolationMode = InterpolationMode.Linear,
         CompositeMode compositeMode = CompositeMode.SourceOver)
     {
+        if (effect is GaussianBlur)
+            foreach (var layer in _layers.Values)
+                if (ReferenceEquals(layer.HazeBlur, effect)) { HazeBlurDraws++; break; }
         using var output = effect.Output;
         _dc.DrawImage(output, interpolationMode: interpolationMode, compositeMode: compositeMode);
     }
@@ -1257,6 +1927,8 @@ internal sealed class OverlayVisorRenderer : IDisposable
         DisposeFx();
         foreach (var l in _layers.Values) l.Dispose();
         _layers.Clear();
+        ClearRetiringBand();
+        _lastRallyBandScene = null;
         _p.Dispose();
     }
 }

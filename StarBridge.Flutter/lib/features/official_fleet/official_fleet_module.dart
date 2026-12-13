@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../platform/bridge/bridge_client_session.dart';
+import 'bridge_official_fleet_adapter.dart';
 import '../common/organization_communication.dart';
 import '../common/organization_communication_port.dart';
 
@@ -48,6 +50,27 @@ abstract interface class OfficialFleetModule {
   bool takeFirstVisitToday([DateTime? now]);
 }
 
+BridgeClientSession? officialFleetActivityBridge(OfficialFleetModule module) {
+  final port = module is _DefaultOfficialFleetModule ? module._port : null;
+  return port is BridgeOfficialFleetAdapter ? port.activitySession : null;
+}
+
+/// Menu backoff keeps the existing error visible during its read.
+Future<void> refreshMenuFleet(OfficialFleetModule module) =>
+    module is _DefaultOfficialFleetModule
+    ? module._refresh(discardContext: false, preserveError: true)
+    : module.refresh();
+
+/// The page owner pauses all fleet timers when its surface cannot read.
+void setMenuFleetRetentionActive(OfficialFleetModule module, bool active) {
+  module.rally.setVisible(active);
+  setFleetMembersVisible(module.members, active);
+  if (module is _DefaultOfficialFleetModule) {
+    module._menuRetentionActive = active;
+    module._syncRetainExpiry();
+  }
+}
+
 OfficialFleetModule createOfficialFleetModule(
   OfficialFleetPort port,
   OfficialFleetOverviewPort overviewPort,
@@ -55,6 +78,7 @@ OfficialFleetModule createOfficialFleetModule(
   OfficialFleetShipsPort shipsPort, {
   OrganizationCommunicationFactory? communicationFactory,
   OfficialFleetRallyController? rally,
+  bool rereadOnReconnect = false,
 }) => _DefaultOfficialFleetModule(
   port,
   overviewPort,
@@ -63,6 +87,7 @@ OfficialFleetModule createOfficialFleetModule(
   communicationFactory,
   rally ??
       OfficialFleetRallyController(const UnavailableOfficialFleetRallyPort()),
+  rereadOnReconnect,
 );
 
 final class _DefaultOfficialFleetModule implements OfficialFleetModule {
@@ -76,6 +101,22 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
   /// Rereads when an unexplained failure's retained view runs out, so an
   /// old view is never shown past [_retainFor] without a new read.
   Timer? _retainExpiry;
+  DateTime? _retainExpiryAt;
+  bool _menuRetentionActive = true;
+
+  void _syncRetainExpiry() {
+    _retainExpiry?.cancel();
+    _retainExpiry = null;
+    final deadline = _retainExpiryAt;
+    if (_disposed || !_menuRetentionActive || deadline == null) return;
+    final left = deadline.difference(DateTime.now());
+    _retainExpiry = Timer(left.isNegative ? Duration.zero : left, () {
+      _retainExpiry = null;
+      _retainExpiryAt = null;
+      _availableAt = null;
+      if (!_disposed && _menuRetentionActive) unawaited(refresh());
+    });
+  }
 
   @override
   bool takeFirstVisitToday([DateTime? now]) {
@@ -98,7 +139,11 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
     OfficialFleetShipsPort shipsPort,
     OrganizationCommunicationFactory? communicationFactory,
     this.rally,
-  ) : communication = OrganizationCommunication(communicationFactory),
+    bool rereadOnReconnect,
+  ) : communication = OrganizationCommunication(
+        communicationFactory,
+        rereadOnReconnect: rereadOnReconnect,
+      ),
       overview = createOfficialFleetOverviewModule(overviewPort),
       members = createOfficialFleetMembersModule(membersPort),
       ships = createOfficialFleetShipsModule(shipsPort) {
@@ -225,7 +270,10 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
   @override
   Future<void> refresh() => _refresh(discardContext: false);
 
-  Future<void> _refresh({required bool discardContext}) {
+  Future<void> _refresh({
+    required bool discardContext,
+    bool preserveError = false,
+  }) {
     if (_disposed) {
       return Future<void>.value();
     }
@@ -239,11 +287,13 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
       ships.reset();
     }
     final previous = _projection.value;
-    _projection.value =
-        !discardContext &&
-            previous.availability == OfficialFleetAvailability.available
-        ? OfficialFleetProjection.refreshing(previous)
-        : const OfficialFleetProjection.loading();
+    if (!preserveError) {
+      _projection.value =
+          !discardContext &&
+              previous.availability == OfficialFleetAvailability.available
+          ? OfficialFleetProjection.refreshing(previous)
+          : const OfficialFleetProjection.loading();
+    }
     if (_readTask != null) return _readTask!;
     final completion = Completer<void>();
     _readTask = completion.future;
@@ -311,13 +361,9 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
           failureKey: snapshot.failureKey ?? 'officialFleet.error.transient',
         );
         _completedRevision = revision;
-        if (!snapshot.transientFailure && _retainExpiry == null) {
-          final left = _retainFor - DateTime.now().difference(_availableAt!);
-          _retainExpiry = Timer(left.isNegative ? Duration.zero : left, () {
-            _retainExpiry = null;
-            _availableAt = null;
-            if (!_disposed) unawaited(refresh());
-          });
+        if (!snapshot.transientFailure && _retainExpiryAt == null) {
+          _retainExpiryAt = _availableAt!.add(_retainFor);
+          _syncRetainExpiry();
         }
         return;
       }
@@ -368,6 +414,7 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
           : null;
       _retainExpiry?.cancel();
       _retainExpiry = null;
+      _retainExpiryAt = null;
       if (revision == _requestRevision &&
           !_disposed &&
           snapshot.fleet != null) {

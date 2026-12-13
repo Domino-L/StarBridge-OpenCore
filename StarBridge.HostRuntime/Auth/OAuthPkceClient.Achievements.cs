@@ -27,8 +27,10 @@ public sealed partial class OAuthPkceClient
         ScmOAuthSession session, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)
     {
         var result = await ReadAccountResourceAsync<AchievementSnapshot>(session, options.AchievementsEndpoint,
-            session.CorrelationId ?? Guid.NewGuid().ToString("N"), "achievements-read", token, sessionReady: sessionReady);
-        result.Result.Validate(); return result;
+            session.CorrelationId ?? Guid.NewGuid().ToString("N"), "achievements-read", token, sessionReady: sessionReady,
+            requireCompleteResponse: true);
+        var snapshot = result.Result.WithContractProgress();
+        snapshot.Validate(); return (snapshot, result.ActiveSession);
     }
     internal async Task<(AchievementReceipt Result, ScmOAuthSession ActiveSession)> ObserveFirstEntryAsync(
         ScmOAuthSession session, FirstEntryObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)

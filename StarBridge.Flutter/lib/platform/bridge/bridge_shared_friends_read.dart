@@ -153,7 +153,8 @@ final class SharedFriendsReads {
           name != 'account.getCurrent' &&
           name != 'account.offlineData.read' &&
           name != 'account.scmRouteRead' &&
-          name != 'account.scmRouteSave');
+          name != 'account.scmRouteSave' &&
+          name != 'account.scmRouteRedetect');
 
   bool _eligible(
     String name,

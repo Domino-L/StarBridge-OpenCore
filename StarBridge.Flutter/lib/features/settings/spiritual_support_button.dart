@@ -5,6 +5,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import 'daily_support_port.dart';
@@ -42,9 +43,9 @@ class SpiritualSupportButton extends StatelessWidget {
               source: source,
               builder: (dialogContext) => _liveRoute(
                 dialogContext,
-                AlertDialog(
+                StarBridgeAlertDialog(
                   scrollable: true,
-                  title: Text(copy(['精神赞助', '精神贊助', 'Moral support'])),
+                  title: copy(['精神赞助', '精神贊助', 'Moral support']),
                   content: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -67,13 +68,9 @@ class SpiritualSupportButton extends StatelessWidget {
                     ],
                   ),
                   actions: [
-                    HelpSupportAction(
+                    StarBridgeDialogAction.close(
                       controlKey: const Key('help-support-local-close'),
-                      onActivate: (source) => dismissStarBridgeDialog(
-                        dialogContext,
-                        source: source,
-                      ),
-                      child: Text(copy(['关闭', '關閉', 'Close'])),
+                      label: copy(['关闭', '關閉', 'Close']),
                     ),
                   ],
                 ),
@@ -205,9 +202,9 @@ class _DailySupportDialogState extends State<_DailySupportDialog> {
         'No payment. Once per local day, receive a random released appearance you do not own or currently trial, for 24 hours.',
       ]);
     }
-    return AlertDialog(
+    return StarBridgeAlertDialog(
       scrollable: true,
-      title: Text(copy(['精神赞助', '精神贊助', 'Moral support'])),
+      title: copy(['精神赞助', '精神贊助', 'Moral support']),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -225,15 +222,7 @@ class _DailySupportDialogState extends State<_DailySupportDialog> {
           ],
           if (receipt?.entitlement != null) ...[
             const SizedBox(height: 12),
-            Text(
-              receipt!.entitlement == 'overlay.skin.night-shadow'
-                  ? copy([
-                      '夜影 · 24小时体验',
-                      '夜影 · 24小時體驗',
-                      'Night Shadow · 24-hour trial',
-                    ])
-                  : receipt.entitlement!,
-            ),
+            Text(receipt!.entitlement!),
             Text(
               copy(['到期时间：', '到期時間：', 'Expires: ']) +
                   receipt.expiresAt!.toLocal().toString(),
@@ -243,22 +232,22 @@ class _DailySupportDialogState extends State<_DailySupportDialog> {
       ),
       actions: [
         if (!started)
-          HelpSupportAction(
+          StarBridgeDialogAction(
             controlKey: const Key('help-support-claim'),
+            kind: StarBridgeActionKind.primary,
             onActivate: (_) => run(),
-            child: Text(copy(['赞助并领取', '贊助並領取', 'Support and claim'])),
+            label: copy(['赞助并领取', '贊助並領取', 'Support and claim']),
           ),
         if (failed)
-          HelpSupportAction(
+          StarBridgeDialogAction(
             controlKey: const Key('help-support-read-result'),
+            kind: StarBridgeActionKind.secondary,
             onActivate: (_) => run(readOnly: true),
-            child: Text(copy(['查询领取结果', '查詢領取結果', 'Check result'])),
+            label: copy(['查询领取结果', '查詢領取結果', 'Check result']),
           ),
-        HelpSupportAction(
+        StarBridgeDialogAction.close(
           controlKey: const Key('help-support-close'),
-          onActivate: (source) =>
-              dismissStarBridgeDialog(context, source: source),
-          child: Text(copy(['关闭', '關閉', 'Close'])),
+          label: copy(['关闭', '關閉', 'Close']),
         ),
       ],
     );

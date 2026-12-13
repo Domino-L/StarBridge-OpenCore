@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "ships": [
+    ["catalog-100i",["起源 100i","起源 100i","100i"],null],
+    ["catalog-890jump",["起源 890 跃动","起源 890 躍動","890 Jump"],"exploration"]
+  ]
+}

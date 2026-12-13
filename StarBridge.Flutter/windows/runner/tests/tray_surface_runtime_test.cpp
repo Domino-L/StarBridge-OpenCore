@@ -35,13 +35,14 @@ class FixtureMessenger : public flutter::BinaryMessenger {
       reenter();
     }
   }
-  void Configure() {
-    const auto snapshot = flutter::EncodableMap{
+  void Configure(bool quick_card = false) {
+    auto snapshot = flutter::EncodableMap{
       {Value("schemaVersion"), Value(1)}, {Value("scope"), Value(0)},
       {Value("runtime"), Value("background")}, {Value("overlay"), Value("unavailable")},
       {Value("canChangePresence"), Value(false)}, {Value("canToggleOverlay"), Value(false)},
       {Value("dark"), Value(true)}, {Value("reduceMotion"), Value(false)},
       {Value("locale"), Value("zh-CN")}};
+    if (quick_card) snapshot.emplace(Value("trayLeftClick"), Value("quickCard"));
     auto message = flutter::StandardMethodCodec::GetInstance().EncodeMethodCall(
         flutter::MethodCall<Value>("configure", std::make_unique<Value>(snapshot)));
     handlers.at("starbridge/tray-primary")(message->data(), message->size(), [](const uint8_t*, size_t) {});
@@ -252,17 +253,20 @@ int main(int argc, char** argv) {
         check(panel && IsWindowVisible(panel) && visible < 250, "tray-first-and-repeat-visible-within-250ms");
         check(panel && panel == prepared, "tray-click-reuses-the-prepared-window");
         check(!IsWindowVisible(owner), "tray-latency-probe-keeps-main-hidden");
-        if (panel && IsWindowVisible(panel)) bridge.HandleWindowMessage(WM_APP + 0x54, 1, WM_RBUTTONUP);
+        if (panel && IsWindowVisible(panel)) SendMessageW(panel, WM_CLOSE, 0, 0);
         Pump(100);
       }
       check(messenger.actions == 0, "opening-and-closing-do-not-run-business-actions");
       check(messenger.wrong_thread_sends == 0, "primary-channel-stays-on-its-own-thread");
     } else {
     bridge.HandleWindowMessage(WM_APP + 0x54, 1, WM_LBUTTONUP);
-    check(!IsWindowVisible(owner), "left-click-does-not-restore-main-window");
+    check(IsWindowVisible(owner), "legacy-snapshot-left-click-restores-main-window");
     ShowWindow(owner, SW_HIDE);
-    // A pending first opening may not have created its HWND yet. Do not send a
-    // second click here: it correctly cancels that opening in the fixed code.
+    messenger.Configure(true);
+    bridge.HandleWindowMessage(WM_APP + 0x54, 1, WM_LBUTTONUP);
+    bridge.HandleWindowMessage(WM_APP + 0x54, 1, WM_LBUTTONDBLCLK);
+    bridge.HandleWindowMessage(WM_APP + 0x54, 1, WM_LBUTTONUP);
+    check(!IsWindowVisible(owner), "quick-card-double-click-keeps-main-hidden");
     Pump(2500);
     HWND panel = FixturePanel();
     check(panel && GetWindow(panel, GW_OWNER) == nullptr,
@@ -290,10 +294,10 @@ int main(int argc, char** argv) {
           "flutter-child-fills-panel-client-area");
     check(GetForegroundWindow() != owner && ThreadFocus(owner) != main_child,
           "real-main-window-does-not-steal-tray-focus");
-    for (const UINT button : {WM_RBUTTONUP, WM_LBUTTONUP, WM_RBUTTONUP}) {
-      bridge.HandleWindowMessage(WM_APP + 0x54, 1, button);
+    for (const UINT button : {WM_RBUTTONUP, WM_LBUTTONUP, WM_CONTEXTMENU}) {
+      SendMessageW(panel, WM_CLOSE, 0, 0);
       Pump(40);
-      check(!IsWindowVisible(panel), "second-click-dismisses-panel");
+      check(!IsWindowVisible(panel), "close-dismisses-panel");
       bridge.HandleWindowMessage(WM_APP + 0x54, 1, button);
       Pump(600);
       check(IsWindowVisible(panel), "reopen-paints-a-fresh-frame");
@@ -305,7 +309,7 @@ int main(int argc, char** argv) {
     ShowWindow(owner, SW_SHOW);
     SetForegroundWindow(owner);
     Pump(80);
-    if (IsWindowVisible(panel)) bridge.HandleWindowMessage(WM_APP + 0x54, 1, WM_RBUTTONUP);
+    if (IsWindowVisible(panel)) SendMessageW(panel, WM_CLOSE, 0, 0);
     bridge.HandleWindowMessage(WM_APP + 0x54, 1, WM_LBUTTONUP);
     Pump(600);
     check(GetForegroundWindow() != owner,

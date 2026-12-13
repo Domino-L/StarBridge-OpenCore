@@ -4,12 +4,6 @@ const onboardingNoLogWords = <String, (String, String, String)>{
     '我沒有遊戲日誌，稍後再設定',
     "I don't have a game log yet, set it up later",
   ),
-  'logNeedsLocalBody': (
-    '你的账号还没在这台设备上完成在线设置，所以这里暂时不能选游戏日志。改用本机模式后就能继续；以后可以在 设置 › 账号与识别 › 使用模式 切回在线。',
-    '你的帳號還沒在這台裝置上完成線上設定，所以這裡暫時無法選擇遊戲日誌。改用本機模式後就能繼續；以後可以在 設定 › 帳號與識別 › 使用模式 切回線上。',
-    'Your account has not finished online setup on this device, so a game log cannot be chosen here yet. Switch to local mode to continue; you can switch back to online later in Settings › Account & identity › Usage mode.',
-  ),
-  'useLocalForLog': ('改用本机模式', '改用本機模式', 'Switch to local mode'),
   'logSearch.blocked': (
     '有个磁盘响应太慢，这次查找没有完成，可能漏掉了日志。请手动选择 Game.log，或稍后再点“重新查找”。',
     '有個磁碟回應太慢，這次尋找沒有完成，可能漏掉了日誌。請手動選擇 Game.log，或稍後再點「重新尋找」。',
@@ -24,11 +18,6 @@ const onboardingNoLogWords = <String, (String, String, String)>{
     '没关系。没有游戏日志时，在线状态里的游戏信息、游玩时长、按日志解锁的成就和浮层里的游戏数据暂时用不了。以后在 设置 › 账号与识别 › 游戏日志 里选好 Game.log 就能补上。',
     '沒關係。沒有遊戲日誌時，線上狀態裡的遊戲資訊、遊玩時長、按日誌解鎖的成就和浮層裡的遊戲資料暫時無法使用。以後在 設定 › 帳號與識別 › 遊戲日誌 裡選好 Game.log 就能補上。',
     'No problem. Without a game log, game information in online status, play time, log-based achievements, and game data in the overlay are temporarily unavailable. You can add Game.log later in Settings › Account & identity › Game log.',
-  ),
-  'onlineNeedsLog': (
-    '在线模式需要游戏日志来核对你的游戏身份。以后有了日志，可以在 设置 › 账号与识别 › 使用模式 切换到在线。',
-    '線上模式需要遊戲日誌來核對你的遊戲身分。以後有了日誌，可以在 設定 › 帳號與識別 › 使用模式 切換到線上。',
-    'Online mode needs a game log to check your game identity. When you have a log, you can switch to online in Settings › Account & identity › Usage mode.',
   ),
   'summary.detail.log.deferred': (
     '未设置（可以在 设置 › 账号与识别 › 游戏日志 里补上）',
@@ -69,4 +58,6 @@ const onboardingNoLogWords = <String, (String, String, String)>{
     'If you linked an old account, sign in with the SCM account you linked it to, so the old account data can migrate.',
   ),
   'onlineReview.namesMatch': ('游戏名一致', '遊戲名稱一致', 'Game names match'),
+  'onlineReview.errorCode': ('错误码：', '錯誤碼：', 'Error code:'),
+  'onlineRestore.cancelSwitch': ('取消切换', '取消切換', 'Cancel switch'),
 };

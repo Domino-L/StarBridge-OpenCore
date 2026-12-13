@@ -17,6 +17,7 @@ internal static class GameLogRuntimeTests
         internal readonly Clock Time = new();
         internal (BridgeAccountContext? Context, long Generation) Current = (Owner, 1);
         internal GameProcessSession Process;
+        internal string Expected = "Pilot_A";
         internal GameLogRuntime Runtime;
         internal Harness()
         {
@@ -27,7 +28,7 @@ internal static class GameLogRuntimeTests
             Runtime = Create();
         }
         internal GameLogRuntime Create() => new(new GameLogSettingsStore(Root), () => Current,
-            () => "Pilot_A", () => Process, Time, false, new GameLogLocator(() => [Path.Combine(Root, "StarCitizen")]));
+            () => Expected, () => Process, Time, false, new GameLogLocator(() => [Path.Combine(Root, "StarCitizen")]));
         internal BridgeEnvelope Request(string command = "read", string? path = null) =>
             BridgeEnvelope.Request("gameLog." + command, Guid.NewGuid().ToString("N"), Current.Generation,
                 path is null ? new { schemaVersion = 1 } : (object)new { schemaVersion = 1, path }, Current.Context);
@@ -39,6 +40,324 @@ internal static class GameLogRuntimeTests
     private static string Line(string body, string stamp = "2026-09-04T12:00:20Z") =>
         $"<{stamp}> {body}\n";
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+
+    private sealed class OwnerGraceHarness : IDisposable
+    {
+        internal readonly string Root = Path.Combine(StarBridge.HostRuntime.HostDataRoot.CurrentRoot,
+            "cx074-" + Guid.NewGuid().ToString("N"));
+        internal string Log => Path.Combine(Root, "StarCitizen", "LIVE", "Game.log");
+        internal readonly Clock Time = new();
+        internal readonly GameLogRuntime Runtime;
+        internal readonly StarBridge.HostRuntime.Support.LocalGameEventJournal Journal;
+        internal GameProcessSession Process;
+        internal BridgeAccountContext? Authentication = Owner;
+        internal BridgeAccountContext? CurrentOwner = Owner;
+        internal long Generation = 1;
+        internal bool Available = true;
+        internal int OwnerAccessDuringOutage;
+        internal int CityArrivals;
+        private readonly DateTimeOffset _ownerConfirmedAt;
+
+        internal OwnerGraceHarness()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Log)!);
+            File.WriteAllText(Log, Identity("Pilot_A"));
+            Process = new("running", Log, Time.Now.AddSeconds(-30), "synthetic-grace-process");
+            _ownerConfirmedAt = Time.Now.AddMinutes(-5);
+            var store = new GameLogSettingsStore(Root) {
+                ResolveOwner = context => {
+                    if (!Available) OwnerAccessDuringOutage++;
+                    return context; // Simulate a store that can still resolve a transport grace binding.
+                }
+            };
+            Journal = new(Path.Combine(Root, "local-event-log.json"), () => Time.Now);
+            Journal.Load();
+            Runtime = new(store, () => (CurrentOwner, Generation), () => "Pilot_A", () => Process,
+                Time, startTimer: false, journal: Journal,
+                continuity: () => new(Authentication, Generation, Available, "match", _ownerConfirmedAt),
+                authentication: () => (Authentication, Generation));
+            Runtime.CityArrival += _ => CityArrivals++;
+        }
+
+        internal void Start()
+        {
+            var selected = Call("select");
+            Require(selected.Status == "ok", "Synthetic log selection must succeed.");
+            Require(InGame && Runtime.RecentDetectedHandle == "Pilot_A",
+                "Fixture must start in-game. Observed state: " + selected.Payload.GetProperty("state").GetString());
+        }
+
+        internal BridgeEnvelope Call(string command) => Runtime.Dispatch(BridgeEnvelope.Request("gameLog." + command,
+            Guid.NewGuid().ToString("N"), Generation, command == "select"
+                ? (object)new { schemaVersion = 1, path = Log } : new { schemaVersion = 1 }, CurrentOwner)).Response;
+
+        internal bool InGame => Runtime.DetectedHandle == "Pilot_A" && Runtime.ConfirmedVersion == "LIVE";
+        internal bool Cleared => Runtime.DetectedHandle is null && Runtime.ConfirmedVersion is null;
+        internal void SampleAfter(int seconds) { Time.Now = Time.Now.AddSeconds(seconds); Runtime.Sample(); }
+        internal void ConfirmAfter(int seconds)
+        {
+            File.AppendAllText(Log, Identity("Pilot_A", stamp: Time.Now.AddSeconds(seconds).ToString("O")));
+            SampleAfter(seconds);
+        }
+
+        public void Dispose()
+        {
+            Runtime.Dispose();
+            Journal.Dispose();
+            Directory.Delete(Root, true);
+        }
+    }
+
+    internal static readonly (string Name, Func<Task> Run)[] OwnerGraceCases =
+    [
+        ("CX074 owner outage retains verified game presence and recovers", OwnerGraceRecovers),
+        ("CX074 another player immediately clears presence and records mismatch", OwnerGraceMismatch),
+        ("CX074 owner outage reaches the two-minute deadline", OwnerGraceDeadline),
+        ("CX074 login, generation and suspension immediately fence presence", OwnerGraceAccountBoundary),
+        ("CX074 presence expires without live identity evidence", OwnerGraceRequiresEvidence),
+        ("CX074 owner outage withholds sessions and events", OwnerGraceWithholdsEvents),
+        ("CX074 GameLog conflict clears presence before the read finishes", OwnerGraceMismatchDuringRead),
+        ("CX074 GameLog outage evidence must be new and complete", OwnerGraceRequiresNewCompleteEvidence),
+        ("CX074 GameLog owner flaps share one grace deadline", OwnerGraceFlappingDeadline),
+        ("CX074 GameLog commands require an available owner even without prior presence", OwnerGraceCommandsWithoutPresence)
+    ];
+
+    private static Task OwnerGraceRecovers()
+    {
+        using var h = new OwnerGraceHarness();
+        h.Start();
+        var states = new List<string?>();
+        h.Runtime.PublicationChanged += () => states.Add(h.Runtime.ConfirmedVersion);
+        h.Available = false; h.CurrentOwner = null;
+        h.ConfirmAfter(15);
+        h.ConfirmAfter(20);
+        Require(h.InGame, "The running process and its expected log identity renew presence beyond the normal hold.");
+        h.Available = true; h.CurrentOwner = Owner;
+        h.SampleAfter(20);
+        Require(h.InGame && h.Runtime.RecentDetectedHandle == "Pilot_A",
+            "Recovery restores the regular live and recent identity observations.");
+        Require(states.All(state => state == "LIVE"), "The outage must not wake publication with an online edge.");
+        h.SampleAfter(20);
+        h.Available = false;
+        h.ConfirmAfter(20);
+        h.ConfirmAfter(20);
+        h.ConfirmAfter(20);
+        Require(h.InGame, "A second outage receives its own grace period.");
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceMismatch()
+    {
+        using var h = new OwnerGraceHarness();
+        var diagnostics = new List<string>();
+        using var capture = StarBridge.HostRuntime.Support.IdentityGateJournal.Capture((stage, facts) =>
+        {
+            if (stage == "gamelog-live-presence") diagnostics.Add(facts);
+        });
+        h.Start();
+        h.Available = false;
+        h.SampleAfter(1);
+        var rejection = h.Runtime.IdentityRejectionVersion;
+        File.AppendAllText(h.Log, Identity("Pilot_B", "67890"));
+        h.SampleAfter(1);
+        Require(h.Cleared && h.Runtime.IdentityRejectionVersion == rejection + 1 &&
+            h.Runtime.IdentityPolicyState == StarBridge.Core.Identity.LocalIdentityCheckState.Mismatch &&
+            diagnostics.Contains("state=unconfirmed reason=handle"), "A conflict clears presence and records rejection.");
+        h.SampleAfter(1);
+        Require(h.Runtime.IdentityRejectionVersion == rejection + 1, "Repeated samples do not add rejections.");
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceDeadline()
+    {
+        using var h = new OwnerGraceHarness();
+        h.Start();
+        h.Available = false;
+        h.ConfirmAfter(25);
+        for (var i = 0; i < 5; i++) h.ConfirmAfter(20);
+        h.ConfirmAfter(19);
+        Require(h.InGame, "At 119 seconds since the outage started the same running identity still holds.");
+        h.Time.Now = h.Time.Now.AddSeconds(1);
+        Require(h.Cleared, "Getters enforce the exact deadline even before the next sample.");
+        h.Runtime.Sample();
+        h.ConfirmAfter(1);
+        Require(h.Cleared, "Ongoing matching evidence cannot recreate a publication after the grace deadline.");
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceAccountBoundary()
+    {
+        foreach (var boundary in new[] { "logout", "account", "generation", "authentication", "owner", "suspend" })
+        {
+            using var h = new OwnerGraceHarness();
+            h.Start();
+            h.Available = false;
+            h.SampleAfter(1);
+            Require(h.InGame, "Fixture enters grace before " + boundary);
+            switch (boundary)
+            {
+                case "logout": h.Authentication = null; h.CurrentOwner = null; break;
+                case "account": h.Authentication = h.CurrentOwner = Owner with { Subject = "synthetic-other-account" }; break;
+                case "generation": h.Generation++; break;
+                case "authentication": h.Authentication = Owner with { Subject = "synthetic-other-authentication" }; break;
+                case "owner": h.CurrentOwner = Owner with { Subject = "synthetic-other-owner" }; break;
+                case "suspend": h.Runtime.Suspend(); break;
+            }
+            Require(h.Cleared, boundary + " immediately fences both getters.");
+            h.SampleAfter(1);
+            Require(h.Cleared, boundary + " cannot inherit the old publication.");
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceRequiresEvidence()
+    {
+        using var h = new OwnerGraceHarness();
+        h.Start();
+        h.Available = false;
+        var running = h.Process;
+        h.Process = running with { State = "unknown" };
+        h.SampleAfter(5);
+        h.SampleAfter(24);
+        Require(h.InGame, "Evidence from the last complete read holds for its ordinary lifetime.");
+        h.SampleAfter(1);
+        Require(h.Cleared, "Repeated unknown process probes do not extend the evidence lifetime.");
+        h.Process = running;
+        h.SampleAfter(1);
+        Require(h.Cleared, "Read-only outage evidence cannot create a new game publication.");
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceWithholdsEvents()
+    {
+        using var h = new OwnerGraceHarness();
+        h.Start();
+        File.AppendAllText(h.Log, Line("<Join PU> connected to shard[pub_sc_alpha_apse1_123]") +
+            Line("SetDriver: Local client node accepted 'ANVL_Arrow_333'"));
+        h.SampleAfter(1);
+        Require(h.Runtime.CurrentSession.Server.State == "connected" &&
+            h.Journal.Entries.Any(entry => entry.EventType == "PlayerControllingShip"),
+            "The fixture publishes server and journal evidence while the owner is available.");
+        var before = h.Journal.Entries;
+        var settings = Directory.GetFiles(Path.Combine(h.Root, "game-log-local-v1"), "*.json").Single();
+        var saved = File.ReadAllBytes(settings);
+        h.Available = false;
+        File.AppendAllText(h.Log, Line("<Join PU> connected to shard[pub_sc_alpha_apse1_456]") +
+            Line("SetDriver: Local client node accepted 'ANVL_Arrow_444'") +
+            Line("<RequestLocationInventory> Player[Pilot_A] requested inventory for Location[Stanton1_Lorville]"));
+        h.SampleAfter(1);
+        Require(h.Call("find").Error is not null, "A command cannot bypass the active outage gate.");
+        Require(h.InGame && h.Runtime.CurrentSession == GameLogSessionSnapshot.Empty &&
+            h.Runtime.RecentDetectedHandle is null && h.Runtime.CaptureFirstEntry() is null &&
+            h.Journal.Entries.SequenceEqual(before) && h.CityArrivals == 0 &&
+            h.OwnerAccessDuringOutage == 0 && File.ReadAllBytes(settings).SequenceEqual(saved),
+            "No session, event, or owner file access is granted by retained presence.");
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceMismatchDuringRead()
+    {
+        using var h = new OwnerGraceHarness();
+        h.Start();
+        h.Available = false;
+        h.SampleAfter(1);
+        Require(h.InGame, "Fixture must already be retaining presence.");
+        var rejection = h.Runtime.IdentityRejectionVersion;
+        var clearedDuringRead = false;
+        h.Runtime.BeforeTransientCatchUpCheck = () => clearedDuringRead = h.Cleared;
+        File.AppendAllText(h.Log, Line("Before conflict") + Identity("Pilot_B", "67890") + Line("After conflict"));
+        h.SampleAfter(1);
+        Require(clearedDuringRead, "Both getters must clear before ReadCurrent returns.");
+        Require(h.Cleared && h.Runtime.IdentityRejectionVersion == rejection + 1 &&
+            h.Runtime.IdentityPolicyState == StarBridge.Core.Identity.LocalIdentityCheckState.Mismatch,
+            "The completed sample must still record the mismatch.");
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceRequiresNewCompleteEvidence()
+    {
+        foreach (var (name, appended) in new[]
+        {
+            ("static log", ""),
+            ("unrelated complete line", Line("Unrelated")),
+            ("partial identity line", Identity("Pilot_A").TrimEnd('\n')),
+            ("complete identity followed by a partial line", Identity("Pilot_A") + "Partial")
+        })
+        {
+            using var h = new OwnerGraceHarness();
+            h.Start();
+            h.Available = false;
+            h.SampleAfter(5);
+            if (appended.Length > 0) File.AppendAllText(h.Log, appended);
+            h.SampleAfter(20);
+            h.SampleAfter(4);
+            Require(h.InGame, "Presence still holds after 29 seconds with " + name);
+            h.SampleAfter(1);
+            Require(h.Cleared, "Presence expires after 30 seconds with " + name);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceFlappingDeadline()
+    {
+        using var h = new OwnerGraceHarness();
+        h.Start();
+        h.Available = false;
+        h.ConfirmAfter(1);
+        for (var cycle = 0; cycle < 5; cycle++)
+        {
+            h.ConfirmAfter(10);
+            h.Available = true;
+            h.SampleAfter(5);
+            h.Available = false;
+            h.ConfirmAfter(5);
+            Require(h.InGame, "A short recovery preserves the original grace window.");
+        }
+        h.Available = true;
+        h.SampleAfter(15);
+        h.Available = false;
+        var retainedBeforeDeadline = false;
+        var clearedAtDeadline = false;
+        h.Runtime.BeforeTransientCatchUpCheck = () =>
+        {
+            retainedBeforeDeadline = h.InGame;
+            h.Time.Now = h.Time.Now.AddSeconds(1);
+            clearedAtDeadline = h.Cleared;
+        };
+        h.ConfirmAfter(4);
+        h.Runtime.BeforeTransientCatchUpCheck = null;
+        Require(retainedBeforeDeadline, "Presence remains visible at 119 seconds.");
+        Require(clearedAtDeadline, "Repeated short recoveries cannot move the original deadline, even during a read.");
+        h.ConfirmAfter(1);
+        Require(h.Cleared, "Fresh evidence after the original deadline cannot republish presence.");
+        return Task.CompletedTask;
+    }
+
+    private static Task OwnerGraceCommandsWithoutPresence()
+    {
+        foreach (var sampleOutage in new[] { false, true })
+        {
+            using var h = new OwnerGraceHarness();
+            var running = h.Process;
+            h.Process = new("notRunning");
+            Require(h.Call("select").Status == "ok" && h.Cleared, "Fixture starts without live presence.");
+            var settings = Directory.GetFiles(Path.Combine(h.Root, "game-log-local-v1"), "*.json").Single();
+            var saved = File.ReadAllBytes(settings);
+            var before = h.Journal.Entries;
+            h.Available = false;
+            if (sampleOutage) h.SampleAfter(1);
+            h.Process = running;
+            File.AppendAllText(h.Log, Line("<Join PU> connected to shard[pub_sc_alpha_apse1_123]"));
+            Require(h.Call("find").Error is not null && h.Call("read").Error is not null,
+                "Read and settings commands must be rejected even without prior live presence.");
+            Require(h.Cleared && h.Runtime.CurrentSession == GameLogSessionSnapshot.Empty &&
+                h.Runtime.RecentDetectedHandle is null && h.OwnerAccessDuringOutage == 0 &&
+                h.Journal.Entries.SequenceEqual(before) && h.CityArrivals == 0 &&
+                File.ReadAllBytes(settings).SequenceEqual(saved), "Commands must not write or publish during the outage.");
+        }
+        return Task.CompletedTask;
+    }
+
     internal static Task PublicationWake()
     {
         using var h = new Harness();
@@ -64,6 +383,167 @@ internal static class GameLogRuntimeTests
         Require(changes == 4, "Repeated suspension is not another source change.");
         return Task.CompletedTask;
     }
+    internal static Task PresenceCatchUp()
+    {
+        using var h = new Harness();
+        var states = new List<string?>();
+        var diagnostics = new List<string>();
+        using var journal = StarBridge.HostRuntime.Support.IdentityGateJournal.Capture((stage, facts) =>
+        {
+            if (stage == "gamelog-live-presence") diagnostics.Add(facts);
+        });
+        h.Runtime.PublicationChanged += () => states.Add(h.Runtime.ConfirmedVersion);
+        Require(h.Call("find").Status == "ok", "Initialize automatic live recognition.");
+        h.Time.Now = h.Time.Now.AddSeconds(5);
+        h.Runtime.Sample();
+        h.Time.Now = h.Time.Now.AddSeconds(25); // Discovery is due, last confirmation is only 25 seconds old.
+        h.Runtime.BeforeCatchUpCheck = () =>
+        {
+            Require(h.Runtime.ConfirmedVersion == "LIVE", "Rediscovery must keep the previous confirmation during the read.");
+            File.AppendAllText(h.Log, Line("Synthetic diagnostic line"));
+        };
+        h.Runtime.Sample();
+        Require(h.Runtime.ConfirmedVersion == "LIVE", "Append during read must not publish an online edge.");
+        h.Runtime.Sample();
+        h.Runtime.BeforeCatchUpCheck = null;
+        h.Runtime.Sample();
+        Require(states.SequenceEqual(["LIVE"]), "The outgoing live version stays in-game across both catch-up samples.");
+        Require(diagnostics.SequenceEqual(["state=confirmed reason=identified", "state=holding reason=reading",
+            "state=confirmed reason=identified"]), "Repeated catch-up is silent in the diagnostics.");
+        h.Process = h.Process with { State = "unknown" };
+        h.Time.Now = h.Time.Now.AddSeconds(12);
+        h.Runtime.Sample();
+        Require(h.Runtime.ConfirmedVersion == "LIVE", "A watched process and unchanged log survive a short unknown observation.");
+        h.Time.Now = h.Time.Now.AddSeconds(18);
+        h.Runtime.Sample();
+        Require(h.Runtime.ConfirmedVersion is null, "Unknown never renews the confirmation.");
+        return Task.CompletedTask;
+    }
+
+    internal static Task PresenceHardBoundaries()
+    {
+        foreach (var boundary in new[] { "handle", "verified handle", "process", "truncated", "file", "quit", "slot", "timeout", "unknown process" })
+        {
+            using var h = new Harness();
+            h.Call("select", h.Log);
+            Require(h.Runtime.ConfirmedVersion == "LIVE", "Fixture starts in-game.");
+            switch (boundary)
+            {
+                case "handle": File.AppendAllText(h.Log, Identity("Pilot_B")); break;
+                case "verified handle": h.Expected = "Pilot_B"; break;
+                case "process": h.Process = h.Process with { SessionId = "synthetic-process-2" }; break;
+                case "truncated": File.WriteAllText(h.Log, "short\n"); break;
+                case "file":
+                    File.Move(h.Log, h.Log + ".fixture");
+                    File.WriteAllText(h.Log, Line("New log source"));
+                    break;
+                case "quit": File.AppendAllText(h.Log, Line("SystemQuit CSystem::Quit")); break;
+                case "slot": h.Current = (Owner with { Subject = "new-owner" }, 2); h.Expected = "Pilot_B"; break;
+                case "timeout": h.Time.Now += GameLogRuntime.PresenceHold; break;
+                case "unknown process": h.Process = new("unknown"); break;
+            }
+            var checkedDuringRead = false;
+            h.Runtime.BeforeCatchUpCheck = () =>
+            {
+                checkedDuringRead = true;
+                Require(h.Runtime.ConfirmedVersion is null, boundary + " must clear the old identity before returning reading.");
+                File.AppendAllText(h.Log, Line("Keep the reader catching up"));
+            };
+            if (boundary is "slot" or "verified handle" or "timeout")
+                Require(h.Runtime.ConfirmedVersion is null, boundary + " is fenced even before a sample.");
+            h.Runtime.Sample();
+            Require(h.Runtime.ConfirmedVersion is null && h.Runtime.CurrentSession == GameLogSessionSnapshot.Empty,
+                boundary + " cannot inherit live presence.");
+            if (boundary != "unknown process") Require(checkedDuringRead, "Read checkpoint must be covered: " + boundary);
+        }
+        return Task.CompletedTask;
+    }
+
+    internal static Task PresenceRechecksConsumedTail()
+    {
+        foreach (var holding in new[] { false, true })
+        {
+            using var h = new Harness();
+            h.Call("select", h.Log);
+            if (holding)
+            {
+                h.Runtime.BeforeCatchUpCheck = () => File.AppendAllText(h.Log, Line("Catch-up fixture"));
+                h.Runtime.Sample();
+            }
+            Require(h.Runtime.ConfirmedVersion == "LIVE", "Fixture has live presence before the rewrite.");
+            var invalidated = false;
+            using var journal = StarBridge.HostRuntime.Support.IdentityGateJournal.Capture((stage, facts) =>
+            {
+                if (stage == "gamelog-live-presence" && facts == "state=unconfirmed reason=truncated")
+                    invalidated = h.Runtime.ConfirmedVersion is null;
+            });
+            h.Runtime.BeforeCatchUpCheck = () =>
+            {
+                using var stream = new FileStream(h.Log, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+                var replacement = System.Text.Encoding.UTF8.GetBytes(Identity("Pilot_B"));
+                var length = stream.Length;
+                stream.Write(replacement);
+                Require(stream.Length == length, "Overwrite must preserve file length.");
+            };
+            h.Runtime.Sample();
+            Require(invalidated && h.Runtime.ConfirmedVersion is null && h.Runtime.DetectedHandle is null,
+                "Same-length rewrite after the initial check must invalidate both confirmation and any held identity.");
+        }
+        return Task.CompletedTask;
+    }
+
+    internal static Task PresenceRejectsOldVerifiedHandleAfterCompleteRead()
+    {
+        using var h = new Harness();
+        h.Call("select", h.Log);
+        Require(h.Runtime.DetectedHandle == "Pilot_A", "Fixture publishes its original handle.");
+        var diagnostics = new List<string>();
+        using var journal = StarBridge.HostRuntime.Support.IdentityGateJournal.Capture((stage, facts) =>
+        {
+            if (stage == "gamelog-live-presence") diagnostics.Add(facts);
+        });
+        h.Expected = "Pilot_B";
+        var detectedBeforeSample = h.Runtime.DetectedHandle;
+        var completed = h.Call();
+        Require(completed.Payload.GetProperty("state").GetString() == "identified", "Fixture completes reading the old identity.");
+        var published = typeof(GameLogRuntime).GetField("_published",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Require(published is not null && published.GetValue(h.Runtime) is null &&
+            h.Runtime.ConfirmedVersion is null && h.Runtime.DetectedHandle is null &&
+            diagnostics.Contains("state=unconfirmed reason=handle"),
+            "A complete old observation must not rebuild publication or refresh its timestamp.");
+        Require(detectedBeforeSample is null, "Handle reads are fenced before sampling.");
+        return Task.CompletedTask;
+    }
+
+    internal static Task HeldPresenceLifecycle()
+    {
+        foreach (var boundary in new[] { "process exit", "generation", "local slot", "logout" })
+        {
+            using var h = new Harness();
+            var localActive = false;
+            var local = new StarBridge.HostRuntime.Onboarding.LocalGameLogRuntime(
+                new(Path.Combine(h.Root, "local"), h.Time), () => (localActive, localActive ? 2 : 1),
+                () => h.Process, h.Time);
+            h.Runtime.AttachLocalSlot(local);
+            h.Call("select", h.Log);
+            h.Runtime.BeforeCatchUpCheck = () => File.AppendAllText(h.Log, Line("Catch-up fixture"));
+            h.Runtime.Sample();
+            h.Runtime.BeforeCatchUpCheck = null;
+            Require(h.Runtime.ConfirmedVersion == "LIVE", "Fixture begins with a held identity.");
+            switch (boundary)
+            {
+                case "process exit": h.Process = new("notRunning"); h.Runtime.Sample(); break;
+                case "generation": h.Current = (Owner, h.Current.Generation + 1); break;
+                case "local slot": localActive = true; break;
+                case "logout": h.Runtime.Suspend(); break;
+            }
+            Require(h.Runtime.ConfirmedVersion is null && h.Runtime.DetectedHandle is null &&
+                h.Runtime.CurrentSession == GameLogSessionSnapshot.Empty, boundary + " immediately drops held presence.");
+        }
+        return Task.CompletedTask;
+    }
+
     internal static Task DiagnosticsSelection()
     {
         using var h = new Harness();
@@ -187,7 +667,7 @@ internal static class GameLogRuntimeTests
         Require(h.Runtime.DetectedHandle == "Pilot_A", "Existing account policy receives current identity.");
         Require(h.Runtime.IdentityPolicyState == StarBridge.Core.Identity.LocalIdentityCheckState.Match,
             "A matching check becomes the retained account policy input.");
-        h.Time.Now = h.Time.Now.AddSeconds(11);
+        h.Time.Now += GameLogRuntime.PresenceHold;
         Require(h.Runtime.DetectedHandle is null, "Unrefreshed identity expires.");
         Require(h.Runtime.IdentityPolicyState == StarBridge.Core.Identity.LocalIdentityCheckState.Match,
             "Current observation expiry cannot clear a completed identity check.");
@@ -219,8 +699,10 @@ internal static class GameLogRuntimeTests
         h.Call();
         Require(h.Runtime.IdentityPolicyState == StarBridge.Core.Identity.LocalIdentityCheckState.Mismatch,
             "A mismatch stays blocked after restart.");
-        File.WriteAllText(h.Log, Identity("Pilot_A"));
         h.Process = new("running", h.Log, h.Time.Now.AddSeconds(-30), "synthetic-process-2");
+        // 0.7.4 #67/#68: the longer hold advances this fixture's clock.
+        // The replacement process needs its own timestamped identity evidence.
+        File.WriteAllText(h.Log, Identity("Pilot_A", stamp: h.Time.Now.AddSeconds(-20).ToString("O")));
         h.Call();
         Require(h.Runtime.IdentityPolicyState == StarBridge.Core.Identity.LocalIdentityCheckState.Match,
             "The next matching game session restores the completed check.");
@@ -462,7 +944,14 @@ internal static class GameLogRuntimeTests
         Require(h.Call().Payload.GetProperty("state").GetString() == "otherVersion" && h.Runtime.DetectedHandle is null,
             "Running LIVE cannot supply PTU identity.");
         h.Process = liveProcess with { LogPath = ptu, SessionId = "ptu-process" };
-        Require(h.Call().Payload.GetProperty("handle").GetString() == "Pilot_B", "PTU observes only the selected process log.");
+        // 0.7.4 #67/#68: a selected process can establish a mismatch locally,
+        // but its unverified Handle cannot be exposed as a confirmed live identity.
+        var mismatchedPtu = h.Call().Payload;
+        Require(mismatchedPtu.GetProperty("path").GetString() == ptu &&
+            mismatchedPtu.GetProperty("state").GetString() == "identified" &&
+            mismatchedPtu.GetProperty("match").GetString() == "mismatch" &&
+            !mismatchedPtu.TryGetProperty("handle", out _) && h.Runtime.DetectedHandle is null,
+            "PTU observes the selected process log and reports its mismatch without publishing a Handle.");
         Require(!h.Call().Payload.GetProperty("verifiedChannels").EnumerateArray()
             .Select(item => item.GetString()).Contains("PTU"), "A mismatched Handle never confirms a version.");
         File.WriteAllText(ptu, Identity("Pilot_A"));

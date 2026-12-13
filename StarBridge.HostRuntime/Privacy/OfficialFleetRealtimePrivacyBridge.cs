@@ -8,8 +8,13 @@ namespace StarBridge.HostRuntime.Privacy;
 internal sealed class OfficialFleetRealtimePrivacyBridge(LocalPrivacyStore store,
     Func<(BridgeAccountContext? Owner, long Generation)> current,
     Func<BridgeAccountContext,long,CancellationToken,Task<OfficialRealtimeContextWire>> readContext,
-    Func<bool> enabled)
+    Func<bool> enabled, TimeProvider? time = null,
+    Func<BridgeAccountContext, long, bool>? canDefault = null)
 {
+    private readonly SemaphoreSlim _defaultGate = new(1, 1);
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private (BridgeAccountContext Owner, long Generation, string Source)? _lastDefaultAttempt;
+    private long _lastDefaultAttemptAt;
     private sealed record Context(BridgeAccountContext Owner, long Generation, OfficialFleetRealtimeTarget Target,
         string ExpectedServerRevision, bool Positive, bool AudienceSupported = false);
     private readonly Dictionary<string, Context> _contexts = new(StringComparer.Ordinal);
@@ -22,6 +27,53 @@ internal sealed class OfficialFleetRealtimePrivacyBridge(LocalPrivacyStore store
         get { lock (_gate) return enabled() && _currentScope is { AudienceSupported: true } scope &&
             current() == (scope.Owner, scope.Generation); }
     }
+
+    internal async Task InitializeDefaultAsync(Func<BridgeAccountContext, long, string?> observedSource,
+        CancellationToken token)
+    {
+        var scope = current();
+        if (!enabled() || scope.Owner is not { } owner || token.IsCancellationRequested ||
+            observedSource(owner, scope.Generation) is not { } source || !_defaultGate.Wait(0)) return;
+        try
+        {
+            bool Current() => !token.IsCancellationRequested && enabled() && current() == scope &&
+                observedSource(owner, scope.Generation) == source;
+            if (!Current()) return;
+            var attempt = (owner, scope.Generation, source);
+            var now = _time.GetTimestamp();
+            if (_lastDefaultAttempt == attempt &&
+                _time.GetElapsedTime(_lastDefaultAttemptAt, now) < TimeSpan.FromMinutes(1)) return;
+            if (store.NeedsFirstChoice(owner) || canDefault?.Invoke(owner, scope.Generation) != true) return;
+            _lastDefaultAttempt = attempt;
+            _lastDefaultAttemptAt = now;
+
+            var saved = store.Read(owner);
+            if (saved.Settings?.OfficialFleet is not null) return;
+            var remote = await readContext(owner, scope.Generation, token).ConfigureAwait(false);
+            if (!Current() || !remote.WritesAvailable || remote.SourceRef != source) return;
+
+            var operation = Guid.NewGuid().ToString("N");
+            await store.SaveMergedAsync(owner, saved.Revision, operation, locked =>
+            {
+                if (locked.Settings?.OfficialFleet is not null) throw new LocalPrivacyException("privacy_local.conflict");
+                return WithChoice(locked, new(remote.Target, CommunityRealtimeScope.SupportedFields,
+                    remote.ExpectedRevision, operation));
+            }, () => Current() && !store.NeedsFirstChoice(owner) &&
+                canDefault?.Invoke(owner, scope.Generation) == true, token, guardPublication: true).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is Account.AccountBridgeHostException or BridgeStaleGenerationException or
+            LocalPrivacyException or HttpRequestException or TimeoutException or OperationCanceledException)
+        {
+            // Retry with fresh membership and local revision on a later background pass.
+        }
+        finally { _defaultGate.Release(); }
+    }
+
+    private static LocalPrivacySettings WithChoice(LocalPrivacySnapshot saved, OfficialFleetRealtimeChoice choice) =>
+        (saved.Settings ?? new LocalPrivacySettings(true,
+            new(PlayerSharedStateFields.None, false, false, []), new(PlayerSharedStateFields.None, false), []))
+        with { OfficialFleet = choice };
+
     internal async Task<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token)
     {
         try {
@@ -86,10 +138,9 @@ internal sealed class OfficialFleetRealtimePrivacyBridge(LocalPrivacyStore store
                 if (!audienceSpecified && fields != 0 && saved.Settings?.OfficialFleet is { } retainedChoice && retainedChoice.Target == context.Target)
                     audience = retainedChoice.MaximumRankValue;
                 if (fields == 0) audience = null;
-                var merged = saved.Settings ?? new LocalPrivacySettings(true,
-                    new(PlayerSharedStateFields.None, false, false, []), new(PlayerSharedStateFields.None, false), []);
-                if (!context.Positive && merged.OfficialFleet?.Target != context.Target) throw new LocalPrivacyException("privacy_local.changed");
-                return (merged with { OfficialFleet = new(context.Target, fields, context.ExpectedServerRevision, operation, audience) }, audience);
+                if (!context.Positive && saved.Settings?.OfficialFleet?.Target != context.Target)
+                    throw new LocalPrivacyException("privacy_local.changed");
+                return (WithChoice(saved, new(context.Target, fields, context.ExpectedServerRevision, operation, audience)), audience);
             }
             var previous = store.Read(owner.Owner);
             (var settings, maximum) = Merge(previous);
@@ -116,6 +167,7 @@ internal sealed class OfficialFleetRealtimePrivacyBridge(LocalPrivacyStore store
             return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, next.Revision, next.OperationId,
                 fields, maximumRankValue = JsonSerializer.SerializeToElement(maximum), state = "saved", publicationApplied = false }), []);
         }
+        catch (LocalPrivacyOwnerUnavailableException) { return Error(request, "privacy_local.owner_unavailable"); }
         catch (LocalPrivacyException error) { return Error(request, error.Code); }
         catch (Account.AccountBridgeHostException error) { return Error(request, error.Code); }
         catch (TimeoutException) { return Error(request, "privacy_publication.timeout"); }

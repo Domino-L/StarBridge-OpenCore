@@ -110,7 +110,8 @@ internal static class LocalGameplayTimeTests
         using (var blocked = new FileStream(Path.Combine(f.Root, "device", "local-first-use-v1", "state.bin.lock"),
             FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            Expect("firstUse.write_failed", () => f.Stats.ApplyDeferredConsent(() => true));
+            // A held write lease reports state_locked since the game log FIX1 (0.7.3.1).
+            Expect("firstUse.state_locked", () => f.Stats.ApplyDeferredConsent(() => true));
             Check(f.Identities.Read().DeferredStatisticsAllowed == true && bytes.SequenceEqual(f.Bytes(f.Profile)),
                 "Failed consumption preserves the pending choice without repeating the completed statistics write");
         }

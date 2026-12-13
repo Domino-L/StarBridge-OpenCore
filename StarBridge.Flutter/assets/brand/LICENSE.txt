@@ -53,6 +53,8 @@ the following StarBridge-authored holiday runtime artwork files:
 
 - StarBridge.Flutter/windows/runner/resources/app_icon_xmas_dark_surface.ico
 - StarBridge.Flutter/windows/runner/resources/app_icon_xmas_light_surface.ico
+- StarBridge.Flutter/windows/runner/resources/app_icon_newyear_dark_surface.ico
+- StarBridge.Flutter/windows/runner/resources/app_icon_newyear_light_surface.ico
 - StarBridge.Flutter/windows/runner/resources/app_icon_halloween_dark_surface.ico
 - StarBridge.Flutter/windows/runner/resources/app_icon_halloween_light_surface.ico
 - StarBridge.Flutter/assets/brand/holiday/halloween_mark_dark_surface.png
@@ -61,6 +63,9 @@ the following StarBridge-authored holiday runtime artwork files:
 - StarBridge.Flutter/assets/brand/holiday/halloween_mark_small_light_surface.png
 - StarBridge.Flutter/assets/brand/holiday/xmas_mark_dark_surface.png
 - StarBridge.Flutter/assets/brand/holiday/xmas_mark_light_surface.png
+- StarBridge.Flutter/assets/brand/holiday/xmas_mark_transparent.png
+- StarBridge.Flutter/assets/brand/holiday/newyear_mark_dark_surface.png
+- StarBridge.Flutter/assets/brand/holiday/newyear_mark_light_surface.png
 
 No permission is granted to use or redistribute these files as the branding of
 a fork, modified build, competing product, or any distribution likely to imply
@@ -73,3 +78,10 @@ product identifiers; no claim of registration is made.
 
 SCM marks and Adobe fonts are not covered by this permission. Their separate
 provenance and license files are recorded in client-assets.json.
+
+The same limited permission covers the following original, purely procedural
+StarBridge artwork (纯程序化生成、我方原创). The generator is in
+StarBridge.Flutter/tool/holiday_art; no third-party media is used:
+
+- StarBridge.Flutter/assets/brand/holiday/newyear_chrome_dark.png
+- StarBridge.Flutter/assets/brand/holiday/newyear_chrome_light.png

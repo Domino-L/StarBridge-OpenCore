@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'guide_copy.dart';
@@ -29,31 +30,25 @@ class _ListingDemoState extends State<_ListingDemo> {
     final prefix = 'tour.listing.${_step + 1}';
     final note = copy.maybe('$prefix.note');
     final last = _step == _steps - 1;
-    return AlertDialog(
+    return StarBridgeAlertDialog(
       key: const Key('guide-listing-demo'),
-      title: Row(
-        children: [
-          Flexible(child: Text(copy.text('tour.listing.name'))),
-          SizedBox(width: t.space.sm),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: t.colors.warningSoft,
-              borderRadius: BorderRadius.circular(t.shape.radiusSmall),
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: t.space.sm,
-                vertical: 2,
-              ),
-              child: Text(
-                copy.text('tour.demoBadge'),
-                key: const Key('guide-listing-demo-badge'),
-                style: text.labelSmall?.copyWith(color: t.colors.warning),
-              ),
-            ),
+      title: copy.text('tour.listing.name'),
+      // The demo badge stays in the fixed title row (review P3).
+      titleTrailing: DecoratedBox(
+        decoration: BoxDecoration(
+          color: t.colors.warningSoft,
+          borderRadius: BorderRadius.circular(t.shape.radiusSmall),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: t.space.sm, vertical: 2),
+          child: Text(
+            copy.text('tour.demoBadge'),
+            key: const Key('guide-listing-demo-badge'),
+            style: text.labelSmall?.copyWith(color: t.colors.warning),
           ),
-        ],
+        ),
       ),
+      maxWidth: 640,
       content: SizedBox(
         width: 640,
         child: Column(
@@ -113,25 +108,30 @@ class _ListingDemoState extends State<_ListingDemo> {
       ),
       actions: [
         if (_step > 0)
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: copy.text('tour.back'),
             controlKey: const Key('guide-listing-demo-back'),
-            kind: StarBridgeActionKind.quiet,
             onActivate: (_) => setState(() => _step--),
-            child: Text(copy.text('tour.back')),
           ),
         if (last)
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: copy.text('tour.demoPublish'),
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('guide-listing-demo-publish'),
-            child: Text(copy.text('tour.demoPublish')),
           ),
-        StarBridgeActionButton(
-          controlKey: const Key('guide-listing-demo-next'),
-          kind: StarBridgeActionKind.primary,
-          onActivate: (source) => last
-              ? dismissStarBridgeDialog(context, source: source)
-              : setState(() => _step++),
-          child: Text(copy.text(last ? 'tour.finishDemo' : 'tour.next')),
-        ),
+        if (last)
+          StarBridgeDialogAction.close(
+            label: copy.text('tour.finishDemo'),
+            kind: StarBridgeActionKind.primary,
+            controlKey: const Key('guide-listing-demo-next'),
+          )
+        else
+          StarBridgeDialogAction(
+            label: copy.text('tour.next'),
+            kind: StarBridgeActionKind.primary,
+            controlKey: const Key('guide-listing-demo-next'),
+            onActivate: (_) => setState(() => _step++),
+          ),
       ],
     );
   }

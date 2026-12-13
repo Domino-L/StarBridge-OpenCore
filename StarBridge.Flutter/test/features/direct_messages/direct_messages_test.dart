@@ -12,9 +12,8 @@ import 'package:starbridge_flutter/features/direct_messages/direct_messages_modu
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_page.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_avatar.dart';
 import 'package:starbridge_flutter/features/direct_messages/example_direct_messages.dart';
-import 'package:starbridge_flutter/features/friends/friends_module.dart';
 
-import '../friends/friends_test.dart' as fixtures;
+import '../../_support/social_test_app.dart';
 
 class Pending implements DirectMessagesPort {
   final events = StreamController<void>.broadcast();
@@ -72,7 +71,7 @@ final class PresenceFixture implements DirectMessagesPort {
 }
 
 Widget app(Locale locale, DirectMessagesPort Function() factory) {
-  final base = fixtures.page(locale, UnavailableFriendsPort.new) as MaterialApp;
+  final base = socialTestApp(locale, const SizedBox());
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,

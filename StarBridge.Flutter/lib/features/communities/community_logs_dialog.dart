@@ -1,3 +1,4 @@
+import '../../shared/visible_surface.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
@@ -14,6 +15,7 @@ import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -41,7 +43,9 @@ class CommunityLogsDialog extends StatefulWidget {
 }
 
 class CommunityLogsDialogState extends State<CommunityLogsDialog>
-    with CommunityVisibleRefresh<CommunityLogsDialog> {
+    with
+        VisibleSurface<CommunityLogsDialog>,
+        CommunityVisibleRefresh<CommunityLogsDialog> {
   @override
   Future<void> refreshVisibleCommunity() => model.snapshot == null
       ? Future<void>.value()
@@ -137,7 +141,10 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
             Text(row.title, style: Theme.of(context).textTheme.titleMedium),
             if (row.detail.isNotEmpty) ...[
               const SizedBox(height: 6),
-              SelectableText(row.detail),
+              SelectableText(
+                row.detail,
+                contextMenuBuilder: starBridgeTextContextMenu,
+              ),
             ],
             if (!confirmation && model.canDelete)
               Align(
@@ -168,15 +175,17 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
       canPop: !model.submitting,
       child: CommunityEditorAlertSurface(
         embedded: widget.embedded,
+        edgeScroll: true,
         title: Text(t(selected == null ? 'title' : 'confirm')),
         content: SizedBox(
-          width: widget.embedded ? null : 820,
+          // 820 of text plus the end padding the lists now carry.
+          width: widget.embedded ? null : 820 + StarBridgeEdgeScroll.dialogEnd,
           height: widget.embedded
               ? null
               : (MediaQuery.sizeOf(context).height * .68).clamp(240, 720),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+            children: StarBridgeEdgeScroll.insetChildren([
               if ((model.loading && model.snapshot == null) || model.submitting)
                 KeyedSubtree(
                   key: ValueKey((model.submitting, activity.revision)),
@@ -196,14 +205,17 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                 ),
               if (selected != null) ...[
                 Expanded(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _entry(selected, confirmation: true),
-                        const SizedBox(height: 16),
-                        Text(t('consequence')),
-                      ],
+                  child: Builder(
+                    builder: (context) => SingleChildScrollView(
+                      padding: StarBridgeEdgeScroll.padding(context),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _entry(selected, confirmation: true),
+                          const SizedBox(height: 16),
+                          Text(t('consequence')),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -260,6 +272,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                           icon: const StandardIcon(StandardIconSemantic.search),
                         ),
                       ),
+                      contextMenuBuilder: starBridgeTextContextMenu,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -289,11 +302,15 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                             t(page.totalCount == 0 ? 'empty' : 'noMatches'),
                           ),
                         )
-                      : ListView.separated(
-                          itemCount: page.items.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (_, index) => _entry(page.items[index]),
+                      : Builder(
+                          builder: (context) => ListView.separated(
+                            padding: StarBridgeEdgeScroll.padding(context),
+                            itemCount: page.items.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (_, index) =>
+                                _entry(page.items[index]),
+                          ),
                         ),
                 ),
                 if (page != null && page.matchedCount > 0)
@@ -334,7 +351,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                     ],
                   ),
               ],
-            ],
+            ]),
           ),
         ),
         actions: [

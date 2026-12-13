@@ -259,6 +259,8 @@ internal static class GameIdentityBridgeTests
         f.OpenFails = true;
         Check(!(await f.Send(GameIdentityBridge.OpenProfile)).Response.Payload.GetProperty("opened").GetBoolean(), "browser failure is false");
         Check(f.Wire.Calls == 0, "profile open never accesses HTTP");
+        await f.Runtime.PointsOwnershipRefresh.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(Volatile.Read(ref f.Wire.OwnedCalls) == 0, "profile open without read scope makes no ownership request");
     }
 
     private static async Task Concurrency()
@@ -322,6 +324,10 @@ internal static class GameIdentityBridgeTests
         Outcome(await verified.Send(GameIdentityBridge.RequestCode), "alreadyVerified");
         Outcome(await verified.Send(GameIdentityBridge.Verify), "alreadyVerified");
         Check(verified.Wire.Calls == 0, "verified session sends no verification requests");
+        Check(Volatile.Read(ref verified.Wire.OwnedCalls) == 0, "a verified session reads no ownership until asked");
+        _ = verified.Runtime.PointsOwnership.OwnedItemIds;
+        await verified.Runtime.PointsOwnershipRefresh.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(Volatile.Read(ref verified.Wire.OwnedCalls) == 1, "a verified session reads ownership once when asked on loopback");
     }
 
     private static async Task Enrollment()
@@ -542,16 +548,21 @@ internal static class GameIdentityBridgeTests
         internal ScmGameIdentityStatus IdentityStatus;
         internal string[] IdentityScopes = ["profile.read", "game_identity.verify"];
         internal bool ReadFails, ReadFailsAfterRefresh, CommitAmbiguous, Hold;
-        internal int Calls, Codes, Verifies, MeReads, Refreshes, BusinessReads, Posts, Puts;
+        internal int Calls, OwnedCalls, Codes, Verifies, MeReads, Refreshes, BusinessReads, Posts, Puts;
         internal Action? OnResource;
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private static readonly string BusinessId = "scm-v1:" + new string('a', 64);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Calls++;
             Check(request.RequestUri!.Host == "127.0.0.1", "fixture never reaches external hosts");
             var path = request.RequestUri.AbsolutePath;
+            if (request.Method == HttpMethod.Get && path == "/app-api/starbridge/v1/points/owned")
+            {
+                Interlocked.Increment(ref OwnedCalls);
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+            Calls++;
             if (path == "/open-api/oauth2/token")
             {
                 Refreshes++;

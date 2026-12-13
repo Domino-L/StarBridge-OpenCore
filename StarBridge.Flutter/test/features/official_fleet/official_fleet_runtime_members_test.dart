@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/common/organization_member_row.dart';
@@ -64,6 +66,117 @@ Map<String, Object?> member(Map<String, Object?> page) =>
     (page['members'] as List).single as Map<String, Object?>;
 
 void main() {
+  testWidgets('runtime wait and transient read keep the loaded fleet rows', (
+    tester,
+  ) async {
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(
+      connection: pair.client,
+      sessionGeneration: 1,
+    )..acceptHostCapabilities([
+      'officialFleet.runtimeMembers',
+      'officialFleet.runtimeActivity',
+    ]);
+    const account = BridgeAccountContext(
+      environment: 'fixture',
+      authority: 'scm',
+      subject: 'synthetic',
+    );
+    final waits = <BridgeEnvelope>[];
+    final reads = <BridgeEnvelope>[];
+    Future<void> reply(
+      BridgeEnvelope request,
+      Map<String, Object?> payload, {
+      String? failure,
+    }) => pair.host.send(
+      BridgeEnvelope(
+        protocolVersion: 1,
+        messageType: 'response',
+        name: request.name,
+        correlationId: request.correlationId,
+        sessionGeneration: request.sessionGeneration,
+        accountContext: account,
+        status: failure == null ? 'ok' : 'error',
+        payload: payload,
+        error: failure == null
+            ? null
+            : BridgeErrorBody(
+                code: failure,
+                message: 'synthetic failure',
+                retryable: failure == 'official_fleet.read_transient',
+              ),
+      ),
+    );
+    final host = pair.host.incoming.listen((request) {
+      switch (request.name) {
+        case 'account.getCurrent':
+          unawaited(reply(request, {'schemaVersion': 1, 'state': 'signedIn'}));
+        case 'officialFleet.getRuntimeMembers':
+          reads.add(request);
+        case 'officialFleet.waitRuntimeActivity':
+          waits.add(request);
+      }
+    });
+    final module = createOfficialFleetMembersModule(
+      BridgeOfficialFleetMembersAdapter(session),
+    );
+    addTearDown(() async {
+      module.dispose();
+      await host.cancel();
+      await session.close();
+      await pair.host.close();
+    });
+
+    final opened = module.open(query.sourceRef);
+    await tester.pump();
+    await reply(reads.single, runtimePage());
+    await opened;
+    await tester.pump(const Duration(milliseconds: 1));
+    final frames = <List<OfficialFleetMemberPresence>>[];
+    module.projection.addListener(() {
+      frames.add(
+        module.projection.value.members.map((row) => row.presence).toList(),
+      );
+    });
+
+    final refreshing = module.refresh(silent: true);
+    await tester.pump();
+    await reply(waits.single, {}, failure: 'official_fleet.read_transient');
+    await tester.pump();
+    expect(reads, hasLength(2));
+    await reply(reads.last, {}, failure: 'official_fleet.read_transient');
+    await refreshing;
+    expect(module.projection.value.refreshFailed, isTrue);
+    expect(module.projection.value.members.single.identityState,
+        OfficialFleetMemberIdentityState.starBridge);
+
+    await tester.pump(const Duration(seconds: 2));
+    await reply(waits.last, {
+      'schemaVersion': 2,
+      'sourceRef': query.sourceRef,
+      'changed': false,
+    });
+    await tester.pump();
+    expect(reads, hasLength(3));
+    await reply(reads.last, runtimePage(presence: 'online'));
+    await tester.pump();
+    expect(module.projection.value.members.single.presence,
+        OfficialFleetMemberPresence.online);
+    expect(frames, isNotEmpty);
+    expect(frames.every((rows) => rows.length == 1), isTrue);
+
+    await tester.pump(const Duration(milliseconds: 150));
+    await reply(waits.last, {}, failure: 'official_fleet.read_forbidden');
+    await tester.pump();
+    expect(module.projection.value.members, isEmpty);
+    await reply(reads.last, {}, failure: 'official_fleet.read_forbidden');
+    await tester.pump();
+    expect(module.projection.value.availability,
+        OfficialFleetMemberDirectoryAvailability.unavailable);
+    module.dispose();
+    await tester.pump();
+  });
+
   test('actual Bridge handshake enables runtime only on success and failure clears linked rows', () async {
     final pair = InMemoryBridgeConnection.createPair();
     final session = BridgeClientSession(

@@ -14,8 +14,10 @@ internal sealed partial class CommunityClient
 
     internal Task<object> ReadWorkspaceAsync(string bearer, JsonElement body, string scope, CancellationToken token,
         Action<Notifications.PlayerActivitySourceSnapshot>? observed = null, bool backgroundActivity = false,
-        Action<Overlay.InformationOverlayCommunityContent>? rosterReady = null, bool includeManagement = true) =>
-        GuardWorkspace(() => ReadWorkspaceCore(bearer, body, scope, token, observed, backgroundActivity, rosterReady, includeManagement));
+        Action<Overlay.InformationOverlayCommunityContent>? rosterReady = null, bool includeManagement = true,
+        string? selfHandle = null, IReadOnlyDictionary<string, string>? rosterHandles = null) =>
+        GuardWorkspace(() => ReadWorkspaceCore(bearer, body, scope, token, observed, backgroundActivity, rosterReady,
+            includeManagement, selfHandle, rosterHandles));
     internal Task<object> ReadMediaAsync(string bearer, JsonElement body, string scope, CancellationToken token) =>
         GuardWorkspace(() => ReadMediaCore(bearer, body, scope, token));
     private static async Task<object> GuardWorkspace(Func<Task<object>> read)
@@ -25,9 +27,20 @@ internal sealed partial class CommunityClient
         { throw Invalid(); }
     }
 
+    internal static string DisplayRosterHandle(string gameName, bool isSelf, string? selfHandle,
+        IReadOnlyDictionary<string, string>? rosterHandles = null)
+    {
+        if (gameName.Length == 0) return gameName;
+        if (isSelf && gameName.Equals(selfHandle, StringComparison.OrdinalIgnoreCase)) return selfHandle!;
+        if (!isSelf && rosterHandles?.TryGetValue(gameName, out var original) == true &&
+            gameName.Equals(original, StringComparison.OrdinalIgnoreCase)) return original;
+        return gameName;
+    }
+
     private async Task<object> ReadWorkspaceCore(string bearer, JsonElement body, string scope, CancellationToken token,
         Action<Notifications.PlayerActivitySourceSnapshot>? observed, bool backgroundActivity,
-        Action<Overlay.InformationOverlayCommunityContent>? rosterReady, bool includeManagement)
+        Action<Overlay.InformationOverlayCommunityContent>? rosterReady, bool includeManagement, string? selfHandle,
+        IReadOnlyDictionary<string, string>? rosterHandles)
     {
         Validate(body, "targetRef", "query", "offset");
         var reference = Text(body, "targetRef", 32);
@@ -39,7 +52,7 @@ internal sealed partial class CommunityClient
         var root = target.WpfS2ViewerId is not null
             ? await WpfS2Workspace(bearer, target, query, offset, token, observed,
                 backgroundActivity ? fleets => activityFleets = fleets : null,
-                rosterReady is null ? null : rows => completeRoster = rows, includeManagement)
+                rosterReady is null ? null : rows => completeRoster = rows, includeManagement, selfHandle, rosterHandles)
             : await WorkspaceJson(bearer, $"/api/fleets/workspace?code={Uri.EscapeDataString(target.Code)}&q={Uri.EscapeDataString(query)}&offset={offset}", token);
         var membershipVersion = target.WpfS2ViewerId is null ? 2 : 1;
         if (Number(root, "schemaVersion", 1, 1) != 1 || Number(root, "membershipModelVersion", membershipVersion, membershipVersion) != membershipVersion ||
@@ -59,6 +72,7 @@ internal sealed partial class CommunityClient
             var color = (string)fields["roleColor"]!;
             if (color.Length != 7 || color[0] != '#' || color.Skip(1).Any(c => !Uri.IsHexDigit(c))) throw Invalid();
             foreach (var key in new[] { "isSelf", "isOwner", "online", "hasAvatar", "arrivalPendingConfirmation" }) fields[key] = member.GetProperty(key).GetBoolean();
+            fields["gameName"] = DisplayRosterHandle((string)fields["gameName"]!, (bool)fields["isSelf"]!, selfHandle, rosterHandles);
             foreach (var key in new[] { "ship", "location", "locationConfidence", "serverRegion", "serverShard", "arrivalTargetCode" }) fields[key] = Optional(member, key, 512);
             fields["hasServerSession"] = OptionalServerSession(member);
             fields["lastOnlineDays"] = Support.LastOnlineDays.Resolve(Support.LastOnlineDays.ReadHour(member), null, DateTimeOffset.UtcNow);
@@ -158,6 +172,9 @@ internal sealed partial class CommunityClient
                 var id = memberIds[i];
                 var memberRef = MemberReferenceFor(id, target.Code, scope)!;
                 pending[memberRef] = new(id, target.Code, scope, now.AddMinutes(5));
+                _rosterMemberRefs[memberRef] = now.AddMinutes(5);
+                foreach (var stale in _rosterMemberRefs.Where(pair => pair.Value <= now).Select(pair => pair.Key).ToArray())
+                    _rosterMemberRefs.TryRemove(stale, out _);
                 members[i]["memberRef"] = memberRef;
             }
             PublishMemberTargets(pending);

@@ -1,11 +1,16 @@
 import 'package:flutter/foundation.dart';
 
+import 'scm_achievement_key.dart';
+
 enum AchievementSource { bridge, scm }
 
 enum AchievementRarity { common, rare, epic, legendary }
 
 @immutable
 final class AchievementDefinition {
+  final List<String> prerequisites;
+  final AchievementPrerequisiteMode prerequisiteMode;
+
   const AchievementDefinition({
     required this.id,
     required this.nameKey,
@@ -13,11 +18,12 @@ final class AchievementDefinition {
     required this.memoryKey,
     required this.earnedAsset,
     required this.lockedAsset,
+    this.prerequisites = const [],
+    this.prerequisiteMode = AchievementPrerequisiteMode.strict,
     this.earnedDetailAsset,
     this.lockedDetailAsset,
-    this.earnedTierAssets = const [],
-    this.earnedTierDetailAssets = const [],
-    this.thresholds = const [],
+    this.seriesId,
+    this.level,
     this.groupId = 'journey',
     this.groupNameKey = 'achievements.group.journey',
     this.source = AchievementSource.bridge,
@@ -29,6 +35,7 @@ final class AchievementDefinition {
     this.target,
     this.ended = false,
     this.serverName,
+    this.scmKey,
     this.serverCondition,
     this.serverMemory,
     this.remoteImageUrl,
@@ -47,34 +54,20 @@ final class AchievementDefinition {
   /// 没有就一直用 [earnedAsset] / [lockedAsset]。
   final String? earnedDetailAsset, lockedDetailAsset;
 
-  /// Optional rank I–V artwork; locked artwork is shared by all ranks.
-  final List<String> earnedTierAssets, earnedTierDetailAssets;
-
   /// 按实际物理边长选图：小于等于 192 像素用列表图，否则用大图。
   String artAsset({
     required bool earned,
     required double logicalSize,
     required double devicePixelRatio,
-    int? rank,
   }) {
-    final tier = (rank ?? 1).clamp(1, 5) - 1;
-    final tiered = earned && isSeries && earnedTierAssets.isNotEmpty;
-    final detail = tiered
-        ? (earnedTierDetailAssets.isEmpty ? null : earnedTierDetailAssets[tier])
-        : earned
-        ? earnedDetailAsset
-        : lockedDetailAsset;
-    final list = tiered
-        ? earnedTierAssets[tier]
-        : earned
-        ? earnedAsset
-        : lockedAsset;
+    final detail = earned ? earnedDetailAsset : lockedDetailAsset;
     return detail == null || logicalSize * devicePixelRatio <= 192
-        ? list
+        ? (earned ? earnedAsset : lockedAsset)
         : detail;
   }
 
-  final List<int> thresholds;
+  final String? seriesId;
+  final int? level;
   final String groupId, groupNameKey;
   final AchievementSource source;
   final AchievementRarity? rarity;
@@ -82,18 +75,20 @@ final class AchievementDefinition {
   final String? hiddenLockedAsset, unitKey, metricKey;
   final num? target;
   final String? serverName, serverCondition, serverMemory, remoteImageUrl;
+  final ScmAchievementKey? scmKey;
   final Map<String, String> conditionParameters;
   final String? noteKey;
-  bool get isSeries => thresholds.isNotEmpty;
-  static String roman(int rank) =>
-      const ['', 'I', 'II', 'III', 'IV', 'V'][rank];
-  String rankedName(String name, int rank) =>
-      isSeries ? '$name · ${roman(rank.clamp(1, 5))}' : name;
-  String condition(String template, int rank) => template.replaceAll(
-    '{count}',
-    '${thresholds[(rank - 1).clamp(0, thresholds.length - 1)]}',
-  );
+  static String roman(int level) =>
+      const ['', 'I', 'II', 'III', 'IV', 'V'][level];
+
+  String localizedName(String Function(String) text) {
+    final name = serverName ?? text(nameKey);
+    final position = level;
+    return position == null ? name : '$name · ${roman(position)}';
+  }
 }
+
+enum AchievementPrerequisiteMode { strict }
 
 // Catalog order is independent of selection. Future additions belong here;
 // opening an inspector must never insert content into either collection list.
@@ -106,7 +101,7 @@ const achievementCatalog = <AchievementDefinition>[
     earnedAsset: 'assets/achievements/first-entry-earned.png',
     lockedAsset: 'assets/achievements/first-entry-locked.png',
   ),
-  // First occurrence determines group order: Journey, Contracts, then Hangar.
+  // First occurrence determines group order: Journey, Contracts, Flight School, then Hangar.
   // New journey and TSG art (11-05 paired delivery) has its own earned and locked sets;
   // contract-first uses the 11-05 voucher art, confirmed final by the user on 11-07.
   AchievementDefinition(
@@ -177,91 +172,509 @@ const achievementCatalog = <AchievementDefinition>[
         'assets/achievements/contract-tsg-deathless-locked-512.webp',
   ),
   AchievementDefinition(
-    id: 'hangar-home',
+    id: 'contract-tsg-veteran',
+    groupId: 'contract',
+    groupNameKey: 'achievements.group.contract',
+    nameKey: 'achievements.contractTsgVeteran.name',
+    conditionKey: 'achievements.contractTsgVeteran.condition',
+    memoryKey: 'achievements.contractTsgVeteran.memory',
+    earnedAsset: 'assets/achievements/contract-tsg-veteran-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-tsg-veteran-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-tsg-veteran-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-tsg-veteran-locked-512.webp',
+    target: 5,
+  ),
+  AchievementDefinition(
+    id: 'contract-hyperion-open',
+    groupId: 'contract',
+    groupNameKey: 'achievements.group.contract',
+    nameKey: 'achievements.contractHyperionOpen.name',
+    conditionKey: 'achievements.contractHyperionOpen.condition',
+    memoryKey: 'achievements.contractHyperionOpen.memory',
+    earnedAsset: 'assets/achievements/contract-hyperion-open-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-hyperion-open-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-hyperion-open-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-hyperion-open-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-hyperion-lead',
+    groupId: 'contract',
+    groupNameKey: 'achievements.group.contract',
+    nameKey: 'achievements.contractHyperionLead.name',
+    conditionKey: 'achievements.contractHyperionLead.condition',
+    memoryKey: 'achievements.contractHyperionLead.memory',
+    earnedAsset: 'assets/achievements/contract-hyperion-lead-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-hyperion-lead-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-hyperion-lead-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-hyperion-lead-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-hyperion-deathless',
+    groupId: 'contract',
+    groupNameKey: 'achievements.group.contract',
+    nameKey: 'achievements.contractHyperionDeathless.name',
+    conditionKey: 'achievements.contractHyperionDeathless.condition',
+    memoryKey: 'achievements.contractHyperionDeathless.memory',
+    earnedAsset:
+        'assets/achievements/contract-hyperion-deathless-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-hyperion-deathless-earned-512.webp',
+    lockedAsset:
+        'assets/achievements/contract-hyperion-deathless-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-hyperion-deathless-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-hyperion-swift',
+    groupId: 'contract',
+    groupNameKey: 'achievements.group.contract',
+    nameKey: 'achievements.contractHyperionSwift.name',
+    conditionKey: 'achievements.contractHyperionSwift.condition',
+    memoryKey: 'achievements.contractHyperionSwift.memory',
+    earnedAsset: 'assets/achievements/contract-hyperion-swift-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-hyperion-swift-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-hyperion-swift-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-hyperion-swift-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-hyperion-veteran',
+    groupId: 'contract',
+    groupNameKey: 'achievements.group.contract',
+    nameKey: 'achievements.contractHyperionVeteran.name',
+    conditionKey: 'achievements.contractHyperionVeteran.condition',
+    memoryKey: 'achievements.contractHyperionVeteran.memory',
+    earnedAsset:
+        'assets/achievements/contract-hyperion-veteran-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-hyperion-veteran-earned-512.webp',
+    lockedAsset:
+        'assets/achievements/contract-hyperion-veteran-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-hyperion-veteran-locked-512.webp',
+    target: 5,
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-1',
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.1.name',
+    conditionKey: 'achievements.gauntlet.1.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-1-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-1-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-1-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-1-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-2',
+    prerequisites: ['contract-gauntlet-1'],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.2.name',
+    conditionKey: 'achievements.gauntlet.2.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-2-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-2-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-2-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-2-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-3',
+    prerequisites: ['contract-gauntlet-2'],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.3.name',
+    conditionKey: 'achievements.gauntlet.3.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-3-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-3-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-3-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-3-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-4',
+    prerequisites: ['contract-gauntlet-3'],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.4.name',
+    conditionKey: 'achievements.gauntlet.4.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-4-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-4-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-4-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-4-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-5',
+    prerequisites: ['contract-gauntlet-4'],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.5.name',
+    conditionKey: 'achievements.gauntlet.5.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-5-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-5-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-5-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-5-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-6',
+    prerequisites: ['contract-gauntlet-5'],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.6.name',
+    conditionKey: 'achievements.gauntlet.6.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-6-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-6-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-6-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-6-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-7',
+    prerequisites: ['contract-gauntlet-6'],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.7.name',
+    conditionKey: 'achievements.gauntlet.7.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-7-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-7-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-7-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-7-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-8',
+    prerequisites: ['contract-gauntlet-7'],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.8.name',
+    conditionKey: 'achievements.gauntlet.8.condition',
+    memoryKey: '',
+    earnedAsset: 'assets/achievements/contract-gauntlet-8-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-8-earned-512.webp',
+    lockedAsset: 'assets/achievements/contract-gauntlet-8-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-8-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'contract-gauntlet-graduate',
+    prerequisites: [
+      'contract-gauntlet-1',
+      'contract-gauntlet-2',
+      'contract-gauntlet-3',
+      'contract-gauntlet-4',
+      'contract-gauntlet-5',
+      'contract-gauntlet-6',
+      'contract-gauntlet-7',
+      'contract-gauntlet-8',
+    ],
+    groupId: 'flight-school',
+    groupNameKey: 'achievements.group.flightSchool',
+    nameKey: 'achievements.gauntlet.graduate.name',
+    conditionKey: 'achievements.gauntlet.graduate.condition',
+    memoryKey: '',
+    earnedAsset:
+        'assets/achievements/contract-gauntlet-graduate-earned-192.webp',
+    earnedDetailAsset:
+        'assets/achievements/contract-gauntlet-graduate-earned-512.webp',
+    lockedAsset:
+        'assets/achievements/contract-gauntlet-graduate-locked-192.webp',
+    lockedDetailAsset:
+        'assets/achievements/contract-gauntlet-graduate-locked-512.webp',
+  ),
+  AchievementDefinition(
+    id: 'hangar-home-1',
+    seriesId: 'hangar-home',
+    level: 1,
     groupId: 'hangar',
     groupNameKey: 'achievements.group.hangar',
     unitKey: 'achievements.unit.ships',
     metricKey: 'achievements.metric.ships',
     nameKey: 'achievements.home.name',
     conditionKey: 'achievements.home.condition',
+    conditionParameters: {'count': '1'},
     memoryKey: 'achievements.home.memory',
     earnedAsset: 'assets/achievements/home-1-192.webp',
     earnedDetailAsset: 'assets/achievements/home-1-512.webp',
-    lockedAsset: 'assets/achievements/home-locked-192.webp',
-    lockedDetailAsset: 'assets/achievements/home-locked-512.webp',
-    earnedTierAssets: [
-      'assets/achievements/home-1-192.webp',
-      'assets/achievements/home-2-192.webp',
-      'assets/achievements/home-3-192.webp',
-      'assets/achievements/home-4-192.webp',
-      'assets/achievements/home-5-192.webp',
-    ],
-    earnedTierDetailAssets: [
-      'assets/achievements/home-1-512.webp',
-      'assets/achievements/home-2-512.webp',
-      'assets/achievements/home-3-512.webp',
-      'assets/achievements/home-4-512.webp',
-      'assets/achievements/home-5-512.webp',
-    ],
-    thresholds: [1, 3, 5, 10, 20],
+    lockedAsset: 'assets/achievements/home-1-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/home-1-locked-512.webp',
+    target: 1,
   ),
   AchievementDefinition(
-    id: 'hangar-collection',
+    id: 'hangar-home-2',
+    seriesId: 'hangar-home',
+    level: 2,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.ships',
+    metricKey: 'achievements.metric.ships',
+    nameKey: 'achievements.home.name',
+    conditionKey: 'achievements.home.condition',
+    conditionParameters: {'count': '3'},
+    memoryKey: 'achievements.home.memory',
+    earnedAsset: 'assets/achievements/home-2-192.webp',
+    earnedDetailAsset: 'assets/achievements/home-2-512.webp',
+    lockedAsset: 'assets/achievements/home-2-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/home-2-locked-512.webp',
+    target: 3,
+  ),
+  AchievementDefinition(
+    id: 'hangar-home-3',
+    seriesId: 'hangar-home',
+    level: 3,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.ships',
+    metricKey: 'achievements.metric.ships',
+    nameKey: 'achievements.home.name',
+    conditionKey: 'achievements.home.condition',
+    conditionParameters: {'count': '5'},
+    memoryKey: 'achievements.home.memory',
+    earnedAsset: 'assets/achievements/home-3-192.webp',
+    earnedDetailAsset: 'assets/achievements/home-3-512.webp',
+    lockedAsset: 'assets/achievements/home-3-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/home-3-locked-512.webp',
+    target: 5,
+  ),
+  AchievementDefinition(
+    id: 'hangar-home-4',
+    seriesId: 'hangar-home',
+    level: 4,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.ships',
+    metricKey: 'achievements.metric.ships',
+    nameKey: 'achievements.home.name',
+    conditionKey: 'achievements.home.condition',
+    conditionParameters: {'count': '10'},
+    memoryKey: 'achievements.home.memory',
+    earnedAsset: 'assets/achievements/home-4-192.webp',
+    earnedDetailAsset: 'assets/achievements/home-4-512.webp',
+    lockedAsset: 'assets/achievements/home-4-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/home-4-locked-512.webp',
+    target: 10,
+  ),
+  AchievementDefinition(
+    id: 'hangar-home-5',
+    seriesId: 'hangar-home',
+    level: 5,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.ships',
+    metricKey: 'achievements.metric.ships',
+    nameKey: 'achievements.home.name',
+    conditionKey: 'achievements.home.condition',
+    conditionParameters: {'count': '20'},
+    memoryKey: 'achievements.home.memory',
+    earnedAsset: 'assets/achievements/home-5-192.webp',
+    earnedDetailAsset: 'assets/achievements/home-5-512.webp',
+    lockedAsset: 'assets/achievements/home-5-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/home-5-locked-512.webp',
+    target: 20,
+  ),
+  AchievementDefinition(
+    id: 'hangar-collection-1',
+    seriesId: 'hangar-collection',
+    level: 1,
     groupId: 'hangar',
     groupNameKey: 'achievements.group.hangar',
     unitKey: 'achievements.unit.models',
     metricKey: 'achievements.metric.models',
     nameKey: 'achievements.collection.name',
     conditionKey: 'achievements.collection.condition',
+    conditionParameters: {'count': '3'},
     memoryKey: 'achievements.collection.memory',
     earnedAsset: 'assets/achievements/collection-1-192.webp',
     earnedDetailAsset: 'assets/achievements/collection-1-512.webp',
-    lockedAsset: 'assets/achievements/collection-locked-192.webp',
-    lockedDetailAsset: 'assets/achievements/collection-locked-512.webp',
-    earnedTierAssets: [
-      'assets/achievements/collection-1-192.webp',
-      'assets/achievements/collection-2-192.webp',
-      'assets/achievements/collection-3-192.webp',
-      'assets/achievements/collection-4-192.webp',
-      'assets/achievements/collection-5-192.webp',
-    ],
-    earnedTierDetailAssets: [
-      'assets/achievements/collection-1-512.webp',
-      'assets/achievements/collection-2-512.webp',
-      'assets/achievements/collection-3-512.webp',
-      'assets/achievements/collection-4-512.webp',
-      'assets/achievements/collection-5-512.webp',
-    ],
-    thresholds: [3, 5, 8, 12, 20],
+    lockedAsset: 'assets/achievements/collection-1-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/collection-1-locked-512.webp',
+    target: 3,
   ),
   AchievementDefinition(
-    id: 'hangar-paths',
+    id: 'hangar-collection-2',
+    seriesId: 'hangar-collection',
+    level: 2,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.models',
+    metricKey: 'achievements.metric.models',
+    nameKey: 'achievements.collection.name',
+    conditionKey: 'achievements.collection.condition',
+    conditionParameters: {'count': '5'},
+    memoryKey: 'achievements.collection.memory',
+    earnedAsset: 'assets/achievements/collection-2-192.webp',
+    earnedDetailAsset: 'assets/achievements/collection-2-512.webp',
+    lockedAsset: 'assets/achievements/collection-2-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/collection-2-locked-512.webp',
+    target: 5,
+  ),
+  AchievementDefinition(
+    id: 'hangar-collection-3',
+    seriesId: 'hangar-collection',
+    level: 3,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.models',
+    metricKey: 'achievements.metric.models',
+    nameKey: 'achievements.collection.name',
+    conditionKey: 'achievements.collection.condition',
+    conditionParameters: {'count': '8'},
+    memoryKey: 'achievements.collection.memory',
+    earnedAsset: 'assets/achievements/collection-3-192.webp',
+    earnedDetailAsset: 'assets/achievements/collection-3-512.webp',
+    lockedAsset: 'assets/achievements/collection-3-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/collection-3-locked-512.webp',
+    target: 8,
+  ),
+  AchievementDefinition(
+    id: 'hangar-collection-4',
+    seriesId: 'hangar-collection',
+    level: 4,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.models',
+    metricKey: 'achievements.metric.models',
+    nameKey: 'achievements.collection.name',
+    conditionKey: 'achievements.collection.condition',
+    conditionParameters: {'count': '12'},
+    memoryKey: 'achievements.collection.memory',
+    earnedAsset: 'assets/achievements/collection-4-192.webp',
+    earnedDetailAsset: 'assets/achievements/collection-4-512.webp',
+    lockedAsset: 'assets/achievements/collection-4-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/collection-4-locked-512.webp',
+    target: 12,
+  ),
+  AchievementDefinition(
+    id: 'hangar-collection-5',
+    seriesId: 'hangar-collection',
+    level: 5,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.models',
+    metricKey: 'achievements.metric.models',
+    nameKey: 'achievements.collection.name',
+    conditionKey: 'achievements.collection.condition',
+    conditionParameters: {'count': '20'},
+    memoryKey: 'achievements.collection.memory',
+    earnedAsset: 'assets/achievements/collection-5-192.webp',
+    earnedDetailAsset: 'assets/achievements/collection-5-512.webp',
+    lockedAsset: 'assets/achievements/collection-5-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/collection-5-locked-512.webp',
+    target: 20,
+  ),
+  AchievementDefinition(
+    id: 'hangar-paths-1',
+    seriesId: 'hangar-paths',
+    level: 1,
     groupId: 'hangar',
     groupNameKey: 'achievements.group.hangar',
     unitKey: 'achievements.unit.roles',
     metricKey: 'achievements.metric.roles',
     nameKey: 'achievements.paths.name',
     conditionKey: 'achievements.paths.condition',
+    conditionParameters: {'count': '2'},
     memoryKey: 'achievements.paths.memory',
     earnedAsset: 'assets/achievements/paths-1-192.webp',
     earnedDetailAsset: 'assets/achievements/paths-1-512.webp',
-    lockedAsset: 'assets/achievements/paths-locked-192.webp',
-    lockedDetailAsset: 'assets/achievements/paths-locked-512.webp',
-    earnedTierAssets: [
-      'assets/achievements/paths-1-192.webp',
-      'assets/achievements/paths-2-192.webp',
-      'assets/achievements/paths-3-192.webp',
-      'assets/achievements/paths-4-192.webp',
-      'assets/achievements/paths-5-192.webp',
-    ],
-    earnedTierDetailAssets: [
-      'assets/achievements/paths-1-512.webp',
-      'assets/achievements/paths-2-512.webp',
-      'assets/achievements/paths-3-512.webp',
-      'assets/achievements/paths-4-512.webp',
-      'assets/achievements/paths-5-512.webp',
-    ],
-    thresholds: [2, 3, 4, 5, 6],
+    lockedAsset: 'assets/achievements/paths-1-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/paths-1-locked-512.webp',
+    target: 2,
+  ),
+  AchievementDefinition(
+    id: 'hangar-paths-2',
+    seriesId: 'hangar-paths',
+    level: 2,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.roles',
+    metricKey: 'achievements.metric.roles',
+    nameKey: 'achievements.paths.name',
+    conditionKey: 'achievements.paths.condition',
+    conditionParameters: {'count': '3'},
+    memoryKey: 'achievements.paths.memory',
+    earnedAsset: 'assets/achievements/paths-2-192.webp',
+    earnedDetailAsset: 'assets/achievements/paths-2-512.webp',
+    lockedAsset: 'assets/achievements/paths-2-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/paths-2-locked-512.webp',
+    target: 3,
+  ),
+  AchievementDefinition(
+    id: 'hangar-paths-3',
+    seriesId: 'hangar-paths',
+    level: 3,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.roles',
+    metricKey: 'achievements.metric.roles',
+    nameKey: 'achievements.paths.name',
+    conditionKey: 'achievements.paths.condition',
+    conditionParameters: {'count': '4'},
+    memoryKey: 'achievements.paths.memory',
+    earnedAsset: 'assets/achievements/paths-3-192.webp',
+    earnedDetailAsset: 'assets/achievements/paths-3-512.webp',
+    lockedAsset: 'assets/achievements/paths-3-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/paths-3-locked-512.webp',
+    target: 4,
+  ),
+  AchievementDefinition(
+    id: 'hangar-paths-4',
+    seriesId: 'hangar-paths',
+    level: 4,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.roles',
+    metricKey: 'achievements.metric.roles',
+    nameKey: 'achievements.paths.name',
+    conditionKey: 'achievements.paths.condition',
+    conditionParameters: {'count': '5'},
+    memoryKey: 'achievements.paths.memory',
+    earnedAsset: 'assets/achievements/paths-4-192.webp',
+    earnedDetailAsset: 'assets/achievements/paths-4-512.webp',
+    lockedAsset: 'assets/achievements/paths-4-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/paths-4-locked-512.webp',
+    target: 5,
+  ),
+  AchievementDefinition(
+    id: 'hangar-paths-5',
+    seriesId: 'hangar-paths',
+    level: 5,
+    groupId: 'hangar',
+    groupNameKey: 'achievements.group.hangar',
+    unitKey: 'achievements.unit.roles',
+    metricKey: 'achievements.metric.roles',
+    nameKey: 'achievements.paths.name',
+    conditionKey: 'achievements.paths.condition',
+    conditionParameters: {'count': '6'},
+    memoryKey: 'achievements.paths.memory',
+    earnedAsset: 'assets/achievements/paths-5-192.webp',
+    earnedDetailAsset: 'assets/achievements/paths-5-512.webp',
+    lockedAsset: 'assets/achievements/paths-5-locked-192.webp',
+    lockedDetailAsset: 'assets/achievements/paths-5-locked-512.webp',
+    target: 6,
   ),
   // 斯坦顿四城抵达（0.7.3）：Host 只认游戏日志里已确认的当前位置，
   // 由星桥自己的服务器登记；四城齐了服务器再给“巡礼斯坦顿”。

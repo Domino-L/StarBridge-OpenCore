@@ -57,6 +57,7 @@ final class PersonalProfileLocalView {
     this.localOnlyEdits = false,
     this.autoImportPending = false,
     this.showLocalFavoriteShips = false,
+    this.confirmedModuleLayout,
   });
   final List<PersonalProfileShipSummary> choices;
   final List<PersonalProfileShipSummary> retainedChoices;
@@ -67,6 +68,9 @@ final class PersonalProfileLocalView {
   final bool localOnlyEdits;
   final bool autoImportPending;
   final bool showLocalFavoriteShips;
+
+  /// The owner's saved layout before projecting local edits or defaults.
+  final List<PersonalProfileModuleLayoutItem>? confirmedModuleLayout;
   final bool needsCreation;
   final DateTime? savedAt;
   final bool partial;

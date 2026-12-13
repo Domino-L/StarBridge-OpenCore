@@ -404,8 +404,8 @@ class _ChipState extends State<_Chip> {
               baseRadius: 14,
               minHeight: 28,
               padding: EdgeInsets.only(
-                left: 10,
-                right: widget.onRemove != null ? 4 : 10,
+                left: 19,
+                right: widget.onRemove != null ? 4 : 19,
               ),
               semanticLabel: c.label,
               onActivate: widget.onToggle == null
@@ -414,43 +414,56 @@ class _ChipState extends State<_Chip> {
                       _keyboard = s == InteractionSource.keyboard;
                       widget.onToggle!();
                     },
-              builder: (context, v) => Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 4,
+              builder: (context, v) => Stack(
+                alignment: Alignment.centerLeft,
+                clipBehavior: Clip.none,
                 children: [
-                  if (c.selected) Icon(Icons.check, size: 14, color: p.accent),
-                  Text(
-                    c.label,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color:
-                          widget.onToggle != null && c.foregroundColor != null
-                          ? c.foregroundColor
-                          : c.selected
-                          ? p.textPrimary
-                          : v.foreground,
-                      fontWeight: c.selected
-                          ? FontWeight.w600
-                          : FontWeight.w400,
+                  if (c.selected)
+                    Positioned(
+                      left: -17,
+                      child: Icon(Icons.check, size: 14, color: p.accent),
                     ),
-                  ),
-                  if (widget.onRemove != null)
-                    Semantics(
-                      button: true,
-                      label: '移除${c.label}',
-                      child: GestureDetector(
-                        onTap: () =>
-                            widget.onRemove!(InteractionSource.pointer),
-                        child: Padding(
-                          padding: const EdgeInsets.all(3),
-                          child: Icon(
-                            Icons.close,
-                            size: 13,
-                            color: v.foreground,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: 4,
+                    children: [
+                      DefaultTextStyle.merge(
+                        textAlign: TextAlign.center,
+                        child: SuiteSteadyLabel(
+                          c.label,
+                          selected: c.selected,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color:
+                                widget.onToggle != null &&
+                                    c.foregroundColor != null
+                                ? c.foregroundColor
+                                : c.selected
+                                ? p.textPrimary
+                                : v.foreground,
                           ),
                         ),
                       ),
-                    ),
+                      if (widget.onRemove != null)
+                        Semantics(
+                          button: true,
+                          label: '移除${c.label}',
+                          child: GestureDetector(
+                            onTap: () =>
+                                widget.onRemove!(InteractionSource.pointer),
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: Icon(
+                                Icons.close,
+                                size: 13,
+                                color: v.foreground,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -500,31 +513,43 @@ class SuiteChoiceChip extends StatelessWidget {
         selected: selected,
         baseRadius: 14,
         minHeight: 28,
-        padding: EdgeInsets.only(left: 10, right: trailing == null ? 10 : 38),
+        padding: EdgeInsets.only(left: 19, right: trailing == null ? 19 : 38),
         semanticLabel: label,
         semanticSelected: selected,
         excludeChildSemantics: true,
         onActivate: onActivate,
-        builder: (context, v) => Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 4,
+        builder: (context, v) => Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
           children: [
+            // Paint the check inside the leading inset, independently of the
+            // centred label. Both states keep the same bold width (D584).
             if (selected)
-              Icon(
-                Icons.check,
-                size: 14,
-                color: enabled ? p.accent : p.textDisabled,
+              Positioned(
+                left: -17,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: Icon(
+                    Icons.check,
+                    size: 14,
+                    color: enabled ? p.accent : p.textDisabled,
+                  ),
+                ),
               ),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: !enabled
-                    ? p.textDisabled
-                    : selected
-                    ? p.textPrimary
-                    : v.foreground,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            DefaultTextStyle.merge(
+              textAlign: TextAlign.center,
+              child: SuiteSteadyLabel(
+                label,
+                selected: selected,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: !enabled
+                      ? p.textDisabled
+                      : selected
+                      ? p.textPrimary
+                      : v.foreground,
+                ),
               ),
             ),
           ],
@@ -633,4 +658,64 @@ class _ChipEdge extends CustomPainter {
   @override
   bool shouldRepaint(_ChipEdge old) =>
       old.selected != selected || old.data != data;
+}
+
+/// A label whose width does not change when it becomes selected (bold): the
+/// bold width is measured and kept as the minimum, so there is still exactly
+/// one Text. Selected controls change colour, never size or position (D584).
+class SuiteSteadyLabel extends StatelessWidget {
+  const SuiteSteadyLabel(
+    this.text, {
+    required this.selected,
+    this.style,
+    this.maxLines,
+    this.overflow,
+    this.softWrap,
+    super.key,
+  });
+
+  final String text;
+  final bool selected;
+  final TextStyle? style;
+  final int? maxLines;
+  final TextOverflow? overflow;
+  final bool? softWrap;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style.merge(style);
+    // The wider of both faces (a fallback font can make regular wider).
+    double width(FontWeight weight) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: base.copyWith(fontWeight: weight),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+        maxLines: 1,
+      )..layout();
+      try {
+        return painter.width;
+      } finally {
+        painter.dispose();
+      }
+    }
+
+    final bold = width(FontWeight.w600), regular = width(FontWeight.w400);
+    final boldWidth = bold > regular ? bold : regular;
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: boldWidth.ceilToDouble()),
+      child: Text(
+        text,
+        maxLines: maxLines,
+        overflow: overflow,
+        softWrap: softWrap,
+        style: (style ?? const TextStyle()).copyWith(
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+        ),
+      ),
+    );
+  }
 }

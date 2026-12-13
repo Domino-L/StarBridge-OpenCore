@@ -8,6 +8,10 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
 
+import 'achievement_page_test_support.dart' show settleAchievementHall;
+
+import 'achievement_hall_test_helpers.dart';
+
 import 'achievement_collection_controller_test.dart'
     show achievementTestAccount;
 
@@ -71,24 +75,29 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final first = find.byKey(const Key('achievement-entry-first-entry'));
-        await tester.ensureVisible(first);
+        await settleAchievementHall(tester);
+        final first = hallCard('first-entry');
+        await showHallCard(tester, first);
+        await tester.pumpAndSettle();
         await tester.tap(first);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('achievement-detail')), findsOneWidget);
         await tester.tap(find.byKey(const Key('achievement-detail-close')));
         await tester.pumpAndSettle();
 
-        final search = find.byKey(const Key('achievement-search'));
+        final search = find.byKey(const Key('achievement-hall-search'));
+        // Narrow pages scroll the toolbar away with the hall; go back up.
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 6000));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(search);
+        await tester.pumpAndSettle();
         await tester.enterText(
           search,
           strings.text('achievements.contractTsgSwift.name'),
         );
         await tester.pumpAndSettle();
-        final swift = find.byKey(
-          const Key('achievement-entry-contract-tsg-swift'),
-        );
+        final swift = hallCard('contract-tsg-swift');
+        await showHallCard(tester, swift);
         // A fully wrapped contract condition can be taller than the viewport.
         // Open it through its visible title, as a reader would.
         final title = find.descendant(
@@ -98,6 +107,7 @@ void main() {
           ),
         );
         await tester.ensureVisible(title);
+        await tester.pumpAndSettle();
         await tester.tap(title);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('achievement-detail')), findsOneWidget);

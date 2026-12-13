@@ -46,10 +46,14 @@ class MenuSettingsWorkspace extends StatefulWidget {
     this.shortcuts,
     this.browserResume,
     this.screenshotDirectory,
+    this.externalBrowser,
     this.execHangar,
   });
   final MenuSettingsDraft draft;
   final Widget? shortcuts, browserResume, screenshotDirectory;
+
+  /// D346 A: "open web pages in", shown in the browser section.
+  final Widget? externalBrowser;
 
   /// Public hangar schedule for the preview countdown; null shows a sample.
   final ExecHangarPort? Function()? execHangar;
@@ -234,7 +238,13 @@ class _WorkspaceState extends State<MenuSettingsWorkspace> {
       final draft = widget.draft;
       Widget? independent(String section) => switch (section) {
         'shortcuts' => widget.shortcuts,
-        'browser' => widget.browserResume,
+        'browser' => switch ((widget.externalBrowser, widget.browserResume)) {
+          (final Widget mode, final Widget resume) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [mode, const SizedBox(height: 12), resume],
+          ),
+          (final mode, final resume) => mode ?? resume,
+        },
         'screenshot' => widget.screenshotDirectory,
         _ => null,
       };

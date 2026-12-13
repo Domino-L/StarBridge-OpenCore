@@ -6,18 +6,32 @@ import '../../shared/inline_image_cache.dart';
 import '../../features/personal_profile/personal_profile_module.dart';
 import '../../features/personal_profile/personal_profile_models.dart';
 import '../../features/personal_profile/personal_profile_page.dart';
+import '../../features/personal_profile/profile_wallpaper_packs.dart';
 import '../menu_overlay/menu_profile_view.dart';
+import '../menu_overlay/menu_profile_visitor_actions.dart';
 import '../localization/app_strings.dart';
 
 /// Display-only composition: no account, transport or write port in this engine.
+/// D117: friend commands go to the primary engine as names through
+/// [onFriendCommand]; it revalidates and runs them.
 class MenuProfileWindowPage extends StatefulWidget {
   const MenuProfileWindowPage({
     super.key,
     required this.view,
     required this.onRefresh,
+    this.wallpaperLookup,
+    this.window = '',
+    this.onFriendCommand,
+    this.onMessage,
+    this.onOpenRsi,
   });
   final MenuProfileView view;
   final VoidCallback onRefresh;
+  final String window;
+  final void Function(String mode, String command)? onFriendCommand;
+  final VoidCallback? onMessage;
+  final Future<bool> Function(String handle)? onOpenRsi;
+  final WallpaperImageLookup? wallpaperLookup;
   @override
   State<MenuProfileWindowPage> createState() => _MenuProfileWindowPageState();
 }
@@ -48,7 +62,21 @@ class _MenuProfileWindowPageState extends State<MenuProfileWindowPage> {
     child: PersonalProfilePage(
       module: module,
       isVisitor: true,
+      wallpaperLookup: widget.wallpaperLookup,
       readOnlyOwnerImportPending: widget.view.autoImportPending,
+      visitorActions: switch ((widget.view.social, widget.onFriendCommand)) {
+        (final social?, final command?) => (profile) => MenuProfileVisitorActions(
+          window: widget.window,
+          social: social,
+          callsign: profile.callSign,
+          gameHandle: profile.gameHandle,
+          onCommand: command,
+          onMessage: widget.onMessage,
+          onOpenRsi: widget.onOpenRsi,
+          onRefresh: widget.onRefresh,
+        ),
+        _ => null,
+      },
       pageToolbar: StarBridgeActionButton(
         controlKey: const ValueKey('menu-profile-toolbar-refresh'),
         kind: StarBridgeActionKind.quiet,

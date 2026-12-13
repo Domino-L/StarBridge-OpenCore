@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using StarBridge.Core.PartyRooms;
 using StarBridge.Core.Profiles;
 using StarBridge.HostRuntime.Account;
@@ -74,6 +75,53 @@ internal static partial class LegacyPasswordLoginTests
         transport.Eligibility = "invite";
         await Reject(preview.UserRef!);
 
+        await InviterProfileReferences();
+
+        async Task InviterProfileReferences()
+        {
+            const string inviterId = "room-inviter-fixture";
+            var now = DateTimeOffset.UtcNow;
+            var invitation = JsonSerializer.SerializeToNode(new {
+                invitationId = "invitation-fixture", roomId = "unlisted-room", roomTitle = "Fixture",
+                inviterCallsign = "Inviter", inviterGameId = "", recipientCallsign = "Viewer", recipientGameId = "",
+                expiresAt = now.AddMinutes(10)
+            })!.AsObject();
+
+            Check(!(await ReadInvitation()).TryGetProperty("inviterRef", out _),
+                "An invitation without an inviter account ID omits the profile reference.");
+            invitation["inviterAccountId"] = "";
+            Check(!(await ReadInvitation()).TryGetProperty("inviterRef", out _),
+                "An empty inviter account ID omits the profile reference.");
+
+            invitation["inviterAccountId"] = inviterId;
+            var projected = await ReadInvitation();
+            var reference = projected.GetProperty("inviterRef").GetString()!;
+            Check(Guid.TryParseExact(reference, "N", out _) && !projected.TryGetProperty("inviterAccountId", out _) &&
+                !projected.GetRawText().Contains(inviterId, StringComparison.Ordinal),
+                "A received invitation projects a 32-character opaque reference without the raw account ID.");
+            await Open(reference, inviterId);
+            await Reject(Guid.NewGuid().ToString("N"));
+
+            invitation["expiresAt"] = JsonValue.Create(now.AddMinutes(-1));
+            SetDirectory();
+            await Reject(reference);
+
+            async Task<JsonElement> ReadInvitation()
+            {
+                SetDirectory();
+                return BridgePayload.From(await host.GetPartyRoomsAsync(context, default))
+                    .GetProperty("receivedInvitations")[0];
+            }
+
+            void SetDirectory()
+            {
+                transport.DirectoryOverride = JsonSerializer.SerializeToUtf8Bytes(new {
+                    currentRoomId = (string?)null, serverTime = now, rooms = Array.Empty<object>(),
+                    receivedInvitations = new[] { invitation }
+                });
+            }
+        }
+
         async Task Open(string reference, string id)
         {
             profileTransport.Body = JsonSerializer.Serialize(new PersonalProfileDocumentContract(3, id, true, 1,
@@ -102,13 +150,77 @@ internal static partial class LegacyPasswordLoginTests
         }
     }
 
+    internal static Task ScmInviterProfileExpiredDuringDecoration() => RejectChangedInviterProfile(useScm: true);
+
+    internal static Task LegacyInviterProfileRemovedDuringRead() => RejectChangedInviterProfile(useScm: false);
+
+    private static async Task RejectChangedInviterProfile(bool useScm)
+    {
+        var uri = new Uri("https://example.invalid/");
+        var now = DateTimeOffset.UtcNow;
+        var inviterId = useScm ? "scm-v1:" + new string('a', 64) : "room-inviter-fixture";
+        byte[] Directory(bool present, DateTimeOffset expiry) => JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            currentRoomId = (string?)null, serverTime = now, rooms = Array.Empty<object>(),
+            receivedInvitations = present ? new[] { new {
+                invitationId = "invitation-fixture", roomId = "unlisted-room", roomTitle = "Fixture",
+                inviterAccountId = inviterId, inviterCallsign = "Inviter", inviterGameId = "",
+                recipientCallsign = "Viewer", recipientGameId = "", expiresAt = expiry
+            } } : []
+        });
+
+        using var roomTransport = new RoomMediaTransport { DirectoryOverride = Directory(true, now.AddMinutes(10)) };
+        using var rooms = new PartyRoomReader(uri, roomTransport);
+        using var legacyTransport = new Transport();
+        using var wire = new VisitorDecorationTransport(useScm ? new ScmVisitorTransport() : legacyTransport, false);
+        using var legacy = useScm ? null : new LegacyPasswordLoginClient(uri, new Store(), wire);
+        var oauth = new OAuthPkceClient(new ScmHttpClient(wire), new ScmBackgroundVault(),
+            new ScmOAuthOptions("synthetic", uri, uri, uri, "synthetic", "synthetic", "openid profile.read", "/callback"));
+        using var host = new ScmAccountBridgeHost(oauth, new ScmProfileCacheStore(), "integration", () => null,
+            initialSession: useScm ? new ScmOAuthSession("synthetic", "viewer", "Pilot", "synthetic-read-token",
+                now.AddHours(1), ["profile.read"]) : null,
+            legacyPasswordLogin: legacy, partyRooms: rooms, publicOrganizationLogos: wire.Logos);
+        if (!useScm)
+        {
+            await host.LoginLegacyAsync(BridgePayload.From(new { schemaVersion = 1, email = "old@example.invalid", password = "synthetic" }), 0, default);
+            legacyTransport.Body = JsonSerializer.Serialize(new PersonalProfileDocumentContract(3, inviterId, false, 1,
+                now, new("Visitor", ""), PersonalProfileContentContract.Empty, null, new([]), null),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+
+        using var dispatcher = new AccountBridgeDispatcher(host);
+        var context = host.CurrentContext!;
+        var directory = await host.GetPartyRoomsAsync(context, default);
+        var reference = directory.ReceivedInvitations.Single().InviterRef;
+        Check(reference is not null, "A valid incoming invitation must have an inviter reference.");
+        var pending = dispatcher.DispatchAsync(BridgeEnvelope.Request("users.profile", Guid.NewGuid().ToString("N"), host.Generation,
+            new { schemaVersion = 1, source = "room", reference }, context), default);
+        try
+        {
+            await wire.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Check(roomTransport.DirectoryReads == 2, "The profile wait must follow reference issuance and initial authorization.");
+            roomTransport.DirectoryOverride = Directory(useScm, now.AddMinutes(-1));
+        }
+        finally { wire.Release.TrySetResult(); }
+
+        var response = (await pending).Response;
+        Check(response.Error?.Code == "users.targetChanged", "A stale invitation must return users.targetChanged.");
+        VisitorDecorationRaceTests.AssertResponse(response, false, "revoke");
+        Check(roomTransport.DirectoryReads == 3, "The profile response must check the current room directory again.");
+    }
+
     private sealed class RoomMediaTransport : HttpMessageHandler
     {
+        internal byte[]? DirectoryOverride;
+        internal int DirectoryReads;
         internal string? PeerAvatar;
         internal bool Application, Preview, Password, ProfileAllowed = true;
         internal string Eligibility = "everyone";
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            DirectoryReads++;
+            if (DirectoryOverride is { } directory)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(directory) });
             var now = DateTimeOffset.UtcNow;
             var room = new PartyRoomSnapshot("fixture-room", "fixture-code", "legacy-synthetic", "Fixture", "", [], [], 4,
                 true, Eligibility, "direct", Password, "recommended", "zh", null, now.AddHours(1),

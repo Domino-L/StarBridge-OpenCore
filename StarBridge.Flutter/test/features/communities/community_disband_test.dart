@@ -51,6 +51,50 @@ class DisbandFake implements CommunityDisbandPort {
 }
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets(
+      'Organization disband timeout before dispatch=$beforeDispatch',
+      (tester) async {
+        const command = 'communities.disband';
+        final held = <String>{};
+        final host = CommunityHarness(
+          capabilities: ['communities.disbandPreview', command],
+          holdNames: held,
+          responses: {'communities.disbandPreview': disbandPayload()},
+        );
+        addTearDown(host.close);
+        final model = CommunityDisbandController(host.adapter, 'a' * 32);
+        addTearDown(model.dispose);
+        await model.load();
+        expect(model.canConfirm, isTrue);
+        host.requests.clear();
+        held.add(beforeDispatch ? 'account.getCurrent' : command);
+        final pending = model.confirm('fixture');
+        await tester.pump();
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        await tester.pump(const Duration(seconds: 16));
+        await pending;
+        final outcome = model.outcome;
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        expect(outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+        expect(
+          outcome?.error,
+          beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+        );
+        if (beforeDispatch) {
+          held.clear();
+          await model.load();
+          expect(model.canConfirm, isTrue);
+        }
+      },
+    );
+  }
   test(
     'dedicated capabilities and exact account scoped disband payload',
     () async {

@@ -4,7 +4,7 @@ import 'official_fleet_members_models.dart';
 final class OfficialFleetSelfPresence {
   const OfficialFleetSelfPresence({required this.key, this.sharingAllowed});
   final String key;
-  // null means local consent/receipt is not known: retain the Host projection.
+  // The receipt records sharing permission, independent of published presence.
   final bool? sharingAllowed;
 
   OfficialFleetMember project(OfficialFleetMember member) {
@@ -14,15 +14,19 @@ final class OfficialFleetSelfPresence {
       return member;
     }
     if (sharingAllowed == false ||
-        key == 'presence.invisible' ||
-        key == 'presence.offline') {
+        key == 'presence.offline' ||
+        key == 'presence.invisible') {
       return member.withPresence(OfficialFleetMemberPresence.offline);
     }
+    if (member.runtimeExpired) {
+      return member.withPresence(OfficialFleetMemberPresence.unknown);
+    }
     if (sharingAllowed != true || member.sharingPaused) return member;
+
+    // In-game presence comes from the runtime row, even with applied sharing.
     final presence = switch (key) {
       'presence.online' => OfficialFleetMemberPresence.online,
       'presence.away' => OfficialFleetMemberPresence.away,
-      'presence.inGame' => OfficialFleetMemberPresence.inGame,
       _ => null,
     };
     return presence == null ? member : member.withPresence(presence);

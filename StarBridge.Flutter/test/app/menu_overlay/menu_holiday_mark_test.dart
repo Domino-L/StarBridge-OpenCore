@@ -43,10 +43,18 @@ void main() {
     for (final (id, part) in const [
       ('halloween', 'holiday/halloween_mark'),
       ('xmas', 'holiday/xmas_mark'),
+      ('newyear', 'holiday/newyear_mark'),
     ]) {
       final assets = await _dockAssets(tester, id);
-      expect(assets.where((name) => name.contains(part)), hasLength(1), reason: id);
-      expect(assets, isNot(contains('assets/brand/starbridge_mark_dark_surface.png')));
+      expect(
+        assets.where((name) => name.contains(part)),
+        hasLength(1),
+        reason: id,
+      );
+      expect(
+        assets,
+        isNot(contains('assets/brand/starbridge_mark_dark_surface.png')),
+      );
       expect(assets, contains(wordmark));
       expect(_theme(tester).colorScheme.primary, primary, reason: id);
     }
@@ -59,11 +67,13 @@ void main() {
 
   testWidgets('星标和字标缩小时不用只适合放大的采样', (tester) async {
     await _dockAssets(tester, 'halloween');
-    final images = tester.widgetList<Image>(find.byType(Image)).where(
-      (image) =>
-          image.image is AssetImage &&
-          (image.image as AssetImage).assetName.startsWith('assets/brand/'),
-    );
+    final images = tester
+        .widgetList<Image>(find.byType(Image))
+        .where(
+          (image) =>
+              image.image is AssetImage &&
+              (image.image as AssetImage).assetName.startsWith('assets/brand/'),
+        );
     expect(images, hasLength(2));
     for (final image in images) {
       expect(image.filterQuality, FilterQuality.medium);
@@ -73,16 +83,61 @@ void main() {
   test('节日只在日期内且开关开着时传给浮层', () {
     final calendar = BuiltInHolidayCalendar();
     final halloween = DateTime(2026, 11, 1, 23);
-    expect(menuHolidayId(enabled: true, now: halloween, calendar: calendar), 'halloween');
-    expect(menuHolidayId(enabled: false, now: halloween, calendar: calendar), isNull);
     expect(
-      menuHolidayId(enabled: true, now: DateTime(2026, 11, 2), calendar: calendar),
+      menuHolidayId(enabled: true, now: halloween, calendar: calendar),
+      'halloween',
+    );
+    expect(
+      menuHolidayId(enabled: false, now: halloween, calendar: calendar),
       isNull,
     );
     expect(
-      menuHolidayId(enabled: true, now: DateTime(2026, 12, 18), calendar: calendar),
+      menuHolidayId(
+        enabled: true,
+        now: DateTime(2026, 11, 2),
+        calendar: calendar,
+      ),
+      isNull,
+    );
+    expect(
+      menuHolidayId(
+        enabled: true,
+        now: DateTime(2026, 12, 11, 0),
+        calendar: calendar,
+      ),
       'xmas',
     );
+    // 本地时间 12-31 最后一分钟仍传圣诞，01-01 零点起传元旦，01-04 零点恢复平时。
+    expect(
+      menuHolidayId(
+        enabled: true,
+        now: DateTime(2026, 12, 31, 23, 59),
+        calendar: calendar,
+      ),
+      'xmas',
+    );
+    expect(
+      menuHolidayId(
+        enabled: true,
+        now: DateTime(2027, 1, 1, 0),
+        calendar: calendar,
+      ),
+      'newyear',
+    );
+  });
+
+  test('元旦最后一分钟仍传元旦，结束零点或开关关闭不传', () {
+    final calendar = BuiltInHolidayCalendar();
+    for (final (instant, enabled, expected) in [
+      (DateTime(2027, 1, 3, 23, 59), true, 'newyear'),
+      (DateTime(2027, 1, 4, 0), true, null),
+      (DateTime(2027, 1, 2, 12), false, null),
+    ]) {
+      expect(
+        menuHolidayId(enabled: enabled, now: instant, calendar: calendar),
+        expected,
+      );
+    }
   });
 
   test('每个节日都能放进显示设置，放不进的内容不收', () {
@@ -92,10 +147,18 @@ void main() {
         holiday: theme.id,
       );
       final payload = original.encode();
-      expect(utf8.encode(payload).length, lessThanOrEqualTo(MenuInteractionPresentation.maxPayloadLength));
+      expect(
+        utf8.encode(payload).length,
+        lessThanOrEqualTo(MenuInteractionPresentation.maxPayloadLength),
+      );
       expect(MenuInteractionPresentation.parse(payload)!.holiday, theme.id);
     }
-    expect(MenuInteractionPresentation.parse(const MenuInteractionPresentation().encode())!.holiday, isNull);
+    expect(
+      MenuInteractionPresentation.parse(
+        const MenuInteractionPresentation().encode(),
+      )!.holiday,
+      isNull,
+    );
     for (final bad in <Object>[1, '', 'A B', 'x' * 33]) {
       expect(
         MenuInteractionPresentation.parse(

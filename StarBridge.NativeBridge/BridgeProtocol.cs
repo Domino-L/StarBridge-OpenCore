@@ -10,12 +10,13 @@ public static class BridgeProtocol
     public const int MaximumFrameBytes = 1024 * 1024;
     // Two 2 MiB images plus base64/JSON overhead for profile-save requests.
     public const int MaximumCommunityProfileFrameBytes = 8 * 1024 * 1024;
+    // A 2 MiB JPEG crop result, or a 2048 px JPEG crop preview, as base64 JSON.
     public const int MaximumCommunityWideImageFrameBytes = 4 * 1024 * 1024;
 
     internal static int FrameLimit(BridgeEnvelope envelope) =>
         envelope.MessageType == BridgeMessageTypes.Request && envelope.Name == "communities.saveProfile"
             ? MaximumCommunityProfileFrameBytes :
-        envelope.MessageType == BridgeMessageTypes.Response && envelope.Name == "communities.cropWideImage"
+        envelope.MessageType == BridgeMessageTypes.Response && envelope.Name is "communities.cropWideImage" or "communities.pickWideImage"
             ? MaximumCommunityWideImageFrameBytes : MaximumFrameBytes;
 
     public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(15);

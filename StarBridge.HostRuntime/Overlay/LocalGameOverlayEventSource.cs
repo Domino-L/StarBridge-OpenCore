@@ -4,7 +4,8 @@ using StarBridge.HostRuntime.Support;
 namespace StarBridge.HostRuntime.Overlay;
 
 public sealed record LocalGameOverlayNotice(string Id, string Type, LifeEventContext Context, Func<bool> IsCurrent,
-    string? DisplayValue = null, string? DisplayPlayer = null);
+    string? DisplayValue = null, string? DisplayPlayer = null,
+    Func<string, (string Title, string Detail)>? Copy = null);
 public interface ILocalGameOverlayEventSink
 {
     ValueTask<bool> TryPresentLocalGameEventAsync(LocalGameOverlayNotice notice, CancellationToken cancellation);

@@ -86,7 +86,7 @@ internal sealed partial class OverlayCompositionHudWindow
 
     private float MemberPageIndicatorWidth(OverlayCompositionFrameState state)
     {
-        var left = (float)state.MembersRect.Left + (state.NightShadowStyle ? 28 : 20);
+        var left = (float)state.MembersRect.Left + 20;
         return ResolveMemberPageIndicator(state, Math.Max(0, (float)state.MembersRect.Right - left - 28), _titleFormat).Width;
     }
 

@@ -14,6 +14,14 @@ import 'package:starbridge_flutter/features/official_fleet/official_fleet_screen
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_section_rail.dart';
 
 import '../../support/light_visuals_test_support.dart';
+import '../../support/text_fit_assertions.dart';
+
+import 'package:starbridge_flutter/design_system/interaction/starbridge_tooltip.dart';
+
+/// The suite hint carrying [message] (StarBridgeTooltip, not Material's).
+Finder _hint(String message) => find.byWidgetPredicate(
+  (widget) => widget is StarBridgeTooltip && widget.message == message,
+);
 
 void main() {
   // Use bytes for the sealed production art type; the empty image falls back
@@ -28,6 +36,72 @@ void main() {
     debugLightVisualsOverride = null;
     light.dispose();
   });
+  for (final enabled in [true, false]) {
+    for (final long in [true, false]) {
+      final state = enabled ? '可用项说明' : '禁用项原因';
+      testWidgets('舰队侧栏$state：${long ? '长文提示全文' : '短文没有正文提示'}', (tester) async {
+        final body = long ? textFitLongBody : textFitShortBody;
+        const unused = '不应显示的另一分支正文';
+        await tester.pumpWidget(
+          textFitApp(
+            Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 300,
+                height: 260,
+                child: OfficialFleetSectionRail(
+                  items: [
+                    OfficialFleetRailItem(
+                      section: OfficialFleetWorkspaceSection.members,
+                      label: '成员',
+                      summary: '暂无在线成员',
+                      enabled: enabled,
+                      note: enabled ? body : unused,
+                      hint: enabled ? unused : body,
+                    ),
+                  ],
+                  onSelected: (_) => fail('查看正文不应进入舰队模块'),
+                  enterLabel: '进入',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final text = find.descendant(
+          of: find.byType(OfficialFleetSectionRail),
+          matching: find.text(body),
+        );
+        expect(text, findsOneWidget);
+        expect(find.text(unused), findsNothing);
+        expect(tester.widget<Text>(text).maxLines, 2);
+        expect(tester.widget<Text>(text).overflow, TextOverflow.ellipsis);
+        expect(
+          tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+          long,
+        );
+        // A cut body becomes a focus stop, so keyboard users reach the
+        // whole text. An enabled card hints it on the body itself; a
+        // disabled card already hints the same text on the whole card, so
+        // the body adds no second hint.
+        final stop = find.ancestor(
+          of: text,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Focus && widget.canRequestFocus,
+          ),
+        );
+        final ownHint = find.ancestor(of: text, matching: _hint(body));
+        if (!long) {
+          expect(ownHint, enabled ? findsNothing : findsOneWidget);
+        } else {
+          expect(stop, findsWidgets);
+          expect(ownHint, findsOneWidget);
+          expect(_hint(body), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
   testWidgets('light mode removes both reflection masks and restores them', (
     tester,
   ) async {

@@ -13,6 +13,8 @@ import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_listings_controller.dart';
+import 'marketplace_row_changes.dart';
+import 'marketplace_pending_write.dart';
 import 'marketplace_listing_errors.dart';
 import 'marketplace_recovery.dart';
 import 'marketplace_listing_copy.dart';
@@ -28,6 +30,7 @@ import 'marketplace_listing_item_picker.dart';
 import 'marketplace_listing_quantity.dart';
 import 'marketplace_listing_barter.dart';
 import 'marketplace_quality_widgets.dart' show marketTierPriceDelta;
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class ListingPublishDialog extends StatefulWidget {
   const ListingPublishDialog(
@@ -89,6 +92,8 @@ class _PublishState extends State<ListingPublishDialog> {
           // SCM counts every undeleted order against the limit, whatever its
           // type or visibility, so any new listing is refused once full.
           full = c.capacityFull;
+      final checking = step == 3 && d.validation == null
+          ? c.pendingWrite('create', d.toInput()) : null;
       final t = context.tokens;
       final sideColor = listingSideColor(context, d.side);
       return PopScope(
@@ -170,7 +175,7 @@ class _PublishState extends State<ListingPublishDialog> {
                         else
                           ...listingPublishReview(context, c, d, itemName),
                         if (marketplaceNeedsLogin(c.errorCode)) MarketplaceAuthNotice(c.errorCode, login: c.login),
-                        if (error != null || c.error != null)
+                        if (error != null || c.error != null && (!c.writeUncertain || checking != null))
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
                             child: TradeNoticeBox(
@@ -184,6 +189,11 @@ class _PublishState extends State<ListingPublishDialog> {
                                   ),
                               danger: true,
                             ),
+                          ),
+                        if (checking != null)
+                          MarketplacePendingActions(
+                            onCheck: c.loading || c.pending || c.inspectingWrite ? null : () => _inspect(c, checking),
+                            onAbandon: c.pending ? null : () => c.abandonUncertainWrite(checking),
                           ),
                         const SizedBox(height: 20),
                         Row(
@@ -229,9 +239,9 @@ class _PublishState extends State<ListingPublishDialog> {
                                         ),
                                       )
                                     : tradePrimaryStyle(context),
-                                onPressed: c.pending || c.loading
+                                onPressed: c.pending || c.loading || c.inspectingWrite
                                     ? null
-                                    : c.writeUncertain ? () => _inspect(c) : () => _next(c, full),
+                                    : checking != null ? null : () => _next(c, full),
                                 child: c.pending
                                     ? Row(
                                         mainAxisSize: MainAxisSize.min,
@@ -247,7 +257,7 @@ class _PublishState extends State<ListingPublishDialog> {
                                         ],
                                       )
                                     : Text(
-                                        c.writeUncertain ? recoveryText(context, '刷新核对') : listingText(
+                                        listingText(
                                           context,
                                           full
                                             ? '管理挂单'
@@ -275,9 +285,9 @@ class _PublishState extends State<ListingPublishDialog> {
   // A checked readback closes the wizard instead of re-arming 发布: the
   // listing may already exist, and the hall's strip re-reads on close
   // (CX-HALL-FIX2-REVIEW P1).
-  Future<void> _inspect(MarketplaceListingsController c) async {
-    await c.inspectUncertainWrite();
-    if (mounted && !c.writeUncertain) Navigator.pop(context);
+  Future<void> _inspect(MarketplaceListingsController c, MarketPendingWrite write) async {
+    final result = await c.inspectUncertainWrite(write);
+    if (mounted && result == MarketWriteCheck.confirmed) Navigator.pop(context);
   }
 
   Future<void> _next(MarketplaceListingsController c, bool full) async {
@@ -312,8 +322,9 @@ class _PublishState extends State<ListingPublishDialog> {
       });
       return;
     }
-    if (await c.write('create', d.toInput()) && mounted) {
+    if (await c.write('create', d.toInput(), seed: d.previewRow()) && mounted) {
       Navigator.pop(context);
+      if (c.publishSyncNotice) widget.manageListings?.call();
     }
   }
 
@@ -425,6 +436,7 @@ class _PublishState extends State<ListingPublishDialog> {
                 keyboardType: TextInputType.number,
                 decoration: listingInputDecoration(context),
                 onChanged: (v) => setState(() => d.quality = v),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ),
             const SizedBox(width: 10),
@@ -543,6 +555,7 @@ class _PublishState extends State<ListingPublishDialog> {
                     ),
                     decoration: listingInputDecoration(context),
                     onChanged: (v) => setState(() => d.price = v),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 if (delta != null)
                   Padding(padding: const EdgeInsets.only(top: 4), child: delta),
@@ -619,6 +632,16 @@ class _PublishState extends State<ListingPublishDialog> {
                   ],
                   onChanged: (v) => setState(() => d.location = v!),
                 ),
+                if (c.readFailures.containsKey(ListingReadSection.locations))
+                  marketTextAction(
+                    onPressed: c.loading
+                        ? null
+                        : () => c.refresh(
+                            section: ListingReadSection.locations,
+                            drain: false,
+                          ),
+                    child: Text(listingText(context, 'retryListingLocations')),
+                  ),
               ],
             ),
           ),

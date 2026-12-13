@@ -45,11 +45,68 @@ internal sealed class OverlaySceneChoiceStore(string root)
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
     private sealed record FileData(int SchemaVersion, string OwnerHash, OverlaySceneChoice Choice);
     private sealed record RowsData(int SchemaVersion, string OwnerHash, int RowLimit, long Revision);
+    private sealed record RecentPageData(int SchemaVersion, string OwnerHash, string Mode, string? Code);
     private const int LegacyMaximumRowLimit = 12;
     internal static string Hash(BridgeAccountContext owner) => Convert.ToHexString(
         SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(owner)));
     private string PathFor(string hash) => Path.Combine(_directory, hash + ".json");
     private string RowsPathFor(string hash) => Path.Combine(_directory, hash + ".rows.json");
+    private string RecentPagePathFor(string hash) => Path.Combine(_directory, hash + ".recent-page.json");
+
+    internal (bool Fleet, string? Code) ReadRecentPage(BridgeAccountContext owner)
+    {
+        try
+        {
+            var hash = Hash(owner);
+            var path = RecentPagePathFor(hash);
+            Safe(path);
+            if (!File.Exists(path)) return default;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length is <= 0 or > 4096) return default;
+            using var document = JsonDocument.Parse(stream);
+            Unique(document.RootElement);
+            var data = document.Deserialize<RecentPageData>(Json);
+            if (data is null || data.SchemaVersion != 1 || data.OwnerHash != hash ||
+                data.Mode is not ("fleet" or "community") || !Valid(data.Mode, data.Code)) return default;
+            return (data.Mode == "fleet", data.Code);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        { return default; }
+    }
+
+    internal bool SaveRecentPage(BridgeAccountContext owner, string mode, string? code, Func<bool> current)
+    {
+        string? temporary = null;
+        try
+        {
+            if (mode is not ("fleet" or "community") || !Valid(mode, code)) return false;
+            Safe(_directory);
+            Directory.CreateDirectory(_directory);
+            var hash = Hash(owner);
+            var path = RecentPagePathFor(hash);
+            Safe(path);
+            var candidate = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".tmp");
+            using (var stream = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                temporary = candidate;
+                JsonSerializer.Serialize(stream, new RecentPageData(1, hash, mode, code), Json);
+                stream.Flush(true);
+            }
+            if (!current()) return false;
+            Safe(path);
+            File.Move(temporary, path, true);
+            temporary = null;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { return false; }
+        finally
+        {
+            if (temporary is not null)
+                try { File.Delete(temporary); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
     private static void Safe(string path)
     {
         for (var current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))

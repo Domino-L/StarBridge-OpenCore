@@ -13,6 +13,241 @@ import '../features/party_rooms/party_rooms_test.dart'
     show TestRoomsPort, ready, wire, room;
 
 void main() {
+  test('unread and work growth within five seconds only update the badge', () async {
+    var elapsed = Duration.zero;
+    final quiet = ValueNotifier(true);
+    final unread = ValueNotifier(0);
+    final arrivals = ValueNotifier(0);
+    final work = ValueNotifier(0);
+    final reduceMotion = ValueNotifier(false);
+    final publications = <Map<String, Object?>>[];
+    var chatFlashes = 0;
+    final binding = TaskbarAttentionBinding(
+      scope: TaskbarAttentionScope(),
+      changes: [quiet, unread, work, reduceMotion],
+      pending: () => unread.value > 0 || work.value > 0,
+      reduceMotion: () => reduceMotion.value,
+      chatFlash: TaskbarChatFlash(
+        flashPending: () => work.value > 0,
+        messagesPending: () => unread.value > 0,
+        workCounts: () => [work.value],
+        mode: () => 'always',
+        arrivals: arrivals,
+        quiet: () => quiet.value,
+        postQuietBaselineActive: () => elapsed < const Duration(seconds: 5),
+      ),
+      publish: (value) async => publications.add(value),
+      publishArrival: () async {
+        chatFlashes++;
+      },
+    );
+    addTearDown(() {
+      binding.dispose();
+      for (final notifier in [quiet, unread, arrivals, work, reduceMotion]) {
+        notifier.dispose();
+      }
+    });
+    Future<void> flush() => Future<void>.delayed(Duration.zero);
+    void publishDirectory(int total) {
+      if (total > unread.value) arrivals.value++;
+      unread.value = total;
+    }
+
+    quiet.value = false;
+    elapsed += const Duration(seconds: 1);
+    publishDirectory(2);
+    work.value = 2;
+    await flush();
+    expect(publications.last['quiet'], isFalse);
+    expect(publications.last['pending'], isTrue);
+    expect(publications.last['messagesPending'], isFalse);
+    expect(publications.last['flashPending'], isFalse);
+    expect(chatFlashes, 0);
+
+    elapsed += const Duration(seconds: 4);
+    reduceMotion.value = true;
+    await flush();
+    expect(publications.last['messagesPending'], isFalse);
+    expect(publications.last['flashPending'], isFalse);
+    expect(chatFlashes, 0);
+
+    reduceMotion.value = false;
+    publishDirectory(3);
+    work.value = 3;
+    await flush();
+    expect(publications.last['messagesPending'], isTrue);
+    expect(publications.last['flashPending'], isTrue);
+    expect(chatFlashes, 1);
+
+    quiet.value = true;
+    work.value = 5;
+    work.value = 3;
+    elapsed = Duration.zero;
+    quiet.value = false;
+    elapsed += const Duration(seconds: 5);
+    publishDirectory(3);
+    work.value = 3;
+    publishDirectory(4);
+    work.value = 4;
+    await flush();
+    expect(publications.last['messagesPending'], isTrue);
+    expect(publications.last['flashPending'], isTrue);
+    expect(chatFlashes, 2);
+  });
+
+  test('organization replies and pending management share the baseline window', () async {
+    var elapsed = Duration.zero;
+    final quiet = ValueNotifier(true);
+    final organizationA = Completer<int>();
+    final organizationB = Completer<int>();
+    final organizationUnread = ValueNotifier(0);
+    Future<void> receiveOrganization(Future<int> reply) async {
+      final unread = await reply;
+      organizationUnread.value += unread;
+    }
+    final first = receiveOrganization(organizationA.future);
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(
+      connection: pair.client,
+      sessionGeneration: 1,
+    );
+    final inbox = NotificationInboxController(session);
+    final management = inbox.pendingManagement;
+    final arrivals = ValueNotifier(0);
+    final emitted = <Map<String, Object?>>[];
+    bool hasWork() => organizationUnread.value > 0 || management.value > 0;
+    final binding = TaskbarAttentionBinding(
+      scope: TaskbarAttentionScope(),
+      changes: [quiet, organizationUnread, management],
+      pending: hasWork,
+      reduceMotion: () => false,
+      chatFlash: TaskbarChatFlash(
+        flashPending: hasWork,
+        messagesPending: () => false,
+        workCounts: () => [organizationUnread.value, management.value],
+        mode: () => 'always',
+        quiet: () => quiet.value,
+        postQuietBaselineActive: () => elapsed < const Duration(seconds: 5),
+        arrivals: arrivals,
+      ),
+      publish: (value) async => emitted.add(value),
+    );
+    addTearDown(() async {
+      binding.dispose();
+      quiet.dispose();
+      organizationUnread.dispose();
+      arrivals.dispose();
+      inbox.dispose();
+      await session.close();
+      await pair.host.close();
+    });
+    Future<void> expectBadgeOnly() async {
+      await Future<void>.delayed(Duration.zero);
+      expect(emitted.last['pending'], isTrue);
+      expect(emitted.last['flashPending'], isFalse);
+      expect(emitted.any((value) => value['flashPending'] == true), isFalse);
+    }
+
+    quiet.value = false;
+    final second = receiveOrganization(organizationB.future);
+    elapsed += const Duration(seconds: 1);
+    organizationA.complete(2);
+    await first;
+    expect(organizationUnread.value, 2);
+    await expectBadgeOnly();
+
+    elapsed += const Duration(seconds: 1);
+    organizationB.complete(1);
+    await second;
+    expect(organizationUnread.value, 3);
+    await expectBadgeOnly();
+
+    elapsed += const Duration(seconds: 1);
+    expect(management.value, 0);
+    await pair.host.send(
+      BridgeEnvelope(
+        protocolVersion: 1,
+        messageType: 'event',
+        name: 'notificationSettings.pendingManagement',
+        sessionGeneration: 1,
+        sequence: 1,
+        payload: {'schemaVersion': 1, 'count': 1},
+      ),
+    );
+    await expectBadgeOnly();
+    expect(management.value, 1);
+
+    elapsed += const Duration(seconds: 3);
+    await Future<void>.delayed(Duration.zero);
+    expect(emitted.last['flashPending'], isFalse);
+    organizationUnread.value++;
+    await Future<void>.delayed(Duration.zero);
+    expect(emitted.last['flashPending'], isTrue);
+  });
+
+  test('quiet restores pending badge without replaying either window flash', () async {
+    var elapsed = const Duration(seconds: 5);
+    final quiet = ValueNotifier(false);
+    final work = ValueNotifier(1);
+    final unread = ValueNotifier(1);
+    final arrivals = ValueNotifier(0);
+    final emitted = <Map<String, Object?>>[];
+    var chatArrivals = 0;
+    final binding = TaskbarAttentionBinding(
+      scope: TaskbarAttentionScope(),
+      changes: [quiet, work, unread],
+      pending: () => work.value > 0 || unread.value > 0,
+      reduceMotion: () => false,
+      chatFlash: TaskbarChatFlash(
+        flashPending: () => work.value > 0,
+        workCounts: () => [work.value],
+        messagesPending: () => unread.value > 0,
+        mode: () => 'always',
+        quiet: () => quiet.value,
+        postQuietBaselineActive: () => elapsed < const Duration(seconds: 5),
+        arrivals: arrivals,
+      ),
+      publish: (value) async => emitted.add(value),
+      publishArrival: () async {
+        chatArrivals++;
+      },
+    );
+    Future<void> flush() => Future<void>.delayed(Duration.zero);
+    await flush();
+    expect(emitted.last['flashPending'], isTrue);
+    expect(emitted.last['messagesPending'], isTrue);
+    quiet.value = true;
+    work.value++;
+    unread.value++;
+    arrivals.value++;
+    await flush();
+    expect(emitted.last, containsPair('quiet', true));
+    expect(emitted.last, containsPair('flashPending', false));
+    expect(emitted.last, containsPair('messagesPending', false));
+    expect(chatArrivals, 0);
+    elapsed = Duration.zero;
+    quiet.value = false;
+    await flush();
+    expect(emitted.last, containsPair('quiet', false));
+    expect(emitted.last, containsPair('pending', true));
+    expect(emitted.last, containsPair('flashPending', false));
+    expect(emitted.last, containsPair('messagesPending', false));
+    expect(chatArrivals, 0);
+    elapsed += const Duration(seconds: 5);
+    work.value++;
+    arrivals.value++;
+    unread.value++;
+    await flush();
+    expect(emitted.last, containsPair('flashPending', true));
+    expect(emitted.last, containsPair('messagesPending', true));
+    expect(chatArrivals, 1);
+    binding.dispose();
+    quiet.dispose();
+    work.dispose();
+    unread.dispose();
+    arrivals.dispose();
+  });
+
   test('independent application bindings do not silence each other', () async {
     final firstChanges = ValueNotifier(false);
     final secondChanges = ValueNotifier(false);

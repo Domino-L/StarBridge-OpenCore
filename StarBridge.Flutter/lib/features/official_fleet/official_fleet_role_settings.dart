@@ -1,6 +1,11 @@
+import '../../design_system/interaction/starbridge_action_button.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../../shared/embedded_avatar.dart';
+import '../../shared/remote_image.dart';
 
 import 'official_fleet_governance_management.dart';
 import 'official_fleet_governance_copy.dart';
@@ -34,7 +39,10 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
   final _reading = <Object?>{};
   bool _loading = false;
   String? _error;
-  int _memberPage = 1;
+  int _memberPage = 1, _templatePage = 0;
+  Object? _selectedKey;
+  bool _editing = false;
+  var _editorKey = GlobalKey<OfficialFleetRoleEditorState>();
 
   /// One per thing being edited, kept past its dialog: closing on an unconfirmed
   /// write must not forget it, or the same edit would go out as a new operation.
@@ -94,7 +102,9 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
 
   /// A refused read can mean rights were revoked: the section decides again.
   void _readFailed() {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() => _error = 'unavailable');
     unawaited(widget.onAuthorityRead());
   }
@@ -108,19 +118,45 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
       setState(() {
         final pendingRoles = _roles.where(_hasPendingRole).toList();
         if (!next) _roles.clear();
-        _roles.addAll(governanceRows(page['roles']));
+        for (final role in governanceRows(page['roles'])) {
+          final index = _roles.indexWhere(
+            (row) => row['roleKey'] == role['roleKey'],
+          );
+          if (index < 0) {
+            _roles.add(role);
+          } else {
+            _roles[index] = role;
+          }
+        }
         for (final role in pendingRoles) {
           if (!_roles.any((r) => r['roleKey'] == role['roleKey'])) {
             _roles.add(role);
           }
         }
         _templates = page;
+        _templatePage = next ? _templatePage + 1 : 1;
       });
+    }
+  }
+
+  Future<void> _refreshShownTemplates() async {
+    final pages = _templatePage;
+    await _readTemplates();
+    for (
+      var page = 1;
+      mounted && page < pages && _templates?['nextPageRef'] != null;
+      page++
+    ) {
+      await _readTemplates(next: true);
     }
   }
 
   bool _hasPendingRole(GovernanceRow role) =>
       _writers[('role', role['roleKey'])]?.pending != null;
+
+  /// A member appeared on two directory pages: some other member may have been
+  /// skipped, so counts stay "confirmed so far" until a fresh first-page read.
+  bool _directoryShifted = false;
 
   Future<void> _readMembers({bool next = false}) async {
     final number = next ? _memberPage + 1 : 1;
@@ -132,8 +168,22 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
     });
     if (mounted) {
       setState(() {
-        if (!next) _members.clear();
-        _members.addAll(governanceRows(page['members']));
+        if (!next) {
+          _members.clear();
+          _observed.clear();
+          _directoryShifted = false;
+        }
+        // Pages carry no snapshot id: if the directory moved between reads a
+        // member can show up twice (and another can be skipped). Merge by
+        // memberRef and stop calling the listing complete (review P4 R1 P1).
+        final seen = {for (final m in _members) m['memberRef']};
+        for (final member in governanceRows(page['members'])) {
+          if (seen.add(member['memberRef'])) {
+            _members.add(member);
+          } else {
+            _directoryShifted = true;
+          }
+        }
         _directory = page;
         _memberPage = number;
       });
@@ -154,7 +204,10 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
   bool _fixed(GovernanceRow member) =>
       member['officialRankValue'] == 1 ||
       widget.viewerIsLeader && member['isSelf'] == true;
-  Future<void> _observe(GovernanceRow member) async {
+  Future<void> _observe(
+    GovernanceRow member, {
+    bool reportFailure = true,
+  }) async {
     final ref = member['memberRef'];
     if (_reading.length >= 3 || _reading.contains(ref)) return;
     setState(() => _reading.add(ref));
@@ -166,30 +219,50 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
       if (mounted) setState(() => _observed[ref] = page);
     } on Object {
       if (mounted) setState(() => _observed.remove(ref));
-      _readFailed();
+      if (reportFailure) {
+        _readFailed();
+      } else if (mounted) {
+        setState(() => _error = 'unavailable');
+      }
     } finally {
       if (mounted) setState(() => _reading.remove(ref));
     }
   }
 
-  Future<void> _editor([GovernanceRow? role]) async {
-    final key = ('role', role?['roleKey']);
-    await showDialog<void>(
-      context: context,
-      useRootNavigator: PanelDialogScope.allowsRoot(context),
-      barrierDismissible: false,
-      builder: (_) => OfficialFleetRoleEditor(
-        port: widget.port,
-        source: widget.source,
-        page: _templates!,
-        role: role,
-        writer: _writerFor(key),
-        onChanged: widget.onAuthorityRead,
-      ),
-    );
-    if (!mounted) return;
+  Future<void> _edit(GovernanceRow? role) async {
+    if (_loading || _reading.isNotEmpty) return;
+    if (!await (_editorKey.currentState?.confirmLeave() ??
+            Future.value(true)) ||
+        !mounted) {
+      return;
+    }
+    _release(('role', _selectedKey));
+    setState(() {
+      _selectedKey = role?['roleKey'];
+      _editing = true;
+      _editorKey = GlobalKey<OfficialFleetRoleEditorState>();
+    });
+  }
+
+  void _closeEditor(bool changed) {
+    final key = ('role', _selectedKey);
     _release(key);
-    await _more(() => _readTemplates());
+    setState(() => _editing = false);
+    if ((changed || _templates?['nextPageRef'] != null) && !_loading) {
+      // Opening the editor rereads templates and retires the list cursor.
+      unawaited(_more(_refreshShownTemplates));
+    }
+  }
+
+  Future<void> _selectRole(GovernanceRow role) async {
+    if (role['roleKey'] == _selectedKey && !_editing) return;
+    if (!await (_editorKey.currentState?.confirmLeave() ??
+            Future.value(true)) ||
+        !mounted) {
+      return;
+    }
+    if (_editing) _closeEditor(false);
+    setState(() => _selectedKey = role['roleKey']);
   }
 
   Future<void> _memberEditor(GovernanceRow member) async {
@@ -218,7 +291,9 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
   }
 
   void _roleRead(Object? roleKey, GovernanceRow? role) {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() {
       final at = _roles.indexWhere((r) => r['roleKey'] == roleKey);
       if (at < 0) return;
@@ -230,133 +305,376 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
     });
   }
 
-  String _current(GovernanceRow page) {
-    final grants = governanceRows(page['grants'])
-        .where((g) => g['revoked'] == false);
-    final names = <String>[];
-    for (final grant in grants) {
-      if (!_roles.any((r) => r['roleKey'] == grant['roleKey'])) {
-        names.add(fleetGovernanceText(context, 'unnamed'));
-        continue;
-      }
+  Iterable<GovernanceRow> _grants(GovernanceRow member) {
+    final observation = _observed[member['memberRef']];
+    return observation == null
+        ? const []
+        : governanceRows(observation['grants'])
+              .where((g) => g['revoked'] == false);
+  }
+
+  bool _completeAt(Object? revision) {
+    final totalPages = _directory?['totalPages'];
+    return revision is int &&
+        !_directoryShifted &&
+        totalPages is int &&
+        totalPages <= _memberPage &&
+        _members.every(
+          (member) =>
+              _fixed(member) ||
+              _observed[member['memberRef']]?['policyRevision'] == revision,
+        );
+  }
+
+  bool _hasRole(
+    GovernanceRow member,
+    GovernanceRow role, {
+    bool current = false,
+  }) => _grants(member).any(
+    (grant) =>
+        grant['roleKey'] == role['roleKey'] &&
+        (!current || !fleetRoleGrantNeedsConfirmation(grant, role)),
+  );
+
+  FleetRoleImpact? _impact(GovernanceRow role, Object? revision) {
+    if (!_completeAt(revision)) return null;
+    final members = _members.where(
+      (member) => !_fixed(member) && _hasRole(member, role, current: true),
+    );
+    return (
+      members: members.map(_memberName).toList(),
+      permissions: members.isEmpty ? <String>{} : _permissions(role).toSet(),
+    );
+  }
+
+  Iterable<String> _permissions(GovernanceRow role) =>
+      governanceRows(role['permissions'])
+          .where((p) => p['canUse'] == true && p['capability'] is String)
+          .map((p) => p['capability'] as String);
+
+  String _count(GovernanceRow role) {
+    final count = _members
+        .where(
+          (member) => !_fixed(member) && _hasRole(member, role, current: true),
+        )
+        .length;
+    final key = _completeAt(_templates?['revision'])
+        ? 'roleMembersCount'
+        : count == 0
+        ? 'roleMembersUnknown'
+        : 'roleMembersPartial';
+    return _t(key).replaceAll('{count}', '$count');
+  }
+
+  String _t(String key) => fleetGovernanceText(context, key);
+
+  String _memberName(GovernanceRow member) =>
+      member['callsign'] as String? ?? _t('member');
+
+  String? _current(GovernanceRow member) {
+    if (_fixed(member)) return _t('fixed');
+    if (!_observed.containsKey(member['memberRef'])) return null;
+    final names = <String>{};
+    for (final grant in _grants(member)) {
       final role = _roles
-          .where(
-            (r) =>
-                r['roleKey'] == grant['roleKey'] &&
-                r['enabled'] == true &&
-                r['permissionVersion'] == grant['permissionVersion'],
-          )
+          .where((r) => r['roleKey'] == grant['roleKey'])
           .firstOrNull;
-      if (role != null) names.add(fleetRoleName(context, role));
+      if (role == null) {
+        names.add(_t('unnamed'));
+      } else if (role['enabled'] == true) {
+        final name = fleetRoleName(context, role);
+        names.add(
+          fleetRoleGrantNeedsConfirmation(grant, role)
+              ? '$name · ${_t('roleNeedsConfirmation')}'
+              : name,
+        );
+      }
     }
-    return names.isEmpty
-        ? fleetGovernanceText(context, 'none')
-        : names.toSet().join('、');
+    return names.isEmpty ? _t('none') : names.join(', ');
+  }
+
+  Future<void> _readLoadedMembers() async {
+    if (_loading || _reading.isNotEmpty) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      for (final member in List<GovernanceRow>.of(_members)) {
+        if (!mounted) {
+          return;
+        }
+        if (!_fixed(member) &&
+            _observed[member['memberRef']]?['policyRevision'] !=
+                _templates?['revision']) {
+          await _observe(member, reportFailure: false);
+          if (_error != null) {
+            if (mounted) unawaited(widget.onAuthorityRead());
+            return;
+          }
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Widget _memberRow(GovernanceRow member) {
+    final presence =
+        member['identityState'] == 'starBridge' &&
+            member['starBridgeConnected'] == true
+        ? member['presence']
+        : null;
+    final summary = [
+      ?_current(member),
+      if (member['officialRankValue'] case final int rank
+          when rank >= 1 && rank <= 5)
+        '$rank★',
+      if (presence case 'online' || 'away' || 'inGame') _t('roleOnline'),
+      if (presence case 'offline' || 'invisible') _t('roleOffline'),
+    ];
+    final mayManage =
+        widget.port.supports('assignRole') ||
+        widget.port.supports('revokeRole');
+    final stale = _grants(member).any(
+      (grant) => _roles.any(
+        (role) =>
+            role['roleKey'] == grant['roleKey'] &&
+            role['enabled'] == true &&
+            fleetRoleGrantNeedsConfirmation(grant, role),
+      ),
+    );
+    final avatar = switch (member) {
+      {'identityState': 'restricted'} => null,
+      {'avatarImageData': final String image} when image.isNotEmpty =>
+        EmbeddedAvatar(source: image, fallback: const SizedBox.shrink()),
+      {'avatarUrl': final String url} when url.isNotEmpty => RemoteImage(
+        url,
+        kind: RemoteImageResourceKind.avatar,
+        followRedirects: false,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
+      _ => null,
+    };
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: avatar == null
+          ? null
+          : SizedBox.square(dimension: 32, child: ClipOval(child: avatar)),
+      title: Text(_memberName(member)),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (summary.isNotEmpty)
+            Wrap(spacing: 8, children: summary.map(Text.new).toList()),
+          if (!_fixed(member))
+            Wrap(
+              children: [
+                StarBridgeActionButton(
+                  kind: StarBridgeActionKind.quiet,
+                  onActivate:
+                      _loading ||
+                          _reading.length >= 3 ||
+                          _reading.contains(member['memberRef'])
+                      ? null
+                      : (_) => _observe(member),
+                  child: Text(_t('read')),
+                ),
+                if (mayManage)
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.quiet,
+                    onActivate: _loading || _editing || _reading.isNotEmpty
+                        ? null
+                        : (_) => _memberEditor(member),
+                    child: Text(_t('assign')),
+                  ),
+                if (widget.port.supports('revokeRole') &&
+                    !stale &&
+                    _grants(member).any(
+                      (grant) => !_roles.any(
+                        (role) =>
+                            role['roleKey'] == grant['roleKey'] &&
+                            role['enabled'] != true,
+                      ),
+                    ))
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.quiet,
+                    onActivate: _loading || _editing || _reading.isNotEmpty
+                        ? null
+                        : (_) => _memberEditor(member),
+                    child: Text(_t('revoke')),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _memberSection(GovernanceRow? role) {
+    final assigned = role == null
+        ? const <GovernanceRow>[]
+        : _members
+              .where((member) => !_fixed(member) && _hasRole(member, role))
+              .toList();
+    return FleetRoleSection(_t('members'), [
+      if (_members.any(
+        (member) =>
+            !_fixed(member) &&
+            _observed[member['memberRef']]?['policyRevision'] !=
+                _templates?['revision'],
+      ))
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.quiet,
+          onActivate: _loading || _editing || _reading.isNotEmpty
+              ? null
+              : (_) => _readLoadedMembers(),
+          child: Text(_t('roleReadMembers')),
+        ),
+      for (final member in assigned) _memberRow(member),
+      if (role != null && _members.length > assigned.length)
+        Text(
+          _t('roleOtherMembers'),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      for (final member in _members)
+        if (!assigned.contains(member)) _memberRow(member),
+      if ((_directory?['totalPages'] as int? ?? 1) > _memberPage)
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          onActivate: _loading || _editing || _reading.isNotEmpty
+              ? null
+              : (_) => _more(() => _readMembers(next: true)),
+          child: Text(_t('load')),
+        ),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
-    String t(String key) => fleetGovernanceText(context, key);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final roles = _roles
+        .where((role) => role['enabled'] == true || _hasPendingRole(role))
+        .toList();
+    final role =
+        roles.where((role) => role['roleKey'] == _selectedKey).firstOrNull ??
+        (_editing ? null : roles.firstOrNull);
+    final memberSection = _memberSection(role);
+    final list = FleetRoleSection(_t('templates'), [
+      if (_templates != null && widget.port.supports('manageRoleTemplates'))
+        Align(
+          alignment: Alignment.centerLeft,
+          child: StarBridgeActionButton(
+            kind: StarBridgeActionKind.primary,
+            onActivate: _loading || _editing || _reading.isNotEmpty
+                ? null
+                : (_) => _edit(null),
+            child: Text(_t('create')),
+          ),
+        ),
+      for (final entry in roles)
+        ListTile(
+          key: ValueKey(('fleet-role-row', entry['roleKey'])),
+          leading: FleetRoleSwatch(fleetRoleColorValue(entry)),
+          title: Text(fleetRoleName(context, entry)),
+          subtitle: Text(_count(entry)),
+          selected: identical(entry, role),
+          onTap: () => _selectRole(entry),
+        ),
+      if (_templates?['nextPageRef'] != null)
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          onActivate: _loading || _editing
+              ? null
+              : (_) => _more(() => _readTemplates(next: true)),
+          child: Text(_t('load')),
+        ),
+    ], key: const Key('fleet-role-list'));
+    final detail = Column(
+      key: const Key('fleet-role-detail'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
       children: [
-        Text(t('additive')),
-        Text(t('onDemand')),
+        if (_editing && _templates != null)
+          OfficialFleetRoleEditor(
+            key: _editorKey,
+            port: widget.port,
+            source: widget.source,
+            page: _templates!,
+            role: role,
+            writer: _writerFor(('role', _selectedKey)),
+            onChanged: widget.onAuthorityRead,
+            onClose: _closeEditor,
+            members: memberSection,
+            readImpact: _impact,
+          )
+        else ...[
+          if (role != null) ...[
+            FleetRoleSection(_t('roleDisplay'), [
+              Row(
+                children: [
+                  FleetRoleSwatch(fleetRoleColorValue(role)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(fleetRoleName(context, role))),
+                  if (widget.port.supports('updateRolePermissions') ||
+                      widget.port.supports('manageRoleTemplates'))
+                    StarBridgeActionButton(
+                      kind: StarBridgeActionKind.quiet,
+                      onActivate: _loading || _editing || _reading.isNotEmpty
+                          ? null
+                          : (_) => _edit(role),
+                      child: Text(_t('edit')),
+                    ),
+                ],
+              ),
+            ]),
+            FleetRoleSection(_t('rolePermissions'), [
+              Text(
+                _permissions(role)
+                    .where(allEditableGovernancePermissions.contains)
+                    .map(_t)
+                    .join(', '),
+              ),
+            ]),
+          ],
+          memberSection,
+        ],
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        Text(_t('additive')),
         if (_loading) const LinearProgressIndicator(),
-        if (_error case final error?) Text(t(error)),
-        Text(t('members'), style: Theme.of(context).textTheme.titleMedium),
-        for (final member in _members)
-          ListTile(
-            title: Text(member['callsign'] as String? ?? t('member')),
-            subtitle: _fixed(member)
-                ? Text(t('fixed'))
-                : switch (_observed[member['memberRef']]) {
-                    final page? => Text(_current(page)),
-                    _ => null,
-                  },
-            trailing: _fixed(member)
-                ? null
-                : Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed:
-                            _reading.length >= 3 ||
-                                _reading.contains(member['memberRef'])
-                            ? null
-                            : () => _observe(member),
-                        child: Text(t('read')),
-                      ),
-                      if (widget.port.supports('assignRole') ||
-                          widget.port.supports('revokeRole'))
-                        TextButton(
-                          onPressed: _loading || _reading.isNotEmpty
-                              ? null
-                              : () => _memberEditor(member),
-                          child: Text(t('assign')),
-                        ),
-                      if (widget.port.supports('revokeRole') &&
-                          _observed[member['memberRef']] != null &&
-                          governanceRows(
-                            _observed[member['memberRef']]!['grants'],
-                          ).any((g) => g['revoked'] == false))
-                        TextButton(
-                          onPressed: _loading || _reading.isNotEmpty
-                              ? null
-                              : () => _memberEditor(member),
-                          child: Text(t('revoke')),
-                        ),
-                    ],
-                  ),
-          ),
-        if ((_directory?['totalPages'] as int? ?? 1) > _memberPage)
-          OutlinedButton(
-            onPressed: _loading
-                ? null
-                : () => _more(() => _readMembers(next: true)),
-            child: Text(t('load')),
-          ),
-        const Divider(),
-        Text(t('templates'), style: Theme.of(context).textTheme.titleMedium),
-        if (_templates != null && widget.port.supports('manageRoleTemplates'))
-          FilledButton(
-            onPressed: _loading ? null : _editor,
-            child: Text(t('create')),
-          ),
-        for (final role in _roles.where(
-          (r) => r['enabled'] == true || _hasPendingRole(r),
-        ))
-          ListTile(
-            title: Text(fleetRoleName(context, role)),
-            subtitle: Text(
-              [
-                for (final p in governanceRows(role['permissions']))
-                  if (p['canUse'] == true &&
-                      governancePermissions.contains(p['capability']))
-                    t(p['capability'] as String),
-              ].join('、'),
+        if (_error case final error?) ...[
+          Text(_t(error)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              onActivate: _loading || _editing ? null : (_) => _open(),
+              child: Text(_t('reload')),
             ),
-            trailing:
-                widget.port.supports('updateRolePermissions') ||
-                    widget.port.supports('manageRoleTemplates')
-                ? TextButton(
-                    onPressed: _loading ? null : () => _editor(role),
-                    child: Text(t('edit')),
-                  )
-                : null,
           ),
-        if (_templates?['nextPageRef'] != null)
-          OutlinedButton(
-            onPressed: _loading
-                ? null
-                : () => _more(() => _readTemplates(next: true)),
-            child: Text(t('load')),
-          ),
-        if (_error != null)
-          OutlinedButton(
-            onPressed: _loading ? null : _open,
-            child: Text(t('retry')),
-          ),
+        ],
+        LayoutBuilder(
+          builder: (context, constraints) => constraints.maxWidth < 720
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [list, detail],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 16,
+                  children: [
+                    SizedBox(width: 230, child: list),
+                    Expanded(child: detail),
+                  ],
+                ),
+        ),
       ],
     );
   }

@@ -10,6 +10,10 @@ abstract final class FutureRestraintStyle {
   static const id = 'future-restraint-a';
   static const name = 'Future Restraint';
 
+  /// The native loading window paints this dark ground (whatever the app
+  /// theme), so the hidden Flutter placeholder behind it matches.
+  static const nativeLoadingBackdrop = Color(0xFF080C10);
+
   static const typography = TypographyTokens(
     uiFamily: 'Saira',
     titleFamily: 'Rajdhani',
@@ -85,7 +89,7 @@ abstract final class FutureRestraintStyle {
     contentMaxWidth: 1120,
     navigationWide: 224,
     navigationCompact: 168,
-    navigationIconOnly: 76,
+    navigationIconOnly: 60,
   );
 
   static const icons = IconTokens(

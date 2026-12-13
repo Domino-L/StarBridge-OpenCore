@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
 
@@ -8,11 +10,13 @@ abstract final class ProfileFavoriteModules {
 
   /// Menu row that only explains why no further favorite module can be added.
   static const limitNotice = 'favorite-module-limit';
+  static const unlockAction = 'favorite-module-unlock';
 
-  /// 11-06: at most three favorite-ship modules may be added. Layouts that
-  /// already hold more (older clients, partitioned old selections) keep every
-  /// module; they only cannot add another one.
-  static const maxModules = 3;
+  /// 0.7.4 (D187): at most five favorite-ship showcases (bought with citizen
+  /// points; the server refuses one past what was bought, see
+  /// isProfileFavoriteShowcasesFull). Layouts that already hold more keep
+  /// every module; they only cannot add another one.
+  static const maxModules = 5;
 
   static String? firstVisibleId(List<PersonalProfileModuleLayoutItem> layout) =>
       PersonalProfileLayout.singleColumn(layout)
@@ -28,9 +32,49 @@ abstract final class ProfileFavoriteModules {
       .where((e) => PersonalProfileModuleIds.isFavorite(e.moduleId))
       .length;
 
-  static bool canAdd(Iterable<PersonalProfileModuleLayoutItem> layout) =>
-      count(layout) < maxModules &&
-      layout.length < PersonalProfileLayout.maxModules;
+  static int visibleCount(Iterable<PersonalProfileModuleLayoutItem> layout) =>
+      layout.where(_isVisibleFavorite).length;
+
+  static bool _isVisibleFavorite(PersonalProfileModuleLayoutItem item) =>
+      item.isVisible && PersonalProfileModuleIds.isFavorite(item.moduleId);
+
+  static int allowed(int? total, List<PersonalProfileModuleLayoutItem> saved) =>
+      total == null
+      ? maxModules
+      : math.min(maxModules, math.max(total, visibleCount(saved)));
+
+  static bool canAdd(
+    Iterable<PersonalProfileModuleLayoutItem> layout, {
+    int allowed = maxModules,
+  }) =>
+      visibleCount(layout) < allowed &&
+      (layout.length < PersonalProfileLayout.maxModules ||
+          layout.any(
+            (item) =>
+                !item.isVisible &&
+                PersonalProfileModuleIds.isFavorite(item.moduleId),
+          ));
+
+  static List<PersonalProfileModuleLayoutItem> emptyExtras(
+    List<PersonalProfileModuleLayoutItem> layout,
+    List<PersonalProfileModuleLayoutItem> saved,
+    int excess,
+  ) {
+    if (excess <= 0) return const [];
+    final savedIds = saved.map((item) => item.moduleId).toSet();
+    final candidates =
+        layout
+            .where(
+              (item) =>
+                  _isVisibleFavorite(item) &&
+                  !savedIds.contains(item.moduleId) &&
+                  item.favoriteShipIds?.isEmpty == true &&
+                  (item.showcaseExtra?.isEmpty ?? true),
+            )
+            .toList()
+          ..sort((first, second) => second.position.compareTo(first.position));
+    return candidates.take(excess).toList();
+  }
 
   static String nextId(Iterable<PersonalProfileModuleLayoutItem> source) {
     final ids = source.map((e) => e.moduleId).toSet();
@@ -78,9 +122,11 @@ abstract final class ProfileFavoriteModules {
   }
 
   static List<PersonalProfileModuleLayoutItem> add(
-    Iterable<PersonalProfileModuleLayoutItem> source,
-  ) {
+    Iterable<PersonalProfileModuleLayoutItem> source, {
+    int allowed = maxModules,
+  }) {
     final layout = PersonalProfileLayout.normalize(source);
+    if (!canAdd(layout, allowed: allowed)) return layout;
     // One repeatable menu item also restores hidden selections, rather than
     // making their ships permanently reserved by an unreachable module.
     for (final item in layout) {
@@ -89,7 +135,6 @@ abstract final class ProfileFavoriteModules {
         return PersonalProfileLayout.show(layout, item.moduleId).layout;
       }
     }
-    if (!canAdd(layout)) return layout;
     return PersonalProfileLayout.normalize([
       ...layout,
       PersonalProfileModuleLayoutItem(
@@ -105,13 +150,15 @@ abstract final class ProfileFavoriteModules {
   static List<String> addMenuItems(Iterable<String> hiddenIds) {
     final ids = hiddenIds.toList();
     final repeatable = ids.contains(addAction);
+    final limited = ids.contains(limitNotice);
     return [
       if (repeatable) addAction,
       if (ids.contains(limitNotice)) limitNotice,
       for (final id in ids)
         if (id != addAction &&
             id != limitNotice &&
-            (!repeatable || !PersonalProfileModuleIds.isFavorite(id)))
+            (!(repeatable || limited) ||
+                !PersonalProfileModuleIds.isFavorite(id)))
           id,
     ];
   }

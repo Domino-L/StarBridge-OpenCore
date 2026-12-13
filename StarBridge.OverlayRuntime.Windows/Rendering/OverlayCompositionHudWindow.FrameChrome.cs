@@ -119,14 +119,9 @@ internal sealed partial class OverlayCompositionHudWindow
         float leftScanStart,
         float leftScanEnd,
         double backgroundOpacity,
-        double decorationOpacity,
-        NightShadowPanelJoin nightShadowJoin = NightShadowPanelJoin.None,
-        string moduleKey = "")
+        double decorationOpacity)
     {
         var x = (float)rect.X;
-#if STARBRIDGE_VERDICT_NEXT
-        if (state.VerdictStyle && _verdictNextContentOnly) return;
-#endif
         var y = (float)rect.Y;
         var w = (float)rect.Width;
         var h = (float)rect.Height;

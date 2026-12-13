@@ -1,7 +1,10 @@
+import 'marketplace_context_menus.dart';
 import '../../design_system/surfaces/light_visual_shadow_scope.dart';
 import '../../shared/guide/guide_scope.dart';
 import '../../app/routing/open_destination_intent.dart';
 import 'marketplace_catalog_view.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_change_text.dart';
 import 'marketplace_search.dart';
 import 'marketplace_trades_page.dart';
 import 'marketplace_my_activity.dart';
@@ -32,6 +35,7 @@ import 'marketplace_order_sheet.dart';
 import 'marketplace_port.dart';
 import 'marketplace_price_format.dart' show MarketPriceFormatScope;
 import '../../design_system/styles/marketplace_palette.dart';
+import 'marketplace_hall_body.dart';
 import 'marketplace_hall_watch.dart';
 import 'marketplace_watch_page.dart';
 import 'marketplace_widgets.dart';
@@ -72,6 +76,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
   @override
   void initState() {
     super.initState();
+    c.hallVisible = true;
     c.trades.setVisible(true);
     c.focusRequests.addListener(_focusSearch);
     c.addListener(_contextChanged);
@@ -127,6 +132,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   @override
   void dispose() {
+    c.hallVisible = false;
     c.trades.setVisible(false);
     c.focusRequests.removeListener(_focusSearch);
     c.removeListener(_contextChanged);
@@ -252,8 +258,16 @@ class _MarketplacePageState extends State<MarketplacePage> {
     if (c.loading.contains(key) && read == null) {
       return MarketSkeleton(kind: key);
     }
+    final retryLabel = marketText(context, switch (key) {
+      'categories' => 'retryCategories',
+      'trending' => 'retryTrending',
+      'latest' => 'retryLatestListings',
+      _ => 'retry',
+    });
     if (c.failures.contains(key) && read == null) {
-      return MarketNotice(marketText(context, 'unavailable'), retry: retry);
+      return MarketNotice(
+        marketText(context, 'unavailable'), retry: retry, retryLabel: retryLabel,
+      );
     }
     if (read == null) return const SizedBox.shrink();
     if (!c.failures.contains(key)) {
@@ -266,7 +280,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MarketStale(read.readAt, retry: retry),
+        MarketStale(read.readAt, retry: retry, retryLabel: retryLabel),
         if (key == 'catalog') Expanded(child: ready(read)) else ready(read),
       ],
     );
@@ -313,10 +327,15 @@ class _MarketplacePageState extends State<MarketplacePage> {
           });
         }
       }
-      return GridView.builder(
+      return MarketMotionCollection<MarketRow>(
+        rows: visible,
+        identity: (row) => row['orderNumber'] ?? row['id'] ?? row['itemName'] ?? '',
+        quiet: c.listingBatchQuiet,
+        builder: (context, shown, motion) => GridView.builder(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        itemCount: visible.length,
+        itemCount: shown.length,
+        findChildIndexCallback: (key) => motion.index(key, shown),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
           crossAxisSpacing: 14,
@@ -327,12 +346,15 @@ class _MarketplacePageState extends State<MarketplacePage> {
               : 304,
         ),
         itemBuilder: (_, i) {
-          final row = visible[i];
+          final row = shown[i];
           final id = marketItemId(row), side = sideOf(row);
-          return MarketCard(
+          return motion.wrap(row, MarketCard(
             row,
             trending: trending,
             watched: c.isWatched(row),
+            menu: trending
+                ? (id == null ? const [] : marketItemMenu(context, c, row, id))
+                : marketListingMenu(context, c, row),
             location: row.containsKey('seller') ? c.locationLabel(row) : null,
             best: id == null || side == null ? null : c.bestPrice(id, side),
             open: marketIsChecklist(row) || row['displayType'] == 3
@@ -350,9 +372,9 @@ class _MarketplacePageState extends State<MarketplacePage> {
                         : c.bestPrice(id, side),
                     location: c.locationLabel(row),
                   ),
-          );
+          ));
         },
-      );
+      ));
     },
   );
 
@@ -362,8 +384,9 @@ class _MarketplacePageState extends State<MarketplacePage> {
   /// Active listings on SCM for a top-level category (children included).
   Widget _onSale(int category) {
     final count = c.categoryListingCount(category);
-    return Text(
+    return MarketChangeText(
       count == null ? ' ' : marketTextN(context, 'onSale', marketMoney(count)),
+      numeric: true,
       maxLines: 1,
       style: TextStyle(
         fontSize: 11,
@@ -391,8 +414,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
               _myListings(),
             ],
             // 我的关注 sits under 我的挂单 (G3, 0.7.2; preview watch-2).
-            if (c.favorites.isNotEmpty) ...[
-              _heading(
+            MarketHallWatch(c, heading: _heading(
                 marketText(context, 'favorites'),
                 refresh: c.loadFavorites,
                 extra: Text(
@@ -411,8 +433,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
                 action: 'watchMore',
                 onAction: () => c.tab(5),
               ),
-              MarketHallWatch(c),
-            ],
+            ),
             _heading(
               marketText(context, 'categories'),
               readAt: c.blocks['categories']?.readAt,
@@ -682,23 +703,23 @@ class _MarketplacePageState extends State<MarketplacePage> {
                     when: c.hasItem || _searched,
                     child: GuideAnchor(
                       id: 'market.offers',
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
-                        child: Column(
-                          children: [
-                            if (_searchFailed)
-                              MarketNotice(
-                                marketText(context, 'unavailable'),
-                                retry: () => c.browse(query: _search.text),
-                              ),
-                            if (c.preferencesFailed)
-                              MarketNotice(
-                                marketText(context, 'preferencesFailed'),
-                                retry: c.readPreferences,
-                              ),
-                            const SizedBox(height: 4),
-                            Expanded(
-                              child: c.mainTab == 1 && !c.hasItem
+                      child: MarketHallBody(
+                        // Their scrollbars sit on the window edge (D319).
+                        edgeScroll:
+                            c.mainTab == 1 && !c.hasItem || c.mainTab == 3,
+                        notices: [
+                          if (_searchFailed)
+                            MarketNotice(
+                              marketText(context, 'unavailable'),
+                              retry: () => c.browse(query: _search.text),
+                            ),
+                          if (c.preferencesFailed)
+                            MarketNotice(
+                              marketText(context, 'preferencesFailed'),
+                              retry: c.readPreferences,
+                            ),
+                        ],
+                        page: c.mainTab == 1 && !c.hasItem
                                   ? MarketplaceMarketPage(c)
                                   : c.mainTab == 5 && !c.hasItem
                                   ? MarketplaceWatchPage(c)
@@ -726,9 +747,6 @@ class _MarketplacePageState extends State<MarketplacePage> {
                                   : c.hasCatalog
                                   ? marketCatalogView(context, c, _block)
                                   : _hall(),
-                            ),
-                          ],
-                        ),
                       ),
                     ),
                   ),

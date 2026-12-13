@@ -316,6 +316,8 @@ final class HangarReaderController extends ChangeNotifier {
     }
   }
 
+  Future<void> cancelReading() => cancel();
+
   Future<void> cancel({String reason = 'cancelled'}) async {
     ++_epoch;
     browserOpen = false;

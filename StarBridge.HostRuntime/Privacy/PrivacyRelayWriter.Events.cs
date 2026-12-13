@@ -17,6 +17,31 @@ internal sealed record EventSharingRemoteSnapshot(
 
 internal sealed partial class PrivacyRelayWriter
 {
+    // Deliberately invalid v2: validation must reject this before any write.
+    // Absence (not null) of basisRevision distinguishes this from a real save.
+    internal async Task<string> ProbeEventWideningAsync(string bearer, CancellationToken token)
+    {
+        try
+        {
+            using var request = Request(HttpMethod.Post, _eventSettings, bearer);
+            request.Content = JsonContent.Create(new { schemaVersion = 2, expectedRevision = 0,
+                operationId = Guid.NewGuid().ToString("N"), publicationEnabled = false,
+                settings = new SharedEventPreferences(new(false, SharedActivityEventTypes.None), []) }, options: LocalPrivacyStore.Json);
+            // ResponseContentRead keeps body consumption inside HttpClient's 12 second timeout.
+            using var response = await _http.SendAsync(request, token);
+            if (response.StatusCode != HttpStatusCode.BadRequest) return "unknown";
+            var body = await response.Content.ReadAsByteArrayAsync(token);
+            if (body.Length == 0) return "serverUpgradeRequired";
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("code", out var code) &&
+                code.ValueKind == JsonValueKind.String && code.GetString() == "events.invalid_request"
+                ? "available" : "unknown";
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
+        { return "unknown"; }
+    }
+
     internal async Task<EventSharingRemoteSnapshot> ReadEventsAsync(string bearer, CancellationToken token)
     {
         using var request = Request(HttpMethod.Get, _eventSettings, bearer);
@@ -35,7 +60,8 @@ internal sealed partial class PrivacyRelayWriter
 
     internal async Task<EventSharingRemoteSnapshot> SaveEventsAsync(string bearer, long expectedRevision,
         string operationId, bool publicationEnabled, SharedEventPreferences settings,
-        Action ensureCurrent, CancellationToken token)
+        Action ensureCurrent, CancellationToken token, Func<Func<CancellationToken, Task>, PositivePublicationSend>? guard = null,
+        long? basisRevision = null)
     {
         if (expectedRevision < 0 || expectedRevision == long.MaxValue || !Guid.TryParseExact(operationId, "N", out _))
             throw new AccountBridgeHostException("events.invalid_request");
@@ -43,28 +69,149 @@ internal sealed partial class PrivacyRelayWriter
         try { settings = settings.ValidatedCopy(); }
         catch (ArgumentException)
         { throw new AccountBridgeHostException("events.invalid_request"); }
+        ensureCurrent();
+        token.ThrowIfCancellationRequested();
+        var expanding = FinalEventPublication(settings, publicationEnabled);
+        var reducing = !expanding;
+        if (guard is not null && expanding && expectedRevision > 0)
+        {
+            var saved = await ReadEventsAsync(bearer, token);
+            ensureCurrent();
+            if (saved.Revision - expectedRevision is 1 or 2 && MatchesEventSettings(saved, operationId, publicationEnabled, settings))
+                return saved;
+            if (saved.Revision != expectedRevision) throw new AccountBridgeHostException("events.conflict");
+            if (saved is { PublicationEnabled: true, Settings: { } previous })
+            {
+                expanding = AddsEventSettings(settings, previous);
+                reducing = !expanding;
+                if (expanding && AddsEventSettings(previous, settings))
+                {
+                    var reduced = await VerifyMemberships(RetainEventSettings(settings, previous), reduce: true, token);
+                    var advanceBasis = basisRevision == expectedRevision;
+                    expectedRevision = (await WriteEventSettingsAsync(bearer, expectedRevision, Guid.NewGuid().ToString("N"),
+                        true, reduced, ensureCurrent, token, null, basisRevision)).Revision;
+                    if (advanceBasis) basisRevision = expectedRevision;
+                }
+            }
+        }
+
+        var sendPositive = expanding ? guard?.Invoke(VerifyDesiredMemberships) : null;
+        if (sendPositive is null) await VerifyDesiredMemberships(token);
+        return await WriteEventSettingsAsync(bearer, expectedRevision, operationId, publicationEnabled, settings,
+            ensureCurrent, token, sendPositive, basisRevision);
+
+        async Task VerifyDesiredMemberships(CancellationToken ct) =>
+            settings = await VerifyMemberships(settings, reducing, ct);
+
+        async Task<SharedEventPreferences> VerifyMemberships(SharedEventPreferences desired, bool reduce, CancellationToken ct)
+        {
+            if (desired.Communities.Length == 0) return desired;
+            var memberships = await ReadEventMembershipsAsync(ct);
+            // Expired membership is another withdrawal, never a veto on closing the room.
+            if (reduce) return desired with { Communities = desired.Communities.Where(row => IsCurrent(row, memberships)).ToArray() };
+            if (desired.Communities.Any(row => !IsCurrent(row, memberships)))
+                throw new AccountBridgeHostException("membershipChanged");
+            return desired;
+        }
+
+        async Task<Dictionary<string, DateTimeOffset>> ReadEventMembershipsAsync(CancellationToken ct)
+        {
+            try { return await ReadSharingMembershipsAsync(bearer, ct); }
+            catch (AccountBridgeHostException error) when (error.Code == "communities.refreshRequired")
+            { throw new AccountBridgeHostException("refreshRequired"); }
+        }
+
+        static bool IsCurrent(CommunityEventChoice row, Dictionary<string, DateTimeOffset> memberships) =>
+            memberships.TryGetValue(row.Code, out var joinedAt) && joinedAt == row.JoinedAt;
+    }
+
+    internal static SharedEventPreferences RetainEventSettings(SharedEventPreferences desired, SharedEventPreferences previous)
+    {
+        var previousScopes = previous.Communities.ToDictionary(row => row.Code, StringComparer.OrdinalIgnoreCase);
+        return new(Intersect(desired.Room, previous.Room),
+            desired.Communities
+                .Where(row => previousScopes.TryGetValue(row.Code, out var before) && before.JoinedAt == row.JoinedAt)
+                .Select(row => row with { Choice = Intersect(row.Choice, previousScopes[row.Code].Choice) }).ToArray());
+
+        static SharedEventChoice Intersect(SharedEventChoice desired, SharedEventChoice previous) =>
+            !Adds(desired, previous) ? desired : desired with { SelectedTypes = desired.EffectiveTypes & previous.EffectiveTypes };
+    }
+
+    internal static bool AddsEventSettings(SharedEventPreferences desired, SharedEventPreferences previous) =>
+        SharedEventPreferences.Widens(true, desired, true, previous);
+
+    private static bool Adds(SharedEventChoice choice, SharedEventChoice previous) =>
+        (choice.EffectiveTypes & ~previous.EffectiveTypes) != 0;
+
+    // All writes, including membership pruning and retained intersections, use
+    // Core's effective-scope semantics on the final document, never the draft.
+    internal static bool FinalEventPublication(SharedEventPreferences settings, bool requested) =>
+        requested && SharedEventPreferences.Widens(true, settings, false, null);
+
+    private async Task<EventSharingRemoteSnapshot> WriteEventSettingsAsync(string bearer, long expectedRevision,
+        string operationId, bool publicationEnabled, SharedEventPreferences settings,
+        Action ensureCurrent, CancellationToken token, PositivePublicationSend? sendPositive, long? basisRevision)
+    {
+        publicationEnabled = FinalEventPublication(settings, publicationEnabled);
+        if (expectedRevision == long.MaxValue) throw new AccountBridgeHostException("events.conflict");
         bool Matches(EventSharingRemoteSnapshot value) => value.Revision == expectedRevision + 1 &&
-            value.OperationId == operationId && value.PublicationEnabled == publicationEnabled &&
-            JsonSerializer.Serialize(value.Settings, LocalPrivacyStore.Json) == JsonSerializer.Serialize(settings, LocalPrivacyStore.Json);
+            MatchesEventSettings(value, operationId, publicationEnabled, settings);
         ensureCurrent();
         token.ThrowIfCancellationRequested();
         try
         {
-            using var request = Request(HttpMethod.Post, _eventSettings, bearer);
-            request.Content = JsonContent.Create(new { schemaVersion = 1, expectedRevision, operationId, publicationEnabled, settings }, options: LocalPrivacyStore.Json);
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            using var response = await SendVersion(2);
             ensureCurrent();
-            RequireEventSuccess(response);
-            using var document = await ReadAsync(response, token);
+            // Only an empty 400 may use v1, and only after a fresh authoritative
+            // read proves this exact CAS request cannot widen sharing.
+            using var fallback = response.StatusCode == HttpStatusCode.BadRequest &&
+                (await response.Content.ReadAsByteArrayAsync(token)).Length == 0 ? await SendLegacyReduction() : null;
+            ensureCurrent();
+            var receipt = fallback ?? response;
+            RequireEventSuccess(receipt);
+            using var document = await ReadAsync(receipt, token);
             var result = ParseEvents(document.RootElement);
             ensureCurrent();
             if (!Matches(result)) throw new AccountBridgeHostException("events.response_invalid");
             return result;
+
+            async Task<HttpResponseMessage> SendLegacyReduction()
+            {
+                EventSharingRemoteSnapshot current;
+                try
+                {
+                    current = await ReadEventsAsync(bearer, token);
+                }
+                catch (Exception error) when (error is HttpRequestException or JsonException or AccountBridgeHostException ||
+                    error is OperationCanceledException && !token.IsCancellationRequested)
+                { throw new AccountBridgeHostException("events.conflict"); }
+                ensureCurrent();
+                token.ThrowIfCancellationRequested();
+                if (current.Revision != expectedRevision)
+                    throw new AccountBridgeHostException("events.conflict");
+                if (SharedEventPreferences.Widens(publicationEnabled, settings, current.PublicationEnabled, current.Settings))
+                    throw new AccountBridgeHostException("events.server_upgrade_required");
+                // Preserve operation identity and CAS; the positive-send guard runs again.
+                return await SendVersion(1);
+            }
+
+            async Task<HttpResponseMessage> SendVersion(int version)
+            {
+                ensureCurrent();
+                token.ThrowIfCancellationRequested();
+                using var request = Request(HttpMethod.Post, _eventSettings, bearer);
+                object body = version == 2
+                    ? new { schemaVersion = 2, expectedRevision, operationId, publicationEnabled, settings, basisRevision }
+                    : new { schemaVersion = 1, expectedRevision, operationId, publicationEnabled, settings };
+                request.Content = JsonContent.Create(body, options: LocalPrivacyStore.Json);
+                Task<HttpResponseMessage> Send() => _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+                return await (sendPositive is not null ? sendPositive(Send, token) : Send());
+            }
         }
         catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested ||
             error is AccountBridgeHostException { Code: "events.response_invalid" or "privacy_publication.response_invalid" or "events.temporarily_unavailable" } || error is JsonException)
         {
-            // One write only. A lost/malformed receipt gets one bounded readback,
+            // A lost/malformed receipt gets one bounded readback,
             // never another POST. A later competing revision is not our success.
             ensureCurrent();
             token.ThrowIfCancellationRequested();
@@ -80,6 +227,10 @@ internal sealed partial class PrivacyRelayWriter
             throw new AccountBridgeHostException("events.write_unconfirmed");
         }
     }
+
+    private static bool MatchesEventSettings(EventSharingRemoteSnapshot value, string operationId, bool publicationEnabled,
+        SharedEventPreferences settings) => value.OperationId == operationId && value.PublicationEnabled == publicationEnabled &&
+        JsonSerializer.Serialize(value.Settings, LocalPrivacyStore.Json) == JsonSerializer.Serialize(settings, LocalPrivacyStore.Json);
 
     private static EventSharingRemoteSnapshot ParseEvents(JsonElement root)
     {

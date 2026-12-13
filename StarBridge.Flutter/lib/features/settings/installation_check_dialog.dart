@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -42,14 +43,11 @@ class _InstallationCheckDialogState extends State<InstallationCheckDialog> {
         final check = _requested && !loading
             ? projection.snapshot?.installation
             : null;
-        return AlertDialog(
+        final dialog = StarBridgeAlertDialog(
           key: const Key('installation-check-dialog'),
+          title: t('title'),
+          maxWidth: 560,
           scrollable: true,
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 24,
-          ),
-          title: Text(t('title')),
           content: SizedBox(
             width: 560,
             child: Column(
@@ -98,14 +96,20 @@ class _InstallationCheckDialogState extends State<InstallationCheckDialog> {
             ),
           ),
           actions: [
-            StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+            StarBridgeDialogAction.close(
+              label: t('close'),
               controlKey: const Key('installation-check-close'),
-              onActivate: (source) =>
-                  dismissStarBridgeDialog(context, source: source),
-              child: Text(t('close')),
             ),
           ],
+        );
+        return DialogTheme(
+          data: DialogTheme.of(context).copyWith(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 24,
+            ),
+          ),
+          child: dialog,
         );
       },
     );

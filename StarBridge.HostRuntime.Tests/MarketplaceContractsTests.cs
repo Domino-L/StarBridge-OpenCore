@@ -19,6 +19,7 @@ internal static class MarketplaceContractsTests
         internal readonly List<(string Method, string PathAndQuery, string? Body)> Requests = [];
         internal bool RefuseApply;
         internal bool RefuseRemove;
+        internal Func<CancellationToken, Task>? BeforeRemove;
         internal long Self = 4242000000000042;
         internal long? Reputation = 60;
         internal int Status = 1, ParticipantStatus = 4, Taken = 1, PeopleTotal = 1;
@@ -37,8 +38,11 @@ internal static class MarketplaceContractsTests
             };
             if (RefuseApply && request.RequestUri.AbsolutePath == "/app-api/trade/contract/apply")
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { code = 1_008_009_001, msg = "信誉不足" })) };
-            if (RefuseRemove && request.RequestUri.AbsolutePath == "/app-api/trade/contract/participant/remove")
-                throw new HttpRequestException("fixture response lost");
+            if (request.RequestUri.AbsolutePath == "/app-api/trade/contract/participant/remove")
+            {
+                if (BeforeRemove is not null) await BeforeRemove(token);
+                if (RefuseRemove) throw new HttpRequestException("fixture response lost");
+            }
             object data = request.RequestUri.AbsolutePath switch
             {
                 "/app-api/member/user/get" => new { id = Self, reputation = Reputation },
@@ -73,6 +77,7 @@ internal static class MarketplaceContractsTests
     internal static async Task Run()
     {
         await RealShapesAndRemoval();
+        await HostRemovalSharesWriteGate();
         var handler = new Handler();
         var uri = new Uri("https://fixture.invalid/");
         var client = new OAuthPkceClient(new ScmHttpClient(handler), new Vault(), new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
@@ -149,6 +154,57 @@ internal static class MarketplaceContractsTests
         catch (AccountBridgeHostException e) when (e.Code == "marketplace.reauthorize_required") { }
         Console.WriteLine("PASS marketplace contracts: masked people with chat references, plain text, validated publish, one-shot writes");
     }
+    private static async Task HostRemovalSharesWriteGate()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new Handler
+        {
+            BeforeRemove = token =>
+            {
+                entered.TrySetResult();
+                return release.Task.WaitAsync(token);
+            },
+        };
+        var uri = new Uri("https://fixture.invalid/");
+        var client = new OAuthPkceClient(new ScmHttpClient(handler), new Vault(),
+            new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
+        var session = new ScmOAuthSession("fixture", "owner-a", "Fixture", "synthetic",
+            DateTimeOffset.UtcNow.AddHours(1), ["profile.read", "trade.read", "trade.write"]);
+        using var host = new ScmAccountBridgeHost(client,
+            new ScmProfileCacheStore(Path.Combine(Environment.CurrentDirectory, "contract-remove-fixture")),
+            "scm", () => null, session, 1);
+        var owner = host.CurrentContext ?? throw new Exception("Missing fixture owner");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        async Task<JsonElement> Contract(object input) => BridgePayload.From(
+            await host.MarketplaceContractsAsync(owner, BridgePayload.From(input), timeout.Token)).GetProperty("data");
+        async Task<long> Revision() => BridgePayload.From(await host.MarketplaceTradeAsync(
+            owner, BridgePayload.From(new { operation = "revision" }), timeout.Token))
+            .GetProperty("data").GetProperty("revision").GetInt64();
+
+        var detail = await Contract(new { operation = "detail", id = 17 });
+        var reference = detail.GetProperty("participants").GetProperty("rows")[0]
+            .GetProperty("reference").GetString();
+        var baseline = await Revision();
+        var removal = Contract(new { operation = "remove", id = 17, participantRef = reference });
+        try
+        {
+            await entered.Task.WaitAsync(timeout.Token);
+            try
+            {
+                await Contract(new { operation = "start", id = 17 });
+                throw new Exception("FAIL overlapping contract write acquired the gate");
+            }
+            catch (AccountBridgeHostException error) when (error.Code == "marketplace.busy") { }
+            Check(await Revision() == baseline, "removal does not advance revision before SCM confirms");
+        }
+        finally { release.TrySetResult(); }
+        var answer = await removal;
+        Check(answer.GetProperty("previousRevision").GetInt64() == baseline &&
+            answer.GetProperty("revision").GetInt64() == baseline + 1 &&
+            await Revision() == baseline + 1, "removal advances the hall revision once and returns it");
+    }
+
     private static async Task RealShapesAndRemoval()
     {
         var handler = new Handler { Self = 9090000000000009, Reputation = 49, Status = 3, PeopleTotal = 51 };

@@ -432,7 +432,7 @@ void main() {
             limited ? 'catalog.rate_limited' : 'catalog.unavailable',
           );
           await tap(tester, const Key('catalog-refresh'));
-          expect(find.text(limited ? '请稍后再试' : '暂时读不到，请稍后再试'), findsOneWidget);
+          expect(find.text(limited ? '请稍后再试' : '服务暂不可用，请稍后重试'), findsOneWidget);
           expect(find.byKey(Key('catalog-row-$id')), findsOneWidget);
         }
         expect(port.calls.last.refresh, isTrue);

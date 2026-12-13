@@ -4,18 +4,21 @@ import 'package:flutter/widgets.dart';
 
 import '../communities/community_visible_refresh.dart';
 
-/// A low-frequency silent members reconcile behind the pushed updates:
-/// every five minutes while the workspace is visible (2026-10-29).
+/// Five-minute reconciliation exists only while the workspace is visible.
 mixin OfficialFleetMembersFallback<T extends StatefulWidget>
     on CommunityVisibleRefresh<T> {
   Future<void> refreshMembers();
   Timer? _membersFallback;
-
   @override
-  void initState() {
-    super.initState();
+  void communityVisibilityChanged(bool visible, bool initial) {
+    super.communityVisibilityChanged(visible, initial);
+    _membersFallback?.cancel();
+    _membersFallback = null;
+    if (!visible) return;
+    // Resume starts a fresh fallback interval. Identity refresh already owns
+    // member reconciliation on app resume; do not add a second roster read.
     _membersFallback = Timer.periodic(const Duration(minutes: 5), (_) {
-      if (isCommunityVisible) unawaited(refreshMembers());
+      unawaited(refreshMembers());
     });
   }
 

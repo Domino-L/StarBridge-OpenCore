@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using StarBridge.Core.Presence;
+using StarBridge.HostRuntime;
+using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.Privacy;
 using StarBridge.HostRuntime.Settings;
 using StarBridge.NativeBridge;
@@ -15,10 +18,15 @@ internal static partial class SharingReviewRegressionTests
             ("heartbeat failure observes invisible before zero", () => HeartbeatInvisible(0)),
             ("heartbeat pause write timeout retains obligation", () => HeartbeatInvisible(null, failPersistence: true)),
             ("visibility architecture rejects discarded or unreviewed reads", VisibilityReadArchitecture),
+            ("overlay realtime invisibility survives expiry and explicit online refreshes the source", OverlayRealtimeVisibilityExpiry),
+            ("overlay visibility evidence belongs to one account and generation", OverlayVisibilityScope),
+            ("overlay stays isolated after invisible then disconnect during online receipt", OverlayInvisibleDuringOnlineReceipt),
+            ("a confirmed invisible receipt isolates even when the observation latch misses it", () => OverlayInvisibleReceiptMissedByLatch(false)),
+            ("a confirmed invisible receipt isolates even when the settings save then fails", () => OverlayInvisibleReceiptMissedByLatch(true)),
             ("apply cannot forget invisible observed during consent commit", () => ExplicitResumeObservationRace(false)),
             ("online cannot forget invisible observed during pause reset", () => ExplicitResumeObservationRace(true)),
         };
-        foreach (var point in new[] { "apply", "tick", "change", "bridgeMode", "bridgeSnapshot", "bridgeConfirm", "bridgeDispatch" })
+        foreach (var point in new[] { "apply", "tick", "change", "bridgeMode", "bridgeSnapshot", "bridgeConfirm", "bridgeOverlay", "bridgeDispatch" })
             tests.Add((point + " persists captured invisible", () => SnapshotReadPoint(point)));
         foreach (var point in new[] { "ordinary", "community", "officialConsent", "official", "officialAfterReceipt", "officialAfterConsent" })
             tests.Add((point + " writer persists captured invisible", () => WriterReadPoint(point)));
@@ -28,6 +36,171 @@ internal static partial class SharingReviewRegressionTests
         }
         Console.WriteLine($"M04f cases: {tests.Count - failures.Count} passed, {failures.Count} failed");
         if (failures.Count > 0) throw new Exception(string.Join("; ", failures));
+    }
+
+    private static async Task OverlayRealtimeVisibilityExpiry()
+    {
+        using var f = new Fixture();
+        using var handler = new M04fHandler();
+        var session = new ScmOAuthSession("fixture-scm", "fixture-subject", "Fixture", "synthetic-only",
+            DateTimeOffset.UtcNow.AddMinutes(5), []);
+        using var host = new ScmAccountBridgeHost(
+            new OAuthPkceClient(new ScmHttpClient(handler), new NoM04gVault(), ScmOAuthOptions.CreateDefault()),
+            new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
+        using var runtime = new AccountBridgeRuntime(host, privacy: f.Store, visibility: new(f.Root),
+            backgroundTime: new SharingTestClock());
+        await using var binding = new NativeAccountRuntimeBinding(runtime);
+        var notifications = new List<bool>();
+        binding.OverlaySourceChanged += () => notifications.Add(binding.CaptureOverlayScope().AllowsOnline);
+        void PublishObservation(int? status)
+        {
+            SetM04gObservation(host, status);
+            _ = host.ReadObservedPublicationVisibility(wakePublication: false);
+            typeof(AccountBridgeRuntime).GetMethod("PublishRealtimePresence", PrivateInstance)!.Invoke(runtime, [host.Generation]);
+        }
+
+        PublishObservation(3);
+        var hidden = binding.CaptureOverlayScope();
+        Check(!hidden.AllowsOnline, "runtime observation 3 must isolate the current account");
+        PublishObservation(null);
+        Check(hidden.IsCurrent && !binding.CaptureOverlayScope().AllowsOnline,
+            "an unavailable realtime observation must preserve the isolated source");
+        PublishObservation(2);
+        Check(!hidden.IsCurrent && binding.CaptureOverlayScope().Read(_ => true, false) &&
+            notifications.SequenceEqual([false, false, true]),
+            "fresh online evidence restores the bound source and notifies overlay listeners");
+    }
+
+    private static async Task OverlayVisibilityScope()
+    {
+        using var f = new Fixture();
+        var modes = new PresenceVisibilityStore(f.Root);
+        (BridgeAccountContext? Owner, long Generation) scope = (f.Owner, 1);
+        int? observed = 3;
+        using var bridge = new PresenceVisibilityBridge(modes, () => scope,
+            async (_, _, change, ct) => { await change(ct); return true; },
+            (_, _, mode, _) => Task.FromResult(mode), () => false, () => observed);
+        Check(bridge.ReadOverlayVisibility(f.Owner, 1).Hidden, "capture A's invisible evidence");
+        observed = null;
+        var next = f.Owner with { Subject = "fixture-next" };
+        scope = (next, 2);
+        Check(!bridge.ReadOverlayVisibility(next, 2).Hidden, "B must not inherit A's hidden state");
+        observed = 3;
+        Check(bridge.ReadOverlayVisibility(next, 2).Hidden, "capture B's invisible evidence");
+        observed = null;
+        scope = (next, 3);
+        Check(!bridge.ReadOverlayVisibility(next, 3).Hidden, "a new generation must not inherit hidden state");
+        observed = 3;
+        Check(bridge.ReadOverlayVisibility(next, 3).Hidden, "capture evidence in the new generation");
+        observed = null;
+        var result = await bridge.DispatchAsync(BridgeEnvelope.Request("presence.set", "overlay-resume", 3,
+            new { schemaVersion = 1, expectedRevision = modes.Read().Revision, mode = "online" }, next));
+        Check(result.Response.Status == BridgeResponseStatuses.Ok && !bridge.ReadOverlayVisibility(next, 3).Hidden,
+            "a successful explicit online operation ends isolation even while realtime is unavailable");
+        observed = 3;
+        Check(bridge.ReadOverlayVisibility(next, 3).Hidden, "new invisible evidence isolates again");
+        observed = null;
+        scope = (null, 4);
+        Check(!bridge.ReadOverlayVisibility(next, 3).Hidden, "logout revokes the old generation");
+    }
+
+    private static async Task OverlayInvisibleDuringOnlineReceipt()
+    {
+        using var f = new Fixture();
+        using var handler = new VisibilityReceiptHandler();
+        var endpoint = new Uri("https://presence.invalid/");
+        var options = new ScmOAuthOptions("fixture-scm", endpoint, endpoint, endpoint,
+            "fixture", "fixture", "fixture", "/fixture-callback");
+        var session = new ScmOAuthSession("fixture-scm", "fixture-subject", "Fixture", "synthetic-only",
+            DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: "Fixture");
+        using var host = new ScmAccountBridgeHost(
+            new OAuthPkceClient(new ScmHttpClient(handler), new NoM04gVault(), options),
+            new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
+        var modes = new PresenceVisibilityStore(f.Root);
+        using var runtime = new AccountBridgeRuntime(host, privacy: f.Store, visibility: modes,
+            backgroundTime: new SharingTestClock());
+        await using var binding = new NativeAccountRuntimeBinding(runtime);
+        var owner = host.GameplayTimeContext!;
+        var generation = host.Generation;
+        SetM04gObservation(host, 1);
+        var online = binding.CaptureOverlayScope();
+        Check(online.AllowsOnline, "overlay starts online");
+
+        void Observe(int? status)
+        {
+            SetM04gObservation(host, status);
+            _ = host.ReadObservedPublicationVisibility(wakePublication: false);
+        }
+        handler.BeforeReceipt = () =>
+        {
+            Observe(3);
+            Observe(null);
+        };
+        Task<BridgeDispatchBatch> SetOnline(string id) => runtime.DispatchAsync(BridgeEnvelope.Request(
+            "presence.set", id, generation,
+            new { schemaVersion = 1, expectedRevision = modes.Read().Revision, mode = "online" }, owner)).AsTask();
+        var rejected = await SetOnline("overlay-online-race");
+        Check(rejected.Response.Status == BridgeResponseStatuses.Ok &&
+            rejected.Response.Payload.GetProperty("realtimeStatus").ValueKind == JsonValueKind.Null,
+            "the acknowledged preference does not restore the disconnected observation");
+        Check(!online.IsCurrent && runtime.ReadOverlayVisibility(owner, generation).Hidden &&
+            !binding.CaptureOverlayScope().AllowsOnline,
+            "the stale receipt must preserve the last explicit invisible evidence and isolate online sources");
+
+        handler.BeforeReceipt = null;
+        var accepted = await SetOnline("overlay-online-accepted");
+        Check(accepted.Response.Status == BridgeResponseStatuses.Ok &&
+            accepted.Response.Payload.GetProperty("realtimeStatus").GetInt32() == 1,
+            "a subsequent receipt without newer evidence becomes the observation");
+        Observe(null);
+        Check(binding.CaptureOverlayScope().AllowsOnline, "the accepted online receipt ends isolation");
+    }
+
+    private static async Task OverlayInvisibleReceiptMissedByLatch(bool saveFails)
+    {
+        // R5: the SCM receipt can miss the observation latch (a settings read fails first, or realtime moves on).
+        // Hiding fails closed, so the saved invisible receipt isolates online sources directly.
+        using var f = new Fixture();
+        using var handler = new VisibilityReceiptHandler { Status = 3 };
+        var endpoint = new Uri("https://presence.invalid/");
+        var options = new ScmOAuthOptions("fixture-scm", endpoint, endpoint, endpoint,
+            "fixture", "fixture", "fixture", "/fixture-callback");
+        var session = new ScmOAuthSession("fixture-scm", "fixture-subject", "Fixture", "synthetic-only",
+            DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: "Fixture");
+        using var host = new ScmAccountBridgeHost(
+            new OAuthPkceClient(new ScmHttpClient(handler), new NoM04gVault(), options),
+            new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
+        var modes = new PresenceVisibilityStore(f.Root);
+        using var runtime = new AccountBridgeRuntime(host, privacy: f.Store, visibility: modes,
+            backgroundTime: new SharingTestClock());
+        await using var binding = new NativeAccountRuntimeBinding(runtime);
+        var owner = host.GameplayTimeContext!;
+        var generation = host.Generation;
+        SetM04gObservation(host, 1);
+        _ = host.ReadObservedPublicationVisibility(wakePublication: false);
+        Check(binding.CaptureOverlayScope().AllowsOnline, "overlay starts online");
+        // realtime drops while the PUT is in flight: the receipt is not taken as the observation
+        // R6: with saveFails the settings file stays busy through the latch and the device save
+        FileStream? busy = null;
+        var settings = Path.Combine(f.Root, "sync-privacy.settings.json");
+        handler.BeforeReceipt = () =>
+        {
+            if (saveFails) busy = new FileStream(settings, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            SetM04gObservation(host, null);
+        };
+        var revision = modes.Read().Revision;
+        BridgeDispatchBatch result;
+        try
+        {
+            result = await runtime.DispatchAsync(BridgeEnvelope.Request(
+                "presence.set", "overlay-invisible-missed", generation,
+                new { schemaVersion = 1, expectedRevision = revision, mode = "invisible" }, owner)).AsTask();
+        }
+        finally { busy?.Dispose(); }
+        Check(saveFails ? result.Response.Status != BridgeResponseStatuses.Ok : result.Response.Status == BridgeResponseStatuses.Ok,
+            saveFails ? "the busy settings file fails the device save" : "the invisible preference is saved");
+        Check(runtime.ReadOverlayVisibility(owner, generation).Hidden && !binding.CaptureOverlayScope().AllowsOnline,
+            "a confirmed invisible receipt isolates online sources without waiting for the observation latch");
     }
 
     private static async Task HeartbeatInvisible(int? missing, bool failPersistence = false)
@@ -106,6 +279,11 @@ internal static partial class SharingReviewRegressionTests
             case "bridgeMode": Check(local.PublicationMode == PlayerPresenceVisibilityMode.Invisible, "mode projection"); break;
             case "bridgeSnapshot": Check(local.ReadPublicationSnapshot().Observation == 3, "snapshot projection"); break;
             case "bridgeConfirm": local.ConfirmObservedModeForExplicitSharing(f.Owner, 1); observed = null; break;
+            case "bridgeOverlay":
+                Check(local.ReadOverlayVisibility(f.Owner, 1).Hidden, "overlay hides an observed invisible account");
+                Check(observed == 3, "overlay visibility read does not capture a publication send");
+                observed = null;
+                break;
             case "bridgeDispatch":
                 var reply = await local.DispatchAsync(BridgeEnvelope.Request("presence.read", "m04f-read", 1,
                     new { schemaVersion = 1 }, f.Owner));

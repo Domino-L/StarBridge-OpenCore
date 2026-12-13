@@ -7,6 +7,23 @@ internal static class LocalPersonalProfileTests
     private static readonly BridgeAccountContext Owner = new("Test", "https://authority.invalid", "profile-owner");
     private static LocalProfileContent Content => new("测试呼号", "第一行\n第二行", 1, "none",
         [new("favorite-ships", 3, true, 0), new("hangar-summary", 3, true, 1)], null);
+    public static Task TimeZones()
+    {
+        using var fixture = new Fixture();
+        var dispatcher = new LocalPersonalProfileDispatcher(new(fixture.Root), new(fixture.Root), () => (Owner, 1));
+        var read = dispatcher.Dispatch(BridgeEnvelope.Request("personalProfile.localRead", "profile-time-zones", 1,
+            new { schemaVersion = 1 }, Owner));
+        var zones = read.Response.Payload.GetProperty("timeZones").EnumerateArray()
+            .Select(zone => zone.GetProperty("id").GetString()).ToHashSet(StringComparer.Ordinal);
+        string[] unmapped = ["Alberta Standard Time", "British Columbia Standard Time", "Kamchatka Standard Time",
+            "Manitoba Standard Time", "Mid-Atlantic Standard Time"];
+        foreach (var id in unmapped) Require(!zones.Contains(id), "Excluded unmapped zone: " + id);
+        Require(zones.Contains("UTC") || zones.Contains("Etc/UTC"), "UTC remains available.");
+        Require(zones.Contains("Tokyo Standard Time") || zones.Contains("Asia/Tokyo"), "Tokyo remains available.");
+        Require(zones.Contains("China Standard Time") || zones.Contains("Asia/Shanghai"), "Shanghai remains available.");
+        return Task.CompletedTask;
+    }
+
     public static Task Storage()
     {
         using var fixture = new Fixture();

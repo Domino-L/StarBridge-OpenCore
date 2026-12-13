@@ -18,6 +18,12 @@ import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
 import '../friends/social_layout_test.dart' show size;
 
+Finder _routeCheck(ModalRoute<dynamic> route) => find.byElementPredicate(
+  (element) => element.widget is Text &&
+      (element.widget as Text).data == '再查一次' &&
+      ModalRoute.of(element) == route,
+);
+
 void main() {
   for (final suite in InteractionSuite.values) {
     testWidgets(
@@ -151,10 +157,10 @@ void main() {
           write.completeError(TimeoutException('fixture lost receipt'));
           await tester.pumpAndSettle();
           expect(controller.trades.writeUncertain, isTrue);
-          port.tradeReadGate = read;
-          await tester.tap(find.text('刷新交易单'));
+          port.details['T1'] = read;
+          await tester.tap(_routeCheck(childRoute));
           await tester.pump();
-          expect(controller.trades.loading, isTrue);
+          expect(controller.trades.inspectingWrite, isTrue);
           await tester.tap(cancel);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 16));
@@ -162,8 +168,9 @@ void main() {
           expect(childRoute.animation!.value, inExclusiveRange(0, 1));
           expect(sheetRoute.isCurrent, isTrue);
           read.complete({
-            'rows': [port.row],
-            'total': 1,
+            ...port.row,
+            'deliveryStatus': 4,
+            'transactionStatus': 3,
           });
           await tester.pump();
           await tester.pump();
@@ -226,16 +233,17 @@ void main() {
           write.completeError(TimeoutException('fixture lost receipt'));
           await tester.pumpAndSettle();
           expect(controller.trades.writeUncertain, isTrue);
-          port.tradeReadGate = read;
-          Focus.of(tester.element(find.text('刷新交易单'))).requestFocus();
+          port.details['T1'] = read;
+          Focus.of(tester.element(_routeCheck(route))).requestFocus();
           await tester.pump();
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pump();
-          expect(controller.trades.loading, isTrue);
+          expect(controller.trades.inspectingWrite, isTrue);
           expect(route.isCurrent, isTrue);
           read.complete({
-            'rows': [port.row],
-            'total': 1,
+            ...port.row,
+            'deliveryStatus': 4,
+            'transactionStatus': 3,
           });
           await tester.pump();
           await tester.pump();

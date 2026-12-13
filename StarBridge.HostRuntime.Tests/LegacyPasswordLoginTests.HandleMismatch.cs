@@ -13,7 +13,7 @@ internal static partial class LegacyPasswordLoginTests
         using var client = new LegacyPasswordLoginClient(new Uri("https://example.invalid/"), new Store(), transport);
         string? observed = "Pilot-Alpha";
         using var host = new ScmAccountBridgeHost(
-            new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+            new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
             new ScmProfileCacheStore(), "development", () => observed, legacyPasswordLogin: client,
             lastGameIdentityCheck: () => LocalIdentityCheckState.Mismatch);
         using var runtime = new AccountBridgeRuntime(host);
@@ -71,7 +71,7 @@ internal static partial class LegacyPasswordLoginTests
         Check(host.HangarIdentity?.Identity.Handle == "Pilot_Alpha", "no read or dismissal renames the account");
         Check(transport.Calls >= 1, "synthetic authenticated preflight completed without account writes");
         using var scm = new ScmAccountBridgeHost(
-            new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+            new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
             new ScmProfileCacheStore(), "development", () => "Pilot-Alpha",
             initialSession: new ScmOAuthSession("synthetic-scm", "subject", "Synthetic", "synthetic-token",
                 DateTimeOffset.UtcNow.AddHours(1), [], GameIdentityVerified: true, GameIdentityHandle: "Pilot_Alpha"));

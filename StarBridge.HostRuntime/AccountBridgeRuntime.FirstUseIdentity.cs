@@ -12,6 +12,10 @@ public sealed partial class AccountBridgeRuntime
         !_requestRetirement.IsClosed && IsFirstUseOnlineCandidateFor(intent) && _host is ScmAccountBridgeHost scm
             ? scm.FirstUseSignInState : "contextChanged";
 
+    internal Task<bool> ProbeFirstUseOwnerAsync(FirstUseOnlineCandidateIntent intent, CancellationToken token) =>
+        !_requestRetirement.IsClosed && IsFirstUseOnlineCandidateFor(intent) && _host is ScmAccountBridgeHost scm
+            ? scm.ProbeFirstUseOwnerAsync(token) : Task.FromResult(true);
+
     internal bool IsFirstUseIdentityCurrent(FirstUseOnlineCandidateIntent intent, FirstUseScmIdentityFacts facts) =>
         !_requestRetirement.IsClosed && IsFirstUseOnlineCandidateFor(intent) &&
         _host is ScmAccountBridgeHost scm && scm.IsFirstUseIdentityCurrent(facts);

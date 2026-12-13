@@ -88,7 +88,6 @@ void main() {
                   return UserInteractionScope(
                     navigation: UserPageNavigation(),
                     port: port,
-                    messagePage: null,
                     child: Align(
                       alignment: Alignment.topLeft,
                       child: UserAvatarMenu(

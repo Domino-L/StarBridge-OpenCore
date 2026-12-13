@@ -75,6 +75,11 @@ void main() {
             tester.widget<StarBridgeNativeIconAction>(more).onActivate,
             isNull,
           );
+          final submittingLabel = tester.widget<StarBridgeNativeIconAction>(more).label;
+          final submittingText = find.descendant(
+            of: find.byType(TradeSheet, skipOffstage: false),
+            matching: find.text('提交中…', skipOffstage: false),
+          ).evaluate().length;
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pump();
@@ -117,6 +122,14 @@ void main() {
           expect(port.commands.last.$2, port.commands.first.$2);
           expect(port.writes, 2);
           expect(find.byKey(const Key('market-success-view')), findsOneWidget);
+          await tester.tap(more);
+          await tester.pumpAndSettle();
+          expect(
+            [submittingLabel, submittingText, find.text('已屏蔽').evaluate().length],
+            ['提交中…', 1, 1],
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
           Navigator.of(tester.element(find.byType(TradeSheet))).pop();
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);

@@ -178,11 +178,17 @@ Future<void> slider(WidgetTester t, String name, String source) async {
     final rect = t.getRect(f);
     await t.tapAt(Offset(rect.left + rect.width * .7, rect.center.dy));
   } else if (source == 'keyboard') {
-    t.widget<Slider>(f).focusNode!.requestFocus();
+    final control = t.widget(f);
+    final focus = switch (control) {
+      SuiteSlider(:final focusNode) => focusNode,
+      Slider(:final focusNode) => focusNode,
+      _ => throw StateError('Unexpected crop slider: ${control.runtimeType}'),
+    };
+    focus!.requestFocus();
     await t.pump();
     await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
   } else {
-    final root = t.getSemantics(find.byKey(ValueKey('crop-$name-semantics')));
+    final root = t.getSemantics(f);
     final nodes = <SemanticsNode>[];
     void collect(SemanticsNode n) {
       if (n.getSemanticsData().hasAction(SemanticsAction.decrease)) {
@@ -195,7 +201,13 @@ Future<void> slider(WidgetTester t, String name, String source) async {
     }
 
     collect(root);
-    final node = nodes.single;
+    // Standard suite: the native Slider is not its own semantics boundary,
+    // so the root holds all three crop sliders. Pick this one by its name.
+    final control = t.widget(f);
+    final label = control is Slider ? control.label : null;
+    final node = label == null
+        ? nodes.single
+        : nodes.singleWhere((n) => n.getSemanticsData().label == label);
     expect(node.getSemanticsData().hasAction(SemanticsAction.decrease), true);
     t.binding.renderViews.single.owner!.semanticsOwner!.performAction(
       node.id,
@@ -206,7 +218,13 @@ Future<void> slider(WidgetTester t, String name, String source) async {
 }
 
 double value(WidgetTester t, String name) =>
-    t.widget<Slider>(find.byKey(ValueKey('crop-$name'))).value;
+    switch (t.widget(find.byKey(ValueKey('crop-$name')))) {
+      SuiteSlider(:final value) => value,
+      Slider(:final value) => value,
+      final control => throw StateError(
+        'Unexpected crop slider: ${control.runtimeType}',
+      ),
+    };
 void main() {
   setUpAll(loadFonts);
   for (final suite in InteractionSuite.values) {
@@ -493,10 +511,13 @@ void main() {
           settle: false,
         );
         for (final name in ['size', 'horizontal', 'vertical']) {
-          expect(
-            t.widget<Slider>(find.byKey(ValueKey('crop-$name'))).onChanged,
-            isNull,
-          );
+          expect(switch (t.widget(find.byKey(ValueKey('crop-$name')))) {
+            SuiteSlider(:final onChanged) => onChanged,
+            Slider(:final onChanged) => onChanged,
+            final control => throw StateError(
+              'Unexpected crop slider: ${control.runtimeType}',
+            ),
+          }, isNull);
         }
         live.change(() {
           live.reduce = true;
@@ -611,10 +632,13 @@ void main() {
             reason: 'Original green category edge actually paints.',
           );
         }
-        Directory('build/reviews/interaction-batch3ag')
-            .createSync(recursive: true);
-        File('build/reviews/interaction-batch3ag/${suite.name}-tags.png')
-            .writeAsBytesSync(png!.buffer.asUint8List());
+        Directory(
+          Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ??
+              'build/reviews/interaction-batch3ag',
+        ).createSync(recursive: true);
+        File(
+          "${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build/reviews/interaction-batch3ag'}/${suite.name}-tags.png",
+        ).writeAsBytesSync(png!.buffer.asUint8List());
         img.dispose();
       });
       expect(t.takeException(), isNull);

@@ -6,12 +6,23 @@ import 'app_composition.dart';
 
 /// The shell's rally notice: members see a running main-fleet rally on any
 /// page, plus one desktop notification per rally.
-Widget officialFleetRallyBanner(AppComposition composition) =>
-    OfficialFleetRallyNotice(
-      controller: composition.officialFleet.rally,
-      desktop: composition.desktopNotifications,
-      alertsEnabled: () => rallyAlertsEnabled(composition),
-      alertsChanged: composition.notificationSettings.projection,
+Widget officialFleetRallyBanner(AppComposition composition, LayerLink anchor) =>
+    CompositedTransformFollower(
+      link: anchor,
+      showWhenUnlinked: false,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: OfficialFleetRallyNotice(
+            controller: composition.officialFleet.rally,
+            quiet: composition.globalQuiet,
+            desktop: composition.desktopNotifications,
+            alertsEnabled: () => rallyAlertsEnabled(composition),
+            alertsChanged: composition.notificationSettings.projection,
+          ),
+        ),
+      ),
     );
 
 /// The rally alerts switch. Null while it is not known yet (loading, or a read

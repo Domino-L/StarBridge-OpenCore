@@ -14,6 +14,7 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
 {
     public string DiagnosticTransport => "wpfCard";
     private readonly int _parentId;
+    private readonly GlobalQuietRuntime? _quiet;
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _started = new();
     private readonly LocalGamePresenceReader _game = new();
@@ -34,9 +35,10 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
         internal bool Exiting;
     }
 
-    public NativeDesktopNotificationRuntime(int parentId)
+    public NativeDesktopNotificationRuntime(int parentId, GlobalQuietRuntime? quiet = null)
     {
         _parentId = parentId;
+        _quiet = quiet;
         _celebration.Changed += CelebrationChanged;
         _thread = new Thread(Run) { IsBackground = true, Name = "StarBridge.DesktopReminders" };
         _thread.SetApartmentState(ApartmentState.STA); _thread.Start();
@@ -119,6 +121,11 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
 
     private bool Allowed(DesktopNotification notice)
     {
+        if (!notice.AllowsGlobalQuiet(_quiet))
+        {
+            _lastSuppression = "do-not-disturb";
+            return false;
+        }
         if (notice.GameStartupHint is {} hint) {
             var game = GetForegroundWindow();
             return notice.IsCurrent() && DesktopNotificationEnvironment.CanPresentAchievement() && game != IntPtr.Zero &&
@@ -175,16 +182,24 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
             _game.ReadCurrentState(), DesktopNotificationEnvironment.ReadNotificationModeReason()) } }
         : notice;
 
-    private async Task<bool> ShowAsync(DesktopNotification notice, CancellationToken token = default)
+    private async Task<bool> ShowAsync(DesktopNotification notice, CancellationToken token = default,
+        Action? deferIfSuppressed = null)
     {
-        if (_celebration.IsActive) { QueueDuringCelebration(notice); return false; }
+        void DeferForCelebration()
+        {
+            if (notice.DeferWhileSuppressed) deferIfSuppressed?.Invoke();
+            else QueueDuringCelebration(notice);
+        }
+
+        if (_celebration.IsActive) { DeferForCelebration(); return false; }
         using var authorization = CancellationTokenSource.CreateLinkedTokenSource(token);
         authorization.CancelAfter(TimeSpan.FromSeconds(3));
         if (!await notice.CanPresentAsync(authorization.Token)) { notice.ReportDiagnostic("expired"); return false; }
         if (_disposed || !notice.IsCurrent()) return false;
-        if (_celebration.IsActive) { QueueDuringCelebration(notice); return false; }
+        if (_celebration.IsActive) { DeferForCelebration(); return false; }
         if (_visible.Count >= 3) {
-            if (_pending.Count < 12) { _pending.Enqueue(notice); notice.ReportDiagnostic("queued"); }
+            if (notice.DeferWhileSuppressed) deferIfSuppressed?.Invoke();
+            else if (_pending.Count < 12) { _pending.Enqueue(notice); notice.ReportDiagnostic("queued"); }
             return false;
         }
         if (notice.PresentUntil is {} until && DateTimeOffset.UtcNow > until) { notice.ReportDiagnostic("expired"); return false; }
@@ -236,8 +251,17 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
             new WindowInteropHelper(window).EnsureHandle();
             Place(entry, entry.Area, _visible.Count - 1);
             if (!notice.IsCurrent()) { notice.ReportDiagnostic("expired"); Remove(entry); return false; }
-            if (!Allowed(notice)) { notice.ReportDiagnostic(DesktopNotificationEnvironment.UserReason(_lastSuppression)); Remove(entry); return false; }
-            window.Show();
+            if (!Allowed(notice)) {
+                notice.ReportDiagnostic(DesktopNotificationEnvironment.UserReason(_lastSuppression));
+                Remove(entry);
+                if (notice.GlobalQuietSummaryGeneration is not null || notice.AllowsGlobalQuiet(_quiet)) deferIfSuppressed?.Invoke();
+                return false;
+            }
+            if (!DesktopNotificationPresentation.TryShow(notice, window.Show)) {
+                notice.ReportDiagnostic("expired");
+                Remove(entry);
+                return false;
+            }
             entry.LastTick = Stopwatch.GetTimestamp();
             notice.ReportDiagnostic("windowShown");
             Place(entry, entry.Area, _visible.Count - 1);
@@ -349,6 +373,14 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
     private async Task TickAsync()
     {
         var now = Stopwatch.GetTimestamp();
+        if (_quiet?.IsQuiet == true)
+        {
+            for (var remaining = _pending.Count; remaining > 0 && _pending.TryDequeue(out var notice); remaining--)
+            {
+                if (notice.GlobalQuietSummaryGeneration is not null || notice.AllowsGlobalQuiet(_quiet)) _pending.Enqueue(notice);
+                else notice.ReportDiagnostic("doNotDisturb");
+            }
+        }
         if (_celebration.IsActive) PauseForCelebration();
         if (_celebrationPaused)
         {
@@ -367,9 +399,10 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
                 e.LastTick = now;
                 if (_visible.Any(other => other != e && other.Window.IsVisible)) continue;
                 using var authorization = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                if (await e.Notice.CanPresentAsync(authorization.Token) && !_disposed && _visible.Contains(e) && !_celebration.IsActive &&
-                    DesktopCelebrationDeferral.Current(e.Notice, DateTimeOffset.UtcNow) && Allowed(e.Notice)) e.Window.Show();
-                else Remove(e);
+                var canRestore = await e.Notice.CanPresentAsync(authorization.Token) && !_disposed &&
+                    _visible.Contains(e) && !_celebration.IsActive &&
+                    DesktopCelebrationDeferral.Current(e.Notice, DateTimeOffset.UtcNow) && Allowed(e.Notice);
+                if (!canRestore || !DesktopNotificationPresentation.TryShow(e.Notice, e.Window.Show)) Remove(e);
                 continue;
             }
             // Each card owns its display interval. Dispatcher time spent before
@@ -396,12 +429,11 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
                     replacement.Remaining = trade || remaining < replacement.Remaining ? remaining : replacement.Remaining;
             }
         }
-        while (DesktopCelebrationDeferral.CanDrain(_celebration, _visible.Count, _serialAfterCelebration) && _pending.TryDequeue(out var queued)) {
-            var next = PrepareTrade(queued);
-            if (!next.IsCurrent()) next.ReportDiagnostic("expired");
-            else if (!Allowed(next)) next.ReportDiagnostic(DesktopNotificationEnvironment.UserReason(_lastSuppression));
-            else await ShowAsync(next);
-        }
+        await DesktopNotificationQueue.DrainAsync(_pending,
+            () => DesktopCelebrationDeferral.CanDrain(_celebration, _visible.Count, _serialAfterCelebration),
+            next => Allowed(PrepareTrade(next)),
+            () => DesktopNotificationEnvironment.UserReason(_lastSuppression),
+            (next, defer) => ShowAsync(PrepareTrade(next), deferIfSuppressed: defer));
         if (_visible.Count == 0 && _pending.Count == 0) _serialAfterCelebration = false;
     }
     private void Run()

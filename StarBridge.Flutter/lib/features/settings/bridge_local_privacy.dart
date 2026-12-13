@@ -18,6 +18,7 @@ import 'official_runtime_privacy_port.dart';
 final class BridgeLocalPrivacy
     implements
         LocalPrivacyPort,
+        GuardedLocalPrivacyPort,
         LocationConfidencePrivacyPort,
         PrivacyPublicationPort,
         PrivacyPublicationChangePort,
@@ -222,7 +223,12 @@ final class BridgeLocalPrivacy
   final _invalidations = StreamController<void>.broadcast();
   final _random = Random.secure();
   _PrivacyLease? _lease;
-  ({String settings, String operation})? _pending;
+  ({
+    String settings,
+    ({int revision, int receipt})? publicationGuard,
+    String operation,
+  })?
+  _pending;
   int _epoch = 0;
   bool _closed = false;
   bool _saving = false;
@@ -329,11 +335,12 @@ final class BridgeLocalPrivacy
       'status' => 'privacy.publicationStatus',
       'apply' => 'privacy.applyPublication',
       'applyPreservingPause' => 'privacy.applyPublication',
+      // D563: switch on an account never asked about sharing; keeps a pause.
+      'applyGrantingUnasked' => 'privacy.applyPublication',
       'stop' => 'privacy.stopPublication',
       _ => throw ArgumentError.value(action),
     };
-    if ((action == 'apply' || action == 'applyPreservingPause') &&
-        revision != lease.revision) {
+    if (action.startsWith('apply') && revision != lease.revision) {
       throw const BridgeClientException('privacy_local.refresh_required');
     }
     final account = await _account();
@@ -348,9 +355,9 @@ final class BridgeLocalPrivacy
       accountContext: lease.owner,
       payload: {
         'schemaVersion': 1,
-        if (action == 'apply' || action == 'applyPreservingPause')
-          'expectedRevision': revision,
+        if (action.startsWith('apply')) 'expectedRevision': revision,
         if (action == 'applyPreservingPause') 'preservePause': true,
+        if (action == 'applyGrantingUnasked') 'grantUnasked': true,
         if (action == 'applyPreservingPause' && firstOfficialDefault)
           'firstOfficialDefault': true,
       },
@@ -373,18 +380,26 @@ final class BridgeLocalPrivacy
           'reconnecting',
         }.contains(body['state']) ||
         (body['appliedRevision'] != null && body['appliedRevision'] is! int) ||
+        (body['guardReceipt'] != null && body['guardReceipt'] is! int) ||
         (body['errorCode'] != null &&
             (body['errorCode'] is! String ||
                 (body['errorCode'] as String).length > 128)) ||
         (body['firstUseRequired'] != null &&
-            body['firstUseRequired'] is! bool)) {
+            body['firstUseRequired'] is! bool) ||
+        (body['consentUnasked'] != null && body['consentUnasked'] is! bool) ||
+        (body['consentGranted'] != null && body['consentGranted'] is! bool) ||
+        (body['grantBlocked'] != null && body['grantBlocked'] is! bool)) {
       throw const FormatException('Unconfirmed publication status.');
     }
-    return PrivacyPublicationView(
+    return BridgePrivacyPublicationView(
       body['state'] as String,
       revision: body['appliedRevision'] as int?,
+      guardReceipt: body['guardReceipt'] as int?,
       firstUseRequired: body['firstUseRequired'] as bool?,
       errorCode: body['errorCode'] as String?,
+      consentUnasked: body['consentUnasked'] as bool?,
+      consentGranted: body['consentGranted'] as bool?,
+      grantBlocked: body['grantBlocked'] as bool?,
     );
   }
 
@@ -417,7 +432,31 @@ final class BridgeLocalPrivacy
   }
 
   @override
-  Future<LocalPrivacySnapshot> save(LocalPrivacySettings settings) async {
+  Future<LocalPrivacySnapshot> save(LocalPrivacySettings settings) =>
+      _save(settings);
+
+  @override
+  Future<LocalPrivacySnapshot> saveExpectingPublication(
+    LocalPrivacySettings settings, {
+    required int publicationRevision,
+    int? publicationReceipt,
+  }) async {
+    if (publicationReceipt == null) {
+      throw const BridgeClientException('privacy_local.publication_changed');
+    }
+    return _save(
+      settings,
+      publicationGuard: (
+        revision: publicationRevision,
+        receipt: publicationReceipt,
+      ),
+    );
+  }
+
+  Future<LocalPrivacySnapshot> _save(
+    LocalPrivacySettings settings, {
+    ({int revision, int receipt})? publicationGuard,
+  }) async {
     _requireAvailable();
     if (settings.hideLowConfidenceLocation != null &&
         !locationConfidenceSupported) {
@@ -438,9 +477,11 @@ final class BridgeLocalPrivacy
         throw const BridgeClientException('privacy_local.account_changed');
       }
       final encoded = jsonEncode(settings.toJson());
-      if (_pending?.settings != encoded) {
+      if (_pending?.settings != encoded ||
+          _pending?.publicationGuard != publicationGuard) {
         _pending = (
           settings: encoded,
+          publicationGuard: publicationGuard,
           operation: List.generate(
             16,
             (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
@@ -456,6 +497,12 @@ final class BridgeLocalPrivacy
           'expectedRevision': lease.revision,
           'operationId': operation,
           'settings': settings.toJson(),
+          if (publicationGuard != null)
+            'expectedPublication': {
+              'applied': true,
+              'revision': publicationGuard.revision,
+              'receipt': publicationGuard.receipt,
+            },
         },
       );
       _requireCurrent(lease.epoch, lease.generation);
@@ -574,6 +621,21 @@ final class BridgeLocalPrivacy
       a?.environment == b.environment &&
       a?.authority == b.authority &&
       a?.subject == b.subject;
+}
+
+final class BridgePrivacyPublicationView extends PrivacyPublicationView {
+  const BridgePrivacyPublicationView(
+    super.state, {
+    super.revision,
+    super.firstUseRequired,
+    super.errorCode,
+    super.consentUnasked,
+    super.consentGranted,
+    super.grantBlocked,
+    this.guardReceipt,
+  });
+
+  final int? guardReceipt;
 }
 
 final class _PrivacyLease {

@@ -28,7 +28,8 @@ final class OfficialFleetRally {
   });
 
   final String rallyId, text, state;
-  final int minutes, coming, cannot, pending;
+  final int minutes, coming, cannot;
+  final int? pending;
   final DateTime startedAt, expiresAt;
   final OfficialFleetRallyAnswer? answer;
 
@@ -60,7 +61,7 @@ final class OfficialFleetRally {
         value['expiresAt'] is! String ||
         value['coming'] is! int ||
         value['cannot'] is! int ||
-        value['pending'] is! int ||
+        !value.containsKey('pending') ||
         !const {'active', 'ended', 'expired'}.contains(value['state'])) {
       throw const FormatException('Invalid rally');
     }
@@ -70,10 +71,11 @@ final class OfficialFleetRally {
       'cannot' => OfficialFleetRallyAnswer.cannot,
       _ => throw const FormatException('Invalid rally answer'),
     };
-    final counts = [value['coming'], value['cannot'], value['pending']];
+    final pending = value['pending'];
+    final counts = [value['coming'], value['cannot'], ?pending];
     if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(value['rallyId'] as String) ||
         !const {15, 30, 60}.contains(value['minutes']) ||
-        counts.any((count) => (count as int) < 0)) {
+        counts.any((count) => count is! int || count < 0)) {
       throw const FormatException('Invalid rally');
     }
     return OfficialFleetRally(
@@ -85,7 +87,7 @@ final class OfficialFleetRally {
       state: value['state'] as String,
       coming: value['coming'] as int,
       cannot: value['cannot'] as int,
-      pending: value['pending'] as int,
+      pending: pending as int?,
       answer: answer,
       starterName: starter is Map ? starter['displayName'] as String? : null,
       startedBySelf: starter is Map && starter['isSelf'] == true,
@@ -95,17 +97,25 @@ final class OfficialFleetRally {
 
 @immutable
 final class OfficialFleetRallySnapshot {
-  const OfficialFleetRallySnapshot({required this.onlineCount, this.rally});
+  const OfficialFleetRallySnapshot({
+    required this.onlineCount,
+    this.rally,
+    this.viewerOnline = true,
+  });
   final int onlineCount;
   final OfficialFleetRally? rally;
+  final bool viewerOnline;
 
   static OfficialFleetRallySnapshot parse(Map<String, Object?> row) {
-    if (row['schemaVersion'] != 1 || row['onlineCount'] is! int) {
+    if (row['schemaVersion'] != 1 ||
+        row['onlineCount'] is! int ||
+        row.containsKey('viewerOnline') && row['viewerOnline'] is! bool) {
       throw const FormatException('Invalid rally state');
     }
     final rally = row['rally'];
     return OfficialFleetRallySnapshot(
       onlineCount: row['onlineCount'] as int,
+      viewerOnline: row['viewerOnline'] == true,
       rally: rally == null ? null : OfficialFleetRally.parse(rally),
     );
   }
@@ -327,6 +337,7 @@ final class BridgeOfficialFleetRallyPort implements OfficialFleetRallyPort {
 /// every [interval] while bound to a fleet (the same cadence as the fleet's
 /// own refresh), so a rally reaches members within that time on any page. That
 /// read also counts the viewer as online, so it stays even with [wake] pushes.
+/// Only the in-game menu's own module pauses it while its page is hidden.
 class OfficialFleetRallyController extends ChangeNotifier {
   OfficialFleetRallyController(
     this.port, {
@@ -350,6 +361,21 @@ class OfficialFleetRallyController extends ChangeNotifier {
   String? _source;
   String? _fleetName;
   Timer? _timer;
+  bool _visible = true;
+
+  void setVisible(bool visible) {
+    if (_disposed || _visible == visible) return;
+    _visible = visible;
+    _timer?.cancel();
+    _timer = null;
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
+    if (visible && _source != null && port.available) {
+      _timer = Timer.periodic(interval, (_) => unawaited(refresh()));
+      unawaited(refresh(eligibility: true));
+    }
+  }
+
   int _epoch = 0;
   bool _reading = false, _disposed = false, _busy = false;
 
@@ -376,19 +402,33 @@ class OfficialFleetRallyController extends ChangeNotifier {
   /// The rally to show in the page strip while it runs or just closed.
   OfficialFleetRally? get current => _snapshot?.rally;
 
+  String? activeFleetForRally(String? ref) {
+    final rally = current;
+    if (rally == null || rally.rallyId != ref || !rally.activeAt(now())) {
+      return null;
+    }
+    return sourceRef;
+  }
+
   /// An active rally this member has neither answered nor dismissed. The
   /// owner never gets their own rally as a prompt.
   OfficialFleetRally? get prompt {
     final rally = current;
     if (rally == null ||
-        !rally.activeAt(_now()) ||
+        !canRespond ||
         rally.answer != null ||
-        _eligibility.canStart ||
         _dismissed.contains(rally.rallyId)) {
       return null;
     }
     return rally;
   }
+
+  bool get canRespond =>
+      !_disposed &&
+      _snapshot?.viewerOnline == true &&
+      _countedOnline() &&
+      !_eligibility.canStart &&
+      current?.activeAt(_now()) == true;
 
   /// The prompt that may alert (Windows notification, taskbar). A rally first
   /// read while this client was invisible or offline stays quiet even after it
@@ -423,14 +463,14 @@ class OfficialFleetRallyController extends ChangeNotifier {
     _lastRead = null;
     notifyListeners();
     // No Host support means no rally at all, and no idle timer either.
-    if (sourceRef == null || !port.available) return;
+    if (sourceRef == null || !port.available || !_visible) return;
     _timer = Timer.periodic(interval, (_) => unawaited(refresh()));
     unawaited(refresh(eligibility: true));
   }
 
   /// Something changed in this fleet: read soon instead of at the next tick.
   void wake() {
-    if (_disposed || _source == null || _wakeTimer != null) return;
+    if (_disposed || !_visible || _source == null || _wakeTimer != null) return;
     if (_reading) {
       _wakeDue = true;
       return;
@@ -454,7 +494,13 @@ class OfficialFleetRallyController extends ChangeNotifier {
     // A rights question asked during a read, or lost to a failed one, is
     // answered by the next read rather than dropped.
     _eligibilityDue |= eligibility;
-    if (_disposed || source == null || _reading || !port.available) return;
+    if (_disposed ||
+        !_visible ||
+        source == null ||
+        _reading ||
+        !port.available) {
+      return;
+    }
     final askRights = _eligibilityDue;
     _eligibilityDue = false;
     _reading = true;
@@ -467,7 +513,10 @@ class OfficialFleetRallyController extends ChangeNotifier {
       // Record a quiet (invisible/offline) sighting before anything else can
       // fail, so a later eligibility miss cannot make it alert after all.
       final rally = snapshot.rally;
-      if (!online && rally != null) _quiet.add(rally.rallyId);
+      if ((!snapshot.viewerOnline || !online || !_countedOnline()) &&
+          rally != null) {
+        _quiet.add(rally.rallyId);
+      }
       OfficialFleetRallyEligibility? rights;
       try {
         if (askRights) rights = await port.eligibility(source);
@@ -516,11 +565,12 @@ class OfficialFleetRallyController extends ChangeNotifier {
   Future<String?> respond(OfficialFleetRallyAnswer answer) {
     final rally = current;
     if (rally == null) return Future.value('conflict');
+    if (!canRespond) return Future.value('notAllowed');
     _dismissed.add(rally.rallyId);
     return _write((source) => port.respond(source, rally.rallyId, answer));
   }
 
-  /// A hotkey answer (Ctrl+Alt+Y / Ctrl+Alt+N) counts only for the rally this
+  /// A configured rally hotkey answer counts only for the rally this
   /// member is being asked about right now; a stale or foreign id is ignored.
   Future<String?> respondFromHotkey(
     String rallyId,

@@ -2,21 +2,17 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using StarBridge.HostRuntime;
+using StarBridge.HostRuntime.Lifecycle;
 using StarBridge.HostRuntime.Updates;
+using StarBridge.NativeBridge;
 
 internal static class FlutterInstallerDownloadTests
 {
     internal static async Task Verify()
     {
-        using var rsa = RSA.Create(2048);
-        var bytes = Encoding.UTF8.GetBytes("inert fixture, never executed");
-        var manifest = new FlutterInstallerUpdateSource.Manifest("flutter", "windows-x64", "inno-setup",
-            "0.7.1", "https://example.invalid/installer.exe", Convert.ToHexString(SHA256.HashData(bytes)), "fixture", "fixture", "");
-        manifest = manifest with { Signature = Convert.ToBase64String(rsa.SignData(
-            Encoding.UTF8.GetBytes(FlutterInstallerUpdateSource.BuildPayload(manifest)), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
-        var handler = new DownloadHandler(JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web)), bytes);
-        using var source = new FlutterInstallerUpdateSource(new Uri("https://example.invalid/manifest.json"), "windows-x64", "0.7.0+1",
-            new Dictionary<string, string> { ["fixture"] = rsa.ToXmlString(false) }, handler);
+        var (source, handler, bytes) = CreateSource();
+        using var sourceLifetime = source;
         var root = Path.Combine(Path.GetTempPath(), "starbridge-installer-download-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var untouched = Path.Combine(root, "unrelated.txt");
@@ -107,6 +103,107 @@ internal static class FlutterInstallerDownloadTests
                 "Failed download remained or unrelated data was changed.");
         }
         finally { Directory.Delete(root, recursive: true); } // Only newly-created TEMP test root.
+    }
+
+    internal static async Task VerifyPreparationDiagnostics()
+    {
+        var root = Directory.CreateTempSubdirectory("starbridge-prepare-diagnostics-").FullName;
+        var priorRoot = HostDataRoot.CurrentRoot;
+        HostDataRoot.UsePreparedRoot(root);
+        try {
+            var (source, handler, bytes) = CreateSource();
+            using var sourceLifetime = source;
+            Require((await source.CheckForUpdateAsync()).Status == "available", "Missing diagnostic test offer.");
+            const string localPath = @"C:\private\update.exe";
+            const string url = "https://example.invalid/private-updates";
+            const string tokenMarker = "Bearer fixture-token-shaped-text";
+            const string privateMessage = localPath + " " + url + " " + tokenMarker;
+            var installRoot = Directory.CreateDirectory(Path.Combine(root, "client")).FullName;
+            var incomplete = Directory.CreateDirectory(Path.Combine(root, InstalledUpdateFiles.Prefix + Guid.NewGuid().ToString("N"))).FullName;
+            var orphanState = Path.Combine(incomplete, "installed-state.json");
+            File.WriteAllText(orphanState, "{}");
+            var registrationFails = true;
+            var publisherFails = false;
+
+            async Task<string> Stage(string version, Action<FlutterUpdateProgress>? progress, CancellationToken token,
+                FlutterUpdatePreparationDiagnostics? diagnostics)
+            {
+                diagnostics!.Step = "registration";
+                if (registrationFails) throw new IOException(privateMessage);
+                var workspace = FlutterInstalledUpdateInstallation.CreatePreparationWorkspace(installRoot, diagnostics: diagnostics);
+                try {
+                    using var artifact = await source.DownloadAsync(workspace, version, (_, _, _) => publisherFails
+                        ? throw new InvalidDataException(privateMessage) : Task.CompletedTask, progress, token, diagnostics);
+                    return artifact.Path;
+                }
+                finally { FlutterInstalledUpdateInstallation.DeleteOwnedWorkspace(installRoot, workspace); }
+            }
+
+            var admitted = true;
+            using var dispatcher = new FlutterUpdateBridgeDispatcher(null, () => "0.7.0", () => 1,
+                installation: new FlutterUpdateInstallation(Stage, (_, _) => throw new Exception("Unexpected handoff.")),
+                network: new DeviceNetworkAdmission(() => admitted));
+            const string requestId = "diagnostic-fixture";
+            var request = BridgeEnvelope.Request(FlutterUpdateBridgeDispatcher.PrepareRequestName, requestId, 1,
+                new { schemaVersion = 1, version = "0.7.1" });
+            var log = Path.Combine(root, "scm-auth-diagnostics.log");
+            var count = 0;
+            async Task Check(string step, string type, int? status = null, CancellationToken cancellation = default,
+                BridgeEnvelope? input = null)
+            {
+                var result = (await dispatcher.DispatchAsync(input ?? request, cancellation)).Response;
+                Require(result.Status == (cancellation.IsCancellationRequested ? "cancelled" : "error") &&
+                    (cancellation.IsCancellationRequested || result.Error?.Code == "applicationUpdates.unavailable"), "Prepare response changed.");
+                var lines = File.ReadAllLines(log);
+                var expected = $" step=applicationUpdates.prepare.{step} outcome=failed exceptionType={type}";
+                if (status is not null) expected += $" status={status}";
+                Require(lines.Length == ++count && lines[^1].EndsWith(expected, StringComparison.Ordinal),
+                    "Prepare did not emit exactly one diagnostic with the expected step, type and status.");
+                Require(lines.All(line => !line.Contains(localPath) && !line.Contains(url) &&
+                    !line.Contains(tokenMarker) && !line.Contains(requestId)), "Prepare logged private request data.");
+            }
+
+            await Check("request", nameof(InvalidOperationException), input: request with { SessionGeneration = 2 });
+            admitted = false;
+            await Check("admission", nameof(InvalidOperationException));
+            admitted = true;
+            await Check("registration", nameof(IOException));
+            registrationFails = false;
+            await Check("prune", nameof(IOException));
+            File.Delete(orphanState);
+            Directory.Delete(incomplete);
+            handler.DownloadStatus = HttpStatusCode.ServiceUnavailable;
+            await Check("download", nameof(HttpRequestException), 503);
+            await Check("download", nameof(HttpRequestException), 503);
+            handler.DownloadStatus = HttpStatusCode.OK;
+            handler.Bytes = bytes.Select(b => (byte)(b ^ 1)).ToArray();
+            await Check("integrity", nameof(InvalidDataException));
+            handler.Bytes = bytes;
+            publisherFails = true;
+            await Check("publisher", nameof(InvalidDataException));
+            publisherFails = false;
+            await Check("cancelled", nameof(OperationCanceledException), cancellation: new CancellationToken(true));
+            Require((await dispatcher.DispatchAsync(request)).Response.Status == "ok" &&
+                File.ReadAllLines(log).Length == count, "Successful preparation wrote a failure diagnostic.");
+        }
+        finally {
+            HostDataRoot.UsePreparedRoot(priorRoot);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static (FlutterInstallerUpdateSource Source, DownloadHandler Handler, byte[] Bytes) CreateSource()
+    {
+        using var rsa = RSA.Create(2048);
+        var bytes = Encoding.UTF8.GetBytes("inert fixture, never executed");
+        var manifest = new FlutterInstallerUpdateSource.Manifest("flutter", "windows-x64", "inno-setup",
+            "0.7.1", "https://example.invalid/installer.exe", Convert.ToHexString(SHA256.HashData(bytes)), "fixture", "fixture", "");
+        manifest = manifest with { Signature = Convert.ToBase64String(rsa.SignData(
+            Encoding.UTF8.GetBytes(FlutterInstallerUpdateSource.BuildPayload(manifest)), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
+        var handler = new DownloadHandler(JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web)), bytes);
+        var source = new FlutterInstallerUpdateSource(new Uri("https://example.invalid/manifest.json"), "windows-x64", "0.7.0+1",
+            new Dictionary<string, string> { ["fixture"] = rsa.ToXmlString(false) }, handler);
+        return (source, handler, bytes);
     }
 
     private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }

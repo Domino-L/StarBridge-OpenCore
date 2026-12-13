@@ -74,10 +74,18 @@ internal static class GuideStateTests
         Check((await Read()).GetProperty("checklist").GetProperty("done").GetArrayLength() == 16, "16 done accepted");
         await Reject("{\"ops\":[{\"op\":\"resetSeen\"},{\"op\":\"markDone\",\"id\":\"overflow\"}]}");
         scope = new("profile-b", 2, 2);
-        Check(!(await Read()).GetProperty("eligible").GetBoolean() && (await Read()).GetProperty("seen").GetArrayLength() == 0, "second profile independent");
-        await Update("{\"op\":\"markSeen\",\"id\":\"tip.other\"}");
+        var online = await Read();
+        Check(!online.GetProperty("eligible").GetBoolean() &&
+            online.GetProperty("checklist").GetProperty("done").GetArrayLength() == 0 &&
+            online.GetProperty("seen").GetArrayLength() == 64,
+            "login retains device presentation history and isolates the other profile checklist");
         scope = new("profile-a", 3, 3);
-        Check((await Read()).GetProperty("seen").GetArrayLength() == 64 && (await Read()).GetProperty("eligible").GetBoolean(), "switch back restores first profile");
+        Check((await Read()).GetProperty("seen").GetArrayLength() == 64 && (await Read()).GetProperty("eligible").GetBoolean(),
+            "logout retains device presentation history and restores the local checklist");
+        await Update("{\"op\":\"resetSeen\"}");
+        scope = new("profile-b", 4, 4);
+        Check((await Read()).GetProperty("seen").GetArrayLength() == 0, "reset crosses profile transitions");
+        scope = new("profile-a", 5, 5);
         Check(new FileInfo(path).Length <= 8192 && Path.GetFileNameWithoutExtension(path).Length == 64, "bounded hashed storage");
         foreach (var corrupt in new[] { "broken", "{}", "{\"schemaVersion\":1,\"eligible\":true,\"seen\":[],\"checklist\":null}",
             "{\"schemaVersion\":1,\"eligible\":true,\"seen\":[],\"checklist\":{\"collapsed\":false,\"dismissed\":false,\"celebrated\":false,\"done\":[]},\"extra\":0}", new string('x', 8193) })

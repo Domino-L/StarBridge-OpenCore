@@ -278,19 +278,13 @@ void main() {
           final exposed = exposedNodes(t)
               .map((node) => node.getSemanticsData().label)
               .toList();
-          for (final statusKey in [
-            'account-app-presence',
-            'account-game-presence',
-          ]) {
-            final status = t.widget<Text>(_target(statusKey)).data!;
-            expect(status, isNotEmpty);
-            expect(
-              exposed.any((label) => label.contains(status)),
-              isTrue,
-              reason:
-                  'Existing opened account header must expose $statusKey: $status',
-            );
-          }
+          final status = t.widget<Text>(_target('profile-card-status')).data!;
+          expect(status, isNotEmpty);
+          expect(
+            exposed.any((label) => label.contains(status)),
+            isTrue,
+            reason: 'Opened account header must expose its status: $status',
+          );
           expect(
             probe.commands,
             isEmpty,

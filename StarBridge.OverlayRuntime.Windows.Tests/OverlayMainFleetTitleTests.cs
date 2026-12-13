@@ -17,9 +17,9 @@ internal static class OverlayMainFleetTitleTests
             ("ordinary community events keep the local server", () => PrimaryServerEvent(false, true)),
             ("hidden self server", () => Overview(true, "InGame", "", PlayerPresenceKind.InGame, "No server region data", "In game 1 / 1")),
             ("projected self server", () => Overview(true, "InGame", "EU", PlayerPresenceKind.InGame, "EU · 1", "In game 1 / 1")),
-            ("projected app presence", () => Overview(true, "AppOnline", "", PlayerPresenceKind.InGame, "No one is in game", "In game 0 / 1")),
-            ("projected offline presence", () => Overview(true, "Offline", "", PlayerPresenceKind.InGame, "No one is in game", "In game 0 / 0")),
-            ("local app presence cannot override shared", () => Overview(true, "InGame", "EU", PlayerPresenceKind.AppOnline, "EU · 1", "In game 1 / 1")),
+            ("local game presence supersedes shared app presence", () => Overview(true, "AppOnline", "", PlayerPresenceKind.InGame, "No server region data", "In game 1 / 1")),
+            ("local game presence supersedes shared offline presence", () => Overview(true, "Offline", "", PlayerPresenceKind.InGame, "No server region data", "In game 1 / 1")),
+            ("local app presence supersedes shared game presence in totals", () => Overview(true, "InGame", "EU", PlayerPresenceKind.AppOnline, "EU · 1", "In game 0 / 1")),
             ("ordinary community keeps local self", () => Overview(false, "AppOnline", "EU", PlayerPresenceKind.InGame, "US · 1", "In game 1 / 1"))
         };
         var failed = 0;

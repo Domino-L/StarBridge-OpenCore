@@ -19,6 +19,8 @@ import 'menu_shortcut_summary_state.dart';
 import 'overlay_shortcut_summary.dart';
 import 'menu_browser_resume_card.dart';
 import 'menu_screenshot_directory_card.dart';
+import 'menu_external_browser_mode_field.dart';
+import '../../platform/window/menu_external_browser_preferences.dart';
 
 class MenuOverlaySettings extends StatefulWidget {
   const MenuOverlaySettings({required this.preview, this.draft, super.key});
@@ -35,10 +37,31 @@ class _MenuOverlaySettingsState extends State<MenuOverlaySettings> {
   MenuSettingsDraft? _owned;
   MenuShortcutSummaryState? _shortcuts;
   MenuSettingsDraft? get draft => widget.draft ?? _owned;
+  MenuSettingsDraft? _watched;
+  MenuAdditionalSettingsDraft? _seenAdditional;
   @override
   void initState() {
     super.initState();
     _bind();
+  }
+
+  // Rebuild only when a session change swaps the additional draft. Listening
+  // to every draft notification would mark this page dirty while descendants
+  // are still building.
+  void _watch() {
+    final next = draft;
+    if (identical(next, _watched)) return;
+    _watched?.removeListener(_additionalSwapped);
+    _watched = next;
+    _seenAdditional = next?.additional;
+    next?.addListener(_additionalSwapped);
+  }
+
+  void _additionalSwapped() {
+    final current = _watched?.additional;
+    if (!mounted || identical(current, _seenAdditional)) return;
+    _seenAdditional = current;
+    setState(() {});
   }
 
   void _bind() {
@@ -51,25 +74,14 @@ class _MenuOverlaySettingsState extends State<MenuOverlaySettings> {
     if (draft case final value?) {
       if (value.additional == null) {
         value.attachAdditional(
-          MenuAdditionalSettingsDraft(
-            shortcutPort: switch (widget.preview) {
-              MenuShortcutSettingsProvider p => p.shortcutSettings,
-              _ => null,
-            },
-            resumePort: switch (widget.preview) {
-              MenuBrowserResumeProvider p => p.browserResume,
-              _ => null,
-            },
-            directoryPort: switch (widget.preview) {
-              MenuScreenshotDirectoryProvider p => p.screenshotDirectory,
-              _ => null,
-            },
-          ),
+          MenuAdditionalSettingsDraft.fromPreview(widget.preview),
         );
         value.additional!.reload();
       }
+      _watch();
       return;
     }
+    _watch();
     if (widget.preview case MenuShortcutSettingsProvider provider) {
       final port = provider.shortcutSettings;
       if (port != null) {
@@ -97,6 +109,8 @@ class _MenuOverlaySettingsState extends State<MenuOverlaySettings> {
 
   @override
   void dispose() {
+    _watched?.removeListener(_additionalSwapped);
+    _watched = null;
     _owned?.dispose();
     _shortcuts?.dispose();
     super.dispose();
@@ -145,6 +159,10 @@ class _MenuOverlaySettingsState extends State<MenuOverlaySettings> {
       MenuScreenshotDirectoryProvider p => p.screenshotDirectory,
       _ => null,
     };
+    final externalBrowser = switch (port) {
+      MenuExternalBrowserProvider p => p.externalBrowser,
+      _ => null,
+    };
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
@@ -178,12 +196,16 @@ class _MenuOverlaySettingsState extends State<MenuOverlaySettings> {
                   if (draft?.additional case final extra?)
                     ListenableBuilder(
                       listenable: extra,
-                      builder: (context, _) => OverlayShortcutSummary(
-                        key: const Key('menu-header-shortcut'),
-                        binding: extra.savedShortcut?.binding,
-                        enabled: extra.savedShortcut?.enabled ?? true,
-                        state: extra.savedShortcut?.state ?? 'unavailable',
-                      ),
+                      builder: (context, _) =>
+                          extra.sessionUnavailable(MenuAdditionalItem.shortcut)
+                          ? Text(strings.text('menu.workspace.signInRequired'))
+                          : OverlayShortcutSummary(
+                              key: const Key('menu-header-shortcut'),
+                              binding: extra.savedShortcut?.binding,
+                              enabled: extra.savedShortcut?.enabled ?? true,
+                              state:
+                                  extra.savedShortcut?.state ?? 'unavailable',
+                            ),
                     ),
                   OverlaySettingsCommandFeedback(
                     owner: _openOwner,
@@ -234,6 +256,9 @@ class _MenuOverlaySettingsState extends State<MenuOverlaySettings> {
                 screenshotDirectory: value.additional?.directoryPort == null
                     ? null
                     : MenuAdditionalDirectoryEditor(draft: value.additional!),
+                externalBrowser: externalBrowser == null
+                    ? null
+                    : MenuExternalBrowserModeField(port: externalBrowser),
                 execHangar: switch (widget.preview) {
                   MethodChannelMenuPreviewWindow window =>
                     window.execHangarProvider,

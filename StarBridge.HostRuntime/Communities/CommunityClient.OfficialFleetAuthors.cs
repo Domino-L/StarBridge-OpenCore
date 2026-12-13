@@ -11,7 +11,8 @@ namespace StarBridge.HostRuntime.Communities;
 internal sealed partial class CommunityClient
 {
     private sealed record OfficialAuthorObservation(string State, string? Callsign = null, string? AvatarVersion = null,
-        string? IdentityVersion = null, DateTimeOffset? Observed = null, DateTimeOffset? Until = null, string? Avatar = null)
+        string? IdentityVersion = null, DateTimeOffset? Observed = null, DateTimeOffset? Until = null, string? Avatar = null,
+        bool RevokesOverlayDisplay = false, bool ProfileEntryAllowed = true)
     {
         internal bool Current(DateTimeOffset now) => State == "visible" && Observed is { } observed && Until is { } until &&
             !OfficialFleetServerClock.IsFuture(observed, now) && until > observed && until <= observed.AddSeconds(5) &&
@@ -70,9 +71,12 @@ internal sealed partial class CommunityClient
                 if (state is "hidden" or "unavailable")
                 {
                     if (!AuthorKeys(row, ["businessSubjectId", "state"])) throw Invalid();
-                    result[id] = new(state); continue;
+                    // Local neutral observations (including lapsed visible identities) do not revoke remembered names.
+                    result[id] = new(state, RevokesOverlayDisplay: true); continue;
                 }
-                if (state != "visible" || !AuthorKeys(row, ["businessSubjectId", "state", "callsign", "hasAvatar", "identityVersion", "identityObservedAtUtc", "identityValidUntilUtc"], detail ? ["avatarVersion", "avatarImageData"] : ["avatarVersion"])) throw Invalid();
+                if (state != "visible" || !AuthorKeys(row, ["businessSubjectId", "state", "callsign", "hasAvatar", "identityVersion", "identityObservedAtUtc", "identityValidUntilUtc"], detail ? ["avatarVersion", "avatarImageData", "profileEntryAllowed"] : ["avatarVersion", "profileEntryAllowed"])) throw Invalid();
+                var blockedEntry = row.TryGetProperty("profileEntryAllowed", out var entry);
+                if (blockedEntry && entry.ValueKind != JsonValueKind.False) throw Invalid();
                 var callsign = Text(row, "callsign", 128); if (string.IsNullOrWhiteSpace(callsign) || callsign != callsign.Trim()) throw Invalid();
                 var hasAvatar = row.GetProperty("hasAvatar").GetBoolean(); var avatarVersion = Optional(row, "avatarVersion", 64);
                 var identityVersion = Text(row, "identityVersion", 64);
@@ -82,7 +86,7 @@ internal sealed partial class CommunityClient
                 if (until <= observed || until > observed.AddSeconds(5)) throw Invalid();
                 var avatar = detail ? Optional(row, "avatarImageData", 4096) : null;
                 if (detail && (hasAvatar != (avatar is not null) || avatar is not null && (RoomAvatarProjection.Normalize(avatar, 3 * 1024) != avatar || AuthorHash(avatar) != avatarVersion))) throw Invalid();
-                var observation = new OfficialAuthorObservation(state, callsign, avatarVersion, identityVersion, observed, until, avatar);
+                var observation = new OfficialAuthorObservation(state, callsign, avatarVersion, identityVersion, observed, until, avatar, ProfileEntryAllowed: !blockedEntry);
                 var now = _identityClock.GetUtcNow(); var current = observation.Current(now);
                 result[id] = current || preserveLapsedVisible ? observation : new("unavailable");
                 diagnostic?.Visible(observed, until, now, current);
@@ -98,6 +102,7 @@ internal sealed partial class CommunityClient
         item["senderCallsign"] = visible ? author!.Callsign : ""; item["senderGameId"] = ""; item["senderRoleTitle"] = ""; item["senderRoleColor"] = "#9DAAB3";
         item["hasAvatar"] = visible && author!.AvatarVersion is not null; item["avatarVersion"] = visible ? author!.AvatarVersion : null;
         item["authorIdentityState"] = visible ? "visible" : author?.State == "hidden" ? "hidden" : "unavailable";
+        if (visible && !author!.ProfileEntryAllowed) item["profileEntryAllowed"] = false;
         item["authorIdentityVersion"] = visible ? author!.IdentityVersion : null;
         item["identityObservedAtUtc"] = visible ? JsonValue.Create(author!.Observed) : null;
         item["identityValidUntilUtc"] = visible ? JsonValue.Create(author!.Until) : null;

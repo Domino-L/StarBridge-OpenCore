@@ -4,6 +4,8 @@ public sealed record RallyBannerNotice(Guid Id, string Text, DateTimeOffset Expi
     string Preview, Func<bool> IsCurrent)
 {
     public bool Sample { get; init; }
+    public string AcceptBinding { get; init; } = TemporaryHotkeyDefaults.Accept;
+    public string DeclineBinding { get; init; } = TemporaryHotkeyDefaults.Decline;
 }
 
 public interface IRallyBannerSink

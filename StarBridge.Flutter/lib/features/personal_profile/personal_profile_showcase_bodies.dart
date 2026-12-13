@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/routing/local_records_entry.dart';
 import '../../design_system/styles/profile_showcase_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../gameplay_time/gameplay_account_total.dart';
 import '../gameplay_time/gameplay_time_controller.dart';
 import 'personal_profile_affiliation_mark.dart';
 import 'personal_profile_identity_header.dart';
+import 'personal_profile_main_role.dart';
 import 'personal_profile_models.dart';
-import 'personal_profile_public_facts.dart';
-import 'personal_profile_public_header.dart';
 import 'personal_profile_showcase_copy.dart';
 import 'personal_profile_showcase_frame.dart';
 
@@ -20,90 +20,108 @@ String _tagLabel(BuildContext context, PersonalProfileTagValue tag) =>
 PersonalProfileTagValue? profileMainRole(PersonalProfileProjection p) =>
     p.roles.where((role) => role.isPrimary).firstOrNull;
 
-/// 游戏定位: the main role large, the rest as words. 支援能力 is merged into
-/// 擅长岗位 (user, 2026-11-02).
-class ProfileRolesShowcase extends StatelessWidget {
-  const ProfileRolesShowcase({required this.projection, super.key});
-  final PersonalProfileProjection projection;
+/// Play style in the profile side rail.
+Widget? buildProfilePlayStyleBand(
+  BuildContext context, {
+  required PersonalProfileProjection projection,
+  required bool isSelf,
+}) {
+  final tokens = context.tokens;
+  final strings = AppStrings.of(context);
+  final main = profileMainRole(projection);
+  final skilled = [
+    ...projection.roles.where((role) => !identical(role, main)),
+    ...projection.supportCapabilities,
+  ].map((tag) => _tagLabel(context, tag)).toSet();
+  final wants = projection.participationInterests.map(
+    (tag) => _tagLabel(context, tag),
+  );
+  final hasRhythm =
+      projection.hasActivityRhythm ||
+      projection.activityRhythm != PersonalProfileActivityRhythm.casual;
+  final empty =
+      main == null &&
+      skilled.isEmpty &&
+      wants.isEmpty &&
+      !projection.hasActivityRhythm;
+  if (empty && !isSelf) return null;
 
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final main = profileMainRole(projection);
-    final skilled = [
-      ...projection.roles.where((role) => !identical(role, main)),
-      ...projection.supportCapabilities,
-    ].map((tag) => _tagLabel(context, tag)).toSet().toList();
-    final wants = [
-      for (final tag in projection.participationInterests)
-        _tagLabel(context, tag),
-    ];
-    final left = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  String copy(String key) => profileShowcaseCopy(context, key);
+  return ProfileShowcaseBand(
+    key: const Key('profile-rail-play-style'),
+    title: strings.text('profile.position.title'),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ProfileCaption(profileShowcaseCopy(context, 'mainRole')),
-        Text(
-          main == null ? '—' : _tagLabel(context, main),
-          key: const Key('profile-showcase-main-role'),
-          style: TextStyle(
-            fontSize: 26,
-            height: 1.25,
-            fontWeight: FontWeight.w700,
+        if (empty) const ProfileMainRoleHint(),
+        if (main != null)
+          _PlayStyleFact(
+            label: copy('mainRole'),
+            value: _tagLabel(context, main),
+            valueKey: const Key('profile-play-style-main-role'),
             color: ProfileShowcasePalette.mainRole(
               Theme.of(context).brightness,
             ),
           ),
-        ),
-        SizedBox(height: tokens.space.sm),
-        ProfileCaption(profileShowcaseCopy(context, 'rhythm')),
-        Text(
-          AppStrings.of(context)
-              .text('profile.activity.${projection.activityRhythm.name}'),
+        if (hasRhythm)
+          _PlayStyleFact(
+            label: copy('rhythm'),
+            value: strings.text(
+              'profile.activity.${projection.activityRhythm.name}',
+            ),
+          ),
+        if (skilled.isNotEmpty) ...[
+          SizedBox(height: tokens.space.sm),
+          _TagLine(label: copy('skilled'), tags: skilled),
+        ],
+        if (wants.isNotEmpty) ...[
+          SizedBox(height: tokens.space.sm),
+          _TagLine(label: copy('wantsToJoin'), tags: wants),
+        ],
+      ],
+    ),
+  );
+}
+
+class _PlayStyleFact extends StatelessWidget {
+  const _PlayStyleFact({
+    required this.label,
+    required this.value,
+    this.valueKey,
+    this.color,
+  });
+
+  final String label;
+  final String value;
+  final Key? valueKey;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: ProfileCaption(label)),
+      SizedBox(width: context.tokens.space.xs),
+      Flexible(
+        child: Text(
+          value,
+          key: valueKey,
+          textAlign: TextAlign.end,
           style: TextStyle(
-            fontSize: 15,
+            fontSize: 13,
+            color: color,
             fontWeight: FontWeight.w600,
-            color: tokens.colors.textPrimary,
           ),
         ),
-      ],
-    );
-    final right = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _TagLine(label: profileShowcaseCopy(context, 'skilled'), tags: skilled),
-        SizedBox(height: tokens.space.sm),
-        _TagLine(
-          label: profileShowcaseCopy(context, 'wantsToJoin'),
-          tags: wants,
-        ),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) => constraints.maxWidth < 420
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                left,
-                SizedBox(height: tokens.space.md),
-                right,
-              ],
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(width: 172, child: left),
-                SizedBox(width: tokens.space.lg),
-                Expanded(child: right),
-              ],
-            ),
-    );
-  }
+      ),
+    ],
+  );
 }
 
 class _TagLine extends StatelessWidget {
   const _TagLine({required this.label, required this.tags});
+
   final String label;
-  final List<String> tags;
+  final Iterable<String> tags;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -111,14 +129,11 @@ class _TagLine extends StatelessWidget {
     children: [
       ProfileCaption(label),
       const SizedBox(height: 4),
-      if (tags.isEmpty)
-        const ProfileCaption('—')
-      else
-        Wrap(
-          spacing: 5,
-          runSpacing: 5,
-          children: [for (final tag in tags) ProfileFlatTag(tag)],
-        ),
+      Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        children: [for (final tag in tags) ProfileFlatTag(tag)],
+      ),
     ],
   );
 }
@@ -131,6 +146,7 @@ class ProfileGameplayShowcase extends StatelessWidget {
     required this.projection,
     this.gameplayTime,
     this.includeLocalTime = false,
+    this.showLocalRecords = false,
     this.controls,
     this.accountHours,
     super.key,
@@ -143,6 +159,7 @@ class ProfileGameplayShowcase extends StatelessWidget {
   final int? accountHours;
   final GameplayTimeController? gameplayTime;
   final bool includeLocalTime;
+  final bool showLocalRecords;
 
   /// Edit controls in the band's title bar.
   final Widget? controls;
@@ -223,6 +240,7 @@ class ProfileGameplayShowcase extends StatelessWidget {
           ),
         ] else if (accountMinutes == null && accountHours == null)
           ProfileCaption(accountLabel),
+        if (showLocalRecords) const LocalRecordsEntry(),
       ],
     );
     final windows = projection.availabilityWindows;
@@ -378,106 +396,6 @@ class _WeekBars extends StatelessWidget {
             },
           ),
         ),
-      ],
-    );
-  }
-}
-
-/// 交易名片 from SCM's public facts: reputation large, then trades and
-/// orders, then the dates. Anything SCM did not answer is left out.
-class ProfileTradeCardShowcase extends StatelessWidget {
-  const ProfileTradeCardShowcase({required this.facts, super.key});
-  final PersonalProfilePublicFacts facts;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final numbers = MaterialLocalizations.of(context);
-    final labels = personalProfilePublicFactLabels(context);
-    final cells = <Widget>[
-      if (facts.reputation case final value?)
-        ProfileBigNumber(
-          value: numbers.formatDecimal(value),
-          label: labels.reputation,
-          size: 46,
-          color: ProfileShowcasePalette.reputationFor(
-            Theme.of(context).brightness,
-          ),
-        ),
-      if (facts.completedTrades case final value?)
-        ProfileBigNumber(
-          value: numbers.formatDecimal(value),
-          label: labels.completedTrades,
-          size: 30,
-        ),
-      if (facts.sellOrders case final value?)
-        ProfileBigNumber(
-          value: numbers.formatDecimal(value),
-          label: labels.sellOrders,
-          size: 30,
-        ),
-      if (facts.buyOrders case final value?)
-        ProfileBigNumber(
-          value: numbers.formatDecimal(value),
-          label: labels.buyOrders,
-          size: 30,
-        ),
-    ];
-    final dates = personalProfilePublicFactDates(context, facts);
-    return Column(
-      key: const Key('profile-showcase-trade-card'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (cells.isNotEmpty)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var index = 0; index < cells.length; index++) ...[
-                  if (index > 0) ...[
-                    VerticalDivider(
-                      width: 1,
-                      thickness: 1,
-                      color: profileHairline(context),
-                    ),
-                    const SizedBox(width: 14),
-                  ],
-                  Expanded(flex: index == 0 ? 5 : 4, child: cells[index]),
-                ],
-              ],
-            ),
-          ),
-        if (dates.isNotEmpty) ...[
-          SizedBox(height: tokens.space.sm),
-          Container(
-            padding: EdgeInsets.only(top: tokens.space.sm),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: profileHairline(context))),
-            ),
-            child: Wrap(
-              spacing: 22,
-              runSpacing: 6,
-              children: [
-                for (final (label, value) in dates)
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: '$label  ',
-                          style: TextStyle(color: tokens.colors.textSecondary),
-                        ),
-                        TextSpan(text: value),
-                      ],
-                    ),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: tokens.colors.textPrimary,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
       ],
     );
   }

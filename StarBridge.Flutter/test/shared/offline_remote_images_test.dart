@@ -191,31 +191,39 @@ void main() {
     late.dispose();
     mode.dispose();
   });
-  test('original account cache binding preserves offline bytes, then clears on online owner change', () async {
-    final mode = ImageMode(),
-        client = ImageClient()..bytes.complete(imageBytes());
-    final account = ValueNotifier(const AccountProjection.loading());
-    final root = RemoteImageLoader(mode: mode, createClient: () => client);
-    final binding = RemoteImageOwner(account, root), child = root.fork();
-    await child.load(imageUrl);
-    expect(child.cached(imageUrl), isNotNull);
-    mode.change(ConnectionModeState.offline);
-    account.value = account.value.copyWith(
-      generation: 8,
-      sessionState: AccountSessionState.signedOut,
-    );
-    expect(child.cached(imageUrl), isNotNull);
-    expect(client.reads, 1);
-    mode.change(ConnectionModeState.online);
-    expect(child.cached(imageUrl), isNull);
-    expect(client.reads, 1);
-    binding.dispose();
-    await root.retireAsync();
-    root.dispose();
-    child.dispose();
-    account.dispose();
-    mode.dispose();
-  });
+  test(
+    'signing out clears private image bytes at once (D541); no reread',
+    () async {
+      final mode = ImageMode(),
+          client = ImageClient()..bytes.complete(imageBytes());
+      final account = ValueNotifier(
+        const AccountProjection.loading().copyWith(
+          sessionState: AccountSessionState.signedIn,
+        ),
+      );
+      final root = RemoteImageLoader(mode: mode, createClient: () => client);
+      final binding = RemoteImageOwner(account, root), child = root.fork();
+      await child.load(imageUrl);
+      expect(child.cached(imageUrl), isNotNull);
+      mode.change(ConnectionModeState.offline);
+      account.value = account.value.copyWith(
+        generation: 8,
+        sessionState: AccountSessionState.signedOut,
+      );
+      // Private bytes never outlive the signed-in owner, offline or not.
+      expect(child.cached(imageUrl), isNull);
+      expect(client.reads, 1);
+      mode.change(ConnectionModeState.online);
+      expect(child.cached(imageUrl), isNull);
+      expect(client.reads, 1);
+      binding.dispose();
+      await root.retireAsync();
+      root.dispose();
+      child.dispose();
+      account.dispose();
+      mode.dispose();
+    },
+  );
   test(
     'suspension waits for original response body exit as well as headers',
     () async {

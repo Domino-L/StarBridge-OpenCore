@@ -90,7 +90,7 @@ internal static class DirectMessageGatewayRecoveryTests
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static void Check(bool value, string reason) { if (!value) throw new Exception(reason); }
-    private static Task Send(WebSocket socket, string op, object d, CancellationToken token) =>
+    internal static Task Send(WebSocket socket, string op, object d, CancellationToken token) =>
         socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { op, d }), WebSocketMessageType.Text, true, token);
 
     private sealed class Handler(Task reconnect) : HttpMessageHandler
@@ -114,7 +114,7 @@ internal static class DirectMessageGatewayRecoveryTests
         }
     }
 
-    private static async Task<WebSocket> Accept(TcpClient connection, CancellationToken token)
+    internal static async Task<WebSocket> Accept(TcpClient connection, CancellationToken token)
     {
         var stream = connection.GetStream();
         var header = new List<byte>();

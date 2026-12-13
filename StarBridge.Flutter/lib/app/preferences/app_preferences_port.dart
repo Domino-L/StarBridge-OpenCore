@@ -18,9 +18,12 @@ abstract interface class AppPreferencesPort {
 
   Future<bool> setApplicationBehavior(ApplicationBehaviorPreferences behavior);
 
+  Future<bool> setTrayLeftClick(TrayLeftClick target);
+
   Future<bool> setHolidayAppearance(bool enabled);
 
   Future<bool> setPerformanceMode(bool enabled);
+  Future<bool> setShowOrganizationPresence(bool enabled);
 
   /// 读取自己的血量（默认关）。
   Future<bool> setReadOwnHealth(bool enabled);

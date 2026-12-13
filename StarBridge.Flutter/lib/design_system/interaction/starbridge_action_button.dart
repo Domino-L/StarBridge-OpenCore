@@ -9,6 +9,7 @@ import '../controls/semantic_action_style.dart';
 import 'starbridge_interaction_theme.dart';
 import 'starbridge_activation_origin.dart';
 import 'starbridge_native_ink.dart';
+import '../surfaces/slanted_border.dart';
 
 enum StarBridgeActionKind { primary, secondary, quiet, danger }
 
@@ -59,19 +60,55 @@ class StarBridgeActionButton extends StatefulWidget {
 
 class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
   InteractionSource _nativeSource = InteractionSource.keyboard;
+  int? _heldPointer;
+  InteractionSuite? _heldSuite;
+  late InteractionSuite _latestSuite;
+  bool _nativePressed = false;
+  bool _slantHovered = false;
   final _ink = StarBridgeNativeInk();
   final _ownedFocus = FocusNode();
   FocusNode get _focus => widget.focusNode ?? _ownedFocus;
+  FocusNode? _mergedFor;
+  Listenable? _merged;
+
+  @override
+  void initState() {
+    super.initState();
+    _ink.states.addListener(_nativeStateChanged);
+  }
+
+  void _nativeStateChanged() {
+    final pressed = _ink.states.value.contains(WidgetState.pressed);
+    final pointer = _heldPointer;
+    if (_nativePressed && !pressed && pointer != null) {
+      _releasePointer(pointer);
+    }
+    _nativePressed = pressed;
+  }
+
+  /// Cached so each build does not resubscribe (Codex review P2-1).
+  Listenable get _focusAndModality {
+    if (!identical(_mergedFor, _focus)) {
+      _mergedFor = _focus;
+      _merged = Listenable.merge([_focus, KeyboardModality.listenable]);
+    }
+    return _merged!;
+  }
 
   @override
   void dispose() {
+    _ink.states.removeListener(_nativeStateChanged);
     _ink.dispose();
     _ownedFocus.dispose();
     super.dispose();
   }
 
   void _activate(InteractionSource source) {
-    _nativeSource = InteractionSource.keyboard;
+    // Keyboard/reader commands are independent of a pending native tap.
+    // Raw pointer-up can precede its callback when the gesture arena is held.
+    if (source == InteractionSource.pointer && _heldPointer != null) {
+      _releasePointer(_heldPointer!);
+    }
     if (source != InteractionSource.pointer) _ink.retire();
     unawaited(
       runStarBridgeActivation<void>(
@@ -84,10 +121,49 @@ class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
   @override
   Widget build(BuildContext context) => StarBridgeInteractionRegion(
     child: ListenableBuilder(
-      listenable: _focus,
-      builder: (context, _) => _buildControl(context),
+      // Modality too: the slanted focus frame below follows the keyboard rule.
+      listenable: _focusAndModality,
+      builder: (context, _) {
+        final data = InteractionScope.of(context);
+        _latestSuite = data.suite;
+        return MergeSemantics(
+          child: Listener(
+            onPointerDown: (event) {
+              if (_heldPointer != null || widget.onActivate == null) return;
+              _heldPointer = event.pointer;
+              _heldSuite = data.suite;
+              _nativeSource = InteractionSource.pointer;
+            },
+            onPointerUp: (event) {
+              if (_heldSuite != InteractionSuite.standard || !_nativePressed) {
+                _releasePointer(event.pointer);
+              }
+            },
+            onPointerCancel: (event) => _releasePointer(event.pointer),
+            // Native pressed state outlives raw-up while its arena is held.
+            // Palette, owner and reduced-motion updates remain live.
+            child: InteractionScope(
+              data: data.copyWith(suite: _heldSuite),
+              child: Builder(builder: _buildControl),
+            ),
+          ),
+        );
+      },
     ),
   );
+
+  void _releasePointer(int pointer) {
+    // Native pressed state can clear before onPressed in the same dispatch.
+    // Retain provenance until that dispatch ends.
+    scheduleMicrotask(() {
+      if (!mounted || _heldPointer != pointer) return;
+      final shownSuite = _heldSuite;
+      _heldPointer = null;
+      _heldSuite = null;
+      _nativeSource = InteractionSource.keyboard;
+      if (shownSuite != _latestSuite) setState(() {});
+    });
+  }
 
   Widget _buildControl(BuildContext context) {
     final data = InteractionScope.of(context);
@@ -106,7 +182,14 @@ class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
       final nativeForeground = widget.nativeStyle?.foregroundColor?.resolve({
         if (widget.onActivate == null) WidgetState.disabled,
       });
-      final control = SuitePressable(
+      // A slanted native shape (the title bar, 待办 58) keeps its outline in
+      // every suite: the suite face is clipped to the slant, its straight
+      // border is dropped and focus draws along the slant.
+      final slant = switch (widget.nativeStyle?.shape?.resolve({})) {
+        final SlantedBorder shape => shape,
+        _ => null,
+      };
+      Widget control = SuitePressable(
         key: widget.controlKey,
         hoverFace: widget.hoverFace,
         kind: switch (widget.kind) {
@@ -143,6 +226,41 @@ class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
           child: Align(widthFactor: 1, heightFactor: 1, child: widget.child),
         ),
       );
+      if (slant != null) {
+        // Pointer focus (a menu handing focus back after a click) paints no
+        // frame or focused plate; only keyboard focus does (反馈 3).
+        final keyboardFocus = _focus.hasFocus && KeyboardModality.showsFocus;
+        final focusSide = keyboardFocus
+            ? widget.nativeStyle?.side?.resolve({WidgetState.focused})
+            : null;
+        control = ClipPath(
+          clipper: ShapeBorderClipper(shape: slant),
+          child: control,
+        );
+        // A non-secondary suite face has no fill of its own: paint the native
+        // hover/focus fill as a slanted plate under it (待办 58 R2 P1-2).
+        if (widget.kind != StarBridgeActionKind.secondary) {
+          final plate = widget.nativeStyle?.backgroundColor?.resolve({
+            if (_slantHovered) WidgetState.hovered,
+            if (keyboardFocus) WidgetState.focused,
+          });
+          control = MouseRegion(
+            onEnter: (_) => setState(() => _slantHovered = true),
+            onExit: (_) => setState(() => _slantHovered = false),
+            child: DecoratedBox(
+              decoration: ShapeDecoration(color: plate, shape: slant),
+              child: control,
+            ),
+          );
+        }
+        if (focusSide != null && focusSide.style != BorderStyle.none) {
+          control = DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: ShapeDecoration(shape: slant.copyWith(side: focusSide)),
+            child: control,
+          );
+        }
+      }
       // Preserve labels while removing all pointer/semantics activation and
       // keyboard focus from disabled suite controls at the client boundary.
       Widget target = widget.onActivate == null
@@ -203,7 +321,11 @@ class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
             selectedFill: p.selectedFill,
             surface: p.surface,
             raised: nativeFill ?? p.raised,
-            border: widget.onActivate == null ? p.border : color ?? p.border,
+            border: slant != null
+                ? Colors.transparent
+                : widget.onActivate == null
+                ? p.border
+                : color ?? p.border,
             textPrimary: color ?? nativeForeground ?? p.textPrimary,
             textSecondary: color ?? nativeForeground ?? p.textSecondary,
             textDisabled: widget.onActivate == null
@@ -241,8 +363,18 @@ class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
     final baseStyle =
         widget.kind == StarBridgeActionKind.danger && widget.tone == null
         ? (toneStyle ?? const ButtonStyle()).copyWith(
-            backgroundColor: WidgetStatePropertyAll(data.palette.danger),
-            foregroundColor: WidgetStatePropertyAll(data.palette.onDanger),
+            // Disabled (e.g. disband before the password): the shared grey,
+            // not a red button that looks clickable.
+            backgroundColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? context.tokens.surfaces.raised.fill
+                  : data.palette.danger,
+            ),
+            foregroundColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? context.tokens.colors.textDisabled
+                  : data.palette.onDanger,
+            ),
           )
         : toneStyle ?? const ButtonStyle();
     final buttonStyle = _ink.resolveStyle(
@@ -297,23 +429,19 @@ class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
             if (enabled) _activate(InteractionSource.keyboard);
           },
       },
-      child: Listener(
-        onPointerDown: (_) => _nativeSource = InteractionSource.pointer,
-        onPointerCancel: (_) => _nativeSource = InteractionSource.keyboard,
-        child: MergeSemantics(
-          child: Semantics(
-            container: true,
-            button: true,
-            enabled: enabled,
-            focusable: enabled,
-            focused: enabled ? _focus.hasFocus : null,
-            label: widget.semanticLabel,
-            // Keep implicit labels, but suppress descendant tap actions: the
-            // Material action would otherwise synthesize a pointer splash.
-            excludeSemantics: widget.semanticLabel != null,
-            onTap: enabled ? () => _activate(InteractionSource.keyboard) : null,
-            child: Semantics(blockUserActions: true, child: button),
-          ),
+      child: MergeSemantics(
+        child: Semantics(
+          container: true,
+          button: true,
+          enabled: enabled,
+          focusable: enabled,
+          focused: enabled ? _focus.hasFocus : null,
+          label: widget.semanticLabel,
+          // Keep implicit labels, but suppress descendant tap actions: the
+          // Material action would otherwise synthesize a pointer splash.
+          excludeSemantics: widget.semanticLabel != null,
+          onTap: enabled ? () => _activate(InteractionSource.keyboard) : null,
+          child: Semantics(blockUserActions: true, child: button),
         ),
       ),
     );

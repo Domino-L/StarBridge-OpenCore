@@ -71,14 +71,16 @@ void main() {
           expect(c.error, isNull);
           expect(c.errorCode, isNull);
           await c.start();
-          await ticks(tester, 59);
+          await ticks(tester, 29);
           expect(p.reads, 3);
+          expect(p.revisionReads, 0);
           await ticks(tester, 1);
           expect(
             p.reads,
             4,
             reason: 'One restored timer, not duplicate timers',
           );
+          expect(p.revisionReads, 1);
           expect(p.writes, 0);
         } finally {
           c.dispose();

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_expandable_text.dart';
+
 import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/interaction/starbridge_native_icon_action.dart';
 
@@ -12,8 +14,9 @@ import '../../design_system/tokens/color_tokens.dart';
 
 /// Local expiry also clears the presentation if the primary engine disconnects.
 class MenuNoticeBanner extends StatefulWidget {
-  const MenuNoticeBanner({super.key, required this.notice});
+  const MenuNoticeBanner({super.key, required this.notice, this.onHold});
   final MenuNotice notice;
+  final ValueChanged<int>? onHold;
   @override
   State<MenuNoticeBanner> createState() => _MenuNoticeBannerState();
 }
@@ -52,48 +55,68 @@ class _MenuNoticeBannerState extends State<MenuNoticeBanner> {
       ? const SizedBox.shrink()
       : Semantics(
           liveRegion: true,
-          child: StarBridgeSurface(
-            role: SurfaceRole.panel,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        widget.notice.title,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    TooltipVisibility(
-                      visible:
-                          TooltipVisibility.of(context) &&
-                          NativeViewportScope.isActive(context),
-                      child: NativeViewportMenu(
-                        builder: (open, close) => StarBridgeNativeIconAction(
-                          controlKey: const Key('menu-notice-close'),
-                          label: MaterialLocalizations.of(context)
-                              .closeButtonTooltip,
-                          onHintVisibilityChanged: (visible) =>
-                              visible ? open() : close(),
-                          onActivate: (_) {
-                            _expiry?.cancel();
-                            setState(() => _visible = false);
-                          },
-                          icon: const StandardIcon(StandardIconSemantic.close),
+          // The whole notice, title and close included, stays within 40% of
+          // the screen; an expanded body scrolls inside what is left.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * .4,
+            ),
+            child: StarBridgeSurface(
+              role: SurfaceRole.panel,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.notice.title,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      TooltipVisibility(
+                        visible:
+                            TooltipVisibility.of(context) &&
+                            NativeViewportScope.isActive(context),
+                        child: NativeViewportMenu(
+                          builder: (open, close) => StarBridgeNativeIconAction(
+                            controlKey: const Key('menu-notice-close'),
+                            label: MaterialLocalizations.of(context)
+                                .closeButtonTooltip,
+                            onHintVisibilityChanged: (visible) =>
+                                visible ? open() : close(),
+                            onActivate: (_) {
+                              _expiry?.cancel();
+                              setState(() => _visible = false);
+                            },
+                            icon: const StandardIcon(
+                              StandardIconSemantic.close,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Flexible(
+                    child: StarBridgeExpandableText(
+                      widget.notice.message,
+                      key: ValueKey(widget.notice.sequence),
+                      // Up to four lines, fewer when the capped notice has
+                      // less room left under the title.
+                      fitHeight: true,
+                      maxFitLines: 4,
+                      onExpandedChanged: (expanded) {
+                        if (expanded) {
+                          _expiry?.cancel();
+                          widget.onHold?.call(widget.notice.sequence);
+                        }
+                      },
                     ),
-                  ],
-                ),
-                Text(
-                  widget.notice.message,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
         );

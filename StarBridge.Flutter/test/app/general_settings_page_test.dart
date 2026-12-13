@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:starbridge_flutter/app/routing/exit_application_intent.dart';
 import 'package:starbridge_flutter/app/routing/open_destination_intent.dart';
@@ -10,6 +12,8 @@ import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences_module.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences_store.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
+import 'package:starbridge_flutter/app/preferences/tray_click_preferences_store.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_segmented_control.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
@@ -17,7 +21,99 @@ import 'package:starbridge_flutter/features/settings/general_settings_page.dart'
 import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_flutter/features/settings/settings_page.dart';
 
+import '../support/data_root_fixture.dart';
+
 void main() {
+  test(
+    'tray preference follows a locator created after store construction',
+    () async {
+      final f = DataRootFixture();
+      addTearDown(f.dispose);
+      final source = f.oldFile('ui-tray-left-click');
+      final store = TrayClickPreferencesStore(source, dataRoot: f.resolver);
+      await store.write(TrayLeftClick.mainWindow);
+      f.select();
+      expect(await store.read(), TrayLeftClick.mainWindow);
+      final choice = TrayLeftClick.values.firstWhere(
+        (v) => v != TrayLeftClick.mainWindow,
+      );
+      await store.write(choice);
+      expect(f.newFile('ui-tray-left-click').readAsStringSync(), choice.name);
+      expect(source.readAsStringSync(), TrayLeftClick.mainWindow.name);
+    },
+  );
+
+  testWidgets(
+    'tray left-click choice defaults to the main window and updates',
+    (tester) async {
+      final preferences = InMemoryAppPreferences();
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        _app(GeneralSettingsPage(preferences: preferences)),
+      );
+      await tester.pumpAndSettle();
+
+      final control = find.byWidgetPredicate(
+        (widget) =>
+            widget is StarBridgeSegmentedControl<TrayLeftClick> &&
+            widget.controlKey == const Key('general-tray-left-click'),
+      );
+      expect(find.text('左键单击打开什么'), findsOneWidget);
+      expect(
+        tester.widget<StarBridgeSegmentedControl<TrayLeftClick>>(control).value,
+        TrayLeftClick.mainWindow,
+      );
+      for (final (label, target) in [
+        ('快捷卡', TrayLeftClick.quickCard),
+        ('主窗口', TrayLeftClick.mainWindow),
+      ]) {
+        final option = find.descendant(of: control, matching: find.text(label));
+        await tester.ensureVisible(option);
+        await tester.pumpAndSettle();
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+        expect(preferences.projection.value.effective.trayLeftClick, target);
+      }
+    },
+  );
+
+  test(
+    'tray left-click preference reloads independently of Host revisions',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('tray-click-');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/tray-click');
+      final preferences = AppPreferencesModule(
+        trayClickStore: TrayClickPreferencesStore(file),
+      );
+      addTearDown(preferences.dispose);
+      await preferences.attachStore(const _RecoveredStore());
+      expect(
+        preferences.projection.value.effective.trayLeftClick,
+        TrayLeftClick.mainWindow,
+      );
+      expect(
+        await preferences.setTrayLeftClick(TrayLeftClick.quickCard),
+        isTrue,
+      );
+      expect(preferences.projection.value.revision, 0);
+
+      final reopened = AppPreferencesModule(
+        trayClickStore: TrayClickPreferencesStore(file),
+      );
+      addTearDown(reopened.dispose);
+      await reopened.attachStore(const _RecoveredStore());
+      expect(
+        reopened.projection.value.effective.trayLeftClick,
+        TrayLeftClick.quickCard,
+      );
+      expect(await reopened.setTrayLeftClick(TrayLeftClick.mainWindow), isTrue);
+      expect(
+        await TrayClickPreferencesStore(file).read(),
+        TrayLeftClick.mainWindow,
+      );
+    },
+  );
   testWidgets('general shortcuts delegate to runtime and shell owners', (
     tester,
   ) async {

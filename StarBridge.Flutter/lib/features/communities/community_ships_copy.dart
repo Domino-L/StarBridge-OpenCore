@@ -32,9 +32,9 @@ const communityShipsCopy = <String, (String, String, String)>{
   ),
   "ownSharingTitle": ("我的共享设置", "我的共享設定", "My sharing settings"),
   "ownSharingScope": (
-    "选择共享方式和允许舰队查看的舰船。未选择的舰船不会公开。",
-    "選擇共享方式與允許艦隊查看的艦船。未選擇的艦船不會公開。",
-    "Choose how to share and which ships fleet members may view. Unselected ships remain private.",
+    "在这里选择共享方式，以及主舰队成员可以查看哪些舰船。",
+    "在這裡選擇共享方式，以及主艦隊成員可以查看哪些艦船。",
+    "Choose how to share and which ships main fleet members can see.",
   ),
   "ownSharingFleet": ("舰队共享范围", "艦隊共享範圍", "Fleet sharing scope"),
   "ownSharingStrategy": ("共享方式", "共享方式", "Sharing mode"),
@@ -47,9 +47,14 @@ const communityShipsCopy = <String, (String, String, String)>{
   "operationOnly": ("仅行动中共享", "僅行動中共享", "Share only during operations"),
   "ownSharingChoose": ("请选择共享方式", "請選擇共享方式", "Choose a sharing mode"),
   "ownSharingSelectionRequired": (
-    "尚未为当前舰队设置共享方式。",
-    "尚未為目前艦隊設定共享方式。",
-    "No sharing choice has been saved for this fleet.",
+    "当前舰队还没有生效的共享方式，你可以在这里选择。",
+    "目前艦隊還沒有生效的共享方式，你可以在這裡選擇。",
+    "Sharing is not set up for your current fleet. You can choose a mode here.",
+  ),
+  "ownSharingNotSynced": (
+    "机库未同步，请保存一次以更新共享的舰船。",
+    "機庫未同步，請儲存一次以更新共享的艦船。",
+    "Your hangar is out of sync. Save once to update your shared ships.",
   ),
   "ownSharingStale": (
     "舰队资格资料需要更新。仍可撤回已有共享。",
@@ -94,11 +99,12 @@ const communityShipsCopy = <String, (String, String, String)>{
   "ownSharingRevoke": ("停止此舰队共享", "停止此艦隊共享", "Stop sharing with this fleet"),
   "ownSharingSave": ("保存共享设置", "儲存共享設定", "Save sharing settings"),
 
-  'sharingImages': ('同时分享自定义图片', '同時分享自訂圖片', 'Include custom images'),
+  // User D61 (11-23): unticked means no new upload; shared images stay.
+  'sharingImages': ('上传新图片', '上傳新圖片', 'Upload new images'),
   'sharingImagesHint': (
-    '本次保存会上传本机自定义图片，供所选组织成员查看。请确认图片中没有隐私信息。',
-    '本次儲存會上傳本機自訂圖片，供所選組織成員查看。請確認圖片中沒有隱私資訊。',
-    'This save uploads local custom images for members of the selected organizations. Check that the images contain no private information.',
+    '本次保存会上传本机自定义图片，供所选组织成员查看，请确认图片中没有隐私信息。不勾选则不上传新图片，已共享的图片保留。',
+    '本次儲存會上傳本機自訂圖片，供所選組織成員查看，請確認圖片中沒有隱私資訊。不勾選則不上傳新圖片，已共享的圖片保留。',
+    'Uploads your local custom images for the selected organizations; check them for private information. If unticked, shared images stay.',
   ),
   'refreshFailed': (
     '更新未完成，显示上次读取的资料。',
@@ -165,9 +171,9 @@ const communityShipsCopy = <String, (String, String, String)>{
   ),
   'sharingTitle': ('共享我的机库', '共享我的機庫', 'Share my hangar'),
   'sharingScope': (
-    '选择可以查看你机库的组织。新加入的组织不会自动勾选；不会共享实时位置或游戏状态。',
-    '選擇可以查看你機庫的組織。新加入的組織不會自動勾選；不會共享即時位置或遊戲狀態。',
-    'Choose organizations that can view your hangar. New memberships are not selected automatically. Live location and game status are not shared.',
+    '选择哪些组织可以查看你的舰船清单。加入新组织时也可以确认是否共享。',
+    '選擇哪些組織可以查看你的艦船清單。加入新組織時也可以確認是否共享。',
+    'Choose which organizations can see your ship list. You can also choose whether to share when you join an organization.',
   ),
   'sharingLegacy': (
     '保存后以本次选择为准，替换旧版的组织共享范围。',
@@ -195,9 +201,9 @@ const communityShipsCopy = <String, (String, String, String)>{
   ),
   'sharingRevoke': ('停止组织共享', '停止組織共享', 'Stop organization sharing'),
   'sharingCurrentNone': (
-    '当前未向任何组织共享机库。',
-    '目前未向任何組織共享機庫。',
-    'Your hangar is not currently shared with any organization.',
+    '当前共享组织数：0。',
+    '目前共享組織數：0。',
+    'Organizations currently seeing your hangar: 0.',
   ),
   'sharingCurrentSelected': (
     '当前共享组织数：',
@@ -424,9 +430,9 @@ const communityShipsCopy = <String, (String, String, String)>{
   ),
   'viewStatistics': ('查看统计', '查看統計', 'View statistics'),
   'notSharedHint': (
-    '你还没有共享机库',
-    '你還沒有共享機庫',
-    'You have not shared your hangar yet',
+    '当前没有共享的舰船',
+    '目前沒有共享的艦船',
+    'No ships are currently shared',
   ),
   'sidePick': (
     '点一艘舰船，在这里查看详情。',

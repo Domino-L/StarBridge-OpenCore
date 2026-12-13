@@ -98,7 +98,7 @@ class CommunityOnlineMembersController extends ChangeNotifier {
         return;
       }
       error = e is CommunityFailure ? e.code : 'unavailable';
-      if (error != 'unavailable') {
+      if (error != 'unavailable' && error != 'readTransient') {
         members = [];
         next = null;
       }

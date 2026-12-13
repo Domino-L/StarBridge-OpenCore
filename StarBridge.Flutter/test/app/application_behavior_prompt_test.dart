@@ -1,5 +1,9 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,6 +43,10 @@ final class _Prefs implements AppPreferencesPort {
       _inner.setHolidayAppearance(enabled);
 
   @override
+  Future<bool> setTrayLeftClick(TrayLeftClick target) =>
+      _inner.setTrayLeftClick(target);
+
+  @override
   Future<bool> setReadOwnHealth(bool enabled) =>
       _inner.setReadOwnHealth(enabled);
   @override
@@ -47,6 +55,10 @@ final class _Prefs implements AppPreferencesPort {
   @override
   Future<bool> setPerformanceMode(bool enabled) =>
       _inner.setPerformanceMode(enabled);
+
+  @override
+  Future<bool> setShowOrganizationPresence(bool enabled) =>
+      _inner.setShowOrganizationPresence(enabled);
   @override
   Future<bool> setMotionPreference(MotionPreference preference) =>
       _inner.setMotionPreference(preference);
@@ -78,8 +90,12 @@ _Prefs _prefs({bool startupChosen = false, bool closeChosen = false}) {
   return p;
 }
 
-Future<Future<bool>> _open(WidgetTester tester, _Prefs prefs) async {
-  tester.view.physicalSize = const Size(1280, 900);
+Future<Future<bool>> _open(
+  WidgetTester tester,
+  _Prefs prefs, {
+  Size size = const Size(1280, 900),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -220,5 +236,143 @@ void main() {
     expect(_b(prefs).launchAtStartup, isFalse);
     await _tap(tester, 'app-behavior-prompt-save');
     expect(await result, isTrue);
+  });
+
+  testWidgets('fits the default 1280x720 window; status sits by the buttons', (
+    tester,
+  ) async {
+    final prefs = _prefs();
+    await _open(tester, prefs, size: const Size(1280, 720));
+    final dialog = find.byKey(const Key('app-behavior-prompt'));
+    final scrollables = find.descendant(
+      of: dialog,
+      matching: find.byType(Scrollable),
+    );
+    for (final element in scrollables.evaluate()) {
+      final position = (element as StatefulElement).state as ScrollableState;
+      expect(
+        position.position.maxScrollExtent,
+        0,
+        reason: 'everything fits without scrolling',
+      );
+    }
+    await _tap(tester, 'app-behavior-startup-auto');
+    await _tap(tester, 'app-behavior-close-tray');
+    final screen = Offset.zero & const Size(1280, 720);
+    void besideSave(String text) {
+      final status = tester.getRect(find.text(text));
+      final save = tester.getRect(
+        find.byKey(const Key('app-behavior-prompt-save')),
+      );
+      expect(screen.contains(status.topLeft), isTrue, reason: text);
+      expect(screen.contains(status.bottomRight), isTrue, reason: text);
+      expect(
+        status.center.dy,
+        closeTo(save.center.dy, save.height / 2),
+        reason: '$text is on the button row',
+      );
+      expect(status.right, lessThanOrEqualTo(save.left), reason: text);
+    }
+
+    besideSave('这两项只影响本机，不会开启共享，也不会修改隐私设置。');
+    await tester.tap(find.byKey(const Key('app-behavior-prompt-save')));
+    await tester.pumpAndSettle();
+    besideSave(tester.widget<Text>(find.textContaining('已保存')).data!);
+  });
+
+  // Laptop review 12-08: on a 1024x768 screen (or 1366x768 / 1080p at 150%)
+  // the buttons were below the screen. The window now opens inside the work
+  // area (flutter_window.cpp), and the dialog keeps its buttons in any window
+  // height: only the questions scroll. 1024x728 = 1024x768 minus a 40 px
+  // taskbar; 1280x688 = 1080p at 150 % minus the taskbar;
+  // 1366x728 = 1366x768 minus the taskbar; 910x485 = 1366x768 at 150 %.
+  for (final size in const [
+    Size(1024, 768),
+    Size(1024, 728),
+    Size(1280, 688),
+    Size(1366, 728),
+    Size(910, 485),
+    Size(1024, 620),
+  ]) {
+    testWidgets(
+      'buttons stay on screen at ${size.width.toInt()}x${size.height.toInt()}',
+      (tester) async {
+        await _open(tester, _prefs(), size: size);
+        final screen = Offset.zero & size;
+        for (final key in const [
+          'app-behavior-prompt-later',
+          'app-behavior-prompt-save',
+          'app-behavior-prompt-status',
+        ]) {
+          final rect = tester.getRect(find.byKey(Key(key)));
+          expect(
+            rect.left >= 0 &&
+                rect.top >= 0 &&
+                rect.right <= size.width &&
+                rect.bottom <= size.height,
+            isTrue,
+            reason: '$key $rect outside $screen',
+          );
+        }
+        final dialog = tester.getRect(
+          find.byKey(const Key('app-behavior-prompt')),
+        );
+        expect(
+          dialog.top >= 0 && dialog.bottom <= size.height,
+          isTrue,
+          reason: '$dialog',
+        );
+        expect(tester.takeException(), isNull, reason: 'no overflow');
+        await _capture(
+          tester,
+          'behavior-prompt-${size.width.toInt()}x${size.height.toInt()}.png',
+        );
+      },
+    );
+  }
+
+  // Before the fix: 1280x720 DIP at (10,10) on a 1024x768 screen. Only the part
+  // inside the screen's work area (1014x718 of the window) was visible.
+  testWidgets('before: default window on a 1024x768 screen (visual only)', (
+    tester,
+  ) async {
+    await _open(tester, _prefs(), size: const Size(1280, 720));
+    await _capture(
+      tester,
+      'behavior-prompt-before-1024x768.png',
+      crop: const Rect.fromLTWH(0, 0, 1014, 718),
+    );
+  });
+}
+
+Future<void> _capture(WidgetTester tester, String name, {Rect? crop}) async {
+  const dir = String.fromEnvironment('STARBRIDGE_TEST_VISUAL_DIR');
+  final env = Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? '';
+  final root = env.isNotEmpty ? env : dir;
+  if (root.isEmpty) return;
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(const Key('capture')),
+  );
+  await tester.runAsync(() async {
+    var image = await boundary.toImage(pixelRatio: 1);
+    if (crop != null) {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+          .drawImageRect(image, crop, Offset.zero & crop.size, Paint());
+      final cropped = await recorder.endRecording().toImage(
+        crop.width.toInt(),
+        crop.height.toInt(),
+      );
+      image.dispose();
+      image = cropped;
+    }
+    try {
+      final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      final out = File('$root/behavior-prompt/$name');
+      await out.parent.create(recursive: true);
+      await out.writeAsBytes(bytes.buffer.asUint8List());
+    } finally {
+      image.dispose();
+    }
   });
 }

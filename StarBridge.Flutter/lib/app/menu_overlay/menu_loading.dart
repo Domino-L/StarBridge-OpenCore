@@ -55,7 +55,9 @@ class MenuLoading extends StatelessWidget {
   );
 }
 
-/// Reserve a separate gutter so the thumb never covers message portraits.
+/// Chat history scroll area. The global scroll behavior reserves the
+/// scrollbar lane on the end edge, so the thumb never covers message
+/// portraits, and shows it on hover (D319).
 class MenuChatScroll extends StatelessWidget {
   const MenuChatScroll({
     super.key,
@@ -65,17 +67,6 @@ class MenuChatScroll extends StatelessWidget {
   final ScrollController controller;
   final Widget child;
   @override
-  Widget build(BuildContext context) => ScrollConfiguration(
-    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-    child: Scrollbar(
-      key: const ValueKey('menu-chat-scrollbar'),
-      controller: controller,
-      thumbVisibility: true,
-      trackVisibility: true,
-      interactive: true,
-      thickness: 8,
-      radius: const Radius.circular(4),
-      child: Padding(padding: const EdgeInsets.only(right: 16), child: child),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      KeyedSubtree(key: const ValueKey('menu-chat-scrollbar'), child: child);
 }

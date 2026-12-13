@@ -23,10 +23,11 @@ public sealed partial class NotificationSettingsBridgeDispatcher
 
     private readonly TimeProvider _activationTime = time ?? TimeProvider.System;
     private (string Id, Func<bool> Current, long Started, long Generation, string Destination,
-        Func<CancellationToken, Task<bool>>? Revalidate, string? Reference)? _activation;
+        Func<CancellationToken, Task<bool>>? Revalidate, string? Reference, Func<bool>? ReferenceCurrent)? _activation;
     private Guid? _activatedDesktop;
     private void Activate(Guid id, Func<bool> current, string destination = "roomReminders",
-        Func<CancellationToken, Task<bool>>? revalidate = null, string? reference = null) {
+        Func<CancellationToken, Task<bool>>? revalidate = null, string? reference = null,
+        Func<bool>? referenceCurrent = null) {
         lock (_gate) {
             if (_disposed || !current() || activationEvent == null) return;
             var key = id.ToString("N");
@@ -37,11 +38,15 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             catch (OperationCanceledException) { return; } // No intent was created by the retired Native owner.
             _activatedDesktop = id;
             // Routing data stays in this one in-memory intent, never in the click event.
-            var opaqueRef = destination is "trade" or "tradeChat" or "communityAnnouncements" or "officialFleetAnnouncements" && reference is { Length: 32 } &&
+            // C7: "groupChat" carries the SCM Core group key (32 hex), for the messages page.
+            var opaqueRef = destination is "trade" or "tradeChat" or "communityAnnouncements" or "officialFleetAnnouncements" or "groupChat" && reference is { Length: 32 } &&
                 reference.All(char.IsAsciiHexDigit) ? reference : null;
             if (destination == "officialFleetAnnouncements" && reference != null &&
                 System.Text.RegularExpressions.Regex.IsMatch(reference, "^officialFleet:[1-9][0-9]{0,18}$")) opaqueRef = reference;
-            _activation = (key, current, _activationTime.GetTimestamp(), sessionGeneration, destination, revalidate, opaqueRef);
+            if (destination == "roomReminders" && referenceCurrent?.Invoke() == true &&
+                reference is { Length: > 0 and <= 128 } && reference.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '-' or '_'))
+                opaqueRef = reference;
+            _activation = (key, current, _activationTime.GetTimestamp(), sessionGeneration, destination, revalidate, opaqueRef, referenceCurrent);
             EventReady?.Invoke(envelope);
         }
     }
@@ -52,6 +57,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             string? reference = null;
             Func<bool>? current = null;
             Func<CancellationToken, Task<bool>>? revalidate = null;
+            Func<bool>? referenceCurrent = null;
             lock (_gate) {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 token.ThrowIfCancellationRequested();
@@ -72,6 +78,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                         current = active.Current;
                         revalidate = active.Revalidate;
                         reference = active.Reference;
+                        referenceCurrent = active.ReferenceCurrent;
                     }
                 }
             }
@@ -79,9 +86,11 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             lock (_gate) {
                 if (destination != null && (_disposed || request.SessionGeneration != generation() || current?.Invoke() != true))
                     destination = null;
+                if (referenceCurrent?.Invoke() == false)
+                    reference = null;
             }
             return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, destination,
-                @ref = destination is "trade" or "tradeChat" or "communityAnnouncements" or "officialFleetAnnouncements" ? reference : null }, preserveRequestAccountContext: false), []);
+                @ref = destination != null ? reference : null }, preserveRequestAccountContext: false), []);
         }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
         catch (BridgeProtocolException e) { return new(BridgeEnvelope.ErrorResponse(request, new(e.Code, "Activation rejected.")), []); }

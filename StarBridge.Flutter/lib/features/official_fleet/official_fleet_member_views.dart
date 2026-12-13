@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/standard_icon.dart';
+import '../../design_system/interaction/starbridge_menu_anchor.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/embedded_avatar.dart';
 import '../../shared/remote_image.dart';
@@ -20,18 +21,28 @@ OrganizationMemberEntry officialFleetMemberEntry(
   String? sourceRef,
   bool allowProfile = true,
   Widget? actions,
+  List<StarBridgeMenuEntry>? contextMenu,
 }) {
   final tokens = context.tokens;
+  final moderated =
+      member.identityState ==
+      OfficialFleetMemberIdentityState.callsignModerated;
   final restricted =
-      member.identityState == OfficialFleetMemberIdentityState.restricted;
+      member.identityState == OfficialFleetMemberIdentityState.restricted ||
+      moderated;
+  final unavailable =
+      member.identityState == OfficialFleetMemberIdentityState.unavailable;
   final linked =
       member.identityState == OfficialFleetMemberIdentityState.starBridge;
-  final name = restricted
-      ? AppStrings.of(context).text('officialFleet.members.identity.restricted')
-      : member.callsign;
+  final name = moderated ? memberBoardText(context, 'member') : member.callsign;
+  final profileDisabledReason =
+      unavailable || moderated || member.profileEntryAllowed
+      ? null
+      : memberBoardText(context, 'profileUnavailable');
   final target =
       linked &&
           allowProfile &&
+          member.profileEntryAllowed &&
           sourceRef != null &&
           RegExp(r'^officialFleet:[1-9][0-9]*$').hasMatch(sourceRef) &&
           member.profileTargetRef == member.memberRef &&
@@ -45,17 +56,17 @@ OrganizationMemberEntry officialFleetMemberEntry(
   final fallback = ColoredBox(
     color: tokens.surfaces.selected.fill,
     child: Center(
-      child: restricted
+      child: name.isEmpty
           ? const StandardIcon(StandardIconSemantic.person)
           : Text(
-              name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+              name.characters.first.toUpperCase(),
               style: Theme.of(context).textTheme.titleMedium,
             ),
     ),
   );
-  final avatar = linked
+  final avatar = linked || member.avatarImageData != null
       ? EmbeddedAvatar(source: member.avatarImageData, fallback: fallback)
-      : restricted || member.avatarUrl == null
+      : member.avatarUrl == null
       ? fallback
       : RemoteImage(
           member.avatarUrl!,
@@ -77,13 +88,50 @@ OrganizationMemberEntry officialFleetMemberEntry(
     reference: member.memberRef,
     lastOnlineDays: member.lastOnlineDays,
     actions: actions,
+    // Right-click (context menu step 3), only where the caller asks for it:
+    // profile for linked members, copy, then [contextMenu]'s manage rows.
+    contextLabel: memberBoardText(context, 'menu'),
+    contextEntries: contextMenu == null
+        ? const []
+        : [
+            ...organizationMemberEntries(
+              context,
+              reference: member.memberRef,
+              openProfile: linked && member.isSelf
+                  ? null
+                  : userProfileOpener(
+                      context,
+                      target,
+                      avatarImageData: linked ? member.avatarImageData : null,
+                    ),
+              profileDisabledReason: profileDisabledReason,
+              // D487: restricted rows never offer copy-callsign (it may be a placeholder or hidden).
+              callsign: restricted ? '' : name,
+              gameId: restricted ? '' : member.gameId,
+            ),
+            ...contextMenu,
+          ],
     identity: OrganizationMemberIdentity(
       name: name,
+      statusText: unavailable
+          ? memberBoardText(context, 'identityUnavailable')
+          : null,
       gameId: restricted ? '' : member.gameId,
       avatar: avatar,
       isSelf: linked && member.isSelf,
       target: target,
+      profileDisabledReason: profileDisabledReason,
       includeSocialActions: false,
+      listPresenceKey: unavailable || member.presenceExpired
+          ? null
+          : switch (member.publicPresence) {
+              OfficialFleetMemberPresence.online => 'presence.online',
+              OfficialFleetMemberPresence.away => 'presence.away',
+              OfficialFleetMemberPresence.inGame => 'presence.inGame',
+              OfficialFleetMemberPresence.offline ||
+              OfficialFleetMemberPresence.invisible => 'presence.offline',
+              _ => null,
+            },
       avatarImageData: linked ? member.avatarImageData : null,
     ),
     role: role.isEmpty ? memberBoardText(context, 'unknown') : role,
@@ -97,6 +145,10 @@ OrganizationMemberEntry officialFleetMemberEntry(
       _ => OrganizationMemberPresence.unknown,
     },
     runtime: officialFleetMemberRuntimeCells(context, member),
+    runtimeUnavailable: unavailable || member.runtimeExpired,
+    presenceLabel: member.presenceExpired
+        ? AppStrings.of(context).text('officialFleet.members.presence.expired')
+        : null,
   );
 }
 

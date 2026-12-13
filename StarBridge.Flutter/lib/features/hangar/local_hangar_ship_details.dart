@@ -5,12 +5,15 @@ import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import 'local_hangar_copy.dart';
 import 'local_hangar_image_editor.dart';
+import 'local_hangar_image_scope.dart';
 import 'local_hangar_images.dart';
+import 'local_hangar_official_name.dart';
 import 'local_hangar_port.dart';
 import 'local_hangar_presentation.dart';
 import 'local_hangar_ship_image.dart';
 import 'ship_specifications_panel.dart';
 import 'ship_specifications_port.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Instance collection details and shared model facts remain separate surfaces.
 class LocalHangarShipDetails extends StatefulWidget {
@@ -131,6 +134,7 @@ class _LocalHangarShipDetailsState extends State<LocalHangarShipDetails> {
               ),
           ],
         ),
+        ...localHangarOfficialNameFields(context, _ship, field: field),
         if (_ship.nickname?.trim().isNotEmpty == true)
           field(c.pick('昵称', '暱稱', 'Nickname'), _ship.nickname!),
         if (_ship.notes?.trim().isNotEmpty == true)
@@ -158,13 +162,24 @@ class _LocalHangarShipDetailsState extends State<LocalHangarShipDetails> {
                 ? c.unknown
                 : c.dateTime(context, _ship.removedAt!),
           ),
-        field(
-          c.acquiredOn,
-          _ship.acquiredOn == null
-              ? c.unknown
-              : MaterialLocalizations.of(context)
-                    .formatCompactDate(_ship.acquiredOn!),
-        ),
+        if (!_ship.fromLog || _ship.acquiredOn != null)
+          field(
+            c.acquiredOn,
+            _ship.acquiredOn == null
+                ? c.unknown
+                : MaterialLocalizations.of(context)
+                      .formatCompactDate(_ship.acquiredOn!),
+          ),
+        if (widget.former ? null : _images
+            case final LocalHangarImageScopePort scope
+            when scope.imageScopeAvailable) ...[
+          const SizedBox(height: 8),
+          LocalHangarImageScopeSection(
+            ship: _ship,
+            port: scope,
+            onChanged: widget.onImageSaved,
+          ),
+        ],
         const Divider(height: 28),
         Text(
           c.pick('型号', '型號', 'Model'),
@@ -194,6 +209,7 @@ class _LocalHangarShipDetailsState extends State<LocalHangarShipDetails> {
       ],
     );
     return SelectionArea(
+      contextMenuBuilder: starBridgeSelectionContextMenu,
       child: LayoutBuilder(
         builder: (context, bounds) {
           final wide =
@@ -208,7 +224,7 @@ class _LocalHangarShipDetailsState extends State<LocalHangarShipDetails> {
             height: imageWidth * 9 / 16,
             fit: BoxFit.contain,
           );
-          final media = _images == null
+          final media = _ship.fromLog || _images == null
               ? fallback
               : LocalHangarImageEditor(
                   port: _images!,

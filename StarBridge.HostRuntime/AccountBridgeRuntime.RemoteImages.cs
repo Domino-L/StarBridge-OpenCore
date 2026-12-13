@@ -8,6 +8,13 @@ public sealed partial class AccountBridgeRuntime
     private readonly object _imageCacheGate = new();
     private RemoteImageCacheBridge? _imageCache;
 
+    public bool CanReadPublicImagesOffline()
+    {
+        var mode = FirstUseMode;
+        if (_disposed || mode?.Current is not { State: "offline" } current) return false;
+        return mode.CaptureOfflineReadFence(current.Revision)();
+    }
+
     private ValueTask<BridgeDispatchBatch> DispatchImageCacheAsync(BridgeEnvelope request, CancellationToken token)
     {
         RemoteImageCacheBridge bridge;

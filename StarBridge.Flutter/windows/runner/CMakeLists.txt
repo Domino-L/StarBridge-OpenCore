@@ -8,8 +8,11 @@ project(runner LANGUAGES CXX)
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
   "application_lifecycle_bridge.cpp"
+  "loading_window.cpp"
+  "loading_window_painter.cpp"
   "taskbar_attention.cpp"
   "tray_surface_bridge.cpp"
+  "tray_icon_status.cpp"
   "friends_window_bridge.cpp"
   "flutter_window.cpp"
   "hangar_browser_bridge.cpp"
@@ -29,8 +32,10 @@ include("${FLUTTER_MANAGED_DIR}/ephemeral/generated_config.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/product_features.cmake")
 if(STARBRIDGE_MENU_ENABLED)
   target_sources(${BINARY_NAME} PRIVATE
-    "menu_overlay_bridge.cpp" "menu_local_tools.cpp" "menu_overlay_window.cpp")
+    "menu_overlay_bridge.cpp" "menu_local_tools.cpp" "menu_overlay_window.cpp"
+    "menu_external_browser.cpp")
   target_compile_definitions(${BINARY_NAME} PRIVATE STARBRIDGE_ENABLE_MENU_OVERLAY)
+  target_link_libraries(${BINARY_NAME} PRIVATE shlwapi)
 endif()
 
 # Apply the standard set of build settings. This can be removed for applications
@@ -58,6 +63,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE d2d1 dwrite windowscodecs shcore comctl32)
 target_link_libraries(${BINARY_NAME} PRIVATE "comdlg32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
@@ -77,10 +83,14 @@ endif()
 if(EXISTS "${STARBRIDGE_WEBVIEW2_SDK_ROOT}/build/native/include/WebView2.h")
   set(SB_READER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../../prototypes/hangar-reader")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${SB_READER_SOURCE}/rsi_account_panel_identity.js" "${SB_READER_SOURCE}/rsi_hangar_page.js" "${SB_READER_SOURCE}/rsi_hangar_capture.js")
+    "${SB_READER_SOURCE}/rsi_account_panel_identity.js" "${SB_READER_SOURCE}/rsi_hangar_page.js"
+    "${SB_READER_SOURCE}/rsi_hangar_capture.js" "${SB_READER_SOURCE}/rsi_hangar_log.js")
   file(READ "${SB_READER_SOURCE}/rsi_account_panel_identity.js" SB_READER_IDENTITY)
   file(READ "${SB_READER_SOURCE}/rsi_hangar_page.js" SB_READER_PAGE)
+  # Split the embedded wide literal at a JS line boundary for MSVC.
+  string(REPLACE "\n  const address =" "\n)SBJS\"\nLR\"SBJS(  const address =" SB_READER_PAGE "${SB_READER_PAGE}")
   file(READ "${SB_READER_SOURCE}/rsi_hangar_capture.js" SB_READER_CAPTURE)
+  file(READ "${SB_READER_SOURCE}/rsi_hangar_log.js" SB_READER_LOG)
   configure_file(hangar_reader_assets.h.in hangar_reader_assets.h @ONLY)
   target_compile_definitions(${BINARY_NAME} PRIVATE STARBRIDGE_HAS_HANGAR_WEBVIEW)
   target_include_directories(${BINARY_NAME} PRIVATE "${STARBRIDGE_WEBVIEW2_SDK_ROOT}/build/native/include" "${CMAKE_CURRENT_BINARY_DIR}")

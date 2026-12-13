@@ -1,11 +1,12 @@
 using System.Globalization;
 using System.Text.Json;
+using StarBridge.HostRuntime.Account;
 
 namespace StarBridge.HostRuntime.Marketplace;
 
-/// <summary>Bounded projections for the member's records (0.7.2 G5/G6/G7). Only display fields leave
-/// the Host: no SCM member ids, avatars, handler names or evidence URLs; other members' nicknames are
-/// masked as in every hall list.</summary>
+/// <summary>Reviews show the name supplied by SCM and a validated RSI avatar unless the reviewer
+/// is locally known to be blocked. SCM member ids stay in the Host. Reports and blocklist records
+/// retain masked names and omit avatars, handler names, and evidence URLs.</summary>
 internal static class MarketplaceRecords
 {
     private static object? Value(JsonElement row, string key, int max = 2000)
@@ -29,32 +30,60 @@ internal static class MarketplaceRecords
         return starts.Length < 2 ? "*" : name[..starts[1]] + "*****" + name[starts[^1]..];
     }
 
-    internal static object Review(JsonElement row) => new
+    private static string? ReviewerName(JsonElement row) =>
+        Value(row, "reviewerName", 100) is string name && !string.IsNullOrWhiteSpace(name) ? name : null;
+
+    private static string? ReviewerAvatar(JsonElement row, bool blocked) =>
+        blocked || row.ValueKind != JsonValueKind.Object
+            ? null
+            : RsiAvatarImage.Validate(MarketplaceTradePolicy.Text(row, "reviewerAvatar"))?.AbsoluteUri;
+
+    private static long ReviewerId(JsonElement row, string field)
     {
-        reviewer = Mask(Value(row, "reviewerName", 100) as string),
+        if (row.ValueKind != JsonValueKind.Object) return 0;
+        return long.TryParse(MarketplaceTradePolicy.Text(row, field), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var id) && id > 0 ? id : MarketplaceChat.Id(row, field);
+    }
+
+    private static object Review(JsonElement row, bool blocked, string? reference) => new
+    {
+        reviewer = ReviewerName(row),
+        avatar = ReviewerAvatar(row, blocked),
         rating = Value(row, "rating"),
         content = Value(row, "content", 500),
         createTime = Value(row, "createTime", 40),
         sourceType = "trade",
+        traderRef = reference,
     };
 
-    internal static object ContractReview(JsonElement row) => new
+    private static object ContractReview(JsonElement row, bool blocked, string? reference) => new
     {
-        reviewer = Mask(Value(row, "reviewerName", 100) as string),
+        reviewer = ReviewerName(row),
+        avatar = ReviewerAvatar(row, blocked),
         rating = Value(row, "rating"),
         content = Value(row, "comment", 500),
         createTime = Value(row, "createTime", 40),
         sourceType = "contract",
         contractTitle = Value(row, "contractTitle", 200),
+        traderRef = reference,
     };
 
-    internal static object ReviewPage(JsonElement trades, JsonElement contracts)
+    internal static object ReviewPage(JsonElement trades, JsonElement contracts, Func<long, bool> isBlocked,
+        Func<long, string?>? reviewerReference)
     {
-        object[] Rows(JsonElement data, Func<JsonElement, object> project) =>
-            data.GetProperty("list").EnumerateArray().Take(20).Select(project).ToArray();
+        IEnumerable<object> Rows(JsonElement data, string reviewerField, Func<JsonElement, bool, string?, object> project) =>
+            data.GetProperty("list").EnumerateArray().Take(20).Select(row =>
+            {
+                var reviewer = ReviewerId(row, reviewerField);
+                var blocked = isBlocked(reviewer);
+                var reference = blocked || reviewer <= 0 ? null : reviewerReference?.Invoke(reviewer);
+                return project(row, blocked, reference);
+            });
         return new
         {
-            rows = Rows(trades, Review).Concat(Rows(contracts, ContractReview)).ToArray(),
+            rows = Rows(trades, "creator", Review)
+                .Concat(Rows(contracts, "reviewerId", ContractReview))
+                .ToArray(),
             total = trades.GetProperty("total").GetInt64() + contracts.GetProperty("total").GetInt64(),
             tradeTotal = trades.GetProperty("total").GetInt64(),
             contractTotal = contracts.GetProperty("total").GetInt64(),

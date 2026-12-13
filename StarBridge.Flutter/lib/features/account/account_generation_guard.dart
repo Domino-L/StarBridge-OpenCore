@@ -17,11 +17,13 @@ Future<T?> showAccountBoundDialog<T>(
   required int generation,
   required WidgetBuilder builder,
   InteractionSource? source,
+  bool allowLegacy = false,
 }) {
   StarBridgeDialogRoute<T>? route;
   bool lost() {
     final current = account.value;
-    return !current.isSignedIn || current.generation != generation;
+    return (!current.isSignedIn && !(allowLegacy && current.isLegacyAccount)) ||
+        current.generation != generation;
   }
 
   void check() {

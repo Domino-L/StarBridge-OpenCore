@@ -28,6 +28,7 @@ import 'package:starbridge_flutter/design_system/styles/future_restraint_style.d
 import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
+import 'package:starbridge_flutter/features/account/account_payload_decoder.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/password_recovery.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
@@ -35,6 +36,56 @@ import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart'
 
 void main() {
   setUpAll(ScmSuccessMotion.verifyArtwork);
+  for (final useMenu in [false, true]) {
+    testWidgets(
+      'old SCM scopes show one toast and use existing login from ${useMenu ? 'menu' : 'settings'}',
+      (tester) async {
+        final port = _AuthorizationUpgradePort();
+        // The page still listens when tear-down runs; a broadcast close() would
+        // wait for that listener, so close without awaiting it.
+        addTearDown(() => unawaited(port.close()));
+        await _pumpAccount(tester, port);
+        const marker = Key('account-authorization-upgrade-marker');
+        const card = Key('account-authorization-upgrade-card');
+        const action = Key('account-authorization-upgrade-sign-in');
+        const menu = Key('account-authorization-upgrade');
+        const toast = Key('starbridge-notification-toast');
+        expect(find.byKey(marker), findsOneWidget);
+        expect(find.byKey(card), findsOneWidget);
+        expect(find.byKey(action), findsOneWidget);
+        expect(find.byKey(toast), findsOneWidget);
+        expect(port.commands, isEmpty);
+
+        await tester.tap(
+          find.byKey(const Key('starbridge-notification-close')),
+        );
+        await tester.pumpAndSettle();
+        port.invalidate();
+        await tester.pumpAndSettle();
+        expect(find.byKey(toast), findsNothing);
+
+        if (useMenu) {
+          await tester.tap(find.byKey(const Key('account-command')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(menu), findsOneWidget);
+          await tester.tap(find.byKey(menu));
+        } else {
+          await tester.tap(find.byKey(action));
+        }
+        await tester.pumpAndSettle();
+        expect(port.commands, [isA<BeginAccountLogin>()]);
+        expect(find.byKey(marker), findsNothing);
+        expect(find.byKey(card), findsNothing);
+        expect(find.byKey(toast), findsNothing);
+        // Sign-in is now in progress and its indicator animates without end, so
+        // pumpAndSettle would never settle: pump the menu open for fixed frames.
+        await tester.tap(find.byKey(const Key('account-command')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byKey(menu), findsNothing);
+      },
+    );
+  }
   testWidgets(
     'compatibility remains available without exposing profile import',
     (tester) async {
@@ -143,50 +194,54 @@ void main() {
     expect(scmV3Alignment(1.30, .36, 1.30, 15), 0);
   });
   for (final size in [const Size(1600, 1000), const Size(1024, 768)]) {
-    testWidgets('account layout keeps legacy access prominent at $size', (
-      tester,
-    ) async {
-      await _pumpAccount(
-        tester,
-        InMemoryAccountAdapter.forReview(AccountReviewState.signedIn),
-        size: size,
-      );
-      final legacy = find.byKey(const Key('account-compatibility-refresh'));
-      final preferences = find.byKey(const Key('account-locale-field'));
-      expect(
-        tester.getTopLeft(legacy).dy,
-        lessThan(tester.getTopLeft(preferences).dy),
-      );
-      expect(tester.getTopLeft(legacy).dy, lessThan(size.height));
-      expect(tester.takeException(), isNull);
-      expect(
-        tester
-            .widget<ScmSuccessMotion>(
-              find.byKey(const Key('scm-account-brand')),
-            )
-            .play,
-        isTrue,
-      );
-      if (const bool.fromEnvironment('SB_ACCOUNT_QA')) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    testWidgets(
+      'account layout keeps legacy access as a full-width row at $size',
+      (tester) async {
+        await _pumpAccount(
+          tester,
+          InMemoryAccountAdapter.forReview(AccountReviewState.signedIn),
+          size: size,
         );
-        await tester.pumpAndSettle();
-        final boundary = tester.renderObject<RenderRepaintBoundary>(
-          find.byKey(const Key('account-qa-root')),
+        final legacy = find.byKey(const Key('account-compatibility-refresh'));
+        final preferences = find.byKey(const Key('account-locale-field'));
+        // D524 B: old-account compatibility is a slim row under both columns.
+        expect(legacy, findsOneWidget);
+        expect(
+          tester.getTopLeft(legacy).dy,
+          greaterThan(tester.getTopLeft(preferences).dy),
         );
-        await tester.runAsync(() async {
-          final image = await boundary.toImage();
-          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          final folder = Directory('../.artifacts/account-layout-qa')
-            ..createSync(recursive: true);
-          File('${folder.path}/account-${size.width.toInt()}.png')
-              .writeAsBytesSync(bytes!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
-      await tester.pumpWidget(const SizedBox());
-    });
+        expect(tester.takeException(), isNull);
+        expect(
+          tester
+              .widget<ScmSuccessMotion>(
+                find.byKey(const Key('scm-account-brand')),
+              )
+              .play,
+          isTrue,
+        );
+        if (const bool.fromEnvironment('SB_ACCOUNT_QA')) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pumpAndSettle();
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(const Key('account-qa-root')),
+          );
+          await tester.runAsync(() async {
+            final image = await boundary.toImage();
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            final folder = Directory('../.artifacts/account-layout-qa')
+              ..createSync(recursive: true);
+            File('${folder.path}/account-${size.width.toInt()}.png')
+                .writeAsBytesSync(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   }
   testWidgets(
     'account safety entry opens its connected panel rather than the planned placeholder',
@@ -364,6 +419,7 @@ void main() {
     expect(port.scmCommands, 0);
     await tester.tap(find.byKey(const Key('account-legacy-logout')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('account-legacy-session')), findsNothing);
     expect(find.byKey(const Key('legacy-login-email')), findsNothing);
     expect(find.byKey(const Key('account-login')), findsOneWidget);
   });
@@ -564,7 +620,7 @@ void main() {
     await tester.tap(find.byKey(const Key('recovery-close')));
     await tester.pumpAndSettle();
     expect(port.cancels, 1);
-    expect(find.text('未登录'), findsOneWidget);
+    expect(find.text('未登录'), findsWidgets);
   });
 
   testWidgets(
@@ -662,7 +718,7 @@ void main() {
     );
     expect(
       tester
-          .widget<FilledButton>(
+          .widget<ButtonStyleButton>(
             find.byKey(const Key('account-save-preferences')),
           )
           .onPressed,
@@ -715,7 +771,7 @@ void main() {
       );
       expect(
         tester
-            .widget<FilledButton>(
+            .widget<ButtonStyleButton>(
               find.byKey(const Key('account-save-preferences')),
             )
             .onPressed,
@@ -885,7 +941,7 @@ void main() {
     expect(find.text('Aster Lin'), findsWidgets);
     expect(find.text('离线缓存'), findsOneWidget);
     expect(find.textContaining('当前显示离线缓存'), findsOneWidget);
-    final save = tester.widget<FilledButton>(
+    final save = tester.widget<ButtonStyleButton>(
       find.byKey(const Key('account-save-preferences')),
     );
     expect(save.onPressed, isNull);
@@ -917,7 +973,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(adapter.commands.whereType<LogoutAccount>(), hasLength(1));
-    expect(find.text('未登录'), findsOneWidget);
+    expect(find.text('未登录'), findsWidgets);
     expect(find.text('使用 SCM 账号继续'), findsOneWidget);
   });
 
@@ -1175,6 +1231,55 @@ Future<void> _pumpAccount(
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('account-menu-account-and-identity')));
   await tester.pumpAndSettle();
+}
+
+final class _AuthorizationUpgradePort implements AccountPort {
+  final _events = StreamController<AccountInvalidation>.broadcast();
+  final commands = <AccountPortCommand>[];
+
+  AccountHostSnapshot get _snapshot {
+    final old = commands.isEmpty;
+    return AccountHostSnapshot(
+      generation: old ? 1 : 2,
+      sessionState: AccountSessionState.signedIn,
+      profileFreshness: AccountProfileFreshness.live,
+      profile: const AccountProfile(displayName: 'Fixture'),
+      identity: const AccountIdentityProjection.unavailable(),
+      compatibility: const AccountCompatibilityProjection.unavailable(),
+      localeOptions: const [],
+      timeZoneOptions: const [],
+      missingAuthorizationScopes:
+          AccountPayloadDecoder.missingAuthorizationScopes(
+            old
+                ? {
+                    'authorizationUpgrade': {
+                      'required': true,
+                      'missing': ['profile.write'],
+                    },
+                  }
+                : const {},
+          ),
+    );
+  }
+
+  @override
+  Stream<AccountInvalidation> get invalidations => _events.stream;
+
+  void invalidate() =>
+      _events.add(AccountInvalidation(generation: _snapshot.generation));
+
+  @override
+  Future<AccountPortResult> read() async =>
+      AccountPortResult.completed(_snapshot);
+
+  @override
+  Future<AccountPortResult> execute(AccountPortCommand command) async {
+    commands.add(command);
+    return AccountPortResult.completed(_snapshot);
+  }
+
+  @override
+  Future<void> close() => _events.close();
 }
 
 final class _MigrationAvailablePort

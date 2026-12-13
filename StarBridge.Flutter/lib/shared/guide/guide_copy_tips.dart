@@ -1,6 +1,7 @@
 // Page tip strips. `points` items are separated by '|'.
 const guideTipWords = <String, (String, String, String)>{
   'tip.gotIt': ('知道了', '知道了', 'Got it'),
+  'marker.label': ('本页说明', '本頁說明', 'About this page'),
   'tip.tour': ('带我走一遍', '帶我走一遍', 'Show me around'),
   'tip.fleet.title': (
     '你在 RSI 官网的舰队。',

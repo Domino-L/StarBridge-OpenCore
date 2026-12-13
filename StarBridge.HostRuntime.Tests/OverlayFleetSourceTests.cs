@@ -23,6 +23,9 @@ internal static class OverlayFleetSourceTests
         {
             ("choice and old files", Store), ("runtime privacy projection", Projection), ("rally exclusion", Communication),
             ("focus and persistence", Focus), ("unavailable fixed source", Unavailable), ("account and late responses", AccountSwitch),
+            ("automatic without source presets", AutomaticWithoutPresets),
+            ("automatic fleet membership recheck", AutomaticFleetMembershipRecheck),
+            ("automatic preset waits for the fleet lease", AutomaticPresetWaitsForFleetLease),
             ("first membership probe fails", FirstMembershipFailure),
             ("membership revocation", Membership), ("module receipts", Modules), ("runtime activity wake", Live),
             ("probe rejection before roster", () => RejectedProbe(false, true)),
@@ -42,7 +45,9 @@ internal static class OverlayFleetSourceTests
             ("editor roster membership removed by probe", () => EditorRoster("removed")),
             ("editor roster source replaced", () => EditorRoster("replaced")),
             ("editor roster current membership", () => EditorRoster("current")),
-            ("module runtime activity wake", LiveModules), ("Host capability", Capability), ("real runtime reader projection", OverlayFleetReaderTests.Run)
+            ("module runtime activity wake", LiveModules), ("Host capability", Capability), ("real runtime reader projection", OverlayFleetReaderTests.Run),
+            ("same-page duplicate account", OverlayFleetReaderTests.RunDuplicateAccount),
+            ("viewer identity timeout", OverlayFleetReaderTests.RunViewerTimeout)
         };
         var failed = 0;
         foreach (var test in tests)
@@ -61,11 +66,12 @@ internal static class OverlayFleetSourceTests
         internal readonly Reader Reader = new();
         internal readonly OverlaySceneChoiceStore Store;
         internal readonly OverlayCommunitySource Source;
-        internal Fixture(bool driver = false, bool memberModule = false)
+        internal Fixture(bool driver = false, bool memberModule = false, Func<DateTimeOffset>? now = null, bool automaticModule = false)
         {
             Directory.CreateDirectory(Root); Store = new(Root);
-            Source = new(() => Scope, Reader, driver, choiceStore: Store,
-                moduleDemand: () => memberModule ? new(new(new(OverlaySourceMode.Fleet)), [OverlaySourceModule.Members]) : null);
+            Source = new(() => Scope, Reader, driver, now, choiceStore: Store, presetRoomTrigger: () => (true, null),
+                moduleDemand: () => memberModule ? new(new(new(automaticModule ? OverlaySourceMode.Auto : OverlaySourceMode.Fleet)),
+                    [OverlaySourceModule.Members]) : null);
             if (memberModule) Source.SetModuleMode(() => true, () => null);
         }
         internal async Task<BridgeEnvelope> Send(string name, object? body = null) =>
@@ -81,16 +87,24 @@ internal static class OverlayFleetSourceTests
     {
         internal bool Member = true, Fail, Hold, HoldAfterRoster, RejectMembership;
         internal int FleetReads, CommunityReads, TargetReads;
+        internal int OrganizationCount = 1;
         internal string Callsign = "Fleet pilot";
         internal bool RejectContent;
+        internal Exception? CommunityFailure;
         internal TaskCompletionSource Started = Signal(), Release = Signal(), WaitStarted = Signal(), Change = Signal();
         public Task<IReadOnlyList<OverlayCommunityTarget>> ReadTargetsAsync(BridgeAccountContext owner, CancellationToken token) =>
-            Task.FromResult<IReadOnlyList<OverlayCommunityTarget>>([new("A", "Community A", "community-A")]);
+            Task.FromResult<IReadOnlyList<OverlayCommunityTarget>>(
+                new OverlayCommunityTarget[] { new("A", "Community A", "community-A"), new("B", "Community B", "community-B") }
+                    .Take(OrganizationCount).ToArray());
         public async Task<OverlayActivityCursor> WaitForChangesAsync(BridgeAccountContext owner, long generation,
             OverlayActivityCursor after, CancellationToken token)
         { await Task.Delay(Timeout.Infinite, token); return after; }
         public Task<InformationOverlayCommunityContent> ReadContentAsync(BridgeAccountContext owner, OverlayCommunityTarget target, CancellationToken token)
-        { CommunityReads++; return Task.FromResult(new InformationOverlayCommunityContent("A", "Community A", [])); }
+        {
+            CommunityReads++;
+            if (CommunityFailure is { } failure) throw failure;
+            return Task.FromResult(new InformationOverlayCommunityContent("A", "Community A", []));
+        }
         public Task<OverlayCommunityTarget?> ReadFleetTargetAsync(BridgeAccountContext owner, CancellationToken token)
         {
             TargetReads++;
@@ -138,15 +152,17 @@ internal static class OverlayFleetSourceTests
 
     private static Task Projection()
     {
+        // 调度 11-30: profile visibility gates page modules only, not identity
         var row = Json(new
         {
-            memberRef = new string('b', 64), gameId = "", callsign = "—", officialRankName = "Member", identityState = "restricted",
+            memberRef = new string('b', 64), gameId = "", callsign = "SCM Pilot", officialRankName = "Member", identityState = "restricted",
             presence = "inGame", isSelf = (bool?)null, server = new { state = "notShared", value = (string?)null },
             ship = new { state = "notShared", value = (string?)null }, location = new { state = "unknown", value = (string?)null },
             serverRegion = (string?)null, locationHiddenReason = "lowConfidence", arrivalPending = false, arrivalTargetCode = (string?)null
         });
         var actual = ScmAccountBridgeHost.ProjectOverlayFleetMember(row, "fleet-scope");
-        var expected = ScmAccountBridgeHost.ProjectOverlayMember(Json(new { gameName = "", callsign = "—", roleTitle = "Member", liveStatus = "InGame",
+        // 调度 11-30: profile visibility gates page modules only, not identity
+        var expected = ScmAccountBridgeHost.ProjectOverlayMember(Json(new { gameName = "", callsign = "SCM Pilot", roleTitle = "Member", liveStatus = "InGame",
             ship = "", location = "", serverRegion = "", isSelf = false, locationHiddenReason = "lowConfidence" }));
         Check(actual with { PreferenceKey = null } == expected, "The page's restricted identity and hidden location remain identical to community hidden-location projection.");
         Check(actual.PreferenceKey is { Length: 71 } key && key.StartsWith("member:") && key[7..].All(Uri.IsHexDigit) && !key.Contains(new string('b', 64)), "Only opaque preference keys cross into HUD.");
@@ -175,10 +191,12 @@ internal static class OverlayFleetSourceTests
     {
         using var f = new Fixture();
         await f.Source.RefreshAsync();
-        Check(f.Reader.FleetReads == 0 && f.Source.Read()?.Code == "A", "Unfocused auto never selects fleet.");
+        Check(f.Reader.CommunityReads == 0 && f.Source.Read()?.Code == "fleet", "Unfocused auto prefers eligible fleet.");
         Check((await f.Send(OverlayCommunitySource.FocusFleetRequest)).Error is null, "Fleet focus accepted.");
         await f.Source.RefreshAsync();
-        Check(f.Source.Mode == "auto" && f.Source.Read()?.Code == "fleet" && f.Store.Read(Owner).Revision == 0, "Fleet page focus is transient.");
+        Check(f.Source.Mode == "auto" && f.Source.Read()?.Code == "fleet" && f.Store.Read(Owner).Revision == 0,
+            "Opening the fleet page preserves automatic as the account choice.");
+        Check(f.Store.ReadRecentPage(Owner) == (true, null), "Opening the fleet page persists its kind.");
         Check((await f.Send(OverlayCommunitySource.FocusFleetRequest, new { schemaVersion = 1, code = "A" })).Error is not null, "Fleet focus accepts no payload besides schemaVersion.");
         await f.FocusCommunity(); await f.Source.RefreshAsync();
         Check(f.Source.Read()?.Code == "A", "Community replaces fleet focus.");
@@ -192,7 +210,128 @@ internal static class OverlayFleetSourceTests
         Check(restarted.Mode == "fleet", "Fixed fleet persists.");
         await f.Select("auto");
         using var auto = new OverlayCommunitySource(() => f.Scope, f.Reader, false, choiceStore: new(f.Root));
-        await auto.RefreshAsync(); Check(auto.Read()?.Code == "A", "Restart forgets page focus.");
+        await auto.RefreshAsync(); Check(auto.Read()?.Code == "A", "Restart restores the organization opened while fleet was fixed.");
+    }
+
+    internal static async Task AutomaticWithoutPresets()
+    {
+        foreach (var (member, organizations, id, content) in new[]
+        {
+            (true, 2, "fleet", "fleet"), (false, 2, "local", null), (false, 1, "org:A", "A")
+        })
+        {
+            using var f = new Fixture();
+            f.Reader.Member = member;
+            f.Reader.OrganizationCount = organizations;
+            await f.Source.RefreshAsync();
+            var reply = await f.Send(OverlayCommunitySource.ReadRequest);
+            Check(reply.Error is null && reply.Payload.GetProperty("actualId").GetString() == id &&
+                f.Source.Read()?.Code == content, "The picker and HUD must agree on automatic source " + id);
+            Check(f.Reader.FleetReads == (member ? 1 : 0) && f.Reader.CommunityReads == (id == "org:A" ? 1 : 0),
+                "Automatic reads only eligible sources for " + id);
+        }
+    }
+
+    internal static async Task AutomaticOrganizationFailureEndsLoading()
+    {
+        foreach (var failure in new Exception[] { new TimeoutException(),
+            new HttpRequestException("Synthetic unavailable organization", null, System.Net.HttpStatusCode.ServiceUnavailable) })
+        {
+            using var f = new Fixture();
+            f.Reader.Member = false;
+            f.Reader.CommunityFailure = failure;
+            await f.Source.RefreshAsync();
+            var reply = await f.Send(OverlayCommunitySource.ReadRequest);
+            Check(f.Reader.CommunityReads == 1 && f.Source.Read() is null && !f.Source.AutomaticCandidatesPending &&
+                reply.Payload.GetProperty("status").GetString() == "local",
+                "A failed first automatic organization read ends loading without granting access.");
+            f.Source.SuspendDisplayDemand();
+            Check(!f.Source.AutomaticCandidatesPending, "Stopping display demand does not turn a failed candidate back into a pending one.");
+            f.Reader.CommunityFailure = null;
+            await f.Source.RefreshAsync();
+            Check(f.Source.Read()?.Code == "A", "A later authorized read recovers the organization.");
+        }
+    }
+
+    internal static async Task AutomaticPresetReportsLoading()
+    {
+        using var f = new Fixture(memberModule: true, automaticModule: true);
+        f.Reader.OrganizationCount = 2;
+        f.Reader.Hold = true;
+        var refresh = f.Source.RefreshAsync();
+        try
+        {
+            await f.Reader.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var reply = await f.Send(OverlayCommunitySource.ReadRequest);
+            Check(reply.Payload.GetProperty("status").GetString() == "loading",
+                "The source picker reports a pending automatic candidate as loading.");
+        }
+        finally { f.Reader.Release.TrySetResult(); await refresh; }
+        var ready = await f.Send(OverlayCommunitySource.ReadRequest);
+        Check(ready.Payload.GetProperty("status").GetString() == "ready" &&
+            ready.Payload.GetProperty("actualId").GetString() == "fleet",
+            "The source picker reports ready once the fleet roster is authorized.");
+    }
+
+    internal static async Task AutomaticFleetMembershipRecheck()
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var f = new Fixture(now: () => now);
+        f.Reader.OrganizationCount = 2;
+        f.Reader.Member = false;
+        await f.Source.RefreshAsync();
+        Check((await f.Send(OverlayCommunitySource.ReadRequest)).Payload.GetProperty("actualId").GetString() == "local",
+            "A confirmed non-member with two organizations uses local.");
+        var membershipReads = f.Reader.TargetReads;
+        f.Reader.Member = true;
+        now = now.AddSeconds(29);
+        await f.Source.RefreshAsync();
+        Check(f.Reader.TargetReads == membershipReads && f.Source.Read() is null, "Negative membership stays cached until expiry.");
+        now = now.AddSeconds(1);
+        var context = f.Source.CaptureResolutionContext(Owner, 1, null)!;
+        Check(OverlayModuleSourceResolver.RequestsFleetRefresh(OverlayPresetSources.Default, context, [OverlaySourceModule.Members]) &&
+            context.Fleet is null, "Expiry admits a new read without granting a lease.");
+        await f.Source.RefreshAsync();
+        Check(f.Reader.TargetReads == membershipReads + 1 && f.Source.Read()?.Code == "fleet" &&
+            (await f.Send(OverlayCommunitySource.ReadRequest)).Payload.GetProperty("actualId").GetString() == "fleet",
+            "Automatic recovers as soon as a fresh fleet roster is accepted.");
+    }
+
+    internal static async Task AutomaticPresetWaitsForFleetLease()
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var f = new Fixture(now: () => now);
+        f.Reader.OrganizationCount = 2;
+        await f.Send(OverlayCommunitySource.FocusFleetRequest);
+        await f.Source.RefreshAsync();
+        Check(f.Source.CurrentPresetTrigger()?.Source == "fleet", "The initial fleet lease drives the trigger.");
+        now = now.AddSeconds(30);
+        await f.Send(OverlayCommunitySource.ReadRequest);
+        now = now.AddSeconds(10);
+        f.Reader.Hold = true;
+        var renewal = f.Source.RefreshAsync();
+        try
+        {
+            await f.Reader.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Check(f.Source.Read() is null && f.Source.CurrentPresetTrigger() is null &&
+                !(await f.Send(OverlayCommunitySource.ReadRequest)).Payload.TryGetProperty("automaticPresetSourceId", out _),
+                "An expired fleet roster awaiting renewal cannot switch the preset to local.");
+        }
+        finally { f.Reader.Release.TrySetResult(); await renewal; }
+        Check(f.Source.CurrentPresetTrigger()?.Source == "fleet", "Renewal restores the fleet trigger.");
+    }
+
+    internal static async Task RecentFleetPageSurvivesRestart()
+    {
+        using var fixture = new Fixture();
+        Check((await fixture.Send(OverlayCommunitySource.FocusFleetRequest)).Error is null &&
+            fixture.Store.ReadRecentPage(Owner) == (true, null), "Opening the fleet page persists its kind.");
+        using var restarted = new OverlayCommunitySource(() => fixture.Scope, fixture.Reader, false, choiceStore: new(fixture.Root));
+        await restarted.RefreshAsync();
+        var context = restarted.CaptureResolutionContext(Owner, 1, null)!;
+        Check(context.AccountChoice == OverlaySourceBinding.Automatic && context.FocusedFleet &&
+            OverlayModuleSourceResolver.Resolve(OverlayPresetSources.Default, context).PresetSource.Mode == OverlaySourceMode.Fleet,
+            "After restart automatic uses the persisted fleet page with a fresh lease.");
     }
 
     private static async Task Unavailable()

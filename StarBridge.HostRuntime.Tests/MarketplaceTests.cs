@@ -16,7 +16,7 @@ internal static class MarketplaceTests
         var settings = new ScmEnvironmentSettings("fixture", true, false, null,
             endpoint, endpoint, endpoint, endpoint, new HashSet<string>(),
             TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var oauth = new OAuthPkceClient(new ScmHttpClient(new Handler()), new EmptyVault(), options);
         var query = oauth.BuildAuthorizeUri(new Uri("http://127.0.0.1:12345/oauth/callback"),
             OAuthPkceParameters.Create(), options.Scope).Query.TrimStart('?').Split('&')
@@ -308,6 +308,24 @@ internal static class MarketplaceTests
                     new { schemaVersion = 1, value = new { revision = 0, favorites = Array.Empty<long>(), recentItems = Array.Empty<long>(), recentSearches = Array.Empty<string>(),
                         view = new { keyword = "", relation = "", relatedId = 0, layout = "cards", side = 3, itemLayout = "cards", orderLayout = "cards" } } }));
                 Check(rejected.Response.Status == "error" && rejected.Response.Error?.Code == "marketplace.unavailable", "an invalid preference write answers with an error");
+                // User feedback 11-23: the main window and the in-game menu each keep a copy, so a saved
+                // write tells both (signal only, no content); a rejected or read-only request tells nobody.
+                var published = new List<BridgeEnvelope>();
+                runtime.EventReady += published.Add;
+                bool Signalled(BridgeDispatchBatch batch) => published.Concat(batch.Events)
+                    .Any(e => e.Name == "marketplace.preferencesChanged");
+                var stale = await runtime.DispatchAsync(BridgeEnvelope.Request("marketplace.preferences", Guid.NewGuid().ToString("N"), 1,
+                    new { schemaVersion = 1, value = new { revision = 9999, favorites = new long[] { 3 }, recentItems = Array.Empty<long>(), recentSearches = Array.Empty<string>() } }));
+                Check(stale.Response.Status == "error" && !Signalled(stale), "a stale write is rejected without a change signal");
+                var read = await runtime.DispatchAsync(BridgeEnvelope.Request("marketplace.preferences", Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1 }));
+                Check(read.Response.Status == "ok" && !Signalled(read), "a read sends no change signal");
+                var revision = new MarketplacePreferencesStore(root).Read(null).Revision;
+                var saved = await runtime.DispatchAsync(BridgeEnvelope.Request("marketplace.preferences", Guid.NewGuid().ToString("N"), 1,
+                    new { schemaVersion = 1, value = new { revision, favorites = new long[] { 3 }, recentItems = Array.Empty<long>(), recentSearches = Array.Empty<string>() } }));
+                var signal = published.Concat(saved.Events).Where(e => e.Name == "marketplace.preferencesChanged").ToArray();
+                Check(saved.Response.Status == "ok" && signal.Length == 1 &&
+                    signal[0].Payload.EnumerateObject().Select(p => p.Name).SequenceEqual(["schemaVersion"]),
+                    "a saved write sends one change signal carrying no preference content");
             }
             finally { HostDataRoot.UsePreparedRoot(previous); }
             Console.WriteLine("PASS marketplace preferences: reads fall back field by field, rejected writes answer alone");

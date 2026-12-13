@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/account/account_avatar_editor.dart';
@@ -48,7 +49,7 @@ class VisitorPort extends WorkspaceTestPort
   }
   @override
   bool get visitorProfilesAvailable => true;
-  int reads = 0;
+  int reads = 0, interactionSocialReads = 0, interactionWrites = 0;
   String? requestedTarget, requestedMember;
   bool denied = false;
   @override
@@ -57,10 +58,17 @@ class VisitorPort extends WorkspaceTestPort
   Future<PersonalProfileSnapshot> profile(UserTarget target) =>
       readMemberPersonalProfile(target.contextRef!, target.reference);
   @override
-  Future<FriendRow?> social(UserTarget target) async => null;
+  Future<FriendRow?> social(UserTarget target) async {
+    interactionSocialReads++;
+    return null;
+  }
+
   @override
-  Future<FriendCommandResult> execute(String action, String reference) async =>
-      const FriendCommandResult('rejected');
+  Future<FriendCommandResult> execute(String action, String reference) async {
+    interactionWrites++;
+    return const FriendCommandResult('rejected');
+  }
+
   Completer<PersonalProfileSnapshot>? pending;
   @override
   Future<PersonalProfileSnapshot> readMemberPersonalProfile(
@@ -515,8 +523,10 @@ void main() {
       addTearDown(tester.view.reset);
       final p = VisitorPort();
       addTearDown(p.changes.close);
+      int? socialReadsAtOpen;
       final navigation = UserPageNavigation();
       navigation.open = (context, builder, title) async {
+        socialReadsAtOpen = p.interactionSocialReads;
         await Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (context) => Scaffold(body: builder(context)),
@@ -527,12 +537,12 @@ void main() {
         UserInteractionScope(
           navigation: navigation,
           port: p,
-          messagePage: null,
           child: host(p, const Locale('zh', 'CN')),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(UserAvatarMenu).first);
+      final avatar = find.byType(UserAvatarMenu).first;
+      await tester.tap(avatar, buttons: kSecondaryButton);
       await tester.pumpAndSettle();
       final menu = find.widgetWithText(MenuItemButton, '查看资料');
       expect(tester.widget<MenuItemButton>(menu).onPressed, isNotNull);
@@ -551,6 +561,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Visitor Pilot'), findsNothing);
       expect(find.textContaining('对方尚未公开'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      Navigator.of(tester.element(find.byType(UserProfilePage))).pop();
+      await tester.pumpAndSettle();
+      p.denied = false;
+      p.requestedTarget = null;
+      p.requestedMember = null;
+      final socialReadsBeforeClick = p.interactionSocialReads;
+      await tester.tap(avatar);
+      await tester.pumpAndSettle();
+      expect(socialReadsAtOpen, socialReadsBeforeClick);
+      expect(menu, findsNothing);
+      expect(find.byType(UserProfilePage), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Visitor Pilot'), findsOneWidget);
+      expect(find.text('Authorized shared introduction'), findsOneWidget);
+      expect(p.requestedTarget, 'a' * 32);
+      expect(p.requestedMember, 'b' * 32);
+      expect(find.byKey(const Key('profile-edit')), findsNothing);
+      expect(find.byKey(const Key('profile-visibility')), findsNothing);
+      expect(p.interactionWrites, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -584,9 +615,15 @@ void main() {
               .imageData,
           isNull,
         );
+        // The page owner's header avatar is inert on every profile page
+        // (user decision with D573 override: no second jump to the same
+        // person), so a visitor page can never offer self avatar actions.
         expect(
-          tester.widget<UserAvatarMenu>(find.byType(UserAvatarMenu)).isSelf,
-          isFalse,
+          find.ancestor(
+            of: find.byType(PersonalProfileAvatar),
+            matching: find.byType(UserAvatarMenu),
+          ),
+          findsNothing,
         );
         expect(tester.takeException(), isNull);
         p.changes.add(null);

@@ -2,8 +2,11 @@
 #include "frame_pressure_channel.h"
 #include "menu_image_epoch.h"
 #include "menu_overlay_window.h"
+#include "menu_overlay_profile_replies.h"
+#include "menu_relay_forward.h"
 #include "menu_image_native.h"
 #include "menu_local_tools.h"
+#include "menu_external_browser_channel.h"
 #include "menu_screenshot_settings_intent.h"
 #include "menu_exec_hangar_intent.h"
 #include "menu_tool_page_intent.h"
@@ -120,6 +123,9 @@ class MenuOverlayBridge::Impl {
         next[Value("liveFeatures")] = Value(live_friends_ && features && std::get_if<bool>(features) && std::get<bool>(*features));
         const auto* page_relay = Field(*args, "pageRelay");
         next[Value("pageRelay")] = Value(live_friends_ && page_relay && std::get_if<bool>(page_relay) && std::get<bool>(*page_relay));
+        const auto* activity_identity = Field(*args, "pageRelayActivityIdentity");
+        if (live_friends_ && activity_identity && std::get_if<Map>(activity_identity))
+          next[Value("pageRelayActivityIdentity")] = *activity_identity;
         const auto* hangar = Field(*args, "execHangar");
         next[Value("execHangar")] = Value(live_friends_ && hangar && std::get_if<bool>(hangar) && std::get<bool>(*hangar));
         const auto* game_hangar = Field(*args, "execHangarGameOverlay");
@@ -187,6 +193,7 @@ class MenuOverlayBridge::Impl {
         window_.Hide(false, "detach");
         live_friends_ = live_comms_ = workspace_preview_ = false;
         if (local_tools_) local_tools_->Reset();
+        if (external_browser_) external_browser_->Close();
         ++local_tools_epoch_;
         snapshot_.clear();
         Update();
@@ -194,12 +201,31 @@ class MenuOverlayBridge::Impl {
       } else { result->NotImplemented(); }
     });
     window_.on_hidden = [this]() {
+      profile_replies_.Drain();
       if (local_tools_) local_tools_->Hide();
+      if (external_browser_) external_browser_->OnMenuHidden();
       Update();
       NotifyState("hidden", window_.hide_reason());
     };
-    window_.on_visible = [this]() { NotifyState("visible"); };
+    window_.on_visible = [this]() {
+      if (external_browser_) external_browser_->OnMenuVisible();
+      NotifyState("visible");
+    };
+    window_.is_companion = [this](HWND window) {
+      return external_browser_ && external_browser_->IsCompanion(window);
+    };
     window_.on_message = [this](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> std::optional<LRESULT> {
+      // Activating the full-screen menu must not bury the small browser window.
+      if (msg == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE && external_browser_) external_browser_->RaiseIfShown();
+      if (msg == WM_TIMER && wp == MenuOverlayProfileReplies::kTimer) {
+        profile_replies_.OnTimer();
+        return 0;
+      }
+      if (msg == WM_TIMER && wp == MenuRelayForward::kTimer) {
+        relay_forward_.OnTimer();
+        return 0;
+      }
+      if (msg == WM_NCDESTROY) relay_forward_.Drain();
       if (msg == kFrameReady) {
         window_.Reveal(static_cast<uint64_t>(wp));
         return 0;
@@ -210,11 +236,15 @@ class MenuOverlayBridge::Impl {
   }
   ~Impl() {
     *alive_ = false;
+    relay_forward_.Drain();
+    profile_replies_.Drain();
     primary_.SetMethodCallHandler(nullptr);
     window_.on_hidden = nullptr;
     window_.on_visible = nullptr;
     window_.on_message = nullptr;
+    window_.is_companion = nullptr;
     window_.Hide();
+    external_browser_.reset();
     if (secondary_) secondary_->SetMethodCallHandler(nullptr);
     secondary_.reset();
     frame_pressure_.reset();
@@ -279,7 +309,7 @@ class MenuOverlayBridge::Impl {
     const auto current = static_cast<int64_t>(window_.session().generation());
     if (exited && args->size() == 2 && live_friends_ && exited_opening > 0 &&
         (exited_opening < current || (exited_opening == current && !window_.session().wanted()))) {
-      ForwardBridgeRelay(*args, std::move(result)); return;
+      ForwardBridgeRelay(*args, false, std::move(result)); return;
     }
     if (!args || !action || !allowed || !live_friends_ || !window_.session().wanted() ||
         Integer(*args, "opening") != static_cast<int64_t>(window_.session().generation()) ||
@@ -288,29 +318,13 @@ class MenuOverlayBridge::Impl {
             payload->size() <= (*action == "request" ? kBridgeRelayRequestBytes : kBridgeRelayCancelBytes))) {
       result->Error("menu.closed", "Menu is closed"); return;
     }
-    ForwardBridgeRelay(*args, std::move(result));
+    ForwardBridgeRelay(*args, *action == "hello", std::move(result));
   }
-  void ForwardBridgeRelay(const Map& args, std::unique_ptr<flutter::MethodResult<Value>> result) {
-    const auto life = alive_;
-    auto pending = std::shared_ptr<flutter::MethodResult<Value>>(std::move(result));
-    primary_.InvokeMethod("bridgeRelay", std::make_unique<Value>(args),
-      std::make_unique<flutter::MethodResultFunctions<Value>>(
-        [this, pending, life](const Value* value) {
-          if (!*life) return;
-          const auto* text = value ? std::get_if<std::string>(value) : nullptr;
-          if (!live_friends_) pending->Error("menu.closed", "Menu session changed");
-          else if (text && text->size() > kBridgeRelayReplyBytes) pending->Error("menu.relayTooLarge", "Reply too large");
-          else if (value) pending->Success(*value);
-          else pending->Success();
-        },
-        [pending, life](const std::string& code, const std::string&, const Value*) {
-          if (*life) pending->Error(code, "Relay unavailable");
-        },
-        [pending, life]() { if (*life) pending->Error("menu.closed", "Relay unavailable"); }));
+  void ForwardBridgeRelay(const Map& args, bool hello, std::unique_ptr<flutter::MethodResult<Value>> result) {
+    relay_forward_.Invoke(primary_, window_.handle(), args, hello, live_friends_, alive_, std::move(result));
   }
   static constexpr size_t kBridgeRelayCancelBytes = 256;
   static constexpr size_t kBridgeRelayRequestBytes = 2 * 1024 * 1024;
-  static constexpr size_t kBridgeRelayReplyBytes = 10 * 1024 * 1024;
   int64_t request_ = 0;
   bool OwnsRequest(const Value* value) const {
     const auto* args = value ? std::get_if<Map>(value) : nullptr;
@@ -323,7 +337,20 @@ class MenuOverlayBridge::Impl {
       {Value("request"), Value(request_)}, {Value("state"), Value(state)},
       {Value("window"), Value(static_cast<int64_t>(reinterpret_cast<intptr_t>(window_.handle())))}};
     if (reason) value[Value("reason")] = Value(reason);
+    if (std::string(state) == "visible") {
+      const HWND companion = external_browser_ ? external_browser_->window() : nullptr;
+      notified_companion_ = companion;
+      value[Value("companion")] = Value(static_cast<int64_t>(reinterpret_cast<intptr_t>(companion)));
+    }
     primary_.InvokeMethod("state", std::make_unique<Value>(std::move(value)));
+  }
+  HWND notified_companion_ = nullptr;
+  void NotifyCompanion() {
+    const HWND companion = external_browser_ ? external_browser_->window() : nullptr;
+    if (companion == notified_companion_ || !window_.session().wanted()) return;
+    notified_companion_ = companion;
+    primary_.InvokeMethod("companion", std::make_unique<Value>(Map{{Value("request"), Value(request_)},
+        {Value("companion"), Value(static_cast<int64_t>(reinterpret_cast<intptr_t>(companion)))}}));
   }
   static bool TargetIsForeground(HWND target, DWORD pid) {
     DWORD actual = 0;
@@ -374,6 +401,13 @@ class MenuOverlayBridge::Impl {
         [this]() { return window_.session().wanted(); },
         [this](bool modal) { window_.SetLocalModal(modal); },
         [this]() { window_.Hide(true, "tool"); });
+    // Identified after the menu is visible: push handle changes (not only on "visible").
+    external_browser_ = std::make_unique<MenuExternalBrowser>(MakeMenuExternalBrowserSystem(window_.handle()),
+        [this]() { NotifyCompanion(); });
+    external_browser_->is_menu = [this](HWND window) {
+      return window_.local_modal() || GetAncestor(window, GA_ROOTOWNER) == window_.handle();
+    };
+    external_browser_->on_left = [this]() { window_.Hide(false, "deactivated"); };
     frame_pressure_ = std::make_unique<frame_pressure::Channel>(
         controller_->engine()->messenger());
     secondary_ = std::make_unique<Channel>(controller_->engine()->messenger(),
@@ -383,10 +417,11 @@ class MenuOverlayBridge::Impl {
         dart_ready_ = true;
         result->Success(Value(Snapshot()));
       } else if (call.method_name() == "openExecHangar" || call.method_name() == "openHudSettings" ||
-                 call.method_name() == "openFleetPage" || call.method_name() == "openCommunitiesPage") {
-        // Each hands the user to one fixed client page. The overlay settings,
-        // main fleet and organization pages always exist; only the hangar
-        // needs its capability flag.
+                 call.method_name() == "openFleetPage" || call.method_name() == "openCommunitiesPage" ||
+                 call.method_name() == "openChatWindow") {
+        // Page requests raise the client; chat retains the detached window focus.
+        // Only the hangar needs its capability flag.
+        const bool chat_window = call.method_name() == "openChatWindow";
         const bool hud = call.method_name() != "openExecHangar";
         const std::string unavailable = hud ? "menuToolPage.session_unavailable" : "menuExecHangar.session_unavailable";
         const auto* args = call.arguments() ? std::get_if<Map>(call.arguments()) : nullptr;
@@ -403,15 +438,15 @@ class MenuOverlayBridge::Impl {
         auto pending = std::shared_ptr<flutter::MethodResult<Value>>(std::move(result));
         primary_.InvokeMethod(call.method_name(), std::make_unique<Value>(*args),
           std::make_unique<flutter::MethodResultFunctions<Value>>(
-            [this, pending, life, opening, owner, unavailable](const Value* value) {
+            [this, pending, life, opening, owner, unavailable, chat_window](const Value* value) {
               if (!*life) return;
               if (request_ != owner || !live_friends_ || !window_.session().wanted() ||
                   window_.session().generation() != opening || !value || !std::get_if<bool>(value) || !std::get<bool>(*value)) {
                 pending->Error(unavailable, "Menu session changed"); return;
               }
               pending->Success(Value(true));
-              window_.Hide(true, "tool");
-              if (client_ && IsWindow(client_)) {
+              window_.Hide(!chat_window, "tool");
+              if (!chat_window && client_ && IsWindow(client_)) {
                 ShowWindow(client_, IsIconic(client_) ? SW_RESTORE : SW_SHOW);
                 SetForegroundWindow(client_);
               }
@@ -488,6 +523,11 @@ class MenuOverlayBridge::Impl {
         }
         const auto* action_raw = Field(*args, "action");
         const auto* action = action_raw ? std::get_if<std::string>(action_raw) : nullptr;
+        if (action && menu_external_browser_channel::Handles(*action)) {
+          if (!external_browser_) { result->Error("menu.closed", "Menu is closed"); return; }
+          menu_external_browser_channel::Handle(*external_browser_, *action, *args, std::move(result));
+          return;
+        }
         if (action && *action == "screenshotDestination") {
           local_tools_->AuthorizeScreenshotDirectory("");
           const auto* capability = Field(snapshot_, "screenshotDirectory");
@@ -551,10 +591,15 @@ class MenuOverlayBridge::Impl {
         const auto* visible = raw ? std::get_if<bool>(raw) : nullptr;
         if (args && visible && (call.method_name() == "friendsVisible" ? live_friends_ : live_comms_) && window_.session().wanted() &&
             Integer(*args, "opening") == static_cast<int64_t>(window_.session().generation())) {
-          primary_.InvokeMethod(call.method_name(), std::make_unique<Value>(Map{
+          Map next{
             {Value("opening"), Value(Integer(*args, "opening"))},
             {Value("visible"), Value(*visible)},
-            {Value("motionSource"), Value(ReadMotionSource(*args))}}));
+            {Value("motionSource"), Value(ReadMotionSource(*args))}};
+          const auto request = Integer(*args, "profileChatRequest");
+          if (call.method_name() == "commsVisible" && *visible && request > 0) {
+            next.emplace(Value("profileChatRequest"), Value(request));
+          }
+          primary_.InvokeMethod(call.method_name(), std::make_unique<Value>(std::move(next)));
         }
         result->Success();
       } else if (call.method_name() == "featureVisible" || call.method_name() == "featureAction") {
@@ -612,6 +657,16 @@ class MenuOverlayBridge::Impl {
             {Value("source"), Value(source ? *source : "")}, {Value("key"), Value(key ? *key : "")}}));
         }
         result->Success();
+      } else if (call.method_name() == "noticeHold") {
+        const auto* args = call.arguments() ? std::get_if<Map>(call.arguments()) : nullptr;
+        if (args && args->size() == 2 && live_friends_ && window_.session().wanted() &&
+            Integer(*args, "opening") == static_cast<int64_t>(window_.session().generation()) &&
+            Integer(*args, "sequence") > 0) {
+          primary_.InvokeMethod("noticeHold", std::make_unique<Value>(Map{
+            {Value("opening"), Value(Integer(*args, "opening"))},
+            {Value("sequence"), Value(Integer(*args, "sequence"))}}));
+        }
+        result->Success();
       } else if (call.method_name() == "friendsAction") {
         const auto* args = call.arguments() ? std::get_if<Map>(call.arguments()) : nullptr;
         const auto* action_raw = args ? Field(*args, "action") : nullptr;
@@ -623,11 +678,7 @@ class MenuOverlayBridge::Impl {
         if (args && action && key && key->size() <= 64 && value && value->size() <= 512 &&
             live_friends_ && window_.session().wanted() &&
             Integer(*args, "opening") == static_cast<int64_t>(window_.session().generation()) &&
-            IsMenuFriendAction(*action) && ((*action != "offlineMode" && *action != "resumeOnline") || value->empty())) {
-          if (*action == "resumeOnline" && client_ && IsWindow(client_)) {
-            ShowWindow(client_, IsIconic(client_) ? SW_RESTORE : SW_SHOW);
-            SetForegroundWindow(client_);
-          }
+            IsMenuFriendAction(*action)) {
           primary_.InvokeMethod("friendsAction", std::make_unique<Value>(Map{
             {Value("opening"), Value(Integer(*args, "opening"))},
             {Value("action"), Value(*action)}, {Value("key"), Value(*key)}, {Value("value"), Value(*value)},
@@ -660,6 +711,39 @@ class MenuOverlayBridge::Impl {
         const auto* key_raw = args ? Field(*args, "key") : nullptr;
         const auto* action = action_raw ? std::get_if<std::string>(action_raw) : nullptr;
         const auto* key = key_raw ? std::get_if<std::string>(key_raw) : nullptr;
+        if (action && *action == "profile") {
+          const auto opening = window_.session().generation();
+          if (!live_comms_ || !window_.session().wanted() || !window_.has_surface() ||
+              Integer(*args, "opening") != static_cast<int64_t>(opening) ||
+              !key || key->size() < 2 || key->size() > 10 || (*key)[0] != 'p' ||
+              (*key)[1] < '1' || (*key)[1] > '9' ||
+              key->find_first_not_of("0123456789", 1) != std::string::npos) {
+            MenuOverlayProfileReplies::Reply(*result);
+            return;
+          }
+          const auto hwnd = window_.handle();
+          const auto id = profile_replies_.Track(hwnd, std::move(result));
+          if (!id) return;
+          const auto life = alive_;
+          const auto owner = request_;
+          primary_.InvokeMethod("commsAction", std::make_unique<Value>(Map{
+              {Value("opening"), Value(static_cast<int64_t>(opening))},
+              {Value("action"), Value(*action)}, {Value("key"), Value(*key)},
+              {Value("profileChatRequest"), Value(id)}}),
+            std::make_unique<MenuOverlayProfileForwardReply>(
+              [this, life, hwnd, owner, opening, id](const Value* value) {
+                if (!*life) return;
+                const auto* reply = value ? std::get_if<Map>(value) : nullptr;
+                const auto* field = reply ? Field(*reply, "opened") : nullptr;
+                const auto* opened = field ? std::get_if<bool>(field) : nullptr;
+                profile_replies_.Finish(id, opened && *opened &&
+                    Integer(*reply, "profileChatRequest") == id &&
+                    request_ == owner && live_comms_ && window_.session().wanted() &&
+                    window_.session().generation() == opening &&
+                    window_.handle() == hwnd && window_.has_surface());
+              }));
+          return;
+        }
         if (args && action && key && key->size() <= 64 && live_comms_ && window_.session().wanted() &&
             Integer(*args, "opening") == static_cast<int64_t>(window_.session().generation()) &&
             (*action == "select" || *action == "back" || *action == "retry" || *action == "older" || *action == "latest" || *action == "friend" || *action == "read" ||
@@ -692,6 +776,8 @@ class MenuOverlayBridge::Impl {
   std::shared_ptr<std::atomic_bool> alive_;
   HWND client_ = nullptr;
   MenuOverlayWindow window_;
+  MenuOverlayProfileReplies profile_replies_;
+  MenuRelayForward relay_forward_;
   Map snapshot_;
   bool configured_ = false;
   bool dart_ready_ = false;
@@ -703,6 +789,7 @@ class MenuOverlayBridge::Impl {
   std::unique_ptr<Channel> secondary_;
   std::unique_ptr<frame_pressure::Channel> frame_pressure_;
   std::unique_ptr<MenuLocalTools> local_tools_;
+  std::unique_ptr<MenuExternalBrowser> external_browser_;
 };
 
 MenuOverlayBridge::MenuOverlayBridge(flutter::BinaryMessenger* messenger, HWND client)

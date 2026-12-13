@@ -2,11 +2,17 @@ import 'overlay_workspace_strings.dart';
 import 'overlay_preview_strings.dart';
 import 'overlay_scene_strings.dart';
 import 'menu_product_strings.dart';
+import 'menu_relay_retry_strings.dart';
+import 'menu_all_tools_strings.dart';
+import 'menu_browser_extras_strings.dart';
 import 'menu_hud_quick_strings.dart';
 import 'overlay_calm_strings.dart';
 
 const overlaySettingsZhCn = <String, String>{
   ...menuProductZhCn,
+  ...menuRelayRetryZhCn,
+  ...menuAllToolsZhCn,
+  ...menuBrowserExtrasZhCn,
   'overlay.sections.info': '信息浮层',
   'overlay.sections.menu': '菜单浮层',
   'overlay.sections.menuUnavailable': '改造中，暂时无法使用',
@@ -91,6 +97,9 @@ const overlaySettingsZhCn = <String, String>{
 
 const overlaySettingsZhTw = <String, String>{
   ...menuProductZhTw,
+  ...menuRelayRetryZhTw,
+  ...menuAllToolsZhTw,
+  ...menuBrowserExtrasZhTw,
   'overlay.sections.info': '資訊浮層',
   'overlay.sections.menu': '選單浮層',
   'overlay.sections.menuUnavailable': '改造中，暫時無法使用',
@@ -175,6 +184,9 @@ const overlaySettingsZhTw = <String, String>{
 
 const overlaySettingsEn = <String, String>{
   ...menuProductEn,
+  ...menuRelayRetryEn,
+  ...menuAllToolsEn,
+  ...menuBrowserExtrasEn,
   'overlay.sections.info': 'Information overlay',
   'overlay.sections.menu': 'Menu overlay',
   'overlay.sections.menuUnavailable': 'Being rebuilt · currently unavailable',

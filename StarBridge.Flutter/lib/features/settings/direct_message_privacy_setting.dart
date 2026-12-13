@@ -3,6 +3,17 @@ import 'package:flutter/material.dart';
 import 'authoritative_privacy_setting.dart';
 import 'direct_message_privacy_module.dart';
 
+/// Set where SCM Core owns direct messages: the stranger-message setting is
+/// changed on the SCM website, so the row says so instead of "unavailable".
+class DirectMessagePrivacyOnWeb extends InheritedWidget {
+  const DirectMessagePrivacyOnWeb({required super.child, super.key});
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DirectMessagePrivacyOnWeb>() !=
+      null;
+  @override
+  bool updateShouldNotify(DirectMessagePrivacyOnWeb oldWidget) => false;
+}
+
 class DirectMessagePrivacySetting extends StatelessWidget {
   const DirectMessagePrivacySetting({this.module, super.key});
 
@@ -11,7 +22,9 @@ class DirectMessagePrivacySetting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = module;
-    if (value == null) return _setting();
+    if (value == null) {
+      return _setting(onWeb: DirectMessagePrivacyOnWeb.of(context));
+    }
     return ValueListenableBuilder<DirectMessagePrivacyProjection>(
       valueListenable: value.projection,
       builder: (context, projection, _) => _setting(
@@ -26,6 +39,7 @@ class DirectMessagePrivacySetting extends StatelessWidget {
     DirectMessagePrivacyProjection? projection,
     Future<bool> Function(bool)? onChanged,
     Future<void> Function()? onRetry,
+    bool onWeb = false,
   }) {
     final snapshot = projection?.snapshot;
     final availability = snapshot?.availability;
@@ -41,7 +55,9 @@ class DirectMessagePrivacySetting extends StatelessWidget {
       loading: availability == DirectMessagePrivacyAvailability.loading,
       saving: projection?.operation == DirectMessagePrivacyOperation.saving,
       statusKey: projection == null
-          ? 'settings.privacy.directMessages.unavailable'
+          ? onWeb
+                ? 'settings.privacy.directMessages.onWeb'
+                : 'settings.privacy.directMessages.unavailable'
           : _failureText(
               availability == DirectMessagePrivacyAvailability.signedOut,
               projection.failure ?? snapshot?.failure,

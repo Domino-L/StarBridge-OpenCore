@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../../support/text_fit_assertions.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -24,6 +26,7 @@ class SendPort implements CommunitiesPort, CommunityInvitationSendPort {
   @override
   bool invitationSendingAvailable = true;
   bool empty = false, readFails = false;
+  String description = '长期协作，共同探索与后勤支援。';
   final writes = <(String, String, String, int)>[];
   final pages = <String?>[];
   @override
@@ -44,7 +47,7 @@ class SendPort implements CommunitiesPort, CommunityInvitationSendPort {
               CommunityCard(
                 targetRef: (after == null ? 'a' : 'b') * 32,
                 name: after == null ? '探索同行' : '远航后勤',
-                description: '长期协作，共同探索与后勤支援。',
+                description: description,
                 relationship: after == null ? 'member' : 'owner',
               ),
             ],
@@ -135,6 +138,16 @@ void main() {
 
   Finder getSend() =>
       find.byKey(const ValueKey('send-organization-invitation'));
+  for (final long in [true, false]) {
+    testWidgets('邀请来源组织正文 long=$long', (tester) async {
+      final body = long ? textFitLongBody : textFitShortBody;
+      port.description = body;
+      await open(tester);
+      await expectTextFitBody(tester, body, collapsedLines: 2, long: long);
+      expect(port.writes, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   testWidgets(
     'explicit source, unchanged private target and one use; unknown cannot send twice',
     (tester) async {

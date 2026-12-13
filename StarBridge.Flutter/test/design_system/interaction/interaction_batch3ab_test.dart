@@ -621,11 +621,28 @@ void main() {
       await t.pumpWidget(
         scopedApp(
           SingleChildScrollView(
-            child: PersonalProfileScheduleEditor(
-              initial: schedule,
-              timeZones: const {'America/Regina': 'Regina', 'UTC': 'UTC'},
-              enabled: true,
-              onChanged: values.add,
+            child: Column(
+              children: [
+                ProfileActivityRhythmField(
+                  value: schedule.rhythm,
+                  onChanged: (rhythm) {
+                    final current = values.last;
+                    values.add(
+                      PersonalProfileSchedule(
+                        timeZoneId: current.timeZoneId,
+                        windows: current.windows,
+                        rhythm: rhythm,
+                      ),
+                    );
+                  },
+                ),
+                PersonalProfileScheduleEditor(
+                  initial: schedule,
+                  timeZones: const {'America/Regina': 'Regina', 'UTC': 'UTC'},
+                  enabled: true,
+                  onChanged: values.add,
+                ),
+              ],
             ),
           ),
           suite,

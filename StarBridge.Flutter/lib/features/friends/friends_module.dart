@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../direct_messages/direct_messages_module.dart';
+import 'friend_action_outcome.dart';
 
 enum FriendsSection { friends, incoming, outgoing, blocked }
 
@@ -14,7 +14,7 @@ String? friendSharedConversationPresence(FriendRow row) =>
         'AppOnline' => 'online',
         'InGame' => 'inGame',
         'Away' => 'away',
-        'Offline' => 'offline',
+        'Offline' || 'Invisible' => 'offline',
         _ => null,
       }
     : null;
@@ -35,6 +35,7 @@ final class FriendRow {
     this.relationship,
     this.updatedAt, {
     this.avatar,
+    this.identityUnavailable = false,
     this.targetRef,
     this.chatTargetRef,
     this.conversationKey,
@@ -45,6 +46,7 @@ final class FriendRow {
   final String callsign, gameId, relationship;
   final DateTime updatedAt;
   final String? avatar;
+  final bool identityUnavailable;
   final String? targetRef;
   final String? chatTargetRef;
   final String? conversationKey;
@@ -151,14 +153,6 @@ final class UnavailableFriendsPort implements FriendsPort {
 /// The composition may retain this bounded snapshot between page visits.
 /// Typing, account invalidation and disposal retire older results.
 final class FriendsModule extends ChangeNotifier {
-  DirectMessagesModule? _chat;
-  Conversation? requestedConversation;
-  void requestConversation(Conversation conversation) {
-    if (_disposed) return;
-    requestedConversation = conversation;
-    notifyListeners();
-  }
-
   final incomingAttention = ValueNotifier<int>(0);
   @override
   void notifyListeners() {
@@ -179,13 +173,7 @@ final class FriendsModule extends ChangeNotifier {
   }
 
   String? Function()? detachedVisibleConversation;
-  String? get visibleConversationKey =>
-      detachedVisibleConversation?.call() ??
-      (_chat?.isViewportCurrent?.call() == true
-          ? _chat?.selected?.conversationKey
-          : null);
-  DirectMessagesModule chat(DirectMessagesPort Function() create) =>
-      _chat ??= DirectMessagesModule(create());
+  String? get visibleConversationKey => detachedVisibleConversation?.call();
   FriendsModule(this._port, {DateTime Function()? now, this.isExample = false})
     : _now = now ?? DateTime.now {
     _subscription = _port.invalidations.listen((_) {
@@ -203,9 +191,9 @@ final class FriendsModule extends ChangeNotifier {
       section = FriendsSection.friends;
       accountRevision++;
       incomingAttention.value = 0;
-      requestedConversation = null;
       busy = false;
       feedback = null;
+      outcome = null;
       state = FriendsReadState.idle;
       notifyListeners();
       if (_started) unawaited(refresh());
@@ -284,6 +272,9 @@ final class FriendsModule extends ChangeNotifier {
   bool busy = false;
   String? feedback;
   bool feedbackSuccess = false;
+
+  /// The last command's result, shown on its own row (D118 甲).
+  FriendActionOutcome? outcome;
   FriendsSection section = FriendsSection.friends;
   FriendsReadState state = FriendsReadState.idle;
   FriendsSnapshot? snapshot;
@@ -294,9 +285,41 @@ final class FriendsModule extends ChangeNotifier {
       query.trim().length >= 2 &&
       query.trim().length <= 128 &&
       !RegExp(r'[\x00-\x1f\x7f]').hasMatch(query);
-  List<FriendRow> get rows => searching
-      ? [...matchedFriends, ...?snapshot?.results]
-      : snapshot?.groups[section] ?? const [];
+  List<FriendRow> get rows {
+    final listed = searching
+        ? [...matchedFriends, ...?snapshot?.results]
+        : snapshot?.groups[section] ?? const <FriendRow>[];
+    return outcome?.apply(listed) ?? listed;
+  }
+
+  FriendActionOutcome? outcomeFor(FriendRow row) =>
+      outcome?.matches(row) == true ? outcome : null;
+
+  /// The current row for this person that can still run [action]; a
+  /// background read may have renewed its one-use references meanwhile.
+  FriendRow? liveRow(FriendRow row, String action) {
+    final identity = friendIdentityKey(row);
+    return rows
+        .where(
+          (r) =>
+              friendIdentityKey(r) == identity &&
+              r.relationship == row.relationship &&
+              canExecute(r, action),
+        )
+        .firstOrNull;
+  }
+
+  /// A confirmed action whose row changed meanwhile explains itself in place.
+  void markChanged(FriendRow row, String action) {
+    if (_disposed) return;
+    outcome = FriendActionOutcome(
+      friendIdentityKey(row),
+      action,
+      error: 'targetChanged',
+    );
+    notifyListeners();
+  }
+
   List<FriendRow> get matchedFriends => searching
       ? snapshot?.groups[FriendsSection.friends] ?? const []
       : const [];
@@ -304,6 +327,7 @@ final class FriendsModule extends ChangeNotifier {
     if (busy || _disposed) return;
     if (section != value || searching) _resetViewport();
     section = value;
+    outcome = null;
     if (searching) {
       query = '';
       unawaited(refresh());
@@ -318,6 +342,7 @@ final class FriendsModule extends ChangeNotifier {
     _epoch++;
     _port.cancelPending();
     query = value;
+    outcome = null;
     snapshot = null;
     displayOnly = false;
     _lastSuccessfulRead = null;
@@ -344,6 +369,8 @@ final class FriendsModule extends ChangeNotifier {
   Future<void> refresh({bool silent = false, bool reuseFresh = false}) {
     if (_disposed || busy || (searching && !validQuery)) return Future.value();
     _started = true;
+    // An explicit refresh ends a kept row result; background renewals keep it.
+    if (!silent && !reuseFresh) outcome = null;
     if (_readingEpoch == _epoch && _readTask != null) {
       return silent || reuseFresh ? Future.value() : _readTask!;
     }
@@ -374,7 +401,13 @@ final class FriendsModule extends ChangeNotifier {
     }
     // Retain same-query rows during both explicit and background refreshes.
     // The separate reading flag disables commands while their references renew.
-    final task = _read(epoch, search, previous, _contentRevision);
+    final task = _read(
+      epoch,
+      search,
+      previous,
+      _contentRevision,
+      silent: silent,
+    );
     _readTask = task;
     unawaited(
       task.whenComplete(() {
@@ -388,8 +421,9 @@ final class FriendsModule extends ChangeNotifier {
     int epoch,
     String? search,
     FriendsSnapshot? previous,
-    int contentRevision,
-  ) async {
+    int contentRevision, {
+    required bool silent,
+  }) async {
     notifyListeners();
     FriendsReadResult result;
     try {
@@ -431,7 +465,7 @@ final class FriendsModule extends ChangeNotifier {
       snapshot = result.state == FriendsReadState.ready
           ? result.snapshot
           : null;
-      if (state == FriendsReadState.ready) feedback = null;
+      if (state == FriendsReadState.ready && !silent) feedback = null;
       if (state == FriendsReadState.ready) {
         _lastSuccessfulRead = _now();
         _stale = contentRevision != _contentRevision;
@@ -451,12 +485,23 @@ final class FriendsModule extends ChangeNotifier {
       !displayOnly &&
       commandsAvailable &&
       state == FriendsReadState.ready &&
-      rows.contains(row) &&
+      (rows.contains(row) || _rosterRequest(row)) &&
       row.targetRef != null &&
       row.actions.contains(action);
 
+  /// D574: the wide friends roster shows incoming requests above the friends
+  /// list and answers them in place.
+  bool _rosterRequest(FriendRow row) =>
+      !searching &&
+      section == FriendsSection.friends &&
+      (snapshot?.groups[FriendsSection.incoming]?.contains(row) ?? false);
+
   Future<void> execute(FriendRow row, String action) async {
     if (!canExecute(row, action)) return;
+    final identity = friendIdentityKey(row);
+    final name = row.callsign.isEmpty ? row.gameId : row.callsign;
+    final index = rows.indexOf(row);
+    outcome = null;
     final epoch = ++_epoch;
     final previous = snapshot;
     final previousReadAt = _lastSuccessfulRead;
@@ -497,24 +542,59 @@ final class FriendsModule extends ChangeNotifier {
         result.status == 'accepted' &&
         (completeDirectory ||
             result.directoryUnavailable && result.directory == null);
-    if (feedbackSuccess && completeDirectory) {
-      snapshot = result.directory;
-      final wasSearching = searching;
-      final previousSection = section;
-      query = '';
-      section = switch (action) {
-        'send' || 'cancel' => FriendsSection.outgoing,
-        'accept' => FriendsSection.friends,
-        'reject' => FriendsSection.incoming,
-        'block' || 'unblock' => FriendsSection.blocked,
-        _ => section,
-      };
-      if (wasSearching || previousSection != section) _resetViewport();
+    if (feedbackSuccess && completeDirectory && searching) {
+      // Stay on these results: show them read-only and renew the same search,
+      // so this row comes back with its new relation ("等待对方处理 · 撤回").
+      snapshot = previous == null
+          ? null
+          : _displayOnly(previous, keepConversation: false);
+      displayOnly = snapshot != null;
+      state = snapshot == null
+          ? FriendsReadState.loading
+          : FriendsReadState.ready;
+      refreshFailed = false;
+      feedback = 'success.$action';
+      outcome = FriendActionOutcome(identity, action, name: name);
+      notifyListeners();
+      unawaited(refresh(silent: true));
+      return;
+    } else if (feedbackSuccess && completeDirectory) {
+      // Stay in this list; a row that left it is kept read-only in place.
+      final directory = result.directory!;
+      snapshot = directory;
       state = FriendsReadState.ready;
       refreshFailed = false;
       _lastSuccessfulRead = _now();
       _stale = contentRevision != _contentRevision;
       feedback = 'success.$action';
+      final current = directory.groups[section] ?? const <FriendRow>[];
+      FriendRow? kept;
+      // Only a row of the shown list stays in place; a roster request that
+      // left (rejected) must not appear inside the friends list.
+      if (index >= 0 && !current.any((r) => friendIdentityKey(r) == identity)) {
+        final moved = [for (final group in directory.groups.values) ...group]
+            .where((r) => friendIdentityKey(r) == identity)
+            .firstOrNull;
+        final friend = moved?.relationship == 'friend' ? moved : null;
+        kept = FriendRow(
+          row.callsign,
+          row.gameId,
+          moved?.relationship ?? _relationAfter(action),
+          row.updatedAt,
+          avatar: row.avatar,
+          chatTargetRef: friend?.chatTargetRef,
+          conversationKey: friend?.conversationKey,
+          shared: friend?.shared ?? const {},
+          sharedLabels: friend?.sharedLabels ?? const {},
+        );
+      }
+      outcome = FriendActionOutcome(
+        identity,
+        action,
+        name: name,
+        kept: kept,
+        index: index < 0 ? 0 : index,
+      );
     } else if (feedbackSuccess) {
       // The operation succeeded; only the new directory is unavailable.
       // Preserve presentation, never old command/chat authorization references.
@@ -529,22 +609,24 @@ final class FriendsModule extends ChangeNotifier {
       refreshFailed = true;
       failure = 'refreshRequired';
       feedback = 'success.$action';
+      outcome = FriendActionOutcome(identity, action, name: name);
     } else if (result.status == 'rejected' &&
-        const {
-          'busy',
-          'rateLimited',
-          'cooldown',
-          'tooManyPending',
-          'rejected',
-        }.contains(result.error) &&
+        friendDefiniteRefusals.contains(result.error) &&
         previous != null) {
       // A definite no-write response keeps presentation, never spent targets.
+      // The row explains why until the next refresh renews the references.
       snapshot = _displayOnly(previous, keepConversation: false);
       _lastSuccessfulRead = previousReadAt;
       state = FriendsReadState.ready;
       refreshFailed = true;
       failure = 'refreshRequired';
       feedback = result.error;
+      outcome = FriendActionOutcome(
+        identity,
+        action,
+        name: name,
+        error: result.error,
+      );
     } else {
       snapshot = null;
       incomingAttention.value = 0;
@@ -556,6 +638,13 @@ final class FriendsModule extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  static String _relationAfter(String action) => switch (action) {
+    'send' => 'outgoing',
+    'accept' => 'friend',
+    'block' => 'blocked',
+    _ => 'none',
+  };
 
   FriendsSnapshot _displayOnly(
     FriendsSnapshot previous, {
@@ -585,7 +674,6 @@ final class FriendsModule extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     incomingAttention.dispose();
-    _chat?.dispose();
     _epoch++;
     _port.cancelPending();
     unawaited(_subscription.cancel());

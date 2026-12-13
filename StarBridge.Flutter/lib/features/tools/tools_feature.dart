@@ -17,19 +17,24 @@ import '../../platform/window/menu_window_preferences.dart';
 
 List<FeatureDescriptor> createToolsFeatures({
   ExecHangarPort Function()? createPort,
+  CachedExecHangar? sharedHangar,
+  ToolsSnapshotCache? sharedSnapshots,
   MenuWindowPreferencesPort Function()? createMenuPreferences,
   KeyBindingsPort Function()? createKeyBindings,
   Future<Set<String>> Function()? readShortcuts,
+  Listenable? shortcutsChanged,
   CatalogPort Function()? createCatalog,
-  MissionRecordsPort Function()? createMissionRecords,
+  MissionRecordsPort? Function()? createMissionRecords,
   CatalogRecent? recent,
   VoidCallback? onShown,
   VoidCallback? disposeRecent,
 }) {
   final key = GlobalKey<ExecHangarPageState>();
-  CachedExecHangar? cached;
+  CachedExecHangar? cached = sharedHangar;
   ObservedCatalogPort? catalog;
-  final snapshots = ToolsSnapshotCache();
+  final snapshots = sharedSnapshots ?? ToolsSnapshotCache();
+  CachedExecHangar? hangarPort() =>
+      cached ??= createPort == null ? null : CachedExecHangar(createPort());
   var recentScope = recent?.scopeRevision;
   void scopeChanged() {
     if (recent?.scopeRevision == recentScope) return;
@@ -80,9 +85,7 @@ List<FeatureDescriptor> createToolsFeatures({
       buildDestination: (_) {
         onShown?.call();
         return ToolsPage(
-          hangar: createPort == null
-              ? null
-              : cached ??= CachedExecHangar(createPort()),
+          hangar: hangarPort(),
           cache: snapshots,
           recordsPort: recordsPort(),
           recent: recent,
@@ -111,6 +114,7 @@ List<FeatureDescriptor> createToolsFeatures({
             ? null
             : ObservedKeyBindingsPort(createKeyBindings(), snapshots),
         shortcuts: readShortcuts,
+        shortcutsChanged: shortcutsChanged,
         onBack: () =>
             Actions.invoke(context, const OpenDestinationIntent('/tools')),
       ),
@@ -150,9 +154,7 @@ List<FeatureDescriptor> createToolsFeatures({
       order: 30,
       buildDestination: (context) => ExecHangarPage(
         key: key,
-        port: createPort == null
-            ? null
-            : cached ??= CachedExecHangar(createPort()),
+        port: hangarPort(),
         menuPreferences: createMenuPreferences?.call(),
         onBack: () =>
             Actions.invoke(context, const OpenDestinationIntent('/tools')),

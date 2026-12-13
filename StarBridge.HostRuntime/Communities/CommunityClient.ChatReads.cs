@@ -23,7 +23,11 @@ internal sealed partial class CommunityClient
     internal Task<object> ReadChatAuthorRenewalAsync(string bearer, JsonElement body, string scope, Action current, CancellationToken token, string? archiveAccount = null) =>
         ReadChatPageAsync(bearer, body, scope, current, token, archiveAccount, true);
 
-    private Task<object> ReadChatPageAsync(string bearer, JsonElement body, string scope, Action current, CancellationToken token, string? archiveAccount, bool renewal) =>
+    internal async Task<OfficialFleetOverlayChat> ReadOverlayFleetChatAsync(string bearer, JsonElement body, string scope,
+        Action current, CancellationToken token, string? archiveAccount) =>
+        (OfficialFleetOverlayChat)await ReadChatPageAsync(bearer, body, scope, current, token, archiveAccount, false, overlay: true);
+
+    private Task<object> ReadChatPageAsync(string bearer, JsonElement body, string scope, Action current, CancellationToken token, string? archiveAccount, bool renewal, bool overlay = false) =>
         GuardWorkspace(async () =>
         {
             var publicationToken = token; var operationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -43,6 +47,8 @@ internal sealed partial class CommunityClient
             var target = ResolveForRead(reference, scope, allowWpfS2: true);
             using var operation = target.OfficialFleet ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
             operation?.CancelAfter(TimeSpan.FromSeconds(12)); if (operation is not null) token = operation.Token;
+            var displayEpoch = target.OfficialFleet ? CaptureOfficialChatDisplayEpoch(scope) : 0;
+            current();
             var withAuthors = OfficialAuthorOptIn(body, target, "observeMessageRefs", renewal, preview);
             if (body.TryGetProperty("localHistory", out var local))
             {
@@ -69,12 +75,23 @@ internal sealed partial class CommunityClient
             OfficialAuthorRead? authors = null;
             try
             {
-                if (withAuthors) authors = await ReadOfficialChatAuthors(bearer, target, body, scope, after, before, token, limit, preview, allowChatAuthorsFallback: !renewal, renewal: renewal);
+                if (withAuthors)
+                {
+                    authors = await ReadOfficialChatAuthors(bearer, target, body, scope, after, before, token, limit, preview, allowChatAuthorsFallback: !renewal, renewal: renewal);
+                    current(); token.ThrowIfCancellationRequested();
+                    RecordRevokedOfficialChatAuthors(scope, displayEpoch, operationStarted, authors.Identities);
+                }
             }
             catch (OfficialChatAuthorsDisabledException) when (!renewal)
             {
                 // A stale author-capable context must still deliver ordinary content.
                 // This is one read's downgrade, never a cached authorization decision.
+                RevokeOfficialChatAuthorDisplay(scope, displayEpoch);
+            }
+            catch (Exception error) when (overlay && error is JsonException or KeyNotFoundException or
+                AccountBridgeHostException { Code: "communities.unavailable" or "communities.dataInvalid" })
+            {
+                // A transient author read failure still allows the ordinary, authorized history read.
             }
             var root = authors is not null ? authors.Page : target.WpfS2ViewerId is not null
                 ? await WpfS2ChatPage(bearer, target, channel, after, before, token)
@@ -90,7 +107,10 @@ internal sealed partial class CommunityClient
             var serverTime = Timestamp(root, "serverTime") ?? throw Invalid();
             var messages = Rows(root, "messages", limit);
             long previous = 0;
-            var pending = new List<(string Reference, ChatTarget Target, string SenderRef)>();
+            var leaseStarted = _targetClock.GetUtcNow();
+            var leaseUntil = leaseStarted.AddMinutes(5);
+            var pending = new List<(string Reference, ChatTarget Target, KeyValuePair<string, MemberTarget> Sender)>();
+            var mentionTargets = new List<KeyValuePair<string, MemberTarget>>();
             var confirmations = new List<(string Id, long Sequence)>();
             var items = messages.Select(message =>
             {
@@ -103,7 +123,7 @@ internal sealed partial class CommunityClient
                 var color = Text(message, "senderRoleColor", 7);
                 if (color.Length != 7 || color[0] != '#' || color.Skip(1).Any(c => !Uri.IsHexDigit(c))) throw Invalid();
                 var existing = _chatTargets.FirstOrDefault(pair => pair.Value.Code == target.Code && pair.Value.Scope == scope &&
-                    pair.Value.Sequence == sequence && pair.Value.MessageId == id && pair.Value.SenderId == sender && pair.Value.OfficialFleet == target.OfficialFleet && (target.OfficialFleet || pair.Value.Expires > DateTimeOffset.UtcNow));
+                    pair.Value.Sequence == sequence && pair.Value.MessageId == id && pair.Value.SenderId == sender && pair.Value.OfficialFleet == target.OfficialFleet && (target.OfficialFleet || pair.Value.Expires > leaseStarted));
                 var messageRef = existing.Key ?? Guid.NewGuid().ToString("N");
                 var isSelf = message.GetProperty("isSelf").GetBoolean();
                 var messageText = Text(message, "text", 1000, multiline: true);
@@ -114,7 +134,15 @@ internal sealed partial class CommunityClient
                 if (localRequestId is not null) confirmations.Add((id, sequence));
                 var preferredSenderRef = target.OfficialFleet ? existing.Value?.SenderRef : null;
                 var senderRef = MemberReferenceFor("account:" + sender, target.Code, scope, preferredReference: preferredSenderRef)!;
-                pending.Add((messageRef, new(target.Code, scope, channel, sequence, id, sender, (target.OfficialFleet ? _targetClock.GetUtcNow() : DateTimeOffset.UtcNow).AddMinutes(5), target.OfficialFleet, senderRef), senderRef));
+                var memberLeaseUntil = (target.OfficialFleet ? _targetClock.GetUtcNow() : DateTimeOffset.UtcNow).AddMinutes(5);
+                // Preview surfaces keep their existing fields (contract v2.1 §2.5/§3.3).
+                var mentions = preview ? null : ReadChatMentions(message, messageText, target.Code, scope, target.OfficialFleet, mentionTargets, memberLeaseUntil);
+                var replyTo = preview ? null : ReadChatReply(message, target.Code, scope, channel, target.OfficialFleet, mentionTargets, memberLeaseUntil,
+                    original => pending.FirstOrDefault(p => p.Target.MessageId == original).Reference);
+                var mentionsMe = !preview && (mentions?.Any(m => m.IsSelf) == true || replyTo?.IsSelf == true ||
+                    message.TryGetProperty("mentionsMe", out var mentionsMeRaw) && mentionsMeRaw.ValueKind == JsonValueKind.True);
+                pending.Add((messageRef, new(target.Code, scope, channel, sequence, id, sender, leaseUntil, target.OfficialFleet, senderRef),
+                    new(senderRef, new("account:" + sender, target.Code, scope, memberLeaseUntil))));
                 return new
                 {
                     sequence,
@@ -131,19 +159,29 @@ internal sealed partial class CommunityClient
                     hasAvatar = !target.OfficialFleet && message.GetProperty("hasAvatar").GetBoolean(),
                     avatarVersion = target.OfficialFleet ? null : avatarVersion,
                     hasAttachment,
+                    mentions,
+                    replyTo,
+                    mentionsMe = mentionsMe ? true : (bool?)null,
                 };
             }).ToArray();
             if (oldest != (items.FirstOrDefault()?.sequence ?? 0) || items.Length == 0 && hasOlder) throw Invalid();
-            foreach (var expired in _chatTargets.Where(p => !p.Value.OfficialFleet && p.Value.Expires <= DateTimeOffset.UtcNow).ToArray()) _chatTargets.TryRemove(expired.Key, out _);
+            var now = _targetClock.GetUtcNow();
+            foreach (var expired in _chatTargets.Where(p => !p.Value.OfficialFleet && p.Value.Expires <= now).ToArray())
+                _chatTargets.TryRemove(expired);
             if (target.OfficialFleet) TrimOfficialChatAddresses(target, scope, pending.Select(p => p.Reference).ToHashSet(StringComparer.Ordinal));
             if (_chatTargets.Count + pending.Count(p => !_chatTargets.ContainsKey(p.Reference)) > 2000)
                 throw new AccountBridgeHostException("communities.refreshRequired");
             current(); token.ThrowIfCancellationRequested();
-            PublishMemberTargets(pending.Select(entry => new KeyValuePair<string, MemberTarget>(entry.SenderRef,
-                new("account:" + entry.Target.SenderId, target.Code, scope, entry.Target.Expires))));
+            PublishMemberTargets(pending.Select(entry => entry.Sender).Concat(mentionTargets));
             foreach (var entry in pending)
             {
                 _chatTargets[entry.Reference] = entry.Target;
+            }
+            foreach (var (messageRef, existing) in _chatTargets)
+            {
+                if (existing.Code == target.Code && existing.Scope == scope && existing.OfficialFleet == target.OfficialFleet &&
+                    existing.Expires < leaseUntil)
+                    _chatTargets.TryUpdate(messageRef, existing with { Expires = leaseUntil }, existing);
             }
             foreach (var confirmation in confirmations) ConfirmChatRequest(confirmation.Id, target.Code, scope, confirmation.Sequence);
             RenewTarget(reference, target, token);
@@ -164,6 +202,13 @@ internal sealed partial class CommunityClient
                 messages = items,
                 localHistoryUnavailable = !saved
             };
+            if (target.OfficialFleet && (overlay || withAuthors))
+            {
+                var display = UpdateOfficialChatAuthorDisplay(displayEpoch, scope, reference, operationStarted, authors?.Identities,
+                    pending.Select(row => (row.Target.Sequence, row.Target.SenderId)), overlay);
+                if (overlay) return new OfficialFleetOverlayChat(JsonSerializer.SerializeToElement(result, ChatJson), display,
+                    display.Count == 0 ? null : () => ValidateOfficialChatAuthorDisplay(scope, displayEpoch, reference, display));
+            }
             return authors is null ? result : CompleteOfficialChatAuthors(result, authors, pending.Select(row => (row.Reference, row.Target.SenderId)), current, publicationToken, operationStarted, reference, preview);
         });
 
@@ -178,7 +223,7 @@ internal sealed partial class CommunityClient
             current();
             var target = Resolve(reference, scope, allowWpfS2: true);
             if (!_chatTargets.TryGetValue(messageRef, out var message) || message.Code != target.Code || message.Scope != scope ||
-                message.Expires <= (target.OfficialFleet ? _targetClock.GetUtcNow() : DateTimeOffset.UtcNow)) throw new AccountBridgeHostException("communities.refreshRequired");
+                message.Expires <= _targetClock.GetUtcNow()) throw new AccountBridgeHostException("communities.refreshRequired");
             if (OfficialAuthorDetailOptIn(body, target, false)) return await ReadOfficialChatAuthorDetail(bearer, body, reference, messageRef, target, message, scope, offset, version, current, token);
             var root = await WorkspaceJson(bearer, CommunicationPath(target, ChatHistoryPath(target.Code, message.ChannelId)["/api/fleets".Length..]) +
                 $"&before={message.Sequence + 1}&limit=1", token, maximumBytes: 2 * 1024 * 1024);

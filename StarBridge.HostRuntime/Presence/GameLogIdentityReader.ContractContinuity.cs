@@ -19,7 +19,27 @@ public sealed partial class GameLogIdentityReader
     {
         _contractCoverageFromStart = false;
         _contractFirstTimestamp ??= DateTimeOffset.MaxValue;
-        ContractReadInterrupted?.Invoke();
+        try { ContractReadInterrupted?.Invoke(); }
+        finally { _damagedContractMissions.Clear(); _damagedContractLineIdentified = false; }
+    }
+
+    // Mission ids recovered from the one consumed line that caused this interruption.
+    // Valid only inside a ContractReadInterrupted handler; other interruptions report none.
+    private readonly List<string> _damagedContractMissions = [];
+    private bool _damagedContractLineIdentified;
+    internal (IReadOnlyList<string> Missions, bool Identified) TakeDamagedContractLine() =>
+        (_damagedContractMissions.ToArray(), _damagedContractLineIdentified && _damagedContractMissions.Count > 0);
+
+    // GUIDs are ASCII, so they survive a line that is not valid UTF-8. A truncated
+    // (over-long) line may hide more ids beyond the kept prefix: not identified.
+    private void NoteDamagedContractLine(ReadOnlySpan<byte> bytes, bool complete)
+    {
+        _damagedContractMissions.Clear();
+        for (var i = 0; i + 36 <= bytes.Length && _damagedContractMissions.Count < 64; i++)
+            if (System.Buffers.Text.Utf8Parser.TryParse(bytes.Slice(i, 36), out Guid id, out var consumed, 'D') &&
+                consumed == 36 && id != Guid.Empty)
+            { _damagedContractMissions.Add(id.ToString("D")); i += 35; }
+        _damagedContractLineIdentified = complete;
     }
 
     // Only normal incremental reads may consume evidence. At a process/source boundary,

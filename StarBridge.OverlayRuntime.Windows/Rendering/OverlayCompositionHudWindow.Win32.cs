@@ -71,9 +71,11 @@ internal sealed partial class OverlayCompositionHudWindow
         DesktopRuntimeDiagnostics.WriteDiagnosticLog($"overlay-perf operation={operation} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1}");
     }
 
+    internal bool? HitTraceTimerEnabledOverride { get; set; }
+
     private void StartHitTraceDiagnostics()
     {
-        if (!OverlayHwndDiagnostics.IsVerboseDiagnosticsEnabled)
+        if (!(HitTraceTimerEnabledOverride ?? OverlayHwndDiagnostics.IsVerboseDiagnosticsEnabled))
         {
             return;
         }

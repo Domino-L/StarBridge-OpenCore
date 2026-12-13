@@ -1,3 +1,6 @@
+import 'dart:ui' show Size;
+
+import 'points_coin_mark.dart';
 import 'starbridge_icons_v2_spec.dart';
 
 // StarBridge graphic-design award-cup geometry, selected by the user.
@@ -24,4 +27,12 @@ final List<IconSpec> achievementIconsV2 = [
     g.fp([9.5, 18, 14.5, 18, 16.5, 21, 7.5, 21]);
     if (g.fine) g.spark(12, 8.1, 2.45, ry: 2.65, waist: 0.6);
   }, note: '星芒奖杯；小尺寸省略杯内星芒'),
+  IconSpec('celebration', '庆祝外观', iconGroups[0], ['SB.celebration'], (g) {
+    g.spark(10, 14, 6);
+    g.spark(18.5, 6, 3);
+    if (g.fine) g.spark(19, 17, 2);
+  }),
+  IconSpec('points', '公民点数', iconGroups[0], ['SB.points'], (g) {
+    paintPointsCoinMark(g.canvas, const Size.square(24), g.fill.color);
+  }),
 ];

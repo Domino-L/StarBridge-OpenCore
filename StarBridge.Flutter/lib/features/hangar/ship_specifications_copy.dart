@@ -11,9 +11,9 @@ extension ShipSpecificationsCopy on LocalHangarCopy {
     'Specifications are unavailable. Try again shortly.',
   );
   String get specsOffline => pick(
-    '联网后可查看 SCM 型号参数。',
-    '連線後可檢視 SCM 型號參數。',
-    'Connect to view SCM specifications.',
+    '暂时无法读取 SCM 型号参数。',
+    '暫時無法讀取 SCM 型號參數。',
+    'SCM specifications are temporarily unavailable.',
   );
   String get specsMissing => pick(
     '暂未匹配到此型号的 SCM 参数，可刷新重试。',

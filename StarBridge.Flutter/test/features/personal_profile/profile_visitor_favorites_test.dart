@@ -177,10 +177,18 @@ void main() {
     expect(snapshot.hangarSummary.unresolvedFavoriteCount, 0);
     expect(snapshot.hangarSummary.estimatedValueLabel, r'$900 USD');
     // Serialized owner display from the same fixture at ab2e8fa9.
-    final encoded = jsonEncode(MenuProfileView.encodeSelf(snapshot));
+    final display = MenuProfileView.encodeSelf(snapshot);
+    // Profile layout v2 (FIX1) adds one key, hasActivityRhythm; without it
+    // the display is byte for byte the one from ab2e8fa9.
+    expect(display['hasActivityRhythm'], isFalse);
+    final legacy = jsonEncode({...display}..remove('hasActivityRhythm'));
     expect(
-      sha256.convert(utf8.encode(encoded)).toString(),
+      sha256.convert(utf8.encode(legacy)).toString(),
       '09de91ec002d03535c2354d7183490ff8c41dbfa2785a0ca9bae3a573ddb96e6',
+    );
+    expect(
+      sha256.convert(utf8.encode(jsonEncode(display))).toString(),
+      '9fa9ed6774caa75c42983a5dc13c61735522cd1911649fdbb56b42f9d2a86f95',
     );
   });
 
@@ -347,7 +355,10 @@ void main() {
       const missing = 'ffffffffffffffffffffffffffffffff';
       final payload = flatPage([_moduleIds[1], _moduleIds[2]], []);
       final content = (payload['profile']! as Map)['content']! as Map;
-      content['favoriteShipCodes'] = [missing, for (var i = 3; i < 8; i++) _id(i)];
+      content['favoriteShipCodes'] = [
+        missing,
+        for (var i = 3; i < 8; i++) _id(i),
+      ];
       final snapshot = parsePersonalProfileSnapshot(payload);
       expect(idsOf(snapshot, _moduleIds[1]), [_id(3), _id(4), _id(5)]);
       expect(idsOf(snapshot, _moduleIds[2]), [_id(6), _id(7), missing]);
@@ -394,19 +405,20 @@ void main() {
       }
     });
 
-    testWidgets('the owner page in the menu keeps exact IDs and no visitor hint', (
-      tester,
-    ) async {
-      // A case-only difference stays unmatched for the owner, as at ab2e8fa9,
-      // and the visitor-only "pending" line is not added.
-      final snapshot = parsePersonalProfileSnapshot(_page(editable: true));
-      await _show(tester, snapshot);
-      final modules = tester.widgetList<PersonalProfileFavoriteShips>(
-        find.byType(PersonalProfileFavoriteShips),
-      );
-      expect(modules.every((m) => !m.showPartialPending), isTrue);
-      expect(find.text(_name(4)), findsNothing);
-    });
+    testWidgets(
+      'the owner page in the menu keeps exact IDs and no visitor hint',
+      (tester) async {
+        // A case-only difference stays unmatched for the owner, as at ab2e8fa9,
+        // and the visitor-only "pending" line is not added.
+        final snapshot = parsePersonalProfileSnapshot(_page(editable: true));
+        await _show(tester, snapshot);
+        final modules = tester.widgetList<PersonalProfileFavoriteShips>(
+          find.byType(PersonalProfileFavoriteShips),
+        );
+        expect(modules.every((m) => !m.showPartialPending), isTrue);
+        expect(find.text(_name(4)), findsNothing);
+      },
+    );
 
     test('a hidden module 4th never takes a visible module 4th', () {
       final payload = _page();

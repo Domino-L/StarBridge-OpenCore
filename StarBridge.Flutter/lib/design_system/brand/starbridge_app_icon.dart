@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../appearance/appearance_scope.dart';
+
 enum StarBridgeAppIconSurface { universalTile, darkSurface, lightSurface }
 
 abstract final class StarBridgeAppIconAssets {
@@ -63,10 +65,18 @@ class StarBridgeAppIcon extends StatelessWidget {
       StarBridgeAppIconSurface.lightSurface => Brightness.light,
       StarBridgeAppIconSurface.universalTile => Theme.of(context).brightness,
     };
-    final asset = size <= 64
+    final physicalSize =
+        size * (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0);
+    // 节日期间用节日版星标（和主窗口左上角同一张）；平时走原来的素材。
+    final holidayMark = AppearanceScope.of(context).mark;
+    final asset = holidayMark != null
+        ? holidayMark.resolve(
+            surfaceBrightness: backgroundBrightness,
+            physicalSize: physicalSize,
+          )
+        : size <= 64
         ? StarBridgeAppIconAssets.smallAsset(
-            physicalSize:
-                size * (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0),
+            physicalSize: physicalSize,
             backgroundBrightness: backgroundBrightness,
           )
         : StarBridgeAppIconAssets.resolve(surface);

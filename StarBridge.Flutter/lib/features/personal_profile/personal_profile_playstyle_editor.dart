@@ -19,10 +19,12 @@ class PersonalProfilePlayStyleEditor extends StatefulWidget {
     required this.enabled,
     required this.onChanged,
     this.initial,
+    this.rhythmControl,
     super.key,
   });
   final PersonalProfileProjection projection;
   final PersonalProfilePlayStyle? initial;
+  final Widget? rhythmControl;
   final bool enabled;
   final ValueChanged<PersonalProfilePlayStyle> onChanged;
   @override
@@ -159,7 +161,15 @@ class PersonalProfilePlayStyleEditorState
         type: MaterialType.transparency,
         child: Column(
           children: [
-            for (final group in _titles.keys)
+            for (final group in _titles.keys) ...[
+              if (group == 'support' && widget.rhythmControl != null)
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: context.tokens.space.sm,
+                    bottom: context.tokens.space.sm,
+                  ),
+                  child: widget.rhythmControl!,
+                ),
               FormField<List<String>>(
                 key: Key('profile-$group-validation'),
                 validator: (_) =>
@@ -275,6 +285,7 @@ class PersonalProfilePlayStyleEditorState
                   ),
                 ),
               ),
+            ],
           ],
         ),
       ),

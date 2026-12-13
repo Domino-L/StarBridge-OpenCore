@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import 'bridge_marketplace_listings_port.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_copy.dart';
 import 'marketplace_listing_errors.dart';
@@ -17,20 +16,20 @@ import 'marketplace_trade_feedback.dart';
 import 'marketplace_trade_profile.dart';
 import 'marketplace_details.dart';
 import 'marketplace_widgets.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 /// Hall quick actions on one of my listings (hover drawer): 'edit' opens the
 /// listing editor, 'visibility' hides (after a confirm) or relists it, and
-/// 'copy' opens the publish wizard on step 3 with its content. Each uses a
-/// short-lived listings controller, like the publish entry.
+/// 'copy' opens the publish wizard on step 3 with its content.
 Future<void> openMarketListingAction(
   BuildContext context,
   MarketplaceController market,
   MarketRow row,
   String action,
 ) async {
-  final port = market.port;
-  if (port is! BridgeMarketplacePort) return;
+  final listings = market.listings;
+  if (listings == null) return;
   if (action == 'copy') {
     if (!listingCanCopy(row, market.fullOrders)) return;
     final revision = market.contextRevision;
@@ -72,25 +71,26 @@ Future<void> openMarketListingAction(
     );
     if (ok != true || !context.mounted) return;
   }
-  final listings = MarketplaceListingsController(BridgeMarketplaceListingsPort(port))
-    ..bestPrice = market.bestPrice
-    ..ensureBestPrices = market.ensureBestPrices
-    ..login = market.login;
-  try {
-    if (action == 'edit') {
-      unawaited(listings.refresh());
-      await editListing(context, listings, row);
-    } else if (action == 'visibility') {
-      final done = await listings.write('visibility', {'id': row['id'], 'visible': !visible});
+  if (action == 'edit') {
+    await editListing(context, listings, row);
+  } else if (action == 'visibility') {
+      final done = await listings.write('visibility', {'id': row['id'], 'visible': !visible}, seed: row);
       if (!done && context.mounted) {
         ScaffoldMessenger.maybeOf(context)?.showOnly(
           starBridgeTimedSnackBar(
+            // A reported error is a clear failure; without one it may be unknown.
+            tone: listings.error == null ? ActionTone.info : ActionTone.danger,
             content: Text(
               listings.error == null
                   ? marketText(context, 'unavailable')
                   : listingErrorText(context, listings.errorCode, listings.error!),
             ),
-            action: marketplaceNeedsLogin(listings.errorCode) && market.login != null
+            action: listings.writeUncertain
+                ? SnackBarAction(
+                    label: recoveryText(context, '再查一次'),
+                    onPressed: market.openMyListings,
+                  )
+                : marketplaceNeedsLogin(listings.errorCode) && market.login != null
                 ? SnackBarAction(
                     label: recoveryText(context, listings.errorCode == 'marketplace.reauthorize_required' ? '重新授权' : '登录'),
                     onPressed: () => market.login!(context),
@@ -99,30 +99,18 @@ Future<void> openMarketListingAction(
           ),
         );
       }
-    }
-  } finally {
-    listings.dispose();
-    unawaited(market.refreshMyOrders());
   }
 }
 
 Future<void> openMarketPublish(BuildContext context, MarketplaceController market,
     {MarketRow? item, String side = 'sell', ListingDraft? draft}) async {
-  final port = market.port;
-  if (port is! BridgeMarketplacePort) return;
+  final listings = market.listings;
+  if (listings == null) return;
   final revision = market.contextRevision;
-  final listings = MarketplaceListingsController(BridgeMarketplaceListingsPort(port))
-    ..bestPrice = market.bestPrice
-    ..ensureBestPrices = market.ensureBestPrices
-    ..qualityTiers = market.qualityTiers
-    ..login = market.login;
-  // Open at once: the wizard listens to the controller, shows its own load
-  // error and retry, and step 1 needs no data. A click must never look dead.
-  unawaited(listings.refresh());
+  unawaited(listings.prepare());
   // Made once: the dialog route may call its builder again.
   final opened = draft ?? ListingDraft(item: item ?? const {}, side: side);
-  try {
-    await tradeMotionDialog<void>(context, (_) => ListingPublishDialog(listings,
+  await tradeMotionDialog<void>(context, (_) => ListingPublishDialog(listings,
       opened,
       manageListings: market.openMyListings,
       initialStep: item == null && draft == null ? 0 : 2,
@@ -133,9 +121,4 @@ Future<void> openMarketPublish(BuildContext context, MarketplaceController marke
         if (!context.mounted || market.contextRevision != revision || profile == null) return;
         listings.applyTradeProfile(profile, marketTradeTime(context, profile));
       }));
-  } finally {
-    listings.dispose();
-    // A new listing must be recognised as yours right away.
-    unawaited(market.refreshMyOrders());
-  }
 }

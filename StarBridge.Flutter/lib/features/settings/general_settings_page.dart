@@ -7,7 +7,6 @@ import '../../app/localization/app_strings.dart';
 import '../../app/preferences/app_preferences.dart';
 import '../../app/preferences/app_preferences_port.dart';
 import '../../app/preferences/app_preferences_projection.dart';
-import '../../app/preferences/app_preferences_store.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
@@ -15,54 +14,41 @@ import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../gameplay_time/gameplay_time_controller.dart';
 import '../gameplay_time/gameplay_time_panel.dart';
+import 'chat_bubble_setting.dart';
 import 'general_settings_appearance.dart';
 import 'general_settings_behavior.dart';
 import 'general_settings_language.dart';
 import 'general_settings_interaction.dart';
 import 'general_settings_sections.dart';
+import 'general_settings_sidebar.dart';
 import '../../shared/guide/guide_settings_section.dart';
 import '../../shared/release/official_client_profile.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
+import 'general_settings_failure_banner.dart';
 import 'general_settings_motion.dart';
 import 'scm_route_port.dart';
 import 'scm_route_settings.dart';
+import '../personal_profile/profile_wallpaper_packs.dart';
+import '../personal_profile/profile_wallpaper_settings.dart';
 import '../../design_system/typography/cjk_line_break.dart';
-
-String _messageKey(AppPreferencesFailure? failure) => switch (failure) {
-  AppPreferencesFailure.hostUnavailable =>
-    'settings.general.error.hostUnavailable',
-  AppPreferencesFailure.timeout => 'settings.general.error.timeout',
-  AppPreferencesFailure.invalidResponse =>
-    'settings.general.error.invalidResponse',
-  AppPreferencesFailure.invalidValue => 'settings.general.error.invalidValue',
-  AppPreferencesFailure.recoveredDefaults =>
-    'settings.general.error.recoveredDefaults',
-  AppPreferencesFailure.readFailed => 'settings.general.error.readFailed',
-  AppPreferencesFailure.saveFailed => 'settings.general.error.saveFailed',
-  AppPreferencesFailure.revisionConflict =>
-    'settings.general.error.revisionConflict',
-  AppPreferencesFailure.outcomeUncertain =>
-    'settings.general.error.outcomeUncertain',
-  AppPreferencesFailure.startupRegistrationFailed =>
-    'settings.general.error.startupRegistrationFailed',
-  null => 'settings.general.error.unavailable',
-};
 
 class GeneralSettingsPage extends StatelessWidget {
   const GeneralSettingsPage({
     required this.preferences,
     this.gameplayTime,
+    this.localRecordsBuilder,
     this.scmRoute,
-    this.openUsageMode,
+    this.openAccountAndIdentity,
     super.key,
   });
 
   final AppPreferencesPort preferences;
   final GameplayTimeController? gameplayTime;
+  final Widget Function(bool? gameplayEnabled)? localRecordsBuilder;
 
   /// Opens Usage mode, where the installed game identity is reviewed.
-  final Future<void> Function(BuildContext)? openUsageMode;
+  final Future<void> Function(BuildContext)? openAccountAndIdentity;
 
   /// Present when the Host offers the route preference (domestic route, 0.7.2).
   final ScmRoutePort? scmRoute;
@@ -88,7 +74,7 @@ class GeneralSettingsPage extends StatelessWidget {
                   route: '/settings',
                   status: LoadingContentStatus.unavailable,
                   child: _SettingsUnavailable(
-                    messageKey: _messageKey(projection.failure),
+                    messageKey: generalSettingsFailureKey(projection.failure),
                     onRetry: () => motion.run(preferences.retry),
                   ),
                 );
@@ -102,8 +88,9 @@ class GeneralSettingsPage extends StatelessWidget {
                   projection: projection,
                   motion: motion,
                   gameplayTime: gameplayTime,
+                  localRecordsBuilder: localRecordsBuilder,
                   scmRoute: scmRoute,
-                  openUsageMode: openUsageMode,
+                  openAccountAndIdentity: openAccountAndIdentity,
                 ),
               );
             },
@@ -118,16 +105,18 @@ class _GeneralSettingsContent extends StatelessWidget {
     required this.projection,
     required this.motion,
     this.gameplayTime,
+    this.localRecordsBuilder,
     this.scmRoute,
-    this.openUsageMode,
+    this.openAccountAndIdentity,
   });
 
   final AppPreferencesPort preferences;
   final AppPreferencesProjection projection;
   final GeneralSettingsMotionState motion;
   final GameplayTimeController? gameplayTime;
+  final Widget Function(bool? gameplayEnabled)? localRecordsBuilder;
   final ScmRoutePort? scmRoute;
-  final Future<void> Function(BuildContext)? openUsageMode;
+  final Future<void> Function(BuildContext)? openAccountAndIdentity;
 
   @override
   Widget build(BuildContext context) {
@@ -159,21 +148,41 @@ class _GeneralSettingsContent extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: tokens.colors.textSecondary),
               ),
-              if (projection.operation == AppPreferencesOperation.saving ||
-                  projection.phase == AppPreferencesPhase.loading) ...[
-                SizedBox(height: tokens.space.md),
+              // Saving waits in a reserved one-line slot: inserting the line
+              // on every save pushed all switches down and back (反馈 8).
+              SizedBox(height: tokens.space.md),
+              if (projection.phase == AppPreferencesPhase.loading)
                 GeneralSettingsWaiting(
                   source: motion.source,
                   staticWait: motion.staticWait,
-                  saving:
-                      projection.operation == AppPreferencesOperation.saving,
+                )
+              else
+                ConstrainedBox(
+                  key: const Key('general-settings-wait-slot'),
+                  constraints: BoxConstraints(
+                    minHeight: MediaQuery.textScalerOf(context).scale(
+                      (Theme.of(context).textTheme.bodyMedium?.fontSize ?? 14) *
+                          (Theme.of(context).textTheme.bodyMedium?.height ??
+                              1.43),
+                    ),
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child:
+                        projection.operation == AppPreferencesOperation.saving
+                        ? GeneralSettingsWaiting(
+                            source: motion.source,
+                            staticWait: motion.staticWait,
+                            saving: true,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                 ),
-              ],
               if (projection.failure case final failure?) ...[
                 SizedBox(height: tokens.space.md),
-                _FailureBanner(
+                GeneralSettingsFailureBanner(
                   failure: failure,
-                  messageKey: _messageKey(failure),
+                  messageKey: generalSettingsFailureKey(failure),
                   onRetry: projection.phase == AppPreferencesPhase.unavailable
                       ? () => motion.run(preferences.retry)
                       : null,
@@ -208,6 +217,9 @@ class _GeneralSettingsContent extends StatelessWidget {
                         () => preferences.setAppearanceMode(value),
                       ),
                     ),
+                    const ChatBubbleSetting(),
+                    Divider(height: tokens.space.lg),
+                    const GeneralSettingsSidebar(),
                     if (OfficialClientProfile.advancedInteractions) ...[
                       Divider(height: tokens.space.lg),
                       GeneralSettingsInteraction(
@@ -218,6 +230,18 @@ class _GeneralSettingsContent extends StatelessWidget {
                         ),
                       ),
                     ],
+                    Divider(height: tokens.space.lg),
+                    _SwitchSetting(
+                      controlKey: const Key('general-organization-presence'),
+                      titleKey: 'settings.general.organizationPresence.title',
+                      descriptionKey:
+                          'settings.general.organizationPresence.description',
+                      value: effective.showOrganizationPresence,
+                      enabled: enabled,
+                      onChanged: (value) => motion.run(
+                        () => preferences.setShowOrganizationPresence(value),
+                      ),
+                    ),
                     Divider(height: tokens.space.lg),
                     _HolidaySetting(
                       value: effective.holidayAppearance,
@@ -260,6 +284,9 @@ class _GeneralSettingsContent extends StatelessWidget {
                 title: strings.text('settings.general.behavior.title'),
                 subtitle: strings.text('settings.general.behavior.description'),
                 child: GeneralSettingsBehavior(
+                  trayLeftClick: effective.trayLeftClick,
+                  onTrayLeftClickChanged: (target) =>
+                      motion.run(() => preferences.setTrayLeftClick(target)),
                   value: effective.applicationBehavior,
                   enabled: enabled,
                   onChanged: (value) => motion.run(
@@ -282,7 +309,8 @@ class _GeneralSettingsContent extends StatelessWidget {
               if (gameplayTime != null) ...[
                 GameplayTimePanel(
                   controller: gameplayTime!,
-                  onConfirmIdentity: openUsageMode,
+                  onConfirmIdentity: openAccountAndIdentity,
+                  localRecordsBuilder: localRecordsBuilder,
                 ),
                 SizedBox(height: tokens.space.md),
               ],
@@ -292,6 +320,22 @@ class _GeneralSettingsContent extends StatelessWidget {
                   title: scmRouteCopy(context, 'panel'),
                   subtitle: scmRouteCopy(context, 'panelHint'),
                   child: ScmRouteSettings(port: scmRoute!),
+                ),
+                SizedBox(height: tokens.space.md),
+              ],
+              if (ProfileWallpaperScope.of(context) case final port?
+                  when port.available) ...[
+                _SettingsPanel(
+                  icon: StarBridgeIconSemantic.statusNetwork,
+                  title: strings.text('profile.wallpaper.settings'),
+                  subtitle: strings.text('profile.wallpaper.settingsHint'),
+                  child: ProfileWallpaperSettings(
+                    // The app rebuilds the port object on every preferences
+                    // save; remount only when the session or the capability
+                    // actually changes (反馈 8 page jump; review P0).
+                    key: ValueKey((port.generation, port.available)),
+                    port: port,
+                  ),
                 ),
                 SizedBox(height: tokens.space.md),
               ],
@@ -503,63 +547,6 @@ class _HolidaySetting extends StatelessWidget {
           onChanged: enabled ? onChanged : null,
         ),
       ],
-    );
-  }
-}
-
-class _FailureBanner extends StatelessWidget {
-  const _FailureBanner({
-    required this.failure,
-    required this.messageKey,
-    this.onRetry,
-  });
-
-  final AppPreferencesFailure failure;
-  final String messageKey;
-  final Future<bool> Function()? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final isWarning = switch (failure) {
-      AppPreferencesFailure.recoveredDefaults ||
-      AppPreferencesFailure.revisionConflict ||
-      AppPreferencesFailure.outcomeUncertain => true,
-      _ => false,
-    };
-    final semanticColor = isWarning
-        ? tokens.colors.warning
-        : tokens.colors.danger;
-    return Container(
-      padding: EdgeInsets.all(tokens.space.sm),
-      decoration: BoxDecoration(
-        color: isWarning ? tokens.colors.warningSoft : tokens.colors.dangerSoft,
-        border: Border.all(color: semanticColor, width: tokens.stroke.regular),
-        borderRadius: tokens.shape.small,
-      ),
-      child: Row(
-        children: [
-          StarBridgeIcon(
-            StarBridgeIconSemantic.warning,
-            size: tokens.icons.medium,
-            color: semanticColor,
-          ),
-          SizedBox(width: tokens.space.sm),
-          Expanded(child: Text(AppStrings.of(context).text(messageKey))),
-          if (onRetry != null) ...[
-            SizedBox(width: tokens.space.sm),
-            StarBridgeActionButton(
-              controlKey: const Key('general-settings-retry'),
-              onActivate: (_) async {
-                await onRetry!();
-              },
-              child: Text(
-                AppStrings.of(context).text('settings.general.retry'),
-              ),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }

@@ -8,11 +8,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_holiday.dart';
+import 'package:starbridge_flutter/app/tray/tray_now_row.dart';
+import 'package:starbridge_flutter/design_system/appearance/appearance_scope.dart';
+import 'package:starbridge_flutter/app/tray/tray_person_row.dart';
 import 'package:starbridge_flutter/app/tray/tray_quick_panel.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+
+// 0.7.4 TODO 24 (tray B): the overlay command is a switch and quit is a text
+// button, so these helpers find them by key whatever the suite renders.
+StarBridgeSwitch overlaySwitch(WidgetTester tester) =>
+    tester.widget<StarBridgeSwitch>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is StarBridgeSwitch &&
+            w.controlKey == const Key('tray-overlay-switch'),
+      ),
+    );
+
+VoidCallback? pressedOf(WidgetTester tester, String key) =>
+    tester.widget<ButtonStyleButton>(find.byKey(Key(key))).onPressed;
 
 Widget app(
   Widget child, {
@@ -119,20 +138,43 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<OutlinedButton>(find.byKey(const Key('tray-enable')))
-          .onPressed,
-      isNull,
-    );
-    expect(
-      tester
-          .widget<OutlinedButton>(find.byKey(const Key('tray-exit')))
-          .onPressed,
-      isNull,
-    );
+    expect(overlaySwitch(tester).onChanged, isNull);
+    expect(pressedOf(tester, 'tray-exit'), isNull);
     expect(find.text('自动 · 舰队'), findsNothing);
+    // No confirmed facts: no person, no "now" row, never "连接待确认".
+    expect(find.byKey(const Key('tray-person')), findsNothing);
+    expect(find.byKey(const Key('tray-now')), findsNothing);
+    expect(find.text('连接待确认'), findsNothing);
     expect(toggles, 0);
+  });
+  testWidgets('holiday swaps both stars on the tray card, not when off', (
+    tester,
+  ) async {
+    Future<List<String>> assets(String? id) async {
+      await tester.pumpWidget(
+        AppearanceScope(
+          layers: menuAppearanceLayers(id),
+          child: app(
+            TrayQuickPanel(
+              state: const TrayQuickPanelState(),
+              onDismiss: () {},
+              onToggleOverlay: () async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return [
+        for (final image in tester.widgetList<Image>(find.byType(Image)))
+          if (image.image case final AssetImage asset) asset.assetName,
+      ];
+    }
+
+    final plain = await assets(null);
+    expect(plain.where((n) => n.contains('holiday/')), isEmpty);
+    final holiday = await assets('xmas');
+    // Header lockup star + the open button star.
+    expect(holiday.where((n) => n.contains('holiday/xmas_mark')), hasLength(2));
   });
   testWidgets('real projected facts and explicit operations', (tester) async {
     final calls = <String>[];
@@ -163,9 +205,19 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('1.2.3'), findsOneWidget);
-    expect(find.text('测试组织场景'), findsOneWidget);
-    for (final key in ['open', 'disable', 'settings', 'exit']) {
-      await tester.tap(find.byKey(Key('tray-$key')));
+    // The B quick card has no scene line (user picked B, 11-20).
+    expect(find.text('测试组织场景'), findsNothing);
+    expect(overlaySwitch(tester).value, isTrue);
+    // The switch tile's whole row is its single input target, so tap the row
+    // label rather than the decorative switch inside it.
+    for (final target in [
+      find.byKey(const Key('tray-open')),
+      find.text('游戏浮层'),
+      find.byKey(const Key('tray-settings')),
+      find.byKey(const Key('tray-exit')),
+    ]) {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
       await tester.pumpAndSettle();
     }
     expect(calls, ['open', 'toggle', 'settings', 'exit']);
@@ -194,20 +246,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final action = tester
-          .widget<OutlinedButton>(find.byKey(const Key('tray-enable')))
-          .onPressed!;
-      action();
-      action();
+      final action = overlaySwitch(tester).onChanged!;
+      action(true);
+      action(true);
       await tester.pump();
       expect(calls, 1);
-      expect(
-        tester
-            .widget<OutlinedButton>(find.byKey(const Key('tray-exit')))
-            .onPressed,
-        isNull,
-      );
-      expect(find.text('未开启'), findsOneWidget);
+      expect(pressedOf(tester, 'tray-exit'), isNull);
+      // No optimistic state: the switch keeps showing the projected "off".
+      expect(overlaySwitch(tester).value, isFalse);
       await tester.pumpWidget(const SizedBox());
       done.complete();
       await tester.pumpAndSettle();
@@ -251,9 +297,19 @@ void main() {
         await tester.pumpWidget(
           app(
             TrayQuickPanel(
+              // 0.7.4 tray B: long name, location, rally text and version.
               state: const TrayQuickPanelState(
                 overlay: TrayOverlayState.enabled,
-                scene: 'Long scene name · A very long community name · 场景名称',
+                version: '0.7.4-preview.build.108.with.a.very.long.suffix',
+                person: TrayPerson(
+                  name: 'A very long commander name · 很长很长的舰长名字',
+                  presenceKey: 'presence.inGame',
+                  location: 'Long location · Area18 · 很长的地点名称',
+                ),
+                now: TrayNowItem(
+                  title: 'Rally: everyone to the hangar now · 现在全员集合',
+                  detail: 'Rally · A very long starter name · 召集人',
+                ),
               ),
               onDismiss: () {},
             ),

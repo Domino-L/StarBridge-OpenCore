@@ -14,6 +14,7 @@ public sealed partial class OAuthPkceClient
         using var request = new HttpRequestMessage(HttpMethod.Post,
             new Uri(options.ResourceServerBaseUri, "app-api/starbridge/v1/participants/search"))
             { Content = JsonContent.Create(new { query }) };
+        request.Headers.TryAddWithoutValidation("X-StarBridge-Search-Accept", "participant-search-v1, participant-search-v2");
         return FriendsReader.ParseScmSearch(await ReadParticipantBytesAsync(session, request, token), query);
     }
 
@@ -53,7 +54,7 @@ public sealed partial class OAuthPkceClient
             throw FriendsReadFailures.FromTransport(error, token);
         } catch (ScmApiAuthenticationException) { throw;
         } catch (ScmApiForbiddenException) {
-            throw new Account.AccountBridgeHostException("friends.forbidden");
+            throw FriendsReadFailures.FromStatus(System.Net.HttpStatusCode.Forbidden);
         } catch (ScmApiProtocolException) {
             throw new Account.AccountBridgeHostException("friends.data_invalid");
         } catch (Exception error) when (error is HttpRequestException or IOException) {

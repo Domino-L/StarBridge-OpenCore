@@ -131,7 +131,7 @@ class OfficialFleetOnlinePane extends StatelessWidget {
             OfficialFleetMemberDirectoryAvailability.idle ||
         projection.availability ==
             OfficialFleetMemberDirectoryAvailability.loading;
-    // A search or another page in the member list is not who is online.
+    // This projection is the unfiltered realtime summary.
     final usable =
         projection.availability ==
             OfficialFleetMemberDirectoryAvailability.available &&
@@ -139,13 +139,19 @@ class OfficialFleetOnlinePane extends StatelessWidget {
         query?.search == '' &&
         query?.filter == OfficialFleetMemberFilter.all &&
         query?.pageNumber == 1;
+    // An aged-out live row is unknown: no total or group size may count around
+    // it, or a smaller number (even 0) would pass for the truth.
+    final expired = usable && projection.hasExpiredPresence;
+    String title(String key, int size) => expired
+        ? t(key).replaceAll(RegExp(r'\s*[·•:：-]*\s*\{count\}'), '')
+        : t(key).replaceAll('{count}', '$size');
     final groups = <OrganizationHoloOnlineGroup>[];
     var onlineCount = 0;
     if (usable) {
       final inGame = <OrganizationHoloOnlineMember>[];
       final online = <OrganizationHoloOnlineMember>[];
       final away = <OrganizationHoloOnlineMember>[];
-      for (final member in projection.members) {
+      for (final member in projection.uniqueRuntimeMembers) {
         final playing =
             member.publicPresence == OfficialFleetMemberPresence.inGame;
         final isAway =
@@ -180,26 +186,17 @@ class OfficialFleetOnlinePane extends StatelessWidget {
       onlineCount = inGame.length + online.length + away.length;
       if (inGame.isNotEmpty) {
         groups.add(
-          OrganizationHoloOnlineGroup(
-            t('inGame').replaceAll('{count}', '${inGame.length}'),
-            inGame,
-          ),
+          OrganizationHoloOnlineGroup(title('inGame', inGame.length), inGame),
         );
       }
       if (online.isNotEmpty) {
         groups.add(
-          OrganizationHoloOnlineGroup(
-            t('online').replaceAll('{count}', '${online.length}'),
-            online,
-          ),
+          OrganizationHoloOnlineGroup(title('online', online.length), online),
         );
       }
       if (away.isNotEmpty) {
         groups.add(
-          OrganizationHoloOnlineGroup(
-            t('away').replaceAll('{count}', '${away.length}'),
-            away,
-          ),
+          OrganizationHoloOnlineGroup(title('away', away.length), away),
         );
       }
     }
@@ -210,11 +207,17 @@ class OfficialFleetOnlinePane extends StatelessWidget {
         ? t('loading')
         : !usable || groups.isEmpty && !complete
         ? t('unavailable')
+        : expired ||
+              groups.isEmpty &&
+                  projection.members.any((member) => member.presenceExpired)
+        ? strings.text('officialFleet.members.presence.expired')
         : groups.isEmpty
         ? t('none')
         : null;
     final count = !usable
         ? null
+        : expired
+        ? '—'
         : complete
         ? '$onlineCount'
         : '$onlineCount+';

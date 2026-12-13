@@ -384,7 +384,10 @@ void main() {
         h.module.projection.value.activityRhythm,
         PersonalProfileActivityRhythm.regular,
       );
-      await _tap(tester, 'profile-schedule-editor');
+      expect(
+        find.byKey(const Key('profile-schedule-rhythm-trigger')),
+        findsOneWidget,
+      );
       for (final rhythm in [
         PersonalProfileActivityRhythm.intensive,
         PersonalProfileActivityRhythm.regular,

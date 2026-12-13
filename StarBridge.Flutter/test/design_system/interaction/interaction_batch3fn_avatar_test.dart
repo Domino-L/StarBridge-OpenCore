@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,7 +56,6 @@ class AvatarProbe {
         UserInteractionScope(
           port: port,
           navigation: navigation,
-          messagePage: null,
           child: Align(
             alignment: Alignment.topLeft,
             child: shown
@@ -125,12 +125,17 @@ Future<void> actualOpenAvatar(WidgetTester t, String input) async {
       isTrue,
       reason: '$focus\n${FocusManager.instance.toStringDeep()}',
     );
-    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    // D565 (12-03): Enter opens the profile; Shift+F10 opens this menu.
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
+    await t.sendKeyEvent(LogicalKeyboardKey.f10);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
   } else {
+    // D565: a tap opens the profile; a long press opens this menu.
     final pointer = await t.startGesture(
       t.getCenter(target),
       kind: ui.PointerDeviceKind.touch,
     );
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
     await pointer.up();
   }
   await avatarFrames(t);
@@ -404,32 +409,68 @@ void main() {
       },
     );
 
+    testWidgets('3fn $suite self no-port and no-target admit no reads', (
+      t,
+    ) async {
+      size(t, const Size(900, 700));
+      final semantics = t.ensureSemantics();
+      final p = AvatarProbe(suite);
+      try {
+        await t.pumpWidget(p.app());
+        await avatarFrames(t);
+        for (final gate in ['self', 'no-port', 'no-target']) {
+          p.update(() {
+            p.self = gate == 'self';
+            p.port = gate == 'no-port' ? null : p.first;
+            p.target = gate == 'no-target' ? null : actorTarget;
+            p.social = true;
+          });
+          await avatarFrames(t);
+          await actualOpenAvatar(t, 'reader');
+          expect(p.first.targets, isEmpty, reason: gate);
+          expect(find.byType(SocialReadActivity), findsNothing);
+          expect(find.text('添加好友'), findsNothing);
+          await closeAvatar(t);
+        }
+        expect(p.first.commands, isEmpty);
+        expect(p.profiles, 0);
+        expect(t.takeException(), isNull);
+      } finally {
+        await p.finish(t);
+        semantics.dispose();
+      }
+    });
     testWidgets(
-      '3fn $suite self no-port no-target and excluded social admit no reads',
+      '3fn $suite excluded card reads display without social actions',
       (t) async {
         size(t, const Size(900, 700));
         final semantics = t.ensureSemantics();
-        final p = AvatarProbe(suite);
+        final p = AvatarProbe(suite)..social = false;
         try {
           await t.pumpWidget(p.app());
           await avatarFrames(t);
-          for (final gate in ['self', 'no-port', 'no-target', 'no-social']) {
-            p.update(() {
-              p.self = gate == 'self';
-              p.port = gate == 'no-port' ? null : p.first;
-              p.target = gate == 'no-target' ? null : actorTarget;
-              p.social = gate != 'no-social';
-            });
-            await avatarFrames(t);
-            await actualOpenAvatar(t, 'reader');
-            expect(p.first.targets, isEmpty, reason: gate);
-            expect(find.byType(SocialReadActivity), findsNothing);
-            expect(find.text('添加好友'), findsNothing);
-            await closeAvatar(t);
-          }
+          expect(p.first.targets, isEmpty);
+          await actualOpenAvatar(t, 'reader');
+          expect(p.first.targets, [actorTarget]);
+          expect(find.byType(SocialReadActivity), findsOneWidget);
+          p.first.pendingReads.single.complete(
+            FriendRow(
+              'Peer',
+              'Peer_Handle',
+              'none',
+              DateTime.utc(2026),
+              targetRef: 'c' * 32,
+              actions: const ['send'],
+            ),
+          );
+          await avatarFrames(t, settle: true);
+          expect(find.text('添加好友'), findsNothing);
+          expect(
+            find.byKey(const ValueKey<Object>('avatar-send-message')),
+            findsNothing,
+          );
           expect(p.first.commands, isEmpty);
-          expect(p.profiles, 0);
-          expect(t.takeException(), isNull);
+          await closeAvatar(t);
         } finally {
           await p.finish(t);
           semantics.dispose();

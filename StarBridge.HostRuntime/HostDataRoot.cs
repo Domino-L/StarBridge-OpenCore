@@ -38,6 +38,19 @@ public static class HostDataRoot
             Environment.ExpandEnvironmentVariables(root.Trim())));
     }
 
+    internal static IDisposable PushPreparedTestRoot(string root)
+    {
+        if (!IsIsolatedTestProcess) throw new InvalidOperationException("A test data root requires an isolated Host process.");
+        var previous = _currentRoot;
+        UsePreparedRoot(root);
+        return new PreparedRootRestore(previous);
+    }
+
+    private sealed class PreparedRootRestore(string? previous) : IDisposable
+    {
+        public void Dispose() => _currentRoot = previous;
+    }
+
     internal static string ResolveConfiguredRoot(string bootstrapDirectory)
     {
 #if DEBUG

@@ -12,6 +12,7 @@ internal static class AppStatsHeartbeatTests
     [
         ("App stats heartbeat discards its unknown startup interval", FirstSample),
         ("App stats heartbeat detects an offline epoch entirely between ticks", EpochRoundtrip),
+        ("App stats heartbeat discards signed-out seconds on account change", AnonymousUsage),
         ("App stats heartbeat mixed relays never reveal hidden devices or replay skipped usage", MixedRelays),
         ("App stats heartbeat shares capability with the home GET", SharedCapability),
         ("App stats heartbeat physical network failures discard new usage only", PhysicalNetwork),
@@ -34,6 +35,25 @@ internal static class AppStatsHeartbeatTests
         ("App stats heartbeat disposal cancels without final flush", Disposal),
         ("App stats heartbeat storage failure stays local and retains usage", StorageFailure)
     ];
+
+    private static async Task AnonymousUsage()
+    {
+        using var f = new Fixture();
+        long? scope = null;
+        using var runtime = f.Create(usageScope: () => scope);
+        await runtime.HeartbeatAsync();
+        f.Handler.Status = HttpStatusCode.ServiceUnavailable;
+        f.Meter.Seconds = 21;
+        await runtime.HeartbeatAsync();
+        await f.Network.PauseAsync();
+        scope = 7;
+        f.Handler.Status = HttpStatusCode.OK;
+        f.Meter.Seconds = 30;
+        await runtime.HeartbeatAsync();
+        f.Meter.Seconds = 4;
+        await runtime.HeartbeatAsync();
+        f.Deltas(0, 4);
+    }
 
     private static async Task EpochRoundtrip()
     {
@@ -518,9 +538,9 @@ internal static class AppStatsHeartbeatTests
             HostDataRoot.UsePreparedRoot(Root);
             Network = new(() => Online);
         }
-        internal AppStatsHeartbeatRuntime Create(bool nullMeter = false, AppStatsHeartbeatRuntime.RelayCapability? capability = null) => new(
+        internal AppStatsHeartbeatRuntime Create(bool nullMeter = false, AppStatsHeartbeatRuntime.RelayCapability? capability = null, Func<long?>? usageScope = null) => new(
             new Uri("http://127.0.0.1/"), nullMeter ? null : Meter, Network, "0.7.2", Time,
-            HostDataRoot.CurrentRoot, Handler, Diagnostics.Add, () => Visibility, capability);
+            HostDataRoot.CurrentRoot, Handler, Diagnostics.Add, () => Visibility, capability, usageScope: usageScope ?? (() => 1));
         internal void Deltas(params long[] expected) => Check(Handler.Bodies.Select(b =>
             b.GetProperty("overlayUsageSecondsDelta").GetInt64()).SequenceEqual(expected), "unexpected deltas");
         public void Dispose()

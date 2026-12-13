@@ -1,3 +1,4 @@
+import 'marketplace_control_label.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_expansion_tile.dart';
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 
+import '../common/dialog_fixed_feedback.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_details.dart';
 import 'marketplace_port.dart';
@@ -16,6 +18,7 @@ import 'marketplace_trade_profile_copy.dart';
 import 'marketplace_trade_profile_model.dart';
 import 'marketplace_states.dart' show marketButtonAction;
 import '../../shared/clock_field.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 Future<MarketRow?> editTradeProfile(
   BuildContext context,
@@ -42,25 +45,28 @@ Future<MarketRow?> editTradeProfile(
   final revision = market.contextRevision;
   final result = await tradeMotionDialog<MarketRow>(
     context,
-    (_) => TradeProfileForm(
-      read: () => (port as MarketplaceTradeProfilePort).tradeProfile(),
-      write: (changes) async {
-        final result = await (port as MarketplaceTradeProfilePort).tradeProfile(changes);
-        final profile = result['profile'];
-        if (result['confirmed'] == true && profile is Map &&
-            market.contextRevision == revision) {
-          market.applyTradeProfile(Map<String, Object?>.from(profile));
-        }
-        return result;
-      },
-      zones: () async {
-        await market.load('timezones', 'timezones');
-        if (market.failures.contains('timezones')) throw StateError('timezones unavailable');
-        return market.blocks['timezones']?.rows ?? [];
-      },
-      current: () => market.contextRevision == revision,
-      login: market.login == null ? null : () => market.login!(context),
-      missing: missing,
+    (_) => ListenableBuilder(
+      listenable: market,
+      builder: (_, _) => TradeProfileForm(
+        read: () => (port as MarketplaceTradeProfilePort).tradeProfile(),
+        write: (changes) async {
+          final result = await (port as MarketplaceTradeProfilePort).tradeProfile(changes);
+          final profile = result['profile'];
+          if (result['confirmed'] == true && profile is Map &&
+              market.contextRevision == revision) {
+            market.applyTradeProfile(Map<String, Object?>.from(profile));
+          }
+          return result;
+        },
+        zones: () async {
+          await market.load('timezones', 'timezones');
+          if (market.failures.contains('timezones')) throw StateError('timezones unavailable');
+          return market.blocks['timezones']?.rows ?? [];
+        },
+        current: () => market.contextRevision == revision,
+        login: market.login == null ? null : () => market.login!(context),
+        missing: missing,
+      ),
     ),
   );
   if (result != null && market.contextRevision == revision) market.applyTradeProfile(result);
@@ -228,6 +234,7 @@ class _TradeProfileFormState extends State<TradeProfileForm> {
           enabled: !saving && !saved,
           decoration: InputDecoration(hintText: text(key)),
           onChanged: (_) => setState(() {}),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
       ],
     );
@@ -379,8 +386,8 @@ class _TradeProfileFormState extends State<TradeProfileForm> {
         title: Text(text(blocked ? 'prepare' : 'title')),
         content: SizedBox(
           width: 520,
-          child: SingleChildScrollView(
-            child: Column(
+          child: DialogFormWithFeedback(
+            form: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -417,8 +424,11 @@ class _TradeProfileFormState extends State<TradeProfileForm> {
                     ),
                   ]),
                 ],
-                if (error != null)
-                  Padding(
+              ],
+            ),
+            feedback: error == null
+                ? null
+                : Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(
                       tradeProfileErrorText(context, error!, reading: readFailed),
@@ -427,16 +437,12 @@ class _TradeProfileFormState extends State<TradeProfileForm> {
                       ),
                     ),
                   ),
-                if (tradeProfileNeedsReauthorize(error))
-                  marketButtonAction(TextButton(
-                    onPressed: saving ? null : widget.login,
-                    child: Text(text('reauthorize')),
-                  ), key: const Key('market-trade-profile-login')),
-              ],
-            ),
           ),
         ),
         actions: [
+          // Lead the right-aligned actions with the reserved reason. Inserting
+          // it between buttons displaced Cancel even while the reason was empty.
+          MarketControlLabel(!widget.current() ? text('reopenProfile') : '', reserve: [text('reopenProfile')]),
           marketButtonAction(TextButton(
             onPressed: saving
                 ? null
@@ -447,6 +453,12 @@ class _TradeProfileFormState extends State<TradeProfileForm> {
                   ),
             child: Text(text(saved ? 'done' : 'cancel')),
           ), key: const Key('market-trade-profile-close')),
+          // In the actions row, so a long error never hides the sign-in button.
+          if (error != null && tradeProfileNeedsReauthorize(error))
+            marketButtonAction(TextButton(
+              onPressed: saving ? null : widget.login,
+              child: Text(text('reauthorize')),
+            ), key: const Key('market-trade-profile-login')),
           if (!saved)
             marketButtonAction(TextButton(
               onPressed: loading || saving || !widget.current() ? null : load,

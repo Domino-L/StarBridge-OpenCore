@@ -110,7 +110,7 @@ internal static class LocalFirstUseStoreTests
         Expect("firstUse.revision_conflict", () => fixture.Store.ConfirmIdentity(1, operation, Proof(), () => true));
         Expect("firstUse.revision_conflict", () => fixture.NewStore().ConfirmIdentity(0, Op(), Proof(), () => true));
         using (var lease = new FileStream(fixture.Path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            Expect("firstUse.write_failed", () => fixture.Store.ConfirmIdentity(1, Op(), Proof(), () => true));
+            Expect("firstUse.state_locked", () => fixture.Store.ConfirmIdentity(1, Op(), Proof(), () => true));
         Require(File.ReadAllBytes(fixture.Path).SequenceEqual(old), "CAS, repeated operations and busy writers never overwrite.");
         Expect("firstUse.invalid_request", () => fixture.Store.ConfirmIdentity(long.MaxValue, Op(), Proof(), () => true));
     }

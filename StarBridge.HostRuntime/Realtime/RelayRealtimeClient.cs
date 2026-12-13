@@ -272,6 +272,7 @@ internal sealed partial class RelayRealtimeClient : IDisposable
                 var (op, d) = reply.Value;
                 if (op is "ready" or "resumed")
                 {
+                    PrepareActivitiesConnected(token);
                     lock (_gate)
                     {
                         token.ThrowIfCancellationRequested();

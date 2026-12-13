@@ -57,7 +57,7 @@ void main() {
       paragraphs.join('\n\n'),
     );
   });
-  testWidgets('accepted WPF or prior Flutter receipt never opens a notice', (
+  testWidgets('prior v5 receipt still skips the notice after the sharing copy update', (
     tester,
   ) async {
     final h = Harness()..acknowledged = true;
@@ -65,6 +65,7 @@ void main() {
     expect(find.byKey(const Key('test-build-notice')), findsNothing);
     expect(h.flow.blocksPrompts, isFalse);
     expect(h.accepts, 0);
+    expect(h.reads, 1);
     await h.close(tester);
   });
   testWidgets(

@@ -1,6 +1,9 @@
 namespace StarBridge.HostRuntime.Privacy;
 
-// Lock order: publication _gate -> positive admission -> store file lock.
+internal delegate Task<HttpResponseMessage> PositivePublicationSend(
+    Func<Task<HttpResponseMessage>> send, CancellationToken token);
+
+// Lock order: publication _gate -> positive admission -> store file lock -> observation monitor.
 // Store-only commits take admission -> file lock, then release BOTH before
 // waking/awaiting publication. Never wait for _gate while holding admission.
 // Writers hold admission from final revalidation through HTTP completion;

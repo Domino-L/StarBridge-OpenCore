@@ -1,4 +1,7 @@
 import 'dart:io';
+
+import '../../_support/notification_popup_actions.dart';
+
 import 'dart:ui' show ImageByteFormat, SemanticsAction;
 
 import 'package:flutter/material.dart';
@@ -394,7 +397,8 @@ void main() {
     testWidgets('$suite notifications local filter without new writes', (
       t,
     ) async {
-      size(t, const Size(1200, 850));
+      // The window select retains the original local filtering owner.
+      size(t, const Size(800, 850));
       final inbox = Inbox();
       addTearDown(inbox.dispose);
       await t.pumpWidget(
@@ -402,16 +406,10 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.text('普通通知'), findsOneWidget);
-      await t.tap(find.byKey(const Key('notification-filter-action')));
-      await t.pumpAndSettle();
+      await selectNotificationView(t, 'action');
       expect(find.text('普通通知'), findsNothing);
       expect(find.text('待处理通知'), findsOneWidget);
-      await keyActivate(
-        t,
-        find.byKey(const Key('notification-filter-all')),
-        LogicalKeyboardKey.enter,
-      );
-      await t.pumpAndSettle();
+      await selectNotificationView(t, 'all');
       expect(find.text('普通通知'), findsOneWidget);
       expect(inbox.items, hasLength(2));
       await t.pumpWidget(const SizedBox());
@@ -471,9 +469,11 @@ void main() {
               selected: true,
               onSelected: (_) {},
             ),
+            // D584: no checkmark, so selecting never widens the chip.
             ChoiceChip(
               key: const Key('original'),
               label: const Text('原尺寸'),
+              showCheckmark: false,
               selected: true,
               onSelected: (_) {},
             ),

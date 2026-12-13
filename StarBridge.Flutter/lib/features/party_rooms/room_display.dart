@@ -91,6 +91,9 @@ class RoomAvatar extends StatelessWidget {
   Widget build(BuildContext context) => RoomIdentityAvatar(
     name: member.displayName,
     gameId: member.gameId,
+    listPresenceKey: member.presenceKey == 'presence.unknown'
+        ? null
+        : member.presenceKey,
     avatarData: member.avatarData,
     userRef: member.userRef,
     isSelf: member.isSelf,
@@ -108,10 +111,12 @@ class RoomIdentityAvatar extends StatelessWidget {
     this.isSelf = false,
     this.size = 44,
     this.includeSocialActions = true,
+    this.listPresenceKey,
     this.includeNameInHint = false,
   });
   final String name, gameId;
   final String? avatarData, userRef;
+  final String? listPresenceKey;
   final bool isSelf, includeSocialActions;
   final bool includeNameInHint;
   final double size;
@@ -145,6 +150,7 @@ class RoomIdentityAvatar extends StatelessWidget {
       avatarImageData: avatarData,
       isSelf: isSelf,
       includeSocialActions: includeSocialActions,
+      listPresenceKey: listPresenceKey,
       includeNameInHint: includeNameInHint,
       target: userRef == null
           ? null
@@ -212,12 +218,20 @@ class RoomTags extends StatelessWidget {
   const RoomTags({super.key, required this.room});
   final PartyRoom room;
   @override
+  Widget build(BuildContext context) =>
+      RoomTagChips(key: const Key('room-tags'), tags: room.tags);
+}
+
+/// The room tag chips on their own (D434: the lobby card shows the same ones).
+class RoomTagChips extends StatelessWidget {
+  const RoomTagChips({super.key, required this.tags});
+  final List<RoomTag> tags;
+  @override
   Widget build(BuildContext context) => Wrap(
-    key: const Key('room-tags'),
     spacing: 6,
     runSpacing: 6,
     children: [
-      for (final tag in RoomTagCatalog.ordered(room.tags))
+      for (final tag in RoomTagCatalog.ordered(tags))
         StarBridgeTooltip(
           message: RoomTagCatalog.fullText(
             tag,

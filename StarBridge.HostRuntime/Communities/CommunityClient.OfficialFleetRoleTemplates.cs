@@ -23,7 +23,10 @@ internal sealed partial class CommunityClient
         Action current, CancellationToken token) => GuardWorkspace(async () =>
     {
         Validate(body, "sourceRef", "pageRef", "include");
-        var includePolicy = OfficialFleetProjectionRequested(body, "policyV2");
+        var includeActivities = OfficialFleetProjectionRequested(body, "activitiesV1", "policyV2");
+        var includePolicy = includeActivities || OfficialFleetProjectionRequested(body, "policyV2", "activitiesV1");
+        var projectionCapabilities = includeActivities ? ActivityGovernanceCapabilities :
+            includePolicy ? OrganizationCapabilityCatalog.Version2 : OrganizationCapabilityCatalog.Legacy;
         var source = Text(body, "sourceRef", 64); var continuation = Optional(body, "pageRef", 32);
         if (!OfficialAnnouncementSource(source) || continuation is not null && !LowerHex(continuation, 32)) throw Invalid();
         OfficialRolePage? previous = null;
@@ -65,15 +68,16 @@ internal sealed partial class CommunityClient
                 totalCount = page.TotalCount,
                 nextPageRef = page.NextOffset.HasValue ? reference : null,
                 access = page.Access,
-                creationCapabilities = includePolicy ? page.CreationCapabilities.EnumerateArray().ToArray() :
-                    page.CreationCapabilities.EnumerateArray().Where(value =>
-                        OrganizationCapabilityCatalog.Legacy.Contains(Text(value, "capability", 64), StringComparer.Ordinal)).ToArray(),
+                creationCapabilities = page.CreationCapabilities.EnumerateArray().Where(value =>
+                    projectionCapabilities.Contains(Text(value, "capability", 64), StringComparer.Ordinal)).ToArray(),
                 roles = page.Rows.Select(pair =>
                 {
                     var fields = new Dictionary<string, object?>
                     {
                         ["roleRef"] = pair.Key, ["enabled"] = pair.Value.Enabled,
-                        ["permissions"] = pair.Value.Permissions, ["metadata"] = pair.Value.Metadata
+                        ["permissions"] = includeActivities ? pair.Value.Permissions : pair.Value.Permissions
+                            .Where(right => OrganizationCapabilityCatalog.Version2.Contains(right.Capability, StringComparer.Ordinal)).ToArray(),
+                        ["metadata"] = pair.Value.Metadata
                     };
                     if (includePolicy)
                     {
@@ -98,6 +102,7 @@ internal sealed partial class CommunityClient
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_origin, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         request.Headers.Add("X-StarBridge-Governance-Capabilities", "2");
+        RequestActivitiesVersion(request);
         current(); token.ThrowIfCancellationRequested();
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         current(); token.ThrowIfCancellationRequested();
@@ -126,15 +131,13 @@ internal sealed partial class CommunityClient
         var access = row.GetProperty("access"); RequireOfficialAnnouncementObject(access, "read", "create", "updateMetadata");
         foreach (var name in new[] { "read", "create", "updateMetadata" }) ValidateOfficialRoleDecision(access.GetProperty(name));
         if (Text(access.GetProperty("read"), "state", 16) != "allowed") throw Invalid();
-        var capabilities = Rows(row, "creationCapabilities", OrganizationCapabilityCatalog.Implemented.Count).ToArray(); var seenCapabilities = new HashSet<string>(StringComparer.Ordinal);
+        var capabilities = Rows(row, "creationCapabilities", ActivityGovernanceCapabilities.Count).ToArray();
         foreach (var value in capabilities)
         {
             RequireOfficialAnnouncementObject(value, "capability", "state", "reason");
-            var capability = Text(value, "capability", 64);
-            if (!OrganizationCapabilityCatalog.IsSupported(capability) || !seenCapabilities.Add(capability)) throw Invalid();
             ValidateOfficialRoleDecision(value, withCapability: true);
         }
-        if (!seenCapabilities.SetEquals(OrganizationCapabilityCatalog.Implemented) && !seenCapabilities.SetEquals(OrganizationCapabilityCatalog.Legacy)) throw Invalid();
+        RequireGovernanceCapabilitySet(capabilities.Select(value => Text(value, "capability", 64)));
         var roles = new Dictionary<string, OfficialRole>(StringComparer.Ordinal); var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var value in values)
         {

@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Onboarding;
 using StarBridge.NativeBridge;
@@ -7,12 +9,89 @@ internal static partial class FirstUseBusinessOwnerTests
     internal static async Task RunNativeInstallation()
     {
         await Case("Native consumes one original live installation without reopening auth or completing mode", NativeInstallation);
+        await Case("Native overlay ownership follows redemption in an installed first-use runtime", NativePointsOwnership);
         await Case("foreign Native binding cannot borrow a drained callback receipt", NativeInstallationForeign);
         await Case("full candidate exit waits for actual installed Native callback and then reconstructs local", NativeInstallationExit);
         await Case("original review control can cancel while installed Native business is physically exiting", NativeInstallationControlExit);
         await Case("mode cancellation revokes Native admission before a blocked lifetime callback exits", NativeInstallationCancelAuthority);
         await Case("total Native disposal waits for its live candidate before disposing either owner", NativeInstallationDisposal);
         await Case("failed withdrawal still waits for actual sampler exit and retains credentials", NativeInstallationFailedDisposal);
+    }
+
+    private static async Task NativePointsOwnership()
+    {
+        using var f = new Fixture();
+        f.Original.Clock.AllowTimers = true;
+        f.Original.Transport.Capabilities = ["profile.read", "profile.write"];
+        f.Original.Transport.GrantedScopes = "openid profile.read profile.write offline_access";
+        const string item = "visor.nightshade-v2";
+        f.Original.Transport.PointsRequest = request => request.RequestUri!.AbsolutePath switch
+        {
+            "/app-api/starbridge/v1/points/redemptions" when request.Method == HttpMethod.Post =>
+                new(HttpStatusCode.Created) { Content = JsonContent.Create(new
+                    { redemptionId = 1, itemId = item, price = 1200, balance = 10 }) },
+            "/app-api/starbridge/v1/points/owned" when request.Method == HttpMethod.Get &&
+                Volatile.Read(ref f.Original.Transport.PointsOwnedRequests) == 1 => new(HttpStatusCode.NotFound),
+            "/app-api/starbridge/v1/points/owned" when request.Method == HttpMethod.Get =>
+                new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                    { schemaVersion = 1, items = new[] { new
+                        { quantity = 1, itemId = item, source = "redeem", acquiredAtUtc = "2026-01-01T00:00:00Z" } } }) },
+            _ => throw new InvalidOperationException("Unexpected fixture points request."),
+        };
+        await f.Start();
+        await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
+        var root = f.Original.Local.Runtime.PointsOwnership;
+        Check(ReferenceEquals(root, native.Read(owner => owner.PointsOwnership, null)) && root.OwnedItemIds is null,
+            "the local runtime starts without ownership");
+
+        var (prepared, callbacks, sources) = await AdmissionPreparation(f, native);
+        var install = prepared.StageInstallation(callbacks, sources)!;
+        var installed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var redeemed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var candidate = install.Owner.PointsOwnership;
+        candidate.Changed += (_, _) => redeemed.TrySetResult();
+        native.PointsOwnershipChanged += () =>
+        {
+            if (ReferenceEquals(candidate, native.Read(owner => owner.PointsOwnership, null)))
+                installed.TrySetResult();
+        };
+        Check(install.Configure(_ => { }) && install.TryActivate(), "the online candidate activates");
+        var receipt = native.InstallBusiness(install);
+        Check(receipt is { IsCurrent: true }, "the same Native binding installs the candidate");
+        var pending = native.CaptureOverlayScope();
+        Check(!pending.AllowsOnline && pending.ReadPointsOwnership() is null && !installed.Task.IsCompleted,
+            "a Native installation alone does not admit overlay ownership or issue a refresh");
+        Check((await Finish(f.Original.Mode.CommitOnlineAsync(f.Original.Store.Read().Revision, Id(), install))).State == "online",
+            "only the committed mode admits account overlay ownership");
+        receipt!.RefreshPointsOwnership();
+        await installed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(Volatile.Read(ref f.Original.Transport.PointsOwnedRequests) == 0,
+            "activation alone does not read ownership (reads are on demand)");
+        // The overlay asks the current runtime's ledger, which starts the first read.
+        Check(native.CaptureOverlayScope().ReadPointsOwnership() is null,
+            "the committed runtime has no ownership before its first read");
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (Volatile.Read(ref f.Original.Transport.PointsOwnedRequests) == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await install.Owner.PointsOwnershipRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(Volatile.Read(ref f.Original.Transport.PointsOwnedRequests) == 1 && candidate.OwnedItemIds is null,
+            "asking the installed runtime reads ownership once before the first redemption");
+        Check(native.Read(owner => owner.AdditionalHostCapabilities.Contains("points.redeem"), false),
+            "Native advertises the points shop for the installed runtime");
+        var overlayChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        native.PointsOwnershipChanged += () =>
+        {
+            if (native.CaptureOverlayScope().ReadPointsOwnership()?.Contains(item) == true)
+                overlayChanged.TrySetResult();
+        };
+        var reply = await native.DispatchAsync(BridgeEnvelope.Request("points.redeem", Id(), native.Generation,
+            new { schemaVersion = 1, requestId = Guid.NewGuid().ToString("D"), itemId = item, expectedPrice = 1200 },
+            f.Original.Host!.CurrentContext));
+        Check(reply.Response.Status == BridgeResponseStatuses.Ok && reply.Response.Payload.TryGetProperty("balance", out _),
+            "redemption uses the installed request lane and returns a balance");
+        await redeemed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await overlayChanged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(root.OwnedItemIds is null, "the root ledger never receives the online purchase");
+        Check(await Finish(install.RetireAsync()), "the installed runtime retires");
     }
 
     private static async Task NativeInstallation()

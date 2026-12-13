@@ -77,24 +77,24 @@ void main() {
             reason: 'Trade dialog buttons must participate in the selected interaction suite.',
           );
           expect(face('确认发起', suite, primary: true), findsOneWidget);
-          // m99 C/D: the quantity row ("可交易 N" / loading / unknown) adds one
-          // line to the centred dialog (+12.5 below it).
-          final locationShift = Offset(0, tester.getSize(find.byKey(const Key('market-confirm-location-row'))).height / 2 + 12.5);
+          // Hall 3A reserves 50px (10px padding + 40px reason text here).
+          // The centred dialog's footer moves down exactly 25px in all suites;
+          // this is additional to the existing location and m99 quantity rows.
           expect(
             tester.getRect(button('cancel')),
-            const Rect.fromLTRB(492, 647.5, 564, 695.5).shift(locationShift),
+            const Rect.fromLTRB(492, 714, 564, 762),
           );
           expect(
             tester.getRect(button('submit')),
-            const Rect.fromLTRB(572, 647.5, 660, 695.5).shift(locationShift),
+            const Rect.fromLTRB(572, 714, 660, 762),
           );
           expect(
             tester.getRect(find.text('取消')),
-            const Rect.fromLTRB(516, 665.5, 540, 677.5).shift(locationShift),
+            const Rect.fromLTRB(516, 732, 540, 744),
           );
           expect(
             tester.getRect(find.text('确认发起')),
-            const Rect.fromLTRB(592, 665.5, 640, 677.5).shift(locationShift),
+            const Rect.fromLTRB(592, 732, 640, 744),
           );
           final press = await tester.startGesture(
             tester.getCenter(button('cancel')),

@@ -13,7 +13,8 @@ import '../communities/community_hangar_sharing_port.dart';
 final class BridgeOfficialFleetHangarSharing
     implements
         OrganizationHangarSharingPort,
-        OrganizationHangarImageConsentPort {
+        OrganizationHangarImageConsentPort,
+        OfficialHangarInventoryStatusPort {
   BridgeOfficialFleetHangarSharing(this.session, {this.connectionMode}) {
     connectionMode?.addListener(_modeChanged);
     _removeNetwork = session.registerConnectionModeNetworkWork(
@@ -29,6 +30,10 @@ final class BridgeOfficialFleetHangarSharing
       if (event.name == 'account.changed' ||
           event.name == 'bootstrap.invalidated') {
         _invalidate();
+      } else if (event.name == 'hangarReader.changed' &&
+          event.sessionGeneration == session.activeGeneration &&
+          !_closed) {
+        _localChanges.add(null);
       }
     }, onDone: _invalidate);
     _unobserve = session.observeGenerationChanges((_, _) => _invalidate());
@@ -79,6 +84,10 @@ final class BridgeOfficialFleetHangarSharing
   }
 
   final _changes = StreamController<void>.broadcast();
+  final _localChanges = StreamController<void>.broadcast();
+  bool _inventorySupported = false;
+  @override
+  Stream<void> get localInventoryChanges => _localChanges.stream;
   final _edits = <String, (BridgeAccountContext, int, String?, bool, bool)>{};
   late final StreamSubscription<void> _capabilities;
   String _capabilityKey = '';
@@ -106,6 +115,7 @@ final class BridgeOfficialFleetHangarSharing
       [_read, _page, _save].every(session.hostCapabilities.contains);
   void _invalidate() {
     _epoch++;
+    _inventorySupported = false;
     _edits.clear();
     if (!_closed) _changes.add(null);
   }
@@ -165,15 +175,30 @@ final class BridgeOfficialFleetHangarSharing
   Future<OrganizationSharingDraft> read(
     String? sourceRef, {
     String? scopeRef,
+  }) => _readDraft(sourceRef, scopeRef);
+
+  @override
+  Future<OrganizationSharingDraft> refreshInventory(
+    String? sourceRef, {
+    String? scopeRef,
+  }) => _readDraft(sourceRef, scopeRef, refresh: _inventorySupported);
+
+  Future<OrganizationSharingDraft> _readDraft(
+    String? sourceRef,
+    String? scopeRef, {
+    bool refresh = false,
   }) async {
     final scope = await _account();
+    final payload = await _request(_read, {
+      'sourceRef': ?sourceRef,
+      'scopeRef': ?scopeRef,
+      if (refresh) 'inventoryRefresh': true,
+    }, scope);
     final draft = OrganizationSharingDraft.parseOfficial(
-      await _request(_read, {
-        'sourceRef': ?sourceRef,
-        'scopeRef': ?scopeRef,
-      }, scope),
+      payload,
       imageProtocolSupported: _imageProtocol,
     );
+    _inventorySupported = payload.containsKey('serverInventory');
     // An authorized old scope may differ from the currently displayed fleet.
     _edits.clear();
     _edits[draft.editRef] = (
@@ -184,6 +209,31 @@ final class BridgeOfficialFleetHangarSharing
       draft.canClearImages,
     );
     return draft;
+  }
+
+  @override
+  Future<String> recheckInventory(
+    String editRef, {
+    bool refresh = false,
+  }) async {
+    if (!_inventorySupported || !_edits.containsKey(editRef)) return 'unknown';
+    try {
+      final scope = await _account(), edit = _edits[editRef];
+      if (edit == null || edit.$2 != scope.$2 || !_same(edit.$1, scope.$1)) {
+        return 'unknown';
+      }
+      final payload = await _request(_read, {
+        'inventoryEditRef': editRef,
+        if (refresh) 'inventoryRefresh': true,
+      }, scope);
+      return payload['schemaVersion'] == 1
+          ? OrganizationSharingDraft.parseServerInventory(
+              payload['serverInventory'],
+            )
+          : 'unknown';
+    } catch (_) {
+      return 'unknown';
+    }
   }
 
   @override
@@ -329,5 +379,6 @@ final class BridgeOfficialFleetHangarSharing
     await _events.cancel();
     await _capabilities.cancel();
     await _changes.close();
+    await _localChanges.close();
   }
 }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_card_heading.dart';
+
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -14,6 +16,7 @@ class AccountMessagePanel extends StatelessWidget {
   const AccountMessagePanel({
     required this.kind,
     required this.messageKey,
+    this.message,
     this.actionKey,
     this.onAction,
     this.onActionSource,
@@ -22,6 +25,7 @@ class AccountMessagePanel extends StatelessWidget {
 
   final AccountNoticeKind kind;
   final String messageKey;
+  final String? message;
   final String? actionKey;
   final VoidCallback? onAction;
   final ValueChanged<InteractionSource>? onActionSource;
@@ -64,7 +68,7 @@ class AccountMessagePanel extends StatelessWidget {
           children: [
             StarBridgeIcon(icon, color: color),
             SizedBox(width: tokens.space.sm),
-            Expanded(child: Text(strings.text(messageKey))),
+            Expanded(child: Text(message ?? strings.text(messageKey))),
             if (actionKey case final key?)
               StarBridgeActionButton(
                 kind: StarBridgeActionKind.quiet,
@@ -98,34 +102,11 @@ class AccountCardHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        StarBridgeIcon(
-          semantic,
-          color: color ?? tokens.colors.accent,
-          size: tokens.icons.medium,
-        ),
-        SizedBox(width: tokens.space.sm),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                strings.text(titleKey),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: tokens.space.xxs),
-              Text(
-                strings.text(bodyKey),
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: tokens.colors.textSecondary),
-              ),
-            ],
-          ),
-        ),
-      ],
+    return StarBridgeCardHeading(
+      semantic: semantic,
+      title: strings.text(titleKey),
+      subtitle: strings.text(bodyKey),
+      color: color,
     );
   }
 }

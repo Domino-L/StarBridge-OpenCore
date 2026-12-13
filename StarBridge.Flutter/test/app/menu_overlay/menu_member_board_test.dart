@@ -1,10 +1,17 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_style.dart'
+    show BridgeMenuAction;
 import 'package:starbridge_flutter/app/menu_overlay/menu_feature_view.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_avatar_actions.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_inline_avatar.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_organizations_panel.dart';
 import 'package:starbridge_flutter/features/common/organization_member_board.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_menu_anchor.dart'
+    show StarBridgeContextMenuScope, StarBridgeMenuAnchor;
 
 import '../../features/friends/social_layout_test.dart'
     show app, loadFonts, size;
@@ -109,11 +116,21 @@ void main() {
     expect(find.text('查看个人页面'), findsNothing);
     expect(profiles, isEmpty);
     expect(actions, isEmpty);
-    await tester.tap(find.text('Fixture pilot 0'));
+    final avatar = find.descendant(
+      of: find.byType(MenuAvatarActions),
+      matching: find.byType(MenuInlineAvatar),
+    );
+    await tester.tap(avatar, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
+    expect(profiles, isEmpty);
     await tester.tap(find.text('查看个人页面'));
     await tester.pumpAndSettle();
     expect(profiles, ['om1']);
+    expect(actions, isEmpty);
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    expect(profiles, ['om1', 'om1']);
+    expect(find.text('查看个人页面'), findsNothing);
     expect(actions, isEmpty);
   });
 
@@ -232,5 +249,110 @@ void main() {
       }
       expect(actions, isEmpty);
     }
+  });
+
+  testWidgets('avatar gestures open the profile or the appropriate menu', (
+    tester,
+  ) async {
+    var profileClicks = 0;
+    const avatarKey = ValueKey('gesture-test-avatar');
+    final avatar = find.byKey(avatarKey);
+    final profileItem = find.byKey(const ValueKey<Object>('avatar-profile'));
+    final actionItem = find.byKey(const ValueKey<Object>('avatar-extra'));
+    final outerItem = find.byKey(const ValueKey<Object>('outer-action'));
+
+    Widget subject({bool hasProfile = true}) => MenuAvatarActions(
+      name: 'Fixture pilot',
+      onProfile: hasProfile ? () => profileClicks++ : null,
+      actions: [
+        StarBridgeMenuEntry(
+          id: 'avatar-extra',
+          label: 'Avatar action',
+          child: const Text('Avatar action'),
+          onActivate: (_) {},
+        ),
+      ],
+      child: const SizedBox(key: avatarKey, width: 40, height: 40),
+    );
+
+    await tester.pumpWidget(app(Center(child: subject())));
+    await tester.pumpAndSettle();
+
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    expect(profileClicks, 1);
+    expect(profileItem, findsNothing);
+    expect(actionItem, findsNothing);
+
+    await tester.tap(avatar, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(profileClicks, 1);
+    expect(profileItem, findsOneWidget);
+    await tester.tap(profileItem);
+    await tester.pumpAndSettle();
+    expect(profileClicks, 2);
+    expect(profileItem, findsNothing);
+
+    final focus = tester
+        .widget<BridgeMenuAction>(find.byType(BridgeMenuAction))
+        .focusNode!;
+    focus.requestFocus();
+    await tester.pump();
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(profileClicks, 2);
+    expect(profileItem, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(profileItem, findsNothing);
+
+    await tester.pumpWidget(app(Center(child: subject(hasProfile: false))));
+    await tester.pumpAndSettle();
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    expect(actionItem, findsNothing);
+    expect(profileItem, findsNothing);
+    expect(profileClicks, 2);
+    await tester.tap(avatar, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(actionItem, findsOneWidget);
+
+    await tester.pumpWidget(
+      app(
+        Center(
+          child: StarBridgeMenuAnchor(
+            semanticLabel: 'Outer menu',
+            contextMenu: true,
+            entries: [
+              StarBridgeMenuEntry(
+                id: 'outer-action',
+                label: 'Outer action',
+                child: const Text('Outer action'),
+                onActivate: (_) {},
+              ),
+            ],
+            builder: (context, controller, focus, toggle) => Builder(
+              builder: (context) => GestureDetector(
+                onSecondaryTapUp: (details) {
+                  StarBridgeContextMenuScope.maybeOf(context)!
+                      .openAt(details.globalPosition);
+                },
+                child: subject(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(avatar, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(outerItem, findsOneWidget);
+    expect(profileItem, findsNothing);
+    expect(actionItem, findsNothing);
+    expect(profileClicks, 2);
   });
 }

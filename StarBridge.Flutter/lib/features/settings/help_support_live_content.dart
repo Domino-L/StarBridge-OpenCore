@@ -8,6 +8,7 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_passive_count.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import 'application_update_announcement.dart';
 import 'help_support_action.dart';
 import 'help_support_waiting.dart';
 import 'help_support_expansion_tile.dart';
@@ -213,6 +214,15 @@ class _HelpSupportReadCardState extends State<HelpSupportReadCard> {
                   childrenPadding: EdgeInsets.all(tokens.space.md),
                   childrenCrossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // TODO 51: the 3-4 key points (catalog `poster`) come first, as
+                    // the update dialog shows them; entries without them are unchanged.
+                    for (final point
+                        in releaseKeyPoints(entry as Map)?.highlights ??
+                            const <UpdateHighlight>[])
+                      Padding(
+                        padding: EdgeInsets.only(bottom: tokens.space.sm),
+                        child: Text('【${point.label}】${point.text}'),
+                      ),
                     Text(entry['summary'] as String),
                     for (final line in entry['highlights'] as List)
                       Padding(
@@ -267,7 +277,10 @@ class _HelpSupportReadCardState extends State<HelpSupportReadCard> {
             ),
           ],
           if (data != null && !history && !stats) ...[
-            SelectableText(data['currentVersion'] as String? ?? '—'),
+            SelectableText(
+              data['currentVersion'] as String? ?? '—',
+              contextMenuBuilder: starBridgeTextContextMenu,
+            ),
             Text(t(data['state'] as String)),
             if (data['availableVersion'] is String)
               Text(data['availableVersion'] as String),
@@ -345,6 +358,7 @@ class _HelpSupportFeedbackFormState extends State<HelpSupportFeedbackForm> {
               enabled: !_busy,
               maxLength: 120,
               decoration: InputDecoration(labelText: t('contact')),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
           StarBridgeFieldFrame(
@@ -359,6 +373,7 @@ class _HelpSupportFeedbackFormState extends State<HelpSupportFeedbackForm> {
               maxLength: 2000,
               decoration: InputDecoration(labelText: t('message')),
               onChanged: (_) => setState(() {}),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
           if (_busy)

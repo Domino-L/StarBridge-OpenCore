@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/features/tools/exec_hangar_monitor_panel.dart';
 import 'package:starbridge_flutter/features/tools/exec_hangar_port.dart';
 import 'package:starbridge_flutter/features/tools/exec_hangar_waiting.dart';
@@ -42,21 +43,20 @@ Future<void> checkbox(WidgetTester t, String source, String label) async {
   final target = find.byKey(const Key('exec-only-next'));
   await t.ensureVisible(target);
   if (source == 'pointer') {
-    await t.tap(target);
+    await t.tap(
+      find.ancestor(of: target, matching: find.byType(StarBridgeCheckboxTile)),
+    );
     return;
   }
   if (source == 'reader') {
     reader(t, label);
     return;
   }
-  final native = find.descendant(of: target, matching: find.byType(Checkbox));
-  final focus = native.evaluate().isNotEmpty
-      ? t.widget<Checkbox>(native).focusNode!
-      : t
-            .widget<SuiteCheckbox>(
-              find.descendant(of: target, matching: find.byType(SuiteCheckbox)),
-            )
-            .focusNode!;
+  final focus = switch (t.widget(target)) {
+    Checkbox control => control.focusNode!,
+    SuiteCheckbox control => control.focusNode!,
+    _ => throw StateError('Unexpected exec-only-next control'),
+  };
   focus.requestFocus();
   await t.pump();
   await t.sendKeyEvent(LogicalKeyboardKey.enter);

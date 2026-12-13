@@ -18,7 +18,7 @@ internal static class FirstDefaultAdmissionObservationTests
         var store = new LocalPrivacyStore(root);
         var target = new OfficialFleetRealtimeTarget("synthetic", 7, "TEST", "scm-observed-membership-row-v1:1");
         var settings = new LocalPrivacySettings(true, new(PlayerSharedStateFields.None, false, false, []),
-            new(PlayerSharedStateFields.None, false),
+            RoomPrivacySettings.FirstUseDefaults, // JOIN-SHARING FIX6
             OfficialFleet: new(target, CommunityRealtimeScope.SupportedFields, "initial", Guid.NewGuid().ToString("N")));
         var saved = store.Save(owner, 0, Guid.NewGuid().ToString("N"), settings, () => true);
         var path = Directory.GetFiles(Path.Combine(root, "privacy-local-v1"), "*.json").Single();
@@ -34,7 +34,9 @@ internal static class FirstDefaultAdmissionObservationTests
         using var admission = await store.PositiveAdmission.EnterAsync(default);
         // Apply executes synchronously through its prechecks to the held admission.
         // No timer, sleeps or publication wake can provide a second observation.
-        var applying = publisher.ApplyAsync(owner, 1, saved.Revision, default, firstOfficialDefault: true);
+        // CONSENT-STATE #1: only D563 grants unasked consent; retain the grant's
+        // final observation recheck under the write lock instead of automatic defaults.
+        var applying = publisher.ApplyAsync(owner, 1, saved.Revision, default, grantUnasked: true);
         Check(!applying.IsCompleted, scenario + ": apply must wait at admission");
         Check(store.ReadPublicationMetadata(owner).ConsentVersion is null && sends == 0,
             scenario + ": admission wait has neither consent nor sends");

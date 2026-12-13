@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../../design_system/controls/semantic_action_style.dart';
 import '../../../design_system/icons/icon_semantic.dart';
 import '../../../design_system/icons/starbridge_icon.dart';
+import '../../../design_system/interaction/starbridge_action_button.dart';
+import '../../../design_system/interaction/starbridge_native_icon_action.dart';
+import '../../../design_system/interaction/starbridge_tooltip.dart';
 import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../localization/app_strings.dart';
 import '../../runtime/example_scene_control.dart';
@@ -19,7 +23,8 @@ class ExampleSceneButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!control.visible || control.onToggle == null) {
+    final onToggle = control.onToggle;
+    if (!control.visible || onToggle == null) {
       return const SizedBox.shrink();
     }
     final strings = AppStrings.of(context);
@@ -39,6 +44,14 @@ class ExampleSceneButton extends StatelessWidget {
           : tokens.surfaces.status.border,
       width: tokens.stroke.regular,
     );
+    final controlKey = Key(
+      control.active ? 'example-scene-exit' : 'example-scene-open',
+    );
+    final style = ButtonStyle(
+      foregroundColor: WidgetStatePropertyAll(foreground),
+      backgroundColor: WidgetStatePropertyAll(background),
+      side: WidgetStatePropertyAll(side),
+    );
     final icon = StarBridgeIcon(
       StarBridgeIconSemantic.scene,
       size: tokens.icons.small,
@@ -46,20 +59,12 @@ class ExampleSceneButton extends StatelessWidget {
     );
 
     if (mode == ShellLayoutMode.iconOnly) {
-      return Tooltip(
-        message: tooltip,
-        child: IconButton.outlined(
-          key: Key(
-            control.active ? 'example-scene-exit' : 'example-scene-open',
-          ),
-          onPressed: control.onToggle,
-          style: IconButton.styleFrom(
-            foregroundColor: foreground,
-            backgroundColor: background,
-            side: side,
-          ),
-          icon: icon,
-        ),
+      return StarBridgeNativeIconAction(
+        controlKey: controlKey,
+        label: tooltip,
+        onActivate: (_) => onToggle(),
+        style: style,
+        icon: icon,
       );
     }
 
@@ -70,20 +75,26 @@ class ExampleSceneButton extends StatelessWidget {
           ? 'exampleScene.compact'
           : 'exampleScene.open',
     );
-    return Tooltip(
+    return StarBridgeTooltip(
       message: tooltip,
-      child: OutlinedButton.icon(
-        key: Key(control.active ? 'example-scene-exit' : 'example-scene-open'),
-        onPressed: control.onToggle,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: foreground,
-          backgroundColor: background,
-          side: side,
-          minimumSize: Size(0, tokens.density.controlHeight),
-          padding: EdgeInsets.symmetric(horizontal: tokens.space.md),
+      child: StarBridgeActionButton(
+        controlKey: controlKey,
+        kind: StarBridgeActionKind.secondary,
+        tone: control.active ? ActionTone.warning : null,
+        onActivate: (_) => onToggle(),
+        minHeight: tokens.density.controlHeight,
+        nativeStyle: style.copyWith(
+          minimumSize: WidgetStatePropertyAll(
+            Size(0, tokens.density.controlHeight),
+          ),
+          padding: WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: tokens.space.md),
+          ),
         ),
-        icon: icon,
-        label: Text(label),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [icon, SizedBox(width: tokens.space.xs), Text(label)],
+        ),
       ),
     );
   }

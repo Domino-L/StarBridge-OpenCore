@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../shared/ships/ship_reviewed_display.dart';
+import 'hangar_display_session.dart' show HangarDisplayWait;
+import 'local_hangar_port.dart';
 
 /// Copy for the current account's local hangar, independent of the reader.
 class LocalHangarCopy {
@@ -166,6 +168,7 @@ class LocalHangarCopy {
     '搜尋暱稱、型號、備註或製造商',
     'Search nickname, model, notes or manufacturer',
   );
+  String get officialName => pick('官网命名', '官網命名', 'Official name');
   String get clearSearch => pick('清除搜索', '清除搜尋', 'Clear search');
   String get noMatches => pick('没有符合条件的舰船', '沒有符合條件的艦船', 'No matching ships');
   String get searchHint =>
@@ -174,6 +177,34 @@ class LocalHangarCopy {
     '暂时无法读取本机机库，请重试。',
     '暫時無法讀取本機機庫，請重試。',
     'Cannot read your local hangar right now. Try again.',
+  );
+  String get readTimeout => pick(
+    '读取超过 30 秒还没完成，可以重试。',
+    '讀取超過 30 秒還沒完成，可以重試。',
+    'Reading took more than 30 seconds. Try again.',
+  );
+  String? waitNotice(HangarDisplayWait? wait) => switch (wait) {
+    HangarDisplayWait.signedOut => waitSignedOut,
+    HangarDisplayWait.accountChanging => waitAccountChanging,
+    HangarDisplayWait.connecting => waitConnecting,
+    null => null,
+  };
+  String? failureFor(String? code) =>
+      code == 'hangar.read_timeout' ? readTimeout : null;
+  String get waitSignedOut => pick(
+    '登录后可用。现在显示的是上次读到的机库，登录后会自动更新。',
+    '登入後可用。現在顯示的是上次讀到的機庫，登入後會自動更新。',
+    'Available after you sign in. This is the hangar from the last read; it updates after you sign in.',
+  );
+  String get waitAccountChanging => pick(
+    '正在切换账号，切换完会自动重新读取。',
+    '正在切換帳號，切換完會自動重新讀取。',
+    'Switching accounts. The hangar is read again when the switch finishes.',
+  );
+  String get waitConnecting => pick(
+    '正在连接，连上后会自动读取。',
+    '正在連線，連上後會自動讀取。',
+    'Connecting. The hangar is read once the connection is back.',
   );
   String get saved => pick('保存在本机', '儲存在本機', 'Saved on this device');
   String get partial => pick(
@@ -188,6 +219,10 @@ class LocalHangarCopy {
 
   /// Official RSI pledge date; unknown reads "入库时间 未知" in details.
   String get acquiredOn => pick('入库时间', '入庫時間', 'Acquired');
+  String get logAcquiredOn => pick('入库日期', '入庫日期', 'Acquired');
+  String upgradedFrom(String model) =>
+      pick('由 $model 升级而来', '由 $model 升級而來', 'Upgraded from $model');
+  String get giftClaimed => pick('受赠', '受贈', 'Received as a gift');
   String get close => pick('关闭', '關閉', 'Close');
   String? combatSize(String? value) {
     final label = shipGroundSizeLabels[value];
@@ -204,6 +239,19 @@ class LocalHangarCopy {
   String savedOn(BuildContext context, DateTime? date) => date == null
       ? saved
       : '${pick('从 RSI 读取保存于', '從 RSI 讀取儲存於', 'RSI hangar saved')} ${dateTime(context, date)}';
+  String? formerRemovalDate(
+    BuildContext context,
+    LocalHangarShip ship, {
+    bool includeTime = true,
+  }) {
+    final removedAt = ship.removedAt;
+    if (removedAt == null) return null;
+    return includeTime
+        ? dateTime(context, removedAt)
+        : MaterialLocalizations.of(context)
+              .formatCompactDate(removedAt.toLocal());
+  }
+
   String dateTime(BuildContext context, DateTime date) {
     final local = date.toLocal();
     final material = MaterialLocalizations.of(context);

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../communities/communities_module.dart';
 import 'organization_announcement_management_port.dart';
 import 'organization_announcement_outcomes_controller.dart';
+import 'organization_announcement_related_days.dart';
 
 /// Current surface coordination only. The original form owns drafts; Native
 /// Host owns durable prepared/sendStarted/unknown attempts and all authority.
@@ -29,6 +30,22 @@ final class OrganizationAnnouncementManagementSession extends ChangeNotifier {
   OrganizationAnnouncementIntent? originalIntent;
   OrganizationAnnouncementOutcome? outcome;
   bool loading = false, sending = false, _closed = false;
+
+  /// D520 "关联日期": null leaves the announcement's days as they are; an edit
+  /// can also remove them ([clearRelatedDays]).
+  AnnouncementRelatedDays? relatedDays;
+  bool clearRelatedDays = false;
+  bool get relatedDaysAvailable {
+    final Object port = this.port;
+    return port is AnnouncementRelatedDaysSupport && port.relatedDaysAvailable;
+  }
+
+  void setRelatedDays(AnnouncementRelatedDays? value, {bool clear = false}) {
+    relatedDays = value;
+    clearRelatedDays = clear && value == null;
+    notifyListeners();
+  }
+
   String? error;
   int _epoch = 0;
   bool get unresolved => originalIntent != null && outcome?.unresolved == true;
@@ -62,6 +79,9 @@ final class OrganizationAnnouncementManagementSession extends ChangeNotifier {
       if (!_current(epoch)) return;
       if (value.sourceRef != sourceRef) throw const FormatException();
       editor = value;
+      // A new editing turn starts without related days.
+      relatedDays = null;
+      clearRelatedDays = false;
       originalIntent = null;
       outcome = null;
     } catch (failure) {
@@ -95,6 +115,11 @@ final class OrganizationAnnouncementManagementSession extends ChangeNotifier {
             : baseline.current?.announcementRef,
         title: title,
         content: content,
+        relatedDays: action == 'withdraw' || !relatedDaysAvailable
+            ? null
+            : relatedDays,
+        clearRelatedDays:
+            action == 'edit' && relatedDaysAvailable && clearRelatedDays,
       );
     } on FormatException {
       error = 'dataInvalid';

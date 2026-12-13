@@ -8,10 +8,12 @@ import '../friends/friends_module.dart';
 import '../personal_profile/bridge_personal_profile_adapter.dart';
 import '../personal_profile/bridge_personal_profile_account_facts.dart';
 import '../personal_profile/personal_profile_models.dart';
+import 'bridge_public_visitor_profile.dart';
 import 'user_interaction.dart';
 
-final class BridgeUserInteraction implements UserInteractionPort {
-  BridgeUserInteraction(this.session)
+final class BridgeUserInteraction
+    implements UserInteractionPort, RsiCitizenLinkPort, PublicRsiProfileEntry {
+  BridgeUserInteraction(this.session, {this.allowPublicLookup})
     : friends = BridgeFriendsAdapter(session) {
     subscription = session.events.listen(
       (event) {
@@ -30,6 +32,7 @@ final class BridgeUserInteraction implements UserInteractionPort {
     );
   }
   final BridgeClientSession session;
+  final bool Function()? allowPublicLookup;
   final BridgeFriendsAdapter friends;
   final changes = StreamController<void>.broadcast();
   late final StreamSubscription<BridgeEnvelope> subscription;
@@ -47,6 +50,11 @@ final class BridgeUserInteraction implements UserInteractionPort {
 
   @override
   Stream<void> get invalidations => changes.stream;
+  @override
+  bool get publicRsiProfilesAvailable =>
+      !closed &&
+      (allowPublicLookup?.call() ?? true) &&
+      session.hostCapabilities.contains('users.publicRsiProfile');
   Future<Map<String, Object?>> request(String name, UserTarget target) async {
     final current = epoch;
     if (closed || !session.hostCapabilities.contains('users.interaction')) {
@@ -77,6 +85,22 @@ final class BridgeUserInteraction implements UserInteractionPort {
 
   @override
   Future<PersonalProfileSnapshot> profile(UserTarget target) async {
+    if (target.isPublicRsi) {
+      final current = epoch;
+      final generation = session.activeGeneration;
+      return readPublicVisitorProfile(
+        session,
+        target.reference,
+        send: (name, payload) =>
+            _await(session.beginRequest(name, payload: payload)),
+        current: () =>
+            publicRsiProfilesAvailable &&
+            current == epoch &&
+            generation == session.activeGeneration &&
+            !session.connectionModeChanging,
+        operations: _pending,
+      );
+    }
     try {
       final data = await request('users.profile', target);
       if (data['editable'] != false) throw const FormatException();
@@ -93,6 +117,8 @@ final class BridgeUserInteraction implements UserInteractionPort {
           'profile.visitor_identity_unavailable' ||
           'profile.visitor_unavailable' =>
             'profile.visitor.identityUnavailable',
+          'users.targetChanged' when target.source == 'room' =>
+            'profile.visitor.roomTargetGone',
           'users.targetChanged' ||
           'communities.refreshRequired' => 'profile.visitor.refreshSource',
           'account.reauthorization_required' =>
@@ -116,6 +142,7 @@ final class BridgeUserInteraction implements UserInteractionPort {
 
   @override
   Future<FriendRow?> social(UserTarget target) async {
+    if (target.isPublicRsi) return null;
     final snapshot = parseFriendsSnapshot(
       await request('users.social', target),
       avatarContext: true,
@@ -130,6 +157,27 @@ final class BridgeUserInteraction implements UserInteractionPort {
   @override
   Future<FriendCommandResult> execute(String action, String reference) =>
       friends.execute(action, reference);
+  @override
+  Future<bool> openRsiCitizen(String handle) async {
+    const command = 'helpSupport.openRsiCitizen';
+    if (closed || !session.hostCapabilities.contains(command)) return false;
+    final current = epoch;
+    try {
+      final response = await _await(
+        session.beginRequest(
+          command,
+          payload: {'schemaVersion': 1, 'handle': handle},
+        ),
+      );
+      return !closed &&
+          current == epoch &&
+          response.payload['schemaVersion'] == 1 &&
+          response.payload['opened'] == true;
+    } on Object {
+      return false;
+    }
+  }
+
   @override
   Future<void> close() async {
     closed = true;

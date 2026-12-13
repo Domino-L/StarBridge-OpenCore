@@ -61,7 +61,13 @@ public sealed record FleetChatSendRequestContract(
     string ChannelId,
     string Text,
     string ClientMessageId,
-    ChatAttachmentContract? Attachment = null);
+    ChatAttachmentContract? Attachment = null)
+{
+    /// <summary>Optional chat mentions/replies (todo 60). Old relays drop it; r53 reads it behind its switch.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("extensions")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.JsonElement? Extensions { get; init; }
+}
 
 public sealed record FleetChatMutationResponseContract(
     FleetChatMessageContract? Message,

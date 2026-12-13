@@ -49,7 +49,7 @@ internal static class CelebrationNotificationAudioTests
                 audio.ObserveRoomRead(request, response, default);
             }
             Direct(1); activity.Report(true);
-            Check(audio.TryPlayAchievement(() => true), "Achievement soundtrack starts under occupied presentation");
+            Check(audio.TryPlayAchievement(null, () => true), "Achievement soundtrack starts under occupied presentation");
             clock.Advance(TimeSpan.FromSeconds(1));
             Direct(2);
             Check(!audio.TryPlayRally(() => current), "Rally sound defers while its independent banner can present");
@@ -85,7 +85,7 @@ internal static class CelebrationNotificationAudioTests
             activity.Report(false); audio.DrainDeferred();
             Check(output.Played.Count == 4, "R5 SourceDndRestoreBeforeDequeue: restored source cannot revive its old queued cue");
             activity.Report(true);
-            Check(audio.TryPlayAchievement(() => true), "R6 soundtrack starts before injected policy failure");
+            Check(audio.TryPlayAchievement(null, () => true), "R6 soundtrack starts before injected policy failure");
             var stopsBeforeFault = output.Stops;
             var policyFile = Directory.GetFiles(Path.Combine(root, "notification-policies-v2"), "*.json").Single();
             File.WriteAllText(policyFile, "{");

@@ -5,8 +5,10 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 import 'marketplace_details.dart';
 import 'marketplace_diagonal.dart';
+import 'marketplace_identity_avatar.dart';
 import 'marketplace_port.dart';
 import 'marketplace_records_controller.dart';
 import 'marketplace_records_copy.dart';
@@ -16,6 +18,7 @@ import 'marketplace_trade_feedback.dart';
 import 'marketplace_trade_style.dart';
 import 'marketplace_unified.dart';
 import 'marketplace_widgets.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 /// 我的交易 · 评价 (0.7.2 G5, approved preview `trade-records-preview`):
@@ -53,7 +56,7 @@ class _ReviewsState extends State<MarketplaceReviewsView> {
       final public = list.rows;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+        children: StarBridgeEdgeScroll.insetChildren([
           MarketHeading(
             recordsText(context, '收到的评价'),
             trailing: _Muted(
@@ -77,7 +80,7 @@ class _ReviewsState extends State<MarketplaceReviewsView> {
               row: (r, last) => _ReviewRow(r, last: last),
             ),
           ),
-        ],
+        ]),
       );
     },
   );
@@ -210,13 +213,26 @@ class _ReviewRow extends StatelessWidget {
     final t = context.tokens;
     final contract = r['sourceType'] == 'contract';
     final content = '${r['content'] ?? ''}'.trim();
+    final reviewer = r['reviewer'] as String? ?? '';
+    final reviewerLabel = reviewer.trim().isEmpty
+        ? recordsText(context, '匿名用户')
+        : reviewer;
 
     return _RowShell(
       last: last,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Initial('${r['reviewer'] ?? ''}'),
+          MarketTraderProfileLink(
+            r,
+            child: SizedBox.square(
+              dimension: 42,
+              child: MarketplaceIdentityAvatar(
+                reviewer,
+                avatar: r['avatar'] as String?,
+              ),
+            ),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -232,11 +248,14 @@ class _ReviewRow extends StatelessWidget {
                           ? MarketplacePalette.buyer
                           : t.colors.accent,
                     ),
-                    Text(
-                      '${r['reviewer'] ?? ''}',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                    MarketTraderProfileLink(
+                      r,
+                      child: Text(
+                        reviewerLabel,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     _Stars(_rating(r), size: 13),
@@ -306,7 +325,7 @@ class _ReportsBlocksState extends State<MarketplaceReportsBlocksView> {
       final list = blocks ? widget.c.blocklist : widget.c.reports;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+        children: StarBridgeEdgeScroll.insetChildren([
           Align(
             alignment: Alignment.centerLeft,
             child: MarketSubTabs(key: const Key('market-records-kind'), [
@@ -352,7 +371,7 @@ class _ReportsBlocksState extends State<MarketplaceReportsBlocksView> {
                   : _ReportRow(r, last: last),
             ),
           ),
-        ],
+        ]),
       );
     },
   );
@@ -469,11 +488,43 @@ class _BlockRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${r['name'] ?? ''}',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                // D582: blocked people have no profile link (the one
+                // exception to D565), so the name says why it is plain.
+                // The name keeps its natural width (up to 60%) so it stays
+                // recognisable; the hint takes what is left and is cut first.
+                LayoutBuilder(
+                  builder: (context, box) => Row(
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: box.maxWidth * 0.6,
+                        ),
+                        child: Text(
+                          '${r['name'] ?? ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 8),
+                          child: Text(
+                            recordsText(context, '已拉黑，解除后可查看资料'),
+                            key: ValueKey(('market-blocked-hint', reference)),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: context.tokens.colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -554,6 +605,7 @@ class _BlockRow extends StatelessWidget {
     if (!confirmed && context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showOnly(
         starBridgeTimedSnackBar(
+          tone: ActionTone.danger,
           content: Text(recordsText(context, '没有解除成功，列表已刷新为 SCM 上的当前状态。')),
         ),
       );
@@ -592,17 +644,23 @@ class _RecordList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    // Only the list reaches into the hall's end margin (scrollbar lane).
     if (list.failed && marketplaceNeedsLogin(list.error)) {
-      return MarketplaceAuthNotice(list.error, login: login);
+      return StarBridgeEdgeScroll.inset(
+        child: MarketplaceAuthNotice(list.error, login: login),
+      );
     }
     if (list.rows.isEmpty) {
       if (list.loading) {
-        return const Align(
-          alignment: Alignment.topCenter,
-          child: LinearProgressIndicator(),
+        return StarBridgeEdgeScroll.inset(
+          child: const Align(
+            alignment: Alignment.topCenter,
+            child: LinearProgressIndicator(),
+          ),
         );
       }
-      return Padding(
+      return StarBridgeEdgeScroll.inset(
+        child: Padding(
         padding: const EdgeInsets.all(24),
         child: list.failed
             ? marketTextAction(
@@ -622,9 +680,11 @@ class _RecordList extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(color: t.colors.textSecondary),
               ),
+        ),
       );
     }
     return ListView(
+      padding: StarBridgeEdgeScroll.padding(context),
       children: [
         DecoratedBox(
           position: DecorationPosition.foreground,

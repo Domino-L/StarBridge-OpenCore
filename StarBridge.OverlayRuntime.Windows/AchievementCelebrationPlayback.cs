@@ -18,28 +18,45 @@ internal interface IAchievementCelebrationSurface : IDisposable
 
 internal sealed class AchievementCelebrationPlayback(
     Func<AchievementCelebration, IAchievementCelebrationSurface?> create,
-    Func<bool> allowed, Func<Func<bool>, bool> play, Action stop,
-    AchievementCelebrationActivity? activity = null) : IDisposable
+    Func<bool> allowed, Func<AchievementCelebration, Func<bool>, bool> play, Action stop,
+    AchievementCelebrationActivity? activity = null, Func<bool>? gameForeground = null) : IDisposable
 {
+    internal const double ForegroundBacklogGapMilliseconds = 30_000;
+    internal const double CardGapMilliseconds = 220;
     private readonly LinkedList<AchievementCelebration> _pending = new();
     private IAchievementCelebrationSurface? _surface;
     private AchievementCelebration? _notice;
     private double _elapsed, _gap;
+    private double _sinceBacklog = ForegroundBacklogGapMilliseconds;
+    private bool _wasPaused;
     private bool _disposed;
     private bool _protectedGap;
     private readonly HashSet<string> _receipts = new(StringComparer.Ordinal);
     internal bool HasActive => _surface is not null;
     internal void Submit(AchievementCelebration notice) => SubmitCore(notice, accepted: false);
-    // Native's synchronous boundary has already durably accepted this single
-    // admission before posting it to the STA. Never cache acceptance on a notice.
+    // Native's synchronous boundary has checked this receipt before posting to the STA.
     internal void SubmitAccepted(AchievementCelebration notice) => SubmitCore(notice, accepted: true);
     private void SubmitCore(AchievementCelebration notice, bool accepted)
     {
         if (_disposed || !notice.CanPresent || !notice.IsCurrent()) return;
         if (!accepted && !notice.TryAcceptReceipt()) return;
         if (notice.Receipt is { } receipt && !_receipts.Add(receipt)) return;
+        if (notice.Backlog || IsOwn(notice))
+        {
+            for (var node = _pending.First; node is not null; node = node.Next)
+            {
+                var queued = node.Value;
+                if ((!notice.Backlog && queued.Backlog) ||
+                    (notice.Backlog == queued.Backlog && (queued.Backlog || IsOwn(queued)) && notice.EarnedAt < queued.EarnedAt))
+                {
+                    _pending.AddBefore(node, notice);
+                    return;
+                }
+            }
+        }
         _pending.AddLast(notice);
     }
+    private static bool IsOwn(AchievementCelebration notice) => notice.Receipt?.StartsWith("own:", StringComparison.Ordinal) == true;
     internal void Advance(double delta)
     {
         if (_disposed) return;
@@ -51,7 +68,7 @@ internal sealed class AchievementCelebrationPlayback(
             try { Remove(); }
             finally
             {
-                if (interrupted is not null && interrupted.IsCurrent() && _pending.First?.Value != interrupted)
+                if (interrupted is not null && interrupted.IsCurrent() && !_pending.Contains(interrupted))
                     _pending.AddFirst(interrupted);
                 _protectedGap = false; _gap = 250;
             }
@@ -66,11 +83,19 @@ internal sealed class AchievementCelebrationPlayback(
         {
             // The dispatcher may have slept without observing the lock transition.
             // Do not charge time nobody could read against the remaining display.
+            _wasPaused = true;
             Pause(); return;
         }
+        if (!allowed())
+        {
+            _wasPaused = true;
+            Pause(); return;
+        }
+        var resumed = _wasPaused;
+        if (!resumed) _sinceBacklog = Math.Min(ForegroundBacklogGapMilliseconds, _sinceBacklog + delta);
+        _wasPaused = false;
         if (_surface is not null)
         {
-            if (!allowed()) { Pause(); return; }
             if (!_surface.IsVisible)
             {
                 var restartEntrance = _elapsed < _surface.EntryMilliseconds;
@@ -89,31 +114,46 @@ internal sealed class AchievementCelebrationPlayback(
                 // The whole visible dwell has elapsed (paused time is not counted):
                 // only now is the unlock recorded as celebrated (build 105).
                 var shown = _notice;
-                Remove(); _gap = 220; _protectedGap = true;
+                Remove(); _gap = CardGapMilliseconds; _protectedGap = true;
+                if (shown?.Backlog == true) _sinceBacklog = 0;
                 shown?.MarkPresented();
             }
             return;
         }
-        if (!allowed() || (_gap = Math.Max(0, _gap - delta)) > 0) return;
-        while (_pending.First is { } first)
+        // The first tick after a pause straddles the unlock; for own cards it does not
+        // spend the short gap either (R1 P2-2). SCM cards keep their 0.7.3 timing.
+        var ownNext = _pending.First?.Value.Receipt?.StartsWith("own:", StringComparison.Ordinal) == true;
+        if (!(resumed && ownNext)) _gap = Math.Max(0, _gap - delta);
+        if (_gap > 0) return;
+        _protectedGap = false;
+        var waitForBacklog = _pending.First?.Value.Backlog == true &&
+            _sinceBacklog < ForegroundBacklogGapMilliseconds && gameForeground?.Invoke() == true;
+        for (var node = _pending.First; node is not null;)
         {
-            var next = first.Value;
-            if (!next.IsCurrent()) { _pending.RemoveFirst(); continue; }
+            var next = node.Value;
+            if (!next.IsCurrent())
+            {
+                var retired = node;
+                node = node.Next;
+                _pending.Remove(retired);
+                continue;
+            }
+            if (waitForBacklog && next.Backlog) { node = node.Next; continue; }
             var surface = create(next);
             if (surface is null) { _protectedGap = false; _gap = 250; return; }
             if (!next.IsCurrent() || !allowed()) { _protectedGap = false; surface.Dispose(); return; }
             _surface = surface; _notice = next; _elapsed = 0;
             _protectedGap = false; activity?.Report(true);
             surface.Advance(0, _pending.Count - 1); surface.Show();
-            _pending.RemoveFirst(); // Commit only after presentation actually started.
+            _pending.Remove(node); // Commit only after presentation actually started.
             Play();
             break;
         }
     }
     private void Play()
     {
-        var notice = _notice;
-        play(() => !_disposed && notice is not null && notice.IsCurrent() && allowed());
+        if (_notice is not { } notice) return;
+        play(notice, () => !_disposed && notice.IsCurrent() && allowed());
     }
     private void Pause()
     {
@@ -130,10 +170,23 @@ internal sealed class AchievementCelebrationPlayback(
             finally { try { stop(); } catch { /* Release visual ownership even if the output failed. */ } }
         }
     }
+    internal void Suppress()
+    {
+        if (_notice is { } current && current.IsCurrent()) current.MarkSuppressed();
+        foreach (var notice in _pending)
+            if (notice.IsCurrent() && !ReferenceEquals(notice, _notice)) notice.MarkSuppressed();
+        Clear();
+    }
+
     internal void Clear()
     {
         try { _pending.Clear(); _receipts.Clear(); Remove(); }
-        finally { _gap = 0; _protectedGap = false; activity?.Report(false); }
+        finally
+        {
+            _gap = 0; _protectedGap = false; _wasPaused = false;
+            _sinceBacklog = ForegroundBacklogGapMilliseconds;
+            activity?.Report(false);
+        }
     }
     public void Dispose() { if (_disposed) return; _disposed = true; try { Clear(); } finally { activity?.Report(false); } }
 }

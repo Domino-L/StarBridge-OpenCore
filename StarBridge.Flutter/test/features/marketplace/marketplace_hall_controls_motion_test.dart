@@ -119,7 +119,7 @@ void main() {
           MarketplaceController.allSides,
           reason: 'reader activation clears too',
         );
-        activate(tester, namedButton(tester, '我的关注'));
+        activate(tester, namedButton(tester, '取消关注'));
         await tester.pumpAndSettle();
         expect(c.favorites, isEmpty);
         expect(tester.takeException(), isNull);

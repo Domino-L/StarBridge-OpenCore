@@ -52,7 +52,8 @@ void main() {
       final navigation = ValueNotifier<OpenDestinationIntent?>(null);
       final routes = <String>[];
       navigation.addListener(() => routes.add(navigation.value!.route));
-      final unbind = bindMenuToolPages(lifetime, navigation);
+      var chatWindows = 0;
+      final unbind = bindMenuToolPages(lifetime, navigation, openChatWindow: () async {chatWindows++;});
       // No execHangarProvider: the overlay page must not need that flag.
       final window = MethodChannelMenuPreviewWindow(
         lifetime: lifetime,
@@ -78,6 +79,14 @@ void main() {
       expect(await incoming('openFleetPage', {'opening': 7}), true);
       expect(await incoming('openCommunitiesPage', {'opening': 7}), true);
       expect(routes, ['/overlay', '/overlay', '/fleet', '/communities']);
+      // 0.7.4 TODO 29: an expired or signed-out account is fixed there.
+      expect(await incoming('openChatWindow', {'opening': 7}), true);
+      expect(chatWindows, 1);
+      expect(routes, ['/overlay', '/overlay', '/fleet', '/communities']);
+      await expectLater(
+        incoming('openChatWindow', {'opening': 6}),
+        throwsA(isA<PlatformException>()),
+      );
       await expectLater(
         incoming('openFleetPage', {'opening': 6}),
         throwsA(isA<PlatformException>()),

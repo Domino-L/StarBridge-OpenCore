@@ -6,6 +6,7 @@ using Microsoft.Win32.SafeHandles;
 namespace StarBridge.HostRuntime.Presence;
 
 internal readonly record struct GameProcessEntry(int Pid, string Name);
+internal enum GameNetworkObservation { Unknown, NotRunning, Running }
 internal sealed record GameProcessEvidence(int Pid, string? Executable, DateTimeOffset? StartedAt,
     bool Uncertain = false);
 internal interface IGameProcessSnapshot : IDisposable
@@ -58,6 +59,46 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
     private long _capturedAt;
     private long? _watchedAt;
 
+    private GameProcessSession? _presenceContinuity;
+
+    internal GameProcessSession PresenceSession()
+    {
+        lock (_gate)
+        {
+            var result = Resolve(Observe());
+            return result.State == "unknown" && _presenceContinuity is { } watched
+                ? watched with { State = "unknown" }
+                : result;
+        }
+    }
+
+    internal GameNetworkObservation ObserveForNetwork()
+    {
+        // Update admission owns its snapshot and its short-lived handles.
+        // Ordinary polling keeps its cache, watch handles and presence continuity.
+        try
+        {
+            var start = _time.GetTimestamp();
+            var running = false;
+            using (var snapshot = source.Capture())
+            {
+                foreach (var entry in snapshot.Entries)
+                {
+                    if (!IsGame(entry)) continue;
+                    using var process = source.Open(entry);
+                    var read = process.Read();
+                    if (read is null || Watch(process) is true) continue;
+                    if (IsUncertain(read)) return GameNetworkObservation.Unknown;
+                    running = true;
+                }
+            }
+            var age = _time.GetElapsedTime(start, _time.GetTimestamp());
+            if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)) return GameNetworkObservation.Unknown;
+            return running ? GameNetworkObservation.Running : GameNetworkObservation.NotRunning;
+        }
+        catch { return GameNetworkObservation.Unknown; }
+    }
+
     internal GameProcessEvidence[] Observe()
     {
         lock (_gate)
@@ -76,6 +117,8 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
                 }
             }
             var evidence = new List<GameProcessEvidence>();
+            var watchedAt = _watchedAt;
+            _presenceContinuity = null;
             try
             {
                 // A PID can only be trusted as the same process if it was watched without a gap.
@@ -86,7 +129,7 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
                 var live = new HashSet<GameProcessEntry>();
                 foreach (var entry in snapshot.Entries)
                 {
-                    if (!Names.Contains(Path.GetFileNameWithoutExtension(entry.Name))) continue;
+                    if (!IsGame(entry)) continue;
                     if (_held.TryGetValue(entry, out var watching) && Watch(watching) is var state && state is not false)
                     {
                         var confirmed = state is true;
@@ -129,9 +172,19 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
             }
             catch
             {
-                // Continuity is lost, but a repeating failure must not reopen the game each time.
-                foreach (var entry in _known.Keys) _refused[entry] = now;
-                Forget();
+                // A failed listing can temporarily borrow an already watched process for
+                // presence only. Partial listings or uncertain handles cannot prove continuity.
+                if (evidence.Count == 0 && _known.Count == 1 && _held.Count == 1 &&
+                    Watch(_held.Values.Single()) is false)
+                {
+                    _presenceContinuity = Resolve(_known.Values);
+                    _watchedAt = watchedAt;
+                }
+                else
+                {
+                    foreach (var entry in _known.Keys) _refused[entry] = now;
+                    Forget();
+                }
                 evidence.Add(new(0, null, null, true));
             }
             var result = evidence.ToArray();
@@ -148,6 +201,9 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
             if (Watch(handle) is not false) return true;
         return false;
     }
+
+    private static bool IsGame(GameProcessEntry entry) =>
+        Names.Contains(Path.GetFileNameWithoutExtension(entry.Name));
 
     // True: confirmed exit. False: still running. Null: this handle cannot tell.
     private static bool? Watch(IGameProcessHandle handle)
@@ -195,7 +251,6 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
     }
 }
 
-// The one place in this process that lists processes to answer "is the game open".
 // Every regular caller shares one observation, so the list is taken at most once per
 // freshness window however many timers ask.
 public static class SharedGameProcesses
@@ -203,9 +258,11 @@ public static class SharedGameProcesses
     private static readonly GameProcessSnapshotCache Cache = new(new WindowsGameProcessSource());
 
     public static GameProcessSession Session() => GameProcessSnapshotCache.Resolve(Cache.Observe());
+    internal static GameProcessSession PresenceSession() => Cache.PresenceSession();
 
     // Names only, as before: a game process counts even if its path or start time is unreadable.
     public static bool IsRunning() => IsRunning(Cache.Observe());
+    internal static GameNetworkObservation ObserveForNetwork() => Cache.ObserveForNetwork();
 
     public static StarBridge.HostRuntime.Overlay.GameStartupSession Startup() => Startup(Cache.Observe());
 

@@ -1,3 +1,4 @@
+import '../../shared/visible_surface.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
@@ -9,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/controls/semantic_action_style.dart';
@@ -22,6 +24,7 @@ import 'community_management_copy.dart';
 import 'community_workspace_image.dart';
 import 'community_editor_surface.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class CommunityManagementDialog extends StatefulWidget {
   const CommunityManagementDialog({
@@ -47,7 +50,9 @@ class CommunityManagementDialog extends StatefulWidget {
 }
 
 class CommunityManagementDialogState extends State<CommunityManagementDialog>
-    with CommunityVisibleRefresh<CommunityManagementDialog> {
+    with
+        VisibleSurface<CommunityManagementDialog>,
+        CommunityVisibleRefresh<CommunityManagementDialog> {
   @override
   Future<void> refreshVisibleCommunity() => confirming || model.page == null
       ? Future<void>.value()
@@ -137,8 +142,8 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
       context,
       useRootNavigator: false,
       barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(managementText(dialogContext, action.name)),
+      builder: (dialogContext) => StarBridgeAlertDialog(
+        title: managementText(dialogContext, action.name),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,26 +167,23 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
           ],
         ),
         actions: [
-          StarBridgeActionButton(
+          StarBridgeDialogAction.close(
             controlKey: const Key('management-confirm-cancel'),
             kind: StarBridgeActionKind.quiet,
-            onActivate: (source) => dismissStarBridgeDialog(
-              dialogContext,
-              source: source,
-              result: false,
-            ),
-            child: Text(managementText(dialogContext, 'cancel')),
+            label: managementText(dialogContext, 'cancel'),
+            result: false,
           ),
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
             controlKey: const Key('management-confirm-accept'),
-            kind: StarBridgeActionKind.primary,
-            tone: danger ? ActionTone.danger : null,
-            onActivate: (source) => dismissStarBridgeDialog(
+            kind: danger
+                ? StarBridgeActionKind.danger
+                : StarBridgeActionKind.primary,
+            onActivate: (source) => dismissStarBridgeDialog<bool>(
               dialogContext,
               source: source,
               result: true,
             ),
-            child: Text(managementText(dialogContext, action.name)),
+            label: managementText(dialogContext, action.name),
           ),
         ],
       ),
@@ -352,6 +354,7 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
               SelectableText(
                 row['code'] as String,
                 style: Theme.of(context).textTheme.titleMedium,
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
               if (row['isOwn'] == true) Text(t('own')),
               Text(

@@ -4,13 +4,18 @@ import 'package:flutter/foundation.dart';
 
 import '../../platform/bridge/bridge_client_session.dart';
 
+import 'bridge_onboarding_adapter.dart';
 import 'onboarding_models.dart';
 import 'onboarding_port.dart';
 
 /// One state owner for the linear UI. Completion always requires a Host receipt.
 final class OnboardingController extends ValueNotifier<OnboardingView> {
-  OnboardingController(this._port, {this.skipWelcomeIntro = false})
-    : super(const OnboardingView()) {
+  OnboardingController(
+    this._port, {
+    this.skipWelcomeIntro = false,
+    this.twoStepSetup = false,
+    this._openingReply,
+  }) : super(const OnboardingView()) {
     _events = _port.invalidations.listen((_) {
       if (_disposed || !_initialized || value.completed) return;
       if (value.busy) {
@@ -22,9 +27,25 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
   }
 
   final OnboardingPort _port;
+  OnboardingReply? _openingReply;
+  bool _localRecordsEnabled = true;
+
+  bool get localRecordsEnabled => _localRecordsEnabled;
+  bool get supportsLocalRecordsChoice {
+    final port = _port;
+    return port is OnboardingLocalRecordsPort &&
+        (port as OnboardingLocalRecordsPort).supportsLocalRecordsChoice;
+  }
+
+  void selectLocalRecords(bool enabled) {
+    if (_disposed || value.busy || _localRecordsEnabled == enabled) return;
+    _localRecordsEnabled = enabled;
+    notifyListeners();
+  }
 
   /// Only skips the obsolete feature introduction, never grants legal consent.
   final bool skipWelcomeIntro;
+  final bool twoStepSetup;
   late final StreamSubscription<void> _events;
   bool _refreshPending = false;
   bool _logSearchAttempted = false;
@@ -50,10 +71,15 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
   Future<void> initialize() async {
     if (_initialized || _disposed) return;
     _initialized = true;
-    await _request(_port.read, restore: true);
+    final openingReply = _openingReply;
+    _openingReply = null;
+    await _request(
+      openingReply == null ? _port.read : () async => openingReply,
+      restore: true,
+    );
     await _prepareLogStep();
     await _saveOpeningCheckpoint();
-    await _checkPendingIdentity();
+    if (!twoStepSetup) await _checkPendingIdentity();
     if (!_openingReady.isCompleted) _openingReady.complete();
   }
 
@@ -121,26 +147,6 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     if (!value.modeApplied) _publish(error: true);
   }
 
-  /// Online without an account installed here cannot pick a log. Only the
-  /// user's own click switches to local mode for it.
-  bool get canUseLocalForLog =>
-      !_disposed &&
-      !value.busy &&
-      value.step == OnboardingStep.log &&
-      value.facts.available &&
-      value.facts.activeMode == OnboardingMode.online &&
-      !value.facts.onlineSetupPending &&
-      !value.facts.signedIn;
-
-  Future<void> useLocalForLog() async {
-    if (!canUseLocalForLog) return;
-    _publish(error: false);
-    await _prepareLogStep(explicit: true);
-    if (_disposed || value.error || !value.modeApplied) return;
-    _logSearchAttempted = true;
-    await run(OnboardingAction.locateLogs);
-  }
-
   bool get canContinue {
     if (_disposed || value.busy || value.completed || value.error) return false;
     if (value.step != OnboardingStep.welcome &&
@@ -190,7 +196,7 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     }
     if (value.step == OnboardingStep.summary) {
       final checkpoint = value.checkpoint;
-      await _request(() => _port.finish(checkpoint), finish: checkpoint);
+      await _finish(checkpoint, withLocalRecords: supportsLocalRecordsChoice);
       return;
     }
     if (value.step == OnboardingStep.identity &&
@@ -205,6 +211,46 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     _publish(step: steps[steps.indexOf(value.step) + 1]);
     await _prepareLogStep();
     await _checkPendingIdentity();
+  }
+
+  Future<void> finishSetup() async {
+    if (!twoStepSetup ||
+        value.busy ||
+        value.completed ||
+        !value.facts.canSave) {
+      return;
+    }
+    final checkpoint = value.checkpoint;
+    await _finish(checkpoint);
+  }
+
+  Future<void> _finish(
+    OnboardingCheckpoint checkpoint, {
+    bool withLocalRecords = false,
+  }) async {
+    var current = checkpoint;
+    var reread = false;
+    await _request(
+      () => retryOnboardingObservation(() async {
+        if (reread) {
+          final observed = await _port.read();
+          if (_disposed) return observed;
+          current = OnboardingView(
+            step: checkpoint.step,
+            mode: checkpoint.mode,
+            facts: observed.facts,
+          ).checkpoint;
+        }
+        reread = true;
+        return withLocalRecords
+            ? (_port as OnboardingLocalRecordsPort).finishWithLocalRecords(
+                current,
+                _localRecordsEnabled,
+              )
+            : _port.finish(current);
+      }),
+      finish: () => current,
+    );
   }
 
   void back() {
@@ -299,16 +345,82 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     }
     final checkpoint = value.checkpoint;
     _activeAction = action;
-    await _request(() => _port.execute(action, checkpoint));
+    if (const {
+      OnboardingAction.selectLog,
+      OnboardingAction.locateLogs,
+      OnboardingAction.prepareLog,
+      OnboardingAction.skipLog,
+      OnboardingAction.confirmHandle,
+      OnboardingAction.finishLogSetup,
+    }.contains(action)) {
+      await _request(() {
+        var reread = false;
+        return retryOnboardingObservation(() async {
+          if (!reread) {
+            reread = true;
+            return _port.execute(action, checkpoint);
+          }
+          final observed = await _port.read();
+          if (_disposed) return observed;
+          final fresh = OnboardingView(
+            step: checkpoint.step,
+            mode: checkpoint.mode,
+            facts: observed.facts,
+          );
+          if (checkpoint.step == OnboardingStep.identity &&
+              checkpoint != fresh.checkpoint) {
+            throw const BridgeClientException('firstUse.context_changed');
+          }
+          return _port.execute(action, fresh.checkpoint);
+        });
+      });
+    } else {
+      await _request(() => _port.execute(action, checkpoint));
+    }
     if (value.error &&
         (action == OnboardingAction.confirmHandle ||
             action == OnboardingAction.finishLogSetup)) {
+      final code = value.errorCode;
       await refresh();
+      if (!_disposed) _publish(error: true, errorCode: code);
     }
     if (_activeAction == action) _activeAction = null;
   }
 
   Future<void> refresh() => _request(_port.read);
+
+  Future<bool> resetLogSources() async {
+    if (_disposed ||
+        value.busy ||
+        value.step != OnboardingStep.log ||
+        value.errorCode != 'firstUse.invalid_state') {
+      return false;
+    }
+    final mode = value.mode;
+    var statisticsChoiceCleared = false;
+    await _request(() async {
+      final observed = await _port.read();
+      if (_disposed) return observed;
+      if (observed.facts.activeMode != OnboardingMode.local ||
+          !observed.facts.publicationSuspended) {
+        throw const BridgeClientException('firstUse.context_changed');
+      }
+      final fresh = OnboardingView(
+        step: OnboardingStep.log,
+        mode: mode,
+        facts: observed.facts,
+      );
+      final reply = await _port.execute(
+        OnboardingAction.resetLogSources,
+        fresh.checkpoint,
+      );
+      statisticsChoiceCleared = reply.resetStatisticsChoiceCleared == true;
+      return reply;
+    });
+    if (_disposed || value.error) return false;
+    await run(OnboardingAction.locateLogs);
+    return statisticsChoiceCleared;
+  }
 
   Future<void> searchLogsOnEntry() async {
     if (!_initialized || _disposed) return;
@@ -338,12 +450,37 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
         _port is! OnboardingLogCandidatePort) {
       return;
     }
-    final checkpoint = value.checkpoint;
+    final path = value.facts.logCandidates![index].path.toLowerCase();
+    final mode = value.mode;
+    var listChanged = false;
     await _request(
-      () => (_port as OnboardingLogCandidatePort).selectLogCandidate(
-        index,
-        checkpoint,
-      ),
+      () => retryOnboardingObservation(() async {
+        final observed = await _port.read();
+        if (_disposed) return observed;
+        final fresh = OnboardingView(
+          step: OnboardingStep.log,
+          mode: mode,
+          facts: observed.facts,
+        );
+        final currentIndex =
+            fresh.facts.logCandidates?.indexWhere(
+              (candidate) => candidate.path.toLowerCase() == path,
+            ) ??
+            -1;
+        if (currentIndex < 0) {
+          listChanged = true;
+          return observed;
+        }
+        if (fresh.facts.activeMode != OnboardingMode.local ||
+            !fresh.facts.publicationSuspended) {
+          throw const BridgeClientException('firstUse.context_changed');
+        }
+        return (_port as OnboardingLogCandidatePort).selectLogCandidate(
+          currentIndex,
+          fresh.checkpoint,
+        );
+      }),
+      replyErrorCode: () => listChanged ? 'logSearch.changed' : null,
     );
   }
 
@@ -381,22 +518,24 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     final source = value.facts.sourceKey;
     final mode = value.mode;
     if (source == null) return;
-    await _request(() async {
-      final observed = await _port.read();
-      if (_disposed) return observed;
-      final fresh = OnboardingView(
-        step: OnboardingStep.identity,
-        mode: mode,
-        facts: observed.facts,
-      );
-      if (!fresh.modeApplied ||
-          !fresh.facts.available ||
-          !fresh.facts.logReady ||
-          fresh.facts.sourceKey != source) {
-        return observed;
-      }
-      return _port.execute(OnboardingAction.refresh, fresh.checkpoint);
-    });
+    await _request(
+      () => retryOnboardingObservation(() async {
+        final observed = await _port.read();
+        if (_disposed) return observed;
+        final fresh = OnboardingView(
+          step: OnboardingStep.identity,
+          mode: mode,
+          facts: observed.facts,
+        );
+        if (!fresh.modeApplied ||
+            !fresh.facts.available ||
+            !fresh.facts.logReady ||
+            fresh.facts.sourceKey != source) {
+          return observed;
+        }
+        return _port.execute(OnboardingAction.refresh, fresh.checkpoint);
+      }),
+    );
   }
 
   Future<bool> save() async {
@@ -410,7 +549,8 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     Future<OnboardingReply> Function() request, {
     bool restore = false,
     OnboardingCheckpoint? save,
-    OnboardingCheckpoint? finish,
+    OnboardingCheckpoint Function()? finish,
+    String? Function()? replyErrorCode,
   }) async {
     if (_disposed || value.busy || value.completed) return;
     final operation = ++_operation;
@@ -418,7 +558,22 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     try {
       final reply = await request();
       if (_disposed || operation != _operation) return;
+      final finished = finish?.call();
       final f = reply.facts;
+      if (twoStepSetup) {
+        final mode = f.activeMode ?? OnboardingMode.local;
+        final errorCode = replyErrorCode?.call();
+        value = OnboardingView(
+          step: OnboardingStep.log,
+          mode: mode,
+          facts: f,
+          saved: save != null && reply.saved == save,
+          completed: finish != null && reply.completed != null,
+          error: errorCode != null || finish != null && reply.completed == null,
+          errorCode: errorCode,
+        );
+        return;
+      }
       final source = f.sourceKey;
       if (source != null) {
         if (f.requiresFreshEvidence ||
@@ -520,11 +675,12 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
           save != null && reply.saved == save && next.checkpoint == save;
       final completed =
           finish != null &&
-          reply.completed == finish &&
-          next.checkpoint == finish &&
+          reply.completed == finished &&
+          next.checkpoint == finished &&
           next.readyToFinish &&
           (mode != OnboardingMode.online ||
               f.activeMode == OnboardingMode.online && !f.onlineSetupPending);
+      final errorCode = replyErrorCode?.call();
       value = OnboardingView(
         step: step,
         mode: mode,
@@ -532,7 +688,11 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
         needsFreshEvidence: fresh,
         saved: saved,
         completed: completed,
-        error: save != null && !saved || finish != null && !completed,
+        error:
+            errorCode != null ||
+            save != null && !saved ||
+            finish != null && !completed,
+        errorCode: errorCode,
       );
     } on Object catch (error) {
       if (!_disposed && operation == _operation) {
@@ -548,7 +708,9 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
         _refreshPending = false;
         // A saved/completed reply already includes its committed observation;
         // do not replace that receipt before the caller can consume it.
-        if (save == null && finish == null) unawaited(refresh());
+        if (save == null && finish == null && !value.error) {
+          unawaited(refresh());
+        }
       }
     }
   }

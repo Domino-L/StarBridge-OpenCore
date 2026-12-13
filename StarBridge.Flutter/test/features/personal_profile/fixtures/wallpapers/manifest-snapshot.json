@@ -1,0 +1,7 @@
+{
+  "manifestVersion": 1,
+  "packs": [
+    {"id": "v5-stanton", "nameKey": "test.stanton", "withdrawn": false, "images": [{"id": "w180"}]},
+    {"id": "p01", "nameKey": "test.free", "withdrawn": false, "images": [{"id": "w54"}]}
+  ]
+}

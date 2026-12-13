@@ -42,6 +42,7 @@ internal sealed partial class ScmAccountBridgeHost
                 _roomKeepaliveStopCompletion = Task.WhenAll(_roomKeepaliveStopCompletion, RoomKeepaliveCompletion);
             _roomKeepaliveCancellation?.Cancel();
             _roomKeepaliveCancellation = null;
+            ResetCorePartyView();
         }
     }
 
@@ -49,7 +50,8 @@ internal sealed partial class ScmAccountBridgeHost
     {
         lock (_roomKeepaliveGate)
         {
-            if (IsBusinessStartupDeferred || !_roomKeepaliveEnabled || _disposed || _localModeSessionLoopsStopped || _partyRooms is null || _session is null ||
+            if (IsBusinessStartupDeferred || !_roomKeepaliveEnabled || _disposed || _localModeSessionLoopsStopped ||
+                (CoreSpacesCutover ? !_oauth.CoreSpacesEnabled : _partyRooms is null) || _session is null ||
                 GameplayTimeContext is not { } owner || _roomKeepaliveCancellation is not null) return;
             var generation = Generation;
             var cancellation = new CancellationTokenSource();
@@ -97,11 +99,17 @@ internal sealed partial class ScmAccountBridgeHost
         try
         {
             if (!IsCurrentRoomKeepalive(owner, generation) || RoomPublicationSuspended(owner, generation)) return;
+            if (CoreSpacesCutover)
+            {
+                await RenewCorePartyMembershipAsync(owner, generation, token).ConfigureAwait(false);
+                return;
+            }
             // Reconfirm membership before every lease. Reads alone do not renew anything.
             var directory = await GetPartyRoomsCoreAsync(owner, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!IsCurrentRoomKeepalive(owner, generation)) return;
             _roomOverlay.ApplyDirectory(owner, generation, ProjectRoomOverlayIdentity(directory, owner), OverlayLocalHandle());
+            RecordRoomMembership(owner, generation, directory.CurrentRoomId);
             if (!directory.SupportsMembershipKeepalive || directory.CurrentRoomId is null) return;
             var session = RequireRelaySession(owner);
             // An idle directory loop is not a renewal. Track only the interval
@@ -124,6 +132,8 @@ internal sealed partial class ScmAccountBridgeHost
                 _session = result.ActiveSession.Scm;
                 if (!result.Result) _roomOverlay.Clear();
             }
+            RecordRoomMembership(owner, generation, result.Result ? directory.CurrentRoomId : null,
+                heartbeat: result.Result);
         }
         catch (AccountBridgeHostException error)
         {

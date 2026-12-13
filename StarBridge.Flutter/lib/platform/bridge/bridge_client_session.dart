@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import 'activity_protocol.dart';
+
 import 'bridge_connection.dart';
 import 'connection_mode_network_work.dart';
 export 'connection_mode_network_work.dart';
@@ -60,6 +64,7 @@ final class BridgeClientSession {
   }
 
   SharedAccountRead? _accountRead;
+  final _accountReads = <SharedAccountRead>{};
   late final _friendsReads = SharedFriendsReads(
     (name, payload, owner, progress) => _beginUnsharedRequest(
       name,
@@ -81,6 +86,11 @@ final class BridgeClientSession {
 
   int get activeGeneration => _activeGeneration;
   bool get isClosed => _closed;
+  final _closedChanged = ValueNotifier(false);
+
+  /// Delivers the closed state synchronously, before transport teardown.
+  ValueListenable<bool> get closedChanged => _closedChanged;
+
   Set<String> _hostCapabilities = const {};
   Set<String> get hostCapabilities => _hostCapabilities;
   final _capabilitiesChanged = StreamController<void>.broadcast();
@@ -155,7 +165,13 @@ final class BridgeClientSession {
     }
   }
 
+  final _hostCapabilityChanges = ValueNotifier(0);
+  int _hostCapabilityRevision = 0;
+  Listenable get hostCapabilityChanges => _hostCapabilityChanges;
+  int get hostCapabilityRevision => _hostCapabilityRevision;
+
   void acceptHostCapabilities(Iterable<String> capabilities) {
+    if (_closed) return;
     final next = Set<String>.unmodifiable(capabilities);
     final changed =
         next.length != _hostCapabilities.length ||
@@ -164,10 +180,65 @@ final class BridgeClientSession {
     if (!_hostCapabilities.contains('account.restoreDisplay')) {
       _accountRead?.clearDisplay();
     }
-    if (!_closed && changed) _capabilitiesChanged.add(null);
+    if (changed) {
+      _hostCapabilityChanges.value = ++_hostCapabilityRevision;
+      _capabilitiesChanged.add(null);
+    }
   }
 
   Stream<BridgeEnvelope> get events => _events.stream;
+
+  /// Retires the stalled transport and moves its remaining subscriptions.
+  Future<void> abandonAccountRead(BridgeRequestOperation operation) {
+    for (final read in _accountReads) {
+      if (read.hasSubscriber(operation) &&
+          _pending.containsKey(read.operation.correlationId)) {
+        return read.abandon(
+          operation,
+          (display) => _startSharedAccountRead(
+            display,
+            joinable: _pendingAccountRead == null,
+          ),
+        );
+      }
+    }
+    return operation.cancel();
+  }
+
+  SharedAccountRead? get _pendingAccountRead {
+    final shared = _accountRead;
+    return shared != null &&
+            _pending.containsKey(shared.operation.correlationId)
+        ? shared
+        : null;
+  }
+
+  SharedAccountRead _startSharedAccountRead(
+    bool wantsDisplay, {
+    bool joinable = true,
+  }) {
+    final displayEnabled =
+        wantsDisplay && _hostCapabilities.contains('account.restoreDisplay');
+    late final SharedAccountRead shared;
+    shared = SharedAccountRead(
+      _beginUnsharedRequest(
+        'account.getCurrent',
+        payload: {
+          'schemaVersion': 1,
+          if (displayEnabled) 'restoreDisplayProgress': true,
+        },
+        consumerTimed: true,
+      ),
+      () {
+        _accountReads.remove(shared);
+        if (identical(_accountRead, shared)) _accountRead = null;
+      },
+      displayEnabled,
+    );
+    _accountReads.add(shared);
+    if (joinable) _accountRead = shared;
+    return shared;
+  }
 
   Future<BridgeEnvelope> request(
     String name, {
@@ -209,11 +280,7 @@ final class BridgeClientSession {
             displayProgress,
           );
     if (friendsRead != null) {
-      LoadingMetrics.current?.observe(
-        name,
-        friendsRead.future,
-        transport: false,
-      );
+      _observeRequestConsumer(name, friendsRead);
       return friendsRead;
     }
     // Only coalesce identical in-flight snapshots. Do not cache credentials,
@@ -225,34 +292,15 @@ final class BridgeClientSession {
         payload.length == 1 &&
         payload['schemaVersion'] is int &&
         payload['schemaVersion'] == 1) {
-      var shared = _accountRead;
-      if (shared == null) {
-        late final SharedAccountRead created;
-        created = SharedAccountRead(
-          _beginUnsharedRequest(
-            name,
-            payload: {
-              ...payload,
-              if (onAccountRestoreDisplay != null &&
-                  _hostCapabilities.contains('account.restoreDisplay'))
-                'restoreDisplayProgress': true,
-            },
-            consumerTimed: true,
-          ),
-          () {
-            if (identical(_accountRead, created)) _accountRead = null;
-          },
-          onAccountRestoreDisplay != null &&
-              _hostCapabilities.contains('account.restoreDisplay'),
-        );
-        _accountRead = shared = created;
-      }
+      final shared =
+          _pendingAccountRead ??
+          _startSharedAccountRead(onAccountRestoreDisplay != null);
       final operation = shared.subscribe(
         timeout ?? _requestTimeout,
         onAccountRestoreDisplay,
         onAccountRestoreResponse,
       );
-      LoadingMetrics.current?.observe(name, operation.future, transport: false);
+      _observeRequestConsumer(name, operation);
       return operation;
     }
     // An account operation is an ordering boundary, even before its generation
@@ -262,7 +310,8 @@ final class BridgeClientSession {
     if (name.startsWith('account.') &&
         name != 'account.offlineData.read' &&
         name != 'account.scmRouteRead' &&
-        name != 'account.scmRouteSave') {
+        name != 'account.scmRouteSave' &&
+        name != 'account.scmRouteRedetect') {
       retired = _accountRead;
       _accountRead = null;
     }
@@ -278,8 +327,16 @@ final class BridgeClientSession {
     } finally {
       retired?.clearDisplay();
     }
-    LoadingMetrics.current?.observe(name, operation.future, transport: false);
+    _observeRequestConsumer(name, operation);
     return operation;
+  }
+
+  void _observeRequestConsumer(String name, BridgeRequestOperation operation) {
+    try {
+      LoadingMetrics.current?.observe(name, operation.future, transport: false);
+    } catch (_) {
+      // Best-effort diagnostics must preserve the dispatched operation.
+    }
   }
 
   BridgeRequestOperation _beginUnsharedRequest(
@@ -372,17 +429,32 @@ final class BridgeClientSession {
     }
   }
 
-  Future<void> close() => _closing ??= _close();
+  Future<void> close() {
+    if (_closing case final closing?) return closing;
+    final completion = Completer<void>();
+    // A close listener can call close again during _markClosed.
+    _closing = completion.future;
+    completion.complete(_close());
+    return completion.future;
+  }
 
   Future<void> _close() async {
-    _closed = true;
-    _generationObservers.clear();
+    _markClosed();
     _failPending(const BridgeDisconnectedException());
     await (_networkExit ??= _pauseConnectionModeNetwork());
     await _subscription.cancel();
     await _connection.close();
     await _events.close();
     await _capabilitiesChanged.close();
+  }
+
+  void _markClosed() {
+    if (_closed) return;
+    _closed = true;
+    _generationObservers.clear();
+    _hostCapabilityChanges.dispose();
+    _closedChanged.value = true;
+    _closedChanged.dispose();
   }
 
   Future<void> _pauseConnectionModeNetwork() =>
@@ -470,6 +542,10 @@ final class BridgeClientSession {
     if (pending == null) {
       return;
     }
+    if (envelope.payload['state'] case final String state
+        when pending.name == 'account.getCurrent' && envelope.status == 'ok') {
+      ActivityProtocol.of(this).observeAccount(state);
+    }
     _friendsReads.completed(pending.name, envelope);
     if (_accountRead?.operation.correlationId == correlationId) {
       final retired = _accountRead;
@@ -487,6 +563,28 @@ final class BridgeClientSession {
       );
       return;
     }
+    if (activityResponseMethod(pending.name)) {
+      final protocol = ActivityProtocol.of(this);
+      if (!protocol.acceptConnection(
+        envelope.payload['connectionGeneration'],
+        affectsRead: true,
+      )) {
+        pending.completion.completeError(
+          const BridgeClientException('activities.staleScope'),
+          StackTrace.current,
+        );
+        return;
+      }
+      final code = envelope.error?.code;
+      if (code != null) protocol.rememberBlock(code);
+      if (envelope.status == 'ok' &&
+          pending.name == 'organizationActivities.read' &&
+          envelope.payload['schemaVersion'] == 1 &&
+          envelope.payload['organizations'] is List &&
+          envelope.payload['complete'] is bool) {
+        protocol.block.value = null;
+      }
+    }
     switch (envelope.status) {
       case 'ok':
         pending.completion.complete(envelope);
@@ -501,6 +599,22 @@ final class BridgeClientSession {
           BridgeRemoteException(
             error?.code ?? 'bridge.invalid_envelope',
             retryable: error?.retryable ?? false,
+            localPreferencesMessage:
+                pending.name == 'applicationPreferences.get'
+                ? error?.message
+                : null,
+            personalProfileField:
+                pending.name == 'personalProfile.updatePresentation' &&
+                    error?.code == 'personalProfile.field_lossy' &&
+                    envelope.payload['field'] is String
+                ? envelope.payload['field'] as String
+                : null,
+            // D434: a rate-limited lobby call carries retryAfterSeconds too.
+            activityDetails:
+                activityResponseMethod(pending.name) ||
+                    pending.name.startsWith('roomLobby.')
+                ? envelope.payload
+                : const {},
           ),
           StackTrace.current,
         );
@@ -515,17 +629,33 @@ final class BridgeClientSession {
     if (envelope.sessionGeneration != _activeGeneration) {
       return;
     }
+    if ((envelope.name == activityConnectionEvent ||
+            envelope.name == 'organizationActivities.invalidated') &&
+        !ActivityProtocol.of(this)
+            .acceptsConnection(envelope.payload['connectionGeneration'])) {
+      return;
+    }
     final sequence = envelope.sequence ?? -1;
     if (sequence <= _highestEventSequence) {
       return;
     }
     _highestEventSequence = sequence;
+    if (envelope.name == activityConnectionEvent ||
+        envelope.name == 'organizationActivities.invalidated') {
+      ActivityProtocol.of(this).acceptConnection(
+        envelope.payload['connectionGeneration'],
+        affectsRead: envelope.name != activityConnectionEvent,
+      );
+    }
     _friendsReads.event(envelope.name);
     if (envelope.name == 'account.changed' ||
         envelope.name == 'bootstrap.invalidated') {
       final retired = _accountRead;
       _accountRead = null;
       retired?.clearDisplay();
+      if (envelope.name == 'account.changed') {
+        ActivityProtocol.of(this).accountChanged();
+      }
     }
     if (envelope.name == 'account.restoreDisplay') {
       final root = _pending[envelope.payload['rootCorrelationId']];
@@ -556,7 +686,7 @@ final class BridgeClientSession {
     if (_closed) {
       return;
     }
-    _closed = true;
+    _markClosed();
     unawaited(_networkExit ??= _pauseConnectionModeNetwork());
     _failPending(
       error is BridgeClientException
@@ -596,7 +726,6 @@ final class BridgeClientSession {
 }
 
 abstract final class BridgeRequestPolicy {
-
   static void requireAccountContext(
     String requestName,
     BridgeAccountContext? context,

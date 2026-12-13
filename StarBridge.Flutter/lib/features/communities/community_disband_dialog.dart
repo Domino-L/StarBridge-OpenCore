@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../common/social_read_activity.dart';
 
-import '../../design_system/controls/semantic_action_style.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
-import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import 'community_disband_controller.dart';
 import 'community_disband_copy.dart';
 import 'community_disband_port.dart';
@@ -88,129 +88,125 @@ class _CommunityDisbandDialogState extends State<CommunityDisbandDialog> {
   Widget build(BuildContext context) {
     final activity = model.loading ? _reading : _sending;
     final preview = model.preview;
+    final cancelLabel = t(
+      model.outcome == null && !model.invalidated ? 'cancel' : 'close',
+    );
     return PopScope(
       canPop: !model.sending,
-      child: AlertDialog(
-        title: Text(t('title')),
+      child: StarBridgeAlertDialog(
+        title: t('title'),
+        maxWidth: 520,
         content: SizedBox(
           width: 520,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (model.loading || model.sending)
-                  KeyedSubtree(
-                    key: ValueKey((model.loading, activity.revision)),
-                    child: SocialReadActivity(
-                      key: const ValueKey('disband-activity'),
-                      source: activity.source,
-                      opening: activity.opening,
-                      label: t(
-                        model.loading ? 'activityLoading' : 'activitySending',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (model.loading || model.sending)
+                KeyedSubtree(
+                  key: ValueKey((model.loading, activity.revision)),
+                  child: SocialReadActivity(
+                    key: const ValueKey('disband-activity'),
+                    source: activity.source,
+                    opening: activity.opening,
+                    label: t(
+                      model.loading ? 'activityLoading' : 'activitySending',
+                    ),
+                    height: 4,
+                  ),
+                ),
+              if (preview != null) ...[
+                Text(
+                  preview.name,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  t('members').replaceAll('{count}', '${preview.memberCount}'),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: context.tokens.colors.danger),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(t('consequence')),
+                ),
+                const SizedBox(height: 16),
+                if (preview.isExample)
+                  Text(t('example'))
+                else if (preview.scmRevalidation)
+                  Text(t('scmRevalidation'))
+                else ...[
+                  StarBridgeFieldFrame(
+                    builder: (_, focus) => TextField(
+                      key: const Key('community-disband-password'),
+                      focusNode: focus,
+                      controller: password,
+                      obscureText: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enabled: !model.sending,
+                      maxLength: 4096,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: t('password'),
+                        counterText: '',
                       ),
-                      height: 4,
+                      contextMenuBuilder: starBridgeTextContextMenu,
                     ),
                   ),
-                if (preview != null) ...[
+                  const SizedBox(height: 8),
                   Text(
-                    preview.name,
-                    style: Theme.of(context).textTheme.titleMedium,
+                    t('credential'),
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    t('members')
-                        .replaceAll('{count}', '${preview.memberCount}'),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: context.tokens.colors.danger),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(t('consequence')),
-                  ),
-                  const SizedBox(height: 16),
-                  if (preview.isExample)
-                    Text(t('example'))
-                  else if (preview.scmRevalidation)
-                    Text(t('scmRevalidation'))
-                  else ...[
-                    StarBridgeFieldFrame(
-                      builder: (_, focus) => TextField(
-                        key: const Key('community-disband-password'),
-                        focusNode: focus,
-                        controller: password,
-                        obscureText: true,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        enabled: !model.sending,
-                        maxLength: 4096,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          labelText: t('password'),
-                          counterText: '',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      t('credential'),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  if (!preview.canDisband) ...[
-                    const SizedBox(height: 12),
-                    Text(t('notAllowed')),
-                  ],
                 ],
-                if (model.error != null) ...[
+                if (!preview.canDisband) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    t(model.error!),
-                    style: TextStyle(color: context.tokens.colors.warning),
-                  ),
+                  Text(t('notAllowed')),
                 ],
               ],
-            ),
+              if (model.error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  t(model.error!),
+                  style: TextStyle(color: context.tokens.colors.warning),
+                ),
+              ],
+            ],
           ),
         ),
         actions: [
-          StarBridgeActionButton(
-            controlKey: const Key('community-disband-cancel'),
-            kind: StarBridgeActionKind.quiet,
-            onActivate: model.sending
-                ? null
-                : (source) => dismissStarBridgeDialog(
-                    context,
-                    source: source,
-                    result: false,
-                  ),
-            child: Text(
-              t(
-                model.outcome == null && !model.invalidated
-                    ? 'cancel'
-                    : 'close',
-              ),
+          if (model.sending)
+            StarBridgeDialogAction(
+              label: cancelLabel,
+              controlKey: const Key('community-disband-cancel'),
+              onActivate: null,
+            )
+          else
+            StarBridgeDialogAction.close(
+              label: cancelLabel,
+              controlKey: const Key('community-disband-cancel'),
+              result: false,
             ),
-          ),
           if (preview == null &&
               !model.invalidated &&
               model.outcome?.status != 'unknown')
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: t('reload'),
               controlKey: const Key('community-disband-reload'),
               kind: StarBridgeActionKind.quiet,
               onActivate: model.loading || model.sending
                   ? null
                   : (_) => model.load(),
-              child: Text(t('reload')),
             ),
           if (preview != null)
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: t('action'),
               controlKey: const Key('community-disband-confirm'),
-              kind: StarBridgeActionKind.primary,
-              tone: ActionTone.danger,
+              kind: StarBridgeActionKind.danger,
               onActivate:
                   model.canConfirm &&
                       (preview.isExample ||
@@ -218,7 +214,6 @@ class _CommunityDisbandDialogState extends State<CommunityDisbandDialog> {
                           password.text.trim().isNotEmpty)
                   ? (_) => _confirm()
                   : null,
-              child: Text(t('action')),
             ),
         ],
       ),

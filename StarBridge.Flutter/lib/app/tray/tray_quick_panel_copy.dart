@@ -25,6 +25,12 @@ const _copy = <String, (String, String, String)>{
   'overlay.opening': ('正在打开…', '正在開啟…', 'Opening…'),
   'cancelOpening': ('取消打开', '取消開啟', 'Cancel opening'),
   'overlay.unavailable': ('暂不可用', '暫不可用', 'Unavailable'),
+  // Short form: the tray row has no room for the settings card's full sentence.
+  'overlay.graphicsUnsupported': (
+    '显卡不支持游戏内浮层',
+    '顯示卡不支援遊戲內浮層',
+    'Graphics card not supported',
+  ),
   'scene': ('当前场景', '目前場景', 'Current scene'),
   'unknown': ('暂不可用', '暫不可用', 'Unavailable'),
   'enable': ('开启浮层', '開啟浮層', 'Enable overlay'),
@@ -33,6 +39,8 @@ const _copy = <String, (String, String, String)>{
   'settings': ('浮层设置', '浮層設定', 'Overlay settings'),
   'exit': ('完全退出', '完全結束', 'Quit StarBridge'),
   'close': ('关闭快捷面板', '關閉快捷面板', 'Close quick panel'),
+  // 0.7.4 TODO 24 (tray B quick card).
+  'now.open': ('去看', '去看', 'View'),
   'busy': ('正在处理…', '正在處理…', 'Working…'),
   'failed': (
     '未能完成操作，请重试。',

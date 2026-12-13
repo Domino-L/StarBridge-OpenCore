@@ -4,9 +4,9 @@ using StarBridge.HostRuntime.Presence;
 
 namespace StarBridge.HostRuntime.Onboarding;
 
-// Native retains this read-only selection, not an individual device runtime.
-// The root still owns draining/replacement; absence is not an account fallback.
-internal sealed class LocalOverlaySourceBinding(Func<LocalOverlaySourceRuntime?> current) : IInformationOverlayLocalSource
+// Native retains this read-only selection. The mode owner outlives retired local readers.
+internal sealed class LocalOverlaySourceBinding(Func<LocalOverlaySourceRuntime?> current,
+    Func<(bool Active, long Generation)> localMode) : IInformationOverlayLocalSource
 {
     public InformationOverlayLocalSourceFrame? Capture()
     {
@@ -14,11 +14,16 @@ internal sealed class LocalOverlaySourceBinding(Func<LocalOverlaySourceRuntime?>
         {
             var owner = current();
             if (owner is null) return InformationOverlayLocalSourceFrame.Unavailable;
+            bool OwnerCurrent() => ReferenceEquals(owner, current());
+            var mode = localMode();
+            bool Current() => OwnerCurrent() && localMode() == mode;
+            if (mode.Generation < 0) return InformationOverlayLocalSourceFrame.Unavailable;
+            // The local reader is already retired when the online handoff commits.
+            if (!mode.Active)
+                return Current() ? null : InformationOverlayLocalSourceFrame.Unavailable;
+
             var frame = owner.Capture();
-            bool Current() => ReferenceEquals(owner, current());
-            if (!Current()) return InformationOverlayLocalSourceFrame.Unavailable;
-            // Null is allowed only when that same owner confirmed non-local mode.
-            return frame?.RestrictTo(Current);
+            return frame is not null && Current() ? frame.RestrictTo(Current) : InformationOverlayLocalSourceFrame.Unavailable;
         }
         catch { return InformationOverlayLocalSourceFrame.Unavailable; }
     }

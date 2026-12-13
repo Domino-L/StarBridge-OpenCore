@@ -281,6 +281,17 @@ void main() {
     expect(image.kind, RemoteImageResourceKind.avatar);
     expect(client.asked, hasLength(1));
     expect(find.text('H7'), findsOneWidget, reason: 'initials underneath');
+    // Avatars are never round (user 11-20): the sheet uses the hall's
+    // rounded square with radius 6, not a circle.
+    final avatar = find.byKey(const ValueKey('market-trade-counterparty-avatar'));
+    expect(
+      find.ancestor(of: avatar, matching: find.byType(ClipOval)),
+      findsNothing,
+    );
+    final clip = tester.widget<ClipRRect>(
+      find.ancestor(of: avatar, matching: find.byType(ClipRRect)).first,
+    );
+    expect(clip.borderRadius, BorderRadius.circular(6));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 11));

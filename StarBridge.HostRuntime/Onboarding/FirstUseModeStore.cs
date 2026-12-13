@@ -16,11 +16,19 @@ internal sealed record FirstUseModeChoice(
     internal bool BlocksAutomaticAccountStartup => Phase is not ("unchosen" or "online");
 }
 
-internal sealed partial class FirstUseModeStore(string root, TimeProvider? time = null)
+internal sealed record FirstUseFutureClockObservation(FirstUseModeChoice Choice, string BytesHash);
+
+internal sealed partial class FirstUseModeStore(string root, TimeProvider? time = null,
+    FirstUseFutureClockObservation? startupClockUnavailable = null)
 {
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "first-use-mode-v1");
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private string StatePath => Path.Combine(_directory, "state.bin");
+    // Outside the tree: Windows cannot rename a directory containing an open
+    // FileShare.None lease. Every writer and quarantine holds this lease first.
+    private string MutationLockPath => _directory + ".lock";
+    private volatile bool _futureStateUnavailable;
+    internal FirstUseFutureClockObservation? FutureClockChoice { get; private set; }
     private const int MaximumBytes = 8192;
     private volatile bool _unwrittenOriginalOwner;
     private volatile string? _ownedTemporary;
@@ -33,13 +41,30 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
     internal FirstUseModeChoice Read() => ReadCore(_unwrittenOriginalOwner, _ownedTemporary);
     internal bool SetupCompleted => new FirstUseCompletionStore(root).Read() is not null;
 
+    // The initial decrypted choice supplies identity/revision; exact protected
+    // bytes prove it is still that record. Do not consult the clock again while
+    // configuration is resolving, even when a replacement is detected.
+    internal bool MatchesStartupClockObservation(FirstUseFutureClockObservation observation)
+    {
+        try
+        {
+            Safe(StatePath);
+            using var source = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (source.Length is <= 0 or > MaximumBytes) return false;
+            var encrypted = new byte[(int)source.Length];
+            source.ReadExactly(encrypted);
+            return source.ReadByte() == -1 && Convert.ToHexString(SHA256.HashData(encrypted)) == observation.BytesHash;
+        }
+        catch (Exception error) when (StorageError(error)) { return false; }
+    }
+
     // Only the original runtime that actually observed no tree may retain its
     // no-choice observation across a failed initial write. A cold runtime must
-    // always perform the strict read, even if it finds only a leftover lock.
+    // perform the strict read unless quarantine history permits write leftovers.
     internal FirstUseModeChoice ReadForInitialization()
     {
         var value = ReadCore(false, null);
-        _unwrittenOriginalOwner = value == FirstUseModeChoice.Unchosen;
+        _unwrittenOriginalOwner = value == FirstUseModeChoice.Unchosen && !_futureStateUnavailable;
         return value;
     }
 
@@ -49,14 +74,18 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
     private FirstUseModeChoice ReadCore(bool freshWriter, string? ownedTemporary)
     {
         Interlocked.Increment(ref _reads);
+        var content = false;
         try
         {
+            _futureStateUnavailable = false;
+            FutureClockChoice = null;
             Safe(StatePath);
             FileStream file;
             try { file = new(StatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
             catch (FileNotFoundException) { return Missing(freshWriter, ownedTemporary); }
             catch (DirectoryNotFoundException) { return Missing(freshWriter, ownedTemporary); }
             using var source = file;
+            content = true;
             if (source.Length is <= 0 or > MaximumBytes) throw new InvalidDataException();
             var encrypted = new byte[(int)source.Length]; source.ReadExactly(encrypted);
             if (source.ReadByte() != -1) throw new InvalidDataException();
@@ -67,21 +96,45 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
                 using var json = JsonDocument.Parse(clear, new JsonDocumentOptions { MaxDepth = 4 });
                 Unique(json.RootElement);
                 var data = JsonSerializer.Deserialize<Document>(clear, Json);
-                if (data is null || data.SchemaVersion != 1 || data.Value is null) throw new InvalidDataException();
-                Validate(data.Value);
+                if (data is not null && data.SchemaVersion != 1)
+                    throw new LocalFirstUseException("firstUse.mode_read_failed") { UnreadableModeReason = "schema" };
+                if (data is null || data.Value is null) throw new InvalidDataException();
+                Validate(data.Value, allowFutureClock: true);
                 _unwrittenOriginalOwner = false;
+                var observation = new FirstUseFutureClockObservation(data.Value, Convert.ToHexString(SHA256.HashData(encrypted)));
+                if (observation == startupClockUnavailable || data.Value.SavedAt > _time.GetUtcNow())
+                {
+                    // A clock rollback supplies no usable intent. Expose the
+                    // existing signed-out recovery path without moving evidence.
+                    // Carry only the exact startup observation into the owner;
+                    // a replacement state still undergoes normal validation.
+                    _futureStateUnavailable = true;
+                    FutureClockChoice = observation;
+                    return FirstUseModeChoice.Unchosen;
+                }
                 return data.Value;
             }
             finally { CryptographicOperations.ZeroMemory(clear); }
         }
         catch (Exception error) when (StorageError(error))
-        { throw new LocalFirstUseException("firstUse.mode_read_failed"); }
+        {
+            throw new LocalFirstUseException("firstUse.mode_read_failed")
+            {
+                UnreadableModeReason = content ? error switch
+                {
+                    CryptographicException => "decrypt",
+                    InvalidDataException or JsonException => "format",
+                    _ => null
+                } : null
+            };
+        }
     }
 
     // The absent tree is the existing-user/no-choice case. An existing tree
     // without its state is unknown, not permission to restore authentication.
     // Only a writer that observed the tree absent before creating it may read
-    // its own initial lock/temp as an empty state. This receipt is not persisted.
+    // its own initial lock/temp as an empty state. Quarantine history additionally
+    // permits this store's interrupted recovery writes across cold starts.
     private FirstUseModeChoice Missing(bool freshWriter, string? ownedTemporary)
     {
         Safe(_directory);
@@ -92,17 +145,44 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
         }
         catch (FileNotFoundException) { return AbsentTree(freshWriter); }
         catch (DirectoryNotFoundException) { return AbsentTree(freshWriter); }
-        if (!freshWriter || Directory.EnumerateFileSystemEntries(_directory).Any(path =>
-            !string.Equals(path, StatePath + ".lock", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(path, ownedTemporary, StringComparison.OrdinalIgnoreCase)))
+        var entries = Directory.EnumerateFileSystemEntries(_directory).ToArray();
+        if (freshWriter && entries.All(path =>
+            string.Equals(path, StatePath + ".lock", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(path, ownedTemporary, StringComparison.OrdinalIgnoreCase)))
+            return FirstUseModeChoice.Unchosen;
+        if (!HasUnreadableHistory || entries.Any(path => !IsRecoveryWriteLeftover(path)))
             throw new InvalidDataException();
         return FirstUseModeChoice.Unchosen;
+    }
+
+    private bool IsRecoveryWriteLeftover(string path)
+    {
+        Safe(path);
+        if (File.GetAttributes(path).HasFlag(FileAttributes.Directory)) return false;
+        if (string.Equals(path, StatePath + ".lock", StringComparison.OrdinalIgnoreCase)) return true;
+        // SaveCore generates exactly 32 lowercase hexadecimal characters + .tmp.
+        var name = Path.GetFileName(path);
+        return name.Length == 36 && name.EndsWith(".tmp", StringComparison.Ordinal) &&
+            name[..32].All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
     }
 
     // The caller must first persist localPending, then obtain actual retirement
     // receipts before local. A saved choice alone never acknowledges that work.
     internal FirstUseModeChoice Save(long revision, string operationId, string phase, Func<bool> current)
         => SaveCore(revision, operationId, phase, current);
+
+    internal static void MigrateRetainedOfflineAtStartup(string root)
+    {
+        var store = new FirstUseModeStore(root);
+        try { store.MigrateRetainedOffline(store.Read()); }
+        catch (LocalFirstUseException) { /* Keep unreadable or concurrently changed intent fail-closed. */ }
+    }
+
+    private FirstUseModeChoice MigrateRetainedOffline(FirstUseModeChoice choice) =>
+        choice.Phase == "offline"
+            ? SaveCore(choice.Revision, Guid.NewGuid().ToString("N"), "online", () => Read() == choice,
+                migratingOffline: true)
+            : choice;
 
     internal FirstUseModeChoice CompleteOnline(FirstUseModeRuntime.OnlineCommit commit) =>
         SaveCore(commit.Pending.Revision, commit.OperationId, "online", commit.IsCurrent,
@@ -113,8 +193,8 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
             finalCommit: transition.WriteAndAdopt);
 
     internal FirstUseModeChoice CompleteOffline(FirstUseModeRuntime.OfflineTransition transition) =>
-        SaveCore(transition.Pending!.Revision, Guid.NewGuid().ToString("N"), "offline", transition.CompleteCurrent,
-            finalCommit: transition.WriteAndAdopt);
+        SaveCore(transition.Pending!.Revision, Guid.NewGuid().ToString("N"), transition.SignOut ? "local" : "offline", transition.CompleteCurrent,
+            finalCommit: transition.WriteAndAdopt, signedOutFromOffline: transition.SignOut);
 
     internal FirstUseModeChoice BeginRootOffline(FirstUseModeRuntime.RootOfflineTransition transition) =>
         SaveCore(transition.Online.Revision, transition.OperationId, "offlinePending", transition.BeginCurrent,
@@ -128,14 +208,15 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
     // cannot turn an arbitrary onlinePending choice into a completed local mode.
     private FirstUseModeChoice SaveCore(long revision, string operationId, string phase, Func<bool> current,
         Action<FirstUseModeChoice>? beforeCommit = null, bool returningFromOnline = false,
-        Action<FirstUseModeChoice, Action>? finalCommit = null, bool ordinaryOffline = false)
+        Action<FirstUseModeChoice, Action>? finalCommit = null, bool ordinaryOffline = false, bool signedOutFromOffline = false, bool migratingOffline = false,
+        bool recoveredSignIn = false, bool coldSignOut = false)
     {
         if (revision < 0 || revision >= long.MaxValue - 1 || !LocalFirstUseValidation.Id(operationId) ||
             phase is not ("localPending" or "local" or "onlinePending" or "online" or "offlinePending" or "offline"))
             throw new LocalFirstUseException("firstUse.invalid_request");
         // Impossible receipt-less requests must not leave a directory/lock that
         // a later cold read correctly considers ambiguous prior-use evidence.
-        if ((phase is "online" or "offlinePending") && finalCommit is null ||
+        if ((phase is "online" or "offlinePending") && finalCommit is null && !migratingOffline ||
             phase == "offline" && finalCommit is null && !returningFromOnline ||
             phase == "local" && revision == 0)
         {
@@ -149,6 +230,9 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
         try
         {
             Safe(StatePath); Safe(StatePath + ".lock");
+            Safe(MutationLockPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(_directory)!);
+            using var mutation = new FileStream(MutationLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             if (!current()) throw new LocalFirstUseException("firstUse.context_changed");
             if (!_unwrittenOriginalOwner && !Directory.Exists(_directory))
             {
@@ -160,10 +244,14 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
             Safe(StatePath + ".lock");
             using var lease = new FileStream(StatePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             var old = ReadCore(freshWriter, null);
+            if (_futureStateUnavailable) throw new LocalFirstUseException("firstUse.mode_write_failed");
             if (old.Revision != revision || old.OperationId == operationId)
                 throw new LocalFirstUseException("firstUse.revision_conflict");
-            if (phase == "local" && old.Phase != "localPending" && !(returningFromOnline && old.Phase == "onlinePending") ||
-                phase == "online" && (old.Phase != "onlinePending" || finalCommit is null) ||
+            if (phase == "local" && old.Phase != "localPending" && !(returningFromOnline && old.Phase == "onlinePending") &&
+                    !(signedOutFromOffline && old.Phase == "offlinePending" && finalCommit is not null) &&
+                    !(coldSignOut && old.Phase == "offlinePending" && finalCommit is null) ||
+                phase == "online" && (migratingOffline ? old.Phase != "offline" :
+                    !(old.Phase == "onlinePending" || recoveredSignIn && old.Phase == "unchosen") || finalCommit is null) ||
                 phase == "offlinePending" && (!(old.Phase == "online" || ordinaryOffline && old.Phase == "unchosen") || finalCommit is null) ||
                 phase == "offline" && !(returningFromOnline && old.Phase == "onlinePending" &&
                     ReadOnlineOrigin() is { Local.Phase: "offline" } origin && origin.IsFor(old)) &&
@@ -192,6 +280,7 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
                 if (old.Revision == 0) File.Move(temporary, StatePath);
                 else File.Replace(temporary, StatePath, null);
                 _unwrittenOriginalOwner = false;
+                ConsumeUnreadableHistory();
             }
             if (finalCommit is null) Write();
             else finalCommit(next, Write);
@@ -207,11 +296,11 @@ internal sealed partial class FirstUseModeStore(string root, TimeProvider? time 
         }
     }
 
-    private void Validate(FirstUseModeChoice value)
+    private void Validate(FirstUseModeChoice value, bool allowFutureClock = false)
     {
         if (value.Revision <= 0 || value.Revision >= long.MaxValue || !LocalFirstUseValidation.Id(value.OperationId) ||
             value.SavedAt is null || value.SavedAt.Value.Offset != TimeSpan.Zero ||
-            value.SavedAt < DateTimeOffset.UnixEpoch || value.SavedAt > _time.GetUtcNow() ||
+            value.SavedAt < DateTimeOffset.UnixEpoch || !allowFutureClock && value.SavedAt > _time.GetUtcNow() ||
             value.Phase is not ("localPending" or "local" or "onlinePending" or "online" or "offlinePending" or "offline"))
             throw new InvalidDataException();
     }

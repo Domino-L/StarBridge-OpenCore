@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 import '../../features/settings/help_support_action.dart';
 import '../../features/settings/help_support_waiting.dart';
 import 'third_party_license_copy.dart';
@@ -176,16 +177,13 @@ class _DetailsState extends State<ThirdPartyLicenseDetails> {
           elevation: 4,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 600),
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context)
-                  .copyWith(scrollbars: false),
-              child: Scrollbar(
-                child: ListView(
-                  primary: true,
-                  padding: padding,
-                  children: children,
-                ),
+            // The scrollbar lane takes part of the end padding (D319/D339).
+            child: ListView(
+              primary: true,
+              padding: padding.copyWith(
+                right: padding.right - StarBridgeEdgeScroll.laneOf(context),
               ),
+              children: children,
             ),
           ),
         ),

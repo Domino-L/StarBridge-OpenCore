@@ -5,7 +5,7 @@ internal static partial class AccountSessionRestoreTests
 {
     internal static async Task CredentialRace()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new RaceVault();
         var key = options.AuthorityId + ":subject-1";
         vault.SaveRefreshToken(key, "synthetic-refresh");

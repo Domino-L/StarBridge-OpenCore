@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace StarBridge.Core.Overlay;
 
@@ -10,10 +11,28 @@ public sealed record OverlayAppearanceOptions
     public const int MaximumBytes = 16 * 1024;
     public static OverlayAppearanceOptions Empty { get; } = new("{\"schemaVersion\":1,\"profiles\":{}}");
     public string Json { get; }
-    private OverlayAppearanceOptions(string json) => Json = json;
+    public NightfallVisorOptions Nightfall { get; }
+    private OverlayAppearanceOptions(string json)
+    {
+        Json = json;
+        Nightfall = NightfallVisorOptions.Read(Profile(NightfallVisorOptions.ProfileId));
+    }
     public JsonElement ToElement() => JsonSerializer.Deserialize<JsonElement>(Json);
     public JsonElement? Profile(string id) => ToElement().GetProperty("profiles").TryGetProperty(id, out var profile)
         ? profile : null;
+
+    public OverlayAppearanceOptions NormalizeNightfall()
+    {
+        if (Profile(NightfallVisorOptions.ProfileId) is not { } profile || profile.GetProperty("version").GetInt32() != 1)
+            return this;
+        var values = profile.GetProperty("values");
+        if (!values.TryGetProperty("lettering", out var lettering) ||
+            lettering.ValueKind == JsonValueKind.String && lettering.GetString() == Nightfall.Lettering)
+            return this;
+        var root = JsonNode.Parse(Json)!;
+        root["profiles"]![NightfallVisorOptions.ProfileId]!["values"]!["lettering"] = Nightfall.Lettering;
+        return Parse(root.ToJsonString());
+    }
 
     public static OverlayAppearanceOptions Parse(string json)
     {

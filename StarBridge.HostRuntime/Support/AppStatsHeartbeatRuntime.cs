@@ -7,11 +7,11 @@ using StarBridge.HostRuntime.Overlay;
 
 namespace StarBridge.HostRuntime.Support;
 
-/// <summary>App-wide usage heartbeat; visibility controls aggregate online counting only.</summary>
+/// <summary>Usage heartbeat admitted only by a signed-in account's sharing scope.</summary>
 public sealed class AppStatsHeartbeatRuntime : IDisposable
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
-    private readonly Uri? _origin;
+    internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
+    private readonly Func<Uri?> _readOrigin;
     private readonly IInformationOverlayUsageMeter? _meter;
     private readonly DeviceNetworkAdmission _network;
     private readonly Func<PlayerPresenceVisibilityMode> _visibility;
@@ -28,17 +28,27 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
     // Drop the first mixed interval after a rejected/cancelled/offline sample.
     private bool _sampleAllowed = true;
     private object? _sampleEpoch;
+    // Non-null only for a current signed-in session whose sharing policy allows
+    // statistics; production supplies AccountBridgeRuntime.AppStatsHeartbeatScope.
+    private readonly Func<long?> _usageScope;
+    private long? _pendingScope;
     private readonly RelayCapability _capability;
     private DateTimeOffset _v2RetryAtUtc;
     private int _busy;
     private int _disposed;
+    // Deterministic timer dispatch for tests only; production leaves this unset.
+    internal Func<Func<Task>, Task>? ScheduleHeartbeat { get; set; }
+    // The production account owner supplies cancellation for the captured
+    // generation. This also fences a logout racing scope capture and SendAsync.
+    internal Func<long, CancellationToken>? AccountCancellation { get; init; }
 
     public AppStatsHeartbeatRuntime(Uri? origin, IInformationOverlayUsageMeter? meter,
         DeviceNetworkAdmission network, string? version, TimeProvider timeProvider, string dataRoot,
         HttpMessageHandler? handler = null, Action<string>? diagnostic = null,
-        Func<PlayerPresenceVisibilityMode>? visibility = null, RelayCapability? capability = null)
+        Func<PlayerPresenceVisibilityMode>? visibility = null, RelayCapability? capability = null, Func<Uri?>? readOrigin = null, Func<long?>? usageScope = null)
     {
-        _origin = origin;
+        _readOrigin = readOrigin ?? (() => origin);
+        _usageScope = usageScope ?? (() => null);
         _capability = capability ?? new RelayCapability();
         _meter = meter;
         _network = network;
@@ -52,7 +62,7 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
         RelayClientVersion.Apply(_client);
         _stopToken = _stop.Token;
         // Busy ticks are skipped; the meter is drained by the next admitted tick.
-        _timer = _time.CreateTimer(state => { _ = Task.Run(HeartbeatAsync); }, null, Interval, Interval);
+        _timer = _time.CreateTimer(state => { _ = ScheduleHeartbeat?.Invoke(HeartbeatAsync) ?? Task.Run(HeartbeatAsync); }, null, Interval, Interval);
     }
 
     private bool CountOnline() => PlayerPresence.DecideSharing(
@@ -71,14 +81,35 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
             var seconds = Math.Clamp(_meter?.TakeOpenSeconds() ?? 0, 0, 300);
             var includeSample = _sampleAllowed;
             _sampleAllowed = false;
-            if (_origin is null) return;
+            // Null means no signed-in sharing authority, even when public HTTP
+            // is admitted for sign-in, route discovery or update checks.
+            var scope = _usageScope();
+            if (scope is null)
+            {
+                _pending = previousPending = 0;
+                _pendingScope = null;
+                _sampleEpoch = null;
+                return;
+            }
+            var accountCancellation = AccountCancellation?.Invoke(scope.Value) ?? CancellationToken.None;
+            accountCancellation.ThrowIfCancellationRequested();
             using var work = _network.Enter(_stopToken);
             if (work is null) return;
-            includeSample &= _sampleEpoch is not null && ReferenceEquals(_sampleEpoch, work.Epoch);
+            work.RequireCurrent();
+            var origin = _readOrigin();
+            if (origin is null) return;
+            var sameScope = scope == _pendingScope;
+            var sameEpoch = ReferenceEquals(_sampleEpoch, work.Epoch);
+            includeSample &= sameEpoch && sameScope;
+            if (!sameScope)
+            {
+                previousPending = _pending = 0;
+                _pendingScope = scope;
+            }
             _sampleEpoch = work.Epoch;
             _sampleAllowed = true;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10), _time);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stopToken, work.Token, timeout.Token);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stopToken, work.Token, timeout.Token, accountCancellation);
             var countOnline = CountOnline();
             var now = _time.GetUtcNow();
             var useV2 = now >= _v2RetryAtUtc;
@@ -89,7 +120,7 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
             deadline.Token.ThrowIfCancellationRequested();
             work.RequireCurrent();
             sending = true;
-            using var modern = useV2 ? await SendHeartbeatAsync(2, delta, countOnline, deadline.Token)
+            using var modern = useV2 ? await SendHeartbeatAsync(origin, 2, delta, countOnline, scope.Value, deadline.Token)
                 .ConfigureAwait(false) : null;
             deadline.Token.ThrowIfCancellationRequested();
             work.RequireCurrent();
@@ -105,7 +136,7 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
                 _pending = previousPending;
                 return;
             }
-            using var legacy = !useV2 ? await SendHeartbeatAsync(1, delta, true, deadline.Token)
+            using var legacy = !useV2 ? await SendHeartbeatAsync(origin, 1, delta, true, scope.Value, deadline.Token)
                 .ConfigureAwait(false) : null;
             var response = legacy ?? modern!;
             deadline.Token.ThrowIfCancellationRequested();
@@ -145,10 +176,12 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
         finally { Volatile.Write(ref _busy, 0); }
     }
 
-    private async Task<HttpResponseMessage> SendHeartbeatAsync(int protocol, long delta, bool countOnline,
-        CancellationToken token)
+    private async Task<HttpResponseMessage> SendHeartbeatAsync(Uri origin, int protocol, long delta, bool countOnline,
+        long scope, CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_origin!,
+        // Recheck for logout/privacy withdrawal, including between v2 and v1.
+        if (_usageScope() != scope) throw new OperationCanceledException(token);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin,
             protocol == 2 ? "api/app-stats/v2/heartbeat" : "api/app-stats/heartbeat"))
         {
             Content = JsonContent.Create(new

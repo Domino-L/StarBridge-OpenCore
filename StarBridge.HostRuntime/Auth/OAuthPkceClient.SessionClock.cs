@@ -10,6 +10,10 @@ public sealed partial class OAuthPkceClient
 
     internal DateTimeOffset SessionNow => SessionClock.GetUtcNow();
 
+    internal bool IsResourceSessionRejected(Guid version) =>
+        Volatile.Read(ref _currentSession) is { ExpiresAt: var expires } current &&
+        current.CredentialVersion == version && expires == DateTimeOffset.MinValue;
+
     // A resource caller may hold an older metadata copy. Check the installed
     // session too: a rejected access token can be expired without a version
     // change while its refresh is pending. This performs no authorization.

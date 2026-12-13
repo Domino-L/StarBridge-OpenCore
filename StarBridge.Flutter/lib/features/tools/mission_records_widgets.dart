@@ -6,6 +6,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import 'tools_style.dart';
@@ -232,8 +233,9 @@ class MissionRecordsImport extends StatelessWidget {
                   style: TextStyle(color: context.tokens.colors.textSecondary),
                 ),
                 if (controller.error == 'readError')
-                  TextButton(
-                    onPressed: controller.load,
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.quiet,
+                    onActivate: (_) => controller.load(),
                     child: Text(t('retry')),
                   ),
               ],
@@ -312,10 +314,10 @@ class _MissionScanDialogState extends State<_MissionScanDialog> {
           onPopInvokedWithResult: (popped, _) {
             if (!popped) unawaited(c.cancelImport());
           },
-          child: AlertDialog(
+          child: StarBridgeAlertDialog(
             key: const Key('mission-record-scan'),
             scrollable: true,
-            title: Text(t('import')),
+            title: t('import'),
             content: SizedBox(
               width: 440,
               child: Column(
@@ -342,11 +344,11 @@ class _MissionScanDialogState extends State<_MissionScanDialog> {
               ),
             ),
             actions: [
-              StarBridgeActionButton(
+              StarBridgeDialogAction(
+                label: t(c.cancelling ? 'cancelling' : 'cancel'),
                 kind: StarBridgeActionKind.quiet,
                 controlKey: const Key('mission-record-cancel'),
                 onActivate: c.cancelling ? null : (_) => c.cancelImport(),
-                child: Text(t(c.cancelling ? 'cancelling' : 'cancel')),
               ),
             ],
           ),

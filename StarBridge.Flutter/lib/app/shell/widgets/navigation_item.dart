@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../../design_system/icons/starbridge_icon.dart';
 import '../../../design_system/tokens/starbridge_tokens.dart';
@@ -10,6 +11,7 @@ import '../shell_layout_mode.dart';
 import 'attention_badge.dart';
 import 'attention_detail_hover.dart';
 import 'navigation_prefetch.dart';
+import 'navigation_width_motion.dart';
 import '../../../design_system/components/coming_soon.dart';
 
 class ShellNavigationItem extends StatelessWidget {
@@ -23,6 +25,7 @@ class ShellNavigationItem extends StatelessWidget {
     required this.onNext,
     this.focusNode,
     this.sharedSelection = false,
+    this.instantSelection = false,
     super.key,
   });
 
@@ -36,6 +39,10 @@ class ShellNavigationItem extends StatelessWidget {
   final FocusNode? focusNode;
   final bool sharedSelection;
 
+  /// The selection came from the keyboard: colours change at once, as the
+  /// indicator does.
+  final bool instantSelection;
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
@@ -46,63 +53,12 @@ class ShellNavigationItem extends StatelessWidget {
     final accessibleLabel = comingSoon
         ? '$label，${strings.text('deferredFeature.title')}'
         : label;
-    final icon = StarBridgeIcon(
-      descriptor.icon,
-      size: tokens.icons.medium,
-      color: selected ? tokens.colors.accent : tokens.colors.textSecondary,
-    );
     final count = descriptor.attentionCount;
     final detail = descriptor.attentionDetail;
-    Widget content(int value) => SizedBox(
-      width: double.infinity,
-      height: tokens.density.navigationItemHeight,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: mode == ShellLayoutMode.iconOnly
-              ? tokens.space.xxs
-              : tokens.space.sm,
-        ),
-        child: mode == ShellLayoutMode.iconOnly
-            ? Stack(
-                alignment: Alignment.center,
-                children: [
-                  Center(child: icon),
-                  if (value > 0)
-                    Positioned(
-                      top: 0,
-                      right: 0,
-                      child: IgnorePointer(child: AttentionCount(count: value)),
-                    ),
-                ],
-              )
-            : Row(
-                children: [
-                  icon,
-                  SizedBox(width: tokens.space.sm),
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.fade,
-                      softWrap: false,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: selected
-                            ? tokens.colors.accent
-                            : tokens.colors.textSecondary,
-                        fontWeight: selected
-                            ? tokens.typography.emphasisWeight
-                            : tokens.typography.bodyWeight,
-                      ),
-                    ),
-                  ),
-                  if (value > 0) ...[
-                    SizedBox(width: tokens.space.xs),
-                    AttentionCount(count: value),
-                  ],
-                  if (comingSoon) const ComingSoonBadge(),
-                ],
-              ),
-      ),
+    Widget content(int value) => NavigationSelectionTween(
+      selected: selected,
+      instant: instantSelection,
+      builder: (context, t) => _content(context, value, t, label, comingSoon),
     );
     Widget item(int value) => StarBridgeNavigationTarget(
       focusNode: focusNode,
@@ -134,7 +90,11 @@ class ShellNavigationItem extends StatelessWidget {
     Widget hover(int value) => detail == null
         ? item(value)
         : AttentionDetailHover(
-            enabled: value > 0 || mode == ShellLayoutMode.iconOnly,
+            enabled:
+                (mode != ShellLayoutMode.iconOnly ||
+                    !(NavigationCollapseScope.maybeOf(context)?.hoverPeek ??
+                        false)) &&
+                (value > 0 || mode == ShellLayoutMode.iconOnly),
             detail: (context) => ListenableBuilder(
               listenable: detail.listenable,
               builder: (context, _) => detail.build(context, onPressed),
@@ -148,7 +108,8 @@ class ShellNavigationItem extends StatelessWidget {
             key: ValueKey('activity-${descriptor.id}'),
             builder: (context, value, _) => hover(value),
           );
-    if (mode != ShellLayoutMode.iconOnly) {
+    if (mode != ShellLayoutMode.iconOnly ||
+        (NavigationCollapseScope.maybeOf(context)?.hoverPeek ?? false)) {
       return NavigationPrefetch(
         prepare: descriptor.prefetch,
         child: keyboardReady,
@@ -163,9 +124,79 @@ class ShellNavigationItem extends StatelessWidget {
     return NavigationPrefetch(
       prepare: descriptor.prefetch,
       child: StarBridgeTooltip(
+        // D636: the name sits beside the rail, never over the next icon.
+        placement: SuiteTooltipPlacement.end,
         message: accessibleLabel,
         excludeFromSemantics: true,
         child: keyboardReady,
+      ),
+    );
+  }
+
+  Widget _content(
+    BuildContext context,
+    int value,
+    double t,
+    String label,
+    bool comingSoon,
+  ) {
+    final tokens = context.tokens;
+    final color = Color.lerp(
+      tokens.colors.textSecondary,
+      tokens.colors.accent,
+      t,
+    )!;
+    final icon = StarBridgeIcon(
+      descriptor.icon,
+      size: tokens.icons.medium,
+      color: color,
+    );
+    return SizedBox(
+      width: double.infinity,
+      height: tokens.density.navigationItemHeight,
+      child: Padding(
+        // The icon keeps the open row's start inset when collapsed, so it
+        // sits at the same x in both states however wide the rail lays the
+        // row out (12-07: centring drifted left in the real client).
+        padding: EdgeInsetsDirectional.symmetric(horizontal: tokens.space.sm),
+        child: mode == ShellLayoutMode.iconOnly
+            ? Stack(
+                alignment: AlignmentDirectional.centerStart,
+                children: [
+                  icon,
+                  if (value > 0)
+                    PositionedDirectional(
+                      top: 0,
+                      end: 0,
+                      child: IgnorePointer(child: AttentionCount(count: value)),
+                    ),
+                ],
+              )
+            : Row(
+                children: [
+                  icon,
+                  SizedBox(width: tokens.space.sm),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.fade,
+                      softWrap: false,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: color,
+                        fontWeight: t >= 0.5
+                            ? tokens.typography.emphasisWeight
+                            : tokens.typography.bodyWeight,
+                      ),
+                    ),
+                  ),
+                  if (value > 0) ...[
+                    SizedBox(width: tokens.space.xs),
+                    AttentionCount(count: value),
+                  ],
+                  if (comingSoon) const ComingSoonBadge(),
+                ],
+              ),
       ),
     );
   }

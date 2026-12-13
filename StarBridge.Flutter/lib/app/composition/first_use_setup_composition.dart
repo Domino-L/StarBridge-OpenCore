@@ -2,16 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../features/onboarding/bridge_onboarding_adapter.dart';
-import '../../features/onboarding/bridge_device_review_adapter.dart';
-import '../../features/onboarding/bridge_local_statistics_adapter.dart';
-import '../../features/onboarding/bridge_local_history_adapter.dart';
-import '../../features/onboarding/bridge_native_overlay_observation.dart';
-import '../../features/onboarding/bridge_online_review_adapter.dart';
 import '../../features/overlay_settings/overlay_appearance_preview_route.dart';
 import '../../features/onboarding/device_review_port.dart';
 import '../../features/onboarding/onboarding_copy.dart';
 import '../../features/onboarding/onboarding_entry.dart';
+import '../../features/onboarding/onboarding_models.dart';
 import '../../features/onboarding/first_use_setup_entry.dart';
 import '../../features/overlay_settings/overlay_settings_module.dart';
 import '../../features/overlay_settings/overlay_settings_page.dart';
@@ -199,21 +196,35 @@ Iterable<FeatureDescriptor> createFirstUseSetupFeatures(
     navigationRegion: NavigationRegion.shortcut,
     navigationParentId: 'settings',
     order: 30,
-    buildDestination: (_) =>
-        _FirstUseSetupEntry(session: session, editors: editors),
+    buildDestination: (_) => _FirstUseSetupEntry(session: session),
   );
 }
 
 class _FirstUseSetupEntry extends StatefulWidget {
-  const _FirstUseSetupEntry({required this.session, required this.editors});
+  const _FirstUseSetupEntry({required this.session});
   final BridgeClientSession session;
-  final FirstUseDeviceEditors editors;
   @override
   State<_FirstUseSetupEntry> createState() => _FirstUseSetupEntryState();
 }
 
 class _FirstUseSetupEntryState extends State<_FirstUseSetupEntry> {
   bool _open = false;
+  late Future<OnboardingReply> _availability;
+
+  @override
+  void initState() {
+    super.initState();
+    _availability = BridgeOnboardingAdapter(widget.session).read();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FirstUseSetupEntry oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      _availability = BridgeOnboardingAdapter(widget.session).read();
+    }
+  }
+
   Future<void> _show() async {
     if (_open ||
         !widget.session.hostCapabilities.contains(
@@ -224,37 +235,18 @@ class _FirstUseSetupEntryState extends State<_FirstUseSetupEntry> {
     setState(() {
       _open = true;
     });
-    final native = BridgeNativeOverlayObservation(widget.session);
-    final history = BridgeLocalHistoryAdapter(widget.session);
     try {
       final primary = FirstUseSetupEntry.of(context);
       if (primary != null) {
         await primary(context);
         return;
       }
-      await openFirstUseSetup(
-        context,
-        BridgeOnboardingAdapter(widget.session),
-        appBehavior: widget.editors.preferences,
-        skipWelcomeIntro: true,
-        deviceReview: BridgeDeviceReviewAdapter(widget.session),
-        localStatistics: BridgeLocalStatisticsAdapter(widget.session),
-        localHistory: history.supported ? history : null,
-        editDeviceSettings: (section) => widget.editors.open(context, section),
-        nativeOverlay: native,
-        openNativePreview: () => widget.editors.openNativePreview(context),
-        onlineReview:
-            widget.session.hostCapabilities.contains(
-              BridgeOnlineReviewAdapter.capability,
-            )
-            ? BridgeOnlineReviewAdapter(widget.session)
-            : null,
-      );
+      await openFirstUseSetup(context, BridgeOnboardingAdapter(widget.session));
     } finally {
-      await native.dispose();
       if (mounted) {
         setState(() {
           _open = false;
+          _availability = BridgeOnboardingAdapter(widget.session).read();
         });
       }
     }
@@ -275,16 +267,32 @@ class _FirstUseSetupEntryState extends State<_FirstUseSetupEntry> {
           const SizedBox(height: 16),
           Text(copy.text('entryBody')),
           const SizedBox(height: 16),
-          FilledButton(
-            key: const Key('first-use-manual-open'),
-            onPressed:
-                _open ||
-                    !widget.session.hostCapabilities.contains(
-                      BridgeOnboardingAdapter.capability,
-                    )
-                ? null
-                : _show,
-            child: Text(copy.text('keep')),
+          FutureBuilder<OnboardingReply>(
+            future: _availability,
+            builder: (context, snapshot) {
+              final ready = snapshot.connectionState == ConnectionState.done;
+              final available =
+                  ready && snapshot.data?.canOpenFirstUseSetup == true;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  StarBridgeActionButton(
+                    controlKey: const Key('first-use-manual-open'),
+                    kind: StarBridgeActionKind.primary,
+                    onActivate: available && !_open ? (_) => _show() : null,
+                    child: Text(copy.text('keep')),
+                  ),
+                  if (ready && !available)
+                    Text(
+                      copy.text(
+                        snapshot.data?.setupCompletedOrReturning == true
+                            ? 'entryAlreadyConfigured'
+                            : 'unavailable',
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ],
       ),

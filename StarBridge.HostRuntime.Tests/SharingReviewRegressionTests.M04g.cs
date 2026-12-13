@@ -46,7 +46,7 @@ internal static partial class SharingReviewRegressionTests
             DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: emptyHandle ? null : "Fixture",
             GameIdentityStatus: emptyHandle ? ScmGameIdentityStatus.Unverified : ScmGameIdentityStatus.Verified);
         using var host = new ScmAccountBridgeHost(
-            new OAuthPkceClient(new ScmHttpClient(authHandler), new NoM04gVault(), ScmOAuthOptions.CreateDefault()),
+            new OAuthPkceClient(new ScmHttpClient(authHandler), new NoM04gVault(), RelayTestOptions.Create()),
             new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
         var owner = host.GameplayTimeContext!;
         var choice = handler.Choice;

@@ -1,3 +1,5 @@
+import '../../shared/visible_surface.dart';
+
 import 'dart:async';
 
 import 'community_profile_form_sections.dart';
@@ -61,7 +63,9 @@ class CommunityProfileDialog extends StatefulWidget {
 }
 
 class CommunityProfileDialogState extends State<CommunityProfileDialog>
-    with CommunityVisibleRefresh<CommunityProfileDialog> {
+    with
+        VisibleSurface<CommunityProfileDialog>,
+        CommunityVisibleRefresh<CommunityProfileDialog> {
   @override
   Future<void> refreshVisibleCommunity() => model.refreshLease();
   @override

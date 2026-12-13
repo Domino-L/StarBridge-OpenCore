@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 
 import '../../app/runtime/frame_governor.dart';
 
@@ -361,8 +362,8 @@ class MarketDrawerRow extends StatelessWidget {
                     alignment: Alignment.centerRight,
                     child: value as Widget,
                   )
-                : Text(
-                    '$value',
+                : MarketChangeText(
+                    '$value', numeric: mono,
                     textAlign: TextAlign.right,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,

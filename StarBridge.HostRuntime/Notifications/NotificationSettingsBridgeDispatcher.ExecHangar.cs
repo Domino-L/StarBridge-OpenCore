@@ -10,6 +10,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
         DesktopNotification notice;
         lock (_gate) {
             if (_disposed || !delivery.IsCurrent()) return "expired";
+            if (!AdmitQuiet(QuietKind.ExecHangar)) return "doNotDisturb";
             if (!environmentAllows()) return desktopSuppressionReason is null ? "suppressed" : HangarDeliveryState(DesktopSuppressionReason());
             var settings = Read();
             if (!settings.WindowsEnabled || desktop == null) return "windowsDisabled";

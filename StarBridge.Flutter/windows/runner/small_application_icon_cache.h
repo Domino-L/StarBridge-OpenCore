@@ -18,7 +18,7 @@ inline UINT ResolveSmallIconDpi(LPARAM requested, UINT shell, UINT monitor,
 
 // Borrowed HICONs remain alive across subsequent DPI/theme/variant requests. No
 // eviction while a Shell consumer or WM_SETICON may still reference one. Bounded
-// to two variants x two themes x 241 physical sizes, allocated lazily; all
+// to four variants x two themes x 241 physical sizes, allocated lazily; all
 // released with the window.
 class SmallApplicationIconCache {
  public:
@@ -35,8 +35,9 @@ class SmallApplicationIconCache {
     int pixels = MulDiv(24, static_cast<int>(ResolveSmallIconDpi(dpi, 0, 0, 0)), 96);
     if (pixels < 16) pixels = 16;
     if (pixels > 256) pixels = 256;
-    auto& icons = variant == SmallIconVariant::kXmas        ? xmas_
+    auto& icons = variant == SmallIconVariant::kXmas           ? xmas_
                   : variant == SmallIconVariant::kHalloween ? halloween_
+                  : variant == SmallIconVariant::kNewYear   ? newyear_
                                                             : default_;
     HICON& icon = icons[(pixels - 16) * 2 + (dark_foreground ? 1 : 0)];
     if (!icon) icon = LoadSmallApplicationIcon(pixels, dark_foreground, variant);
@@ -44,7 +45,7 @@ class SmallApplicationIconCache {
   }
 
   void Clear() noexcept {
-    for (auto* icons : {&default_, &xmas_, &halloween_}) {
+    for (auto* icons : {&default_, &xmas_, &halloween_, &newyear_}) {
       for (auto& icon : *icons) {
         if (icon) DestroyIcon(icon);
         icon = nullptr;
@@ -56,6 +57,7 @@ class SmallApplicationIconCache {
   std::array<HICON, 482> default_{};
   std::array<HICON, 482> xmas_{};
   std::array<HICON, 482> halloween_{};
+  std::array<HICON, 482> newyear_{};
 };
 
 #endif

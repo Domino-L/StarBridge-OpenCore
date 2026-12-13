@@ -14,6 +14,8 @@ Map<String, Object?> encodeConversation(Conversation c) => {
   'avatar': c.avatar,
   'key': c.conversationKey,
   'gameId': c.gameId,
+  if (c.orderContext case final order?)
+    'orderContext': {'reference': order.reference, 'label': order.label},
   'presence': conversationPresence(c.state, c.presence),
   'lastOnlineDays': c.state == 'friend' ? c.lastOnlineDays : null,
 };
@@ -27,6 +29,12 @@ Conversation decodeConversation(Map c) => Conversation(
   avatar: c['avatar'] as String?,
   conversationKey: c['key'] as String?,
   gameId: c['gameId'] as String? ?? '',
+  orderContext: switch (c['orderContext']) {
+    {'reference': final String ref, 'label': final String label}
+        when ref.isNotEmpty =>
+      DirectOrderContext(ref, label),
+    _ => null,
+  },
   presence: conversationPresence(c['state'] as String, c['presence']),
   lastOnlineDays: c['state'] == 'friend'
       ? readLastOnlineDays(c['lastOnlineDays'])
@@ -39,6 +47,21 @@ Map<String, Object?> encodeMessage(DirectMessage m) => {
   'text': m.text,
   'time': m.time.toIso8601String(),
   'attachment': m.attachment,
+  'kind': m.kind,
+  'clientMessageId': m.clientMessageId,
+  if (m.tradeContext case final order?)
+    'tradeContext': {
+      'kind': 'ORDER',
+      'reference': order.reference,
+      'label': order.label,
+    },
+  if (m.replyTo case final reply?)
+    'replyTo': {
+      'messageId': reply.messageId,
+      'incoming': reply.incoming,
+      'excerpt': reply.excerpt,
+      'available': reply.available,
+    },
   if (m.roomInvitation case final room?) 'roomInvite': room.toJson(),
   if (m.communityInvitation case final invite?)
     'invite': {
@@ -55,6 +78,10 @@ DirectMessage decodeMessage(Map m) => DirectMessage(
   m['text'] as String,
   DateTime.parse(m['time'] as String),
   m['attachment'] as String?,
+  kind: m['kind'] as String? ?? 'player',
+  clientMessageId: m['clientMessageId'] as String?,
+  tradeContext: DirectOrderContext.parse(m['tradeContext']),
+  replyTo: DirectMessageReplyTo.parse(m['replyTo']),
   communityInvitation: m['invite'] is Map
       ? CommunityInvitationAttachment.parse(m['invite'] as Map)
       : null,
@@ -64,6 +91,7 @@ DirectMessage decodeMessage(Map m) => DirectMessage(
 );
 Map<String, Object?> encodeInbox(InboxItem i) => {
   'reference': i.reference,
+  if (i.eventKey != null) 'eventKey': i.eventKey,
   'category': i.category,
   'priority': i.priority,
   'title': i.title,
@@ -71,6 +99,32 @@ Map<String, Object?> encodeInbox(InboxItem i) => {
   'createdAt': i.created.toIso8601String(),
   'read': i.read,
   'actionTarget': i.target,
+  'actionEntityId': i.actionEntityId,
+  'activityKind': ?i.activityKind,
   'actionLabel': i.action,
   'isAvailable': i.available,
+};
+Map<String, Object?> encodeDirectPage(DirectPage page) => {
+  'ref': page.ref,
+  'messages': page.messages.map(encodeMessage).toList(),
+  'oldest': page.oldest,
+  'latest': page.latest,
+  'hasOlder': page.hasOlder,
+  'state': page.state,
+  'canSend': page.canSend,
+  'localHistoryUnavailable': page.localHistoryUnavailable,
+};
+
+/// The explicitly allowed trade RPCs at the primary window boundary.
+const windowTradeOperations = {
+  'displayed',
+  'conversations',
+  'history',
+  'openScm',
+  'open',
+  'openOrder',
+  'read',
+  'unread',
+  'send',
+  'focus',
 };

@@ -21,7 +21,7 @@ internal sealed record CommunityNotificationSource(
     bool ManagementAvailable, CommunityNotificationTask[] Tasks, string PolicyKey = "", bool ManagementConfirmed = true,
     OrganizationNotificationSourceKind SourceKind = OrganizationNotificationSourceKind.Community,
     CommunityNotificationAnnouncements? Announcements = null, string? AnnouncementSource = null,
-    string? AnnouncementIdentity = null);
+    string? AnnouncementIdentity = null, string? OrganizationCode = null);
 internal sealed record CommunityNotificationAnnouncements(DateTimeOffset ServerTime, CommunityNotificationAnnouncement[] Entries);
 internal sealed record CommunityNotificationAnnouncement(string Id, bool Published, DateTimeOffset PublishedAt);
 internal sealed record CommunityNotificationChat(

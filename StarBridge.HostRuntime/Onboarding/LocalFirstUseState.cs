@@ -46,13 +46,17 @@ internal sealed record LocalIdentityProof(string SourceKey, string EvidenceKey,
         (Origin != "history" || ScopeChecked) && !RequiresFreshEvidence;
 }
 
-internal sealed class LocalFirstUseException(string code) : Exception(code)
+internal sealed class LocalFirstUseException(string code, string? validationRule = null) : Exception(code)
 {
+    internal string? UnreadableModeReason { get; init; }
     internal string Code { get; } = code;
+    internal string? ValidationRule { get; } = validationRule;
 }
 
 internal static class LocalFirstUseValidation
 {
+    internal static LocalFirstUseException Invalid(string rule) => new("firstUse.invalid_state", rule);
+
     internal static bool Token(string? value) => value is { Length: >= 16 and <= 128 } &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
     internal static bool Id(string? value) => Guid.TryParseExact(value, "N", out var id) && id != Guid.Empty;
@@ -68,20 +72,25 @@ internal static class LocalFirstUseValidation
                 value.DeferredStatisticsAllowed is not null) ||
             value.Revision > 0 && (!Id(value.OperationId) || value.SavedAt is null ||
                 value.SavedAt.Value.Offset != TimeSpan.Zero || value.SavedAt < DateTimeOffset.UnixEpoch))
-            throw new LocalFirstUseException("firstUse.invalid_state");
+            throw Invalid("snapshot");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var handles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var profile in value.Profiles)
+        {
             if (profile is null || !Id(profile.Id) || !Handle(profile.Handle) || !ids.Add(profile.Id) ||
-                !handles.Add(profile.Handle) || profile.ConfirmedAt.Offset != TimeSpan.Zero ||
+                !handles.Add(profile.Handle))
+                throw Invalid("profile");
+            if (profile.ConfirmedAt.Offset != TimeSpan.Zero ||
                 profile.ConfirmedAt < DateTimeOffset.UnixEpoch || profile.ConfirmedAt > value.SavedAt)
-                throw new LocalFirstUseException("firstUse.invalid_state");
+                throw Invalid("confirmed_time");
+        }
         if (value.ActiveProfileId is not null && !ids.Contains(value.ActiveProfileId))
-            throw new LocalFirstUseException("firstUse.invalid_state");
+            throw Invalid("active_profile");
         LocalGameEvidenceValidation.Sources(value, ids);
-        if (value.LogDeferred && (value.SelectedSourceKey is not null || value.ActiveProfileId is not null) ||
-            !value.LogDeferred && value.SelectedSourceKey is null && value.DeferredStatisticsAllowed is not null)
-            throw new LocalFirstUseException("firstUse.invalid_state");
+        if (value.LogDeferred && (value.SelectedSourceKey is not null || value.ActiveProfileId is not null))
+            throw Invalid("deferred_selection");
+        if (!value.LogDeferred && value.SelectedSourceKey is null && value.DeferredStatisticsAllowed is not null)
+            throw Invalid("deferred_statistics");
         if (value.Progress is { } progress)
         {
             if (progress.Step is not ("welcome" or "mode" or "log" or "identity" or "local" or "online" or "summary") ||
@@ -94,7 +103,7 @@ internal static class LocalFirstUseValidation
                     progress.ProfileId != value.ActiveProfileId) ||
                 progress.Step is "local" or "online" or "summary" && progress.ProfileId is null &&
                     !(value.LogDeferred && progress.Mode == "local" && progress.Step != "online"))
-                throw new LocalFirstUseException("firstUse.invalid_state");
+                throw Invalid("progress");
         }
     }
 }

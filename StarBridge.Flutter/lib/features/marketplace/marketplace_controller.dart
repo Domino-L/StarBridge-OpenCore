@@ -6,11 +6,17 @@ import 'marketplace_category_recheck.dart';
 import 'marketplace_best_prices.dart';
 import 'marketplace_order_full.dart';
 import 'marketplace_trade_locations.dart';
+import 'marketplace_row_changes.dart';
+import 'marketplace_local_writes.dart';
+import 'marketplace_navigation_history.dart';
+export 'marketplace_navigation_history.dart' show MarketPlace;
 import 'marketplace_controller_catalog.dart';
 export 'marketplace_controller_catalog.dart';
 import 'marketplace_chat_controller.dart';
 import 'marketplace_port.dart';
 import 'marketplace_browser.dart';
+import 'marketplace_pending_write.dart';
+import 'marketplace_quote_quantities.dart';
 import 'marketplace_quality.dart';
 import 'marketplace_controller_account.dart';
 import 'marketplace_controller_offers.dart';
@@ -21,46 +27,40 @@ import 'marketplace_details.dart' show marketRememberZones, marketMyOrders;
 import 'marketplace_trades_controller.dart';
 
 /// Page state and bounded snapshots only. SCM remains the authority for all market facts.
-/// One step of the hall’s back history.
-typedef MarketPlace = ({
-  int mainTab,
-  int? itemId,
-  int itemTab,
-  int? categoryId,
-  String keyword,
-  String relation,
-  int relatedId,
-});
-
 final class MarketplaceController extends ChangeNotifier
     with
         MarketplacePreferences,
         MarketplaceOffers,
         MarketplaceAccount,
-        MarketplaceWatch {
+        MarketplaceWatch,
+        MarketplaceLocalWrites {
   MarketplaceController(this.port) {
     trades.addListener(notifyListeners);
+    startListingPushes();
   }
   @override
   final MarketplacePort port;
+  @override
   Future<void> Function(BuildContext)? login;
   Future<void> Function(BuildContext)? openScm;
 
   /// The app-wide SCM trade chat (0.7.2 G9), for 私信对方 / 联系卖家.
   MarketplaceChatController? tradeChat;
 
-  /// Opens another destination (e.g. /messages); set by the hall page, whose
+  /// Opens another destination (e.g. /communities); set by the hall page, whose
   /// context reaches the shell's navigation actions.
   void Function(String route)? openDestination;
 
   /// Over the game (the menu overlay) the trade profile is not edited, because
   /// the form shows the contact number. The summary points to the client.
   bool profileEditedInClient = false;
+  @override
   late final fullOrders = MarketOrderFull(
-    port, language: () => locale == 'en' ? 'EN' : 'CN',
+    port, language: () => locale == 'en' ? 'EN' : 'CN', quantities: quoteQuantities,
   );
   late final tradeLocations = MarketTradeLocations(port);
-  late final browser = MarketplaceBrowser(port);
+  @override
+  late final browser = MarketplaceBrowser(port, quantities: quoteQuantities);
   @override
   late final trades = MarketplaceTradesController(port, language: () => locale == 'en' ? 'EN' : 'CN');
   int _itemOrigin = 0;
@@ -69,7 +69,7 @@ final class MarketplaceController extends ChangeNotifier
   /// opening an item, a related catalog or a search — remembers the page it
   /// left; switching the top tabs starts over. Scroll positions come back from
   /// the pages' PageStorageKeys; item tabs and catalog filters from here.
-  final List<MarketPlace> _history = [];
+  final _history = MarketNavigationHistory();
   MarketPlace get _here => (
     mainTab: mainTab,
     itemId: itemId,
@@ -79,39 +79,43 @@ final class MarketplaceController extends ChangeNotifier
     relation: relation,
     relatedId: relatedId,
   );
-  MarketPlace? get backTarget => _history.isEmpty ? null : _history.last;
+  MarketPlace? get backTarget => _history.target;
 
   /// The tab an item page returns to when it has no history (opened from a tab).
   int get itemOrigin => _itemOrigin;
 
-  void _remember() {
-    final here = _here;
-    if (_history.isNotEmpty && _history.last == here) return;
-    _history.add(here);
-    if (_history.length > 20) _history.removeAt(0);
-  }
+  void _remember() => _history.remember(_here);
 
   @override
   final blocks = <String, MarketRead>{};
   @override
   final failures = <String>{};
+  @override
   final loading = <String>{};
   final focusRequests = ValueNotifier(0);
   final _versions = <String, int>{};
   bool _disposed = false, _initialized = false;
-  int _context = 0, side = 1, mainTab = 0, itemTab = 0;
+  final _blockReads = MarketAreaReads();
+  int _context = 0;
+  @override int mainTab = 0, itemTab = 0;
+  @override
+  int side = 1;
 
   /// The open item tab's block: offers (single or checklist), trend, sources.
+  @override
   String get itemTabKey => itemTab < 2
       ? offerKey(itemTab == 1)
       : const ['trend', 'acquisition'][itemTab - 2];
   @override
   int? itemId;
   int? categoryId;
-  String keyword = '', locale = 'cn';
+  String keyword = '';
+  @override
+  String locale = 'cn';
   double hallOffset = 0;
   String relation = '', layout = 'cards';
   int relatedId = 0;
+  @override
   bool get hasCatalog =>
       relation.isNotEmpty || categoryId != null || keyword.isNotEmpty;
   Future<void> saveView() {
@@ -289,6 +293,7 @@ final class MarketplaceController extends ChangeNotifier
   num? bestPrice(int itemId, int side) => _bestPrices.price(itemId, side);
 
   /// Live tier pricing per item (hover box, item page, publish), on demand.
+  @override
   late final qualityTiers = MarketQualityTiersStore(
     read: (itemId) => port.read('qualityTiers', keyword: '$itemId'),
     changed: () {
@@ -317,40 +322,45 @@ final class MarketplaceController extends ChangeNotifier
     int side = 1,
     int page = 1,
     bool append = false,
+    bool quiet = false,
     Map<String, String> options = const {},
   }) async {
     if (_disposed || append && loading.contains(key)) return;
-    if (!append) {
-      _rereads[key] = () => load(
-        key,
-        operation,
-        id: id,
-        query: query,
-        category: category,
-        side: side,
-        page: page,
-        options: options,
-      );
+    final context = _context, lastVersion = _versions[key], generation = port.generation;
+    final area = (mainTab, itemId, itemTab, hasCatalog);
+    if (quiet && _blockReads.busy(key) && !await _blockReads.wait(key, () =>
+        !_disposed && context == _context && lastVersion == _versions[key] &&
+        generation == port.generation && hallVisible && area == (mainTab, itemId, itemTab, hasCatalog))) {
+      return;
     }
-    final context = _context, version = (_versions[key] ?? 0) + 1;
+    final done = _blockReads.begin(key);
+    final previous = blocks[key];
+    if (quiet) page = marketNumber(previous?.data['loadedPage'])?.toInt() ?? 1;
+
+    if (!append && !quiet) {
+      _rereads[key] = () => load(key, operation, id: id, query: query,
+          category: category, side: side, page: page, options: options);
+    }
+    final version = (_versions[key] ?? 0) + 1;
+    final writeRevision = marketWriteRevision;
     _versions[key] = version;
-    loading.add(key);
-    failures.remove(key);
-    notifyListeners();
+    if (!quiet) {
+      loading.add(key);
+      failures.remove(key);
+      notifyListeners();
+    }
     try {
-      var result = await port.read(
-        operation,
-        language: locale == 'en' ? 'EN' : 'CN',
-        id: id,
-        keyword: query,
-        category: category,
-        side: side,
-        page: page,
-        options: options,
-      );
-      if (_disposed || context != _context || _versions[key] != version) return;
-      result = MarketRead({...result.data, 'loadedPage': page}, result.readAt);
-      final previous = blocks[key];
+      bool current() => !_disposed && context == _context && _versions[key] == version && generation == port.generation;
+      Future<MarketRead> read(int page) async {
+        final started = quoteQuantities.beginRead();
+        final read = await port.read(operation, language: locale == 'en' ? 'EN' : 'CN',
+            id: id, keyword: query, category: category, side: side, page: page, options: options);
+        if (!current()) throw const MarketReadRetired();
+        return operation == 'offers' || operation == 'latest' ? quoteQuantities.acceptPage(read, started) : read;
+      }
+      var result = quiet ? await marketReadLoadedPages(page, operation == 'trending' ? 'id' : 'orderNumber', read) : await read(page);
+      if (!current()) return;
+      if (!quiet) result = MarketRead({...result.data, 'loadedPage': page}, result.readAt);
       if (append && previous != null) {
         result = MarketRead({
           ...result.data,
@@ -358,8 +368,10 @@ final class MarketplaceController extends ChangeNotifier
           'rows': [...previous.rows, ...result.rows],
         }, result.readAt);
       }
+      result = mergeMarketWriteRead(key, result, writeRevision);
+      if (quiet) failures.remove(key);
       blocks[key] = result;
-      if (!append && (key == 'trending' || key == 'latest')) {
+      if (!append && !quiet && (key == 'trending' || key == 'latest')) {
         _categoryRecheck.track(
           key,
           result,
@@ -378,7 +390,7 @@ final class MarketplaceController extends ChangeNotifier
       if (key == 'categories') browser.categories = result.rows;
       if (key == 'timezones') marketRememberZones(result.rows);
     } on Object {
-      if (!_disposed && context == _context && _versions[key] == version) {
+      if (!quiet && !_disposed && context == _context && _versions[key] == version) {
         failures.add(key);
         // The previous filter's rows must not pass for the new filter's. Its
         // undo is gone too, so a reread could bring back a cancelled filter.
@@ -392,6 +404,7 @@ final class MarketplaceController extends ChangeNotifier
         _refilterUndo.remove(key);
       }
     } finally {
+      _blockReads.end(key, done);
       if (!_disposed && context == _context && _versions[key] == version) {
         loading.remove(key);
         notifyListeners();
@@ -654,7 +667,7 @@ final class MarketplaceController extends ChangeNotifier
   }
 
   void back() {
-    if (_history.isNotEmpty) return _restore(_history.removeLast());
+    if (_history.back() case final place?) return _restore(place);
     if (itemId == null) return hall();
     itemId = null;
     mainTab = _itemOrigin;
@@ -709,34 +722,19 @@ final class MarketplaceController extends ChangeNotifier
     }
     notifyListeners();
   }
-
   void selectItemTab(int value) {
     itemTab = value;
     notifyListeners();
   }
-
   @override
-  Future<void> loadFavorites() async {
-    final keys = favorites
-        .expand((id) => ['watch:$id', 'watch-price:$id', 'watch-buy:$id'])
-        .toSet();
-    blocks.removeWhere(
-      (key, _) => key.startsWith('watch') && !keys.contains(key),
-    );
-    await Future.wait(
-      favorites
-          .take(12)
-          .expand(
-            (id) => [
-              load('watch:$id', 'item', id: id),
-              load('watch-price:$id', 'offers', id: id),
-              load('watch-buy:$id', 'offers', id: id, side: 0),
-            ],
-          ),
-    );
-  }
+  final quoteQuantities = MarketQuoteQuantities();
+  var contractPendingWrites = MarketContractPendingWrites();
 
   void contextChanged() {
+    contractPendingWrites.detach();
+    contractPendingWrites = MarketContractPendingWrites();
+    quoteQuantities.clear();
+    resetLocalWrites();
     fullOrders.clear(forgetRecent: true);
     tradeLocations.clear();
     _history.clear();
@@ -763,6 +761,7 @@ final class MarketplaceController extends ChangeNotifier
     relatedId = 0;
     layout = 'cards';
     side = 1;
+    _blockReads.clear();
     _versions.clear();
     blocks.clear();
     failures.clear();
@@ -778,10 +777,11 @@ final class MarketplaceController extends ChangeNotifier
     notifyListeners();
     if (active) unawaited(initialize());
   }
-
   @override
   void dispose() {
     _disposed = true;
+    contractPendingWrites.detach();
+    resetLocalWrites();
     fullOrders.dispose();
     tradeLocations.clear();
     _context++;

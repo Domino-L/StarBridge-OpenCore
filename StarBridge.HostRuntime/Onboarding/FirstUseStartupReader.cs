@@ -30,7 +30,7 @@ internal sealed class FirstUseStartupReader
     private readonly bool _started;
     private readonly string? _marker;
     private readonly FirstUseInstallSource? _installation;
-    internal FirstUseStartupReader(string root, Func<FirstUseInstallSource?> installation)
+    internal FirstUseStartupReader(string root, Func<FirstUseInstallSource?> installation, bool record = true)
     {
         _root = root;
         _local = new(root);
@@ -55,7 +55,7 @@ internal sealed class FirstUseStartupReader
         _marker = _initial.Reason == "updateInstallation" || _initial.Reason == "previousUse" && _history == "deviceUse"
             ? ReturningMarker
             : _initial.Eligibility == "firstUse" && !_started ? StartedMarker : null;
-        _ = EnsureRecorded();
+        if (record) _ = EnsureRecorded();
     }
 
     // Keep the startup result even after mode switching saves resumable progress.

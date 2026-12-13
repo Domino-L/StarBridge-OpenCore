@@ -357,6 +357,8 @@ final class MenuOrganizationChatSession {
           'time': message.createdAt.toUtc().toIso8601String(),
           'role': message.roleTitle,
           'roleColor': message.roleColor,
+          // Todo 60, D67 Q5 乙: the menu only shows mentions and quotes.
+          ...menuOrganizationChatMarks(chat, message),
         });
         if (!message.isSelf &&
             message.sequence > chat.confirmedReadThrough &&
@@ -541,4 +543,42 @@ final class _MenuOrganizationDelivery {
   int serial = 0;
   final ids = Expando<String>();
   List<CommunityLocalMessage> shown = const [];
+}
+
+/// Display-only mention and reply facts for one menu message (no composing).
+Map<String, Object?> menuOrganizationChatMarks(
+  CommunityChatController chat,
+  CommunityChatMessage message,
+) {
+  final reply = message.replyTo;
+  String? author;
+  if (reply != null && !reply.isSelf && reply.senderRef != null) {
+    for (final other in chat.messages.reversed) {
+      if (other.senderRef != reply.senderRef) continue;
+      final name = chat.presentAuthor(other).callsign.trim();
+      if (name.isNotEmpty) {
+        author = name;
+        break;
+      }
+    }
+  }
+  return {
+    if (message.mentions.isNotEmpty)
+      'mentions': [
+        for (final mention in message.mentions)
+          {
+            'start': mention.start,
+            'length': mention.length,
+            'self': mention.isSelf,
+          },
+      ],
+    if (message.mentionsMe) 'mentionsMe': true,
+    if (reply != null)
+      'reply': {
+        'self': reply.isSelf,
+        'author': ?author,
+        'excerpt': reply.excerpt,
+        'available': reply.available,
+      },
+  };
 }

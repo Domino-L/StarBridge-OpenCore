@@ -17,6 +17,10 @@ internal sealed partial class AchievementRuntime : IDisposable
     private readonly HangarAchievementOutbox? _hangarStore;
     private HangarAchievementOutbox.Lease? _hangarLease;
     private readonly Action<long, string, int, DateTimeOffset>? _seriesEarned;
+    private readonly Action<long, string, DateTimeOffset, AchievementProgress>? _progressObserved;
+    private readonly Action<long, string, int, DateTimeOffset, IReadOnlyList<string>>? _hangarEarned;
+    private readonly Action<long>? _drainCelebrations;
+    private readonly Action<BridgeAccountContext, AchievementSnapshot, Func<bool>>? _reconcileCelebrations;
     private readonly SemaphoreSlim _gate = new(1);
     private readonly Lifecycle.AsyncWorkRetirement _retirement = new();
     private readonly Lifecycle.DeferredWorkTimer _timer;
@@ -40,7 +44,11 @@ internal sealed partial class AchievementRuntime : IDisposable
         Action<long, string, int, DateTimeOffset>? seriesEarned = null,
         Action<BridgeAccountContext, AchievementSnapshot, Func<bool>>? confirmed = null,
         Func<BridgeAccountContext, Func<bool>, Account.OfflineAchievementDisplay?>? cached = null, CityAchievementOutbox? cityStore = null,
-        ContractAchievementStore? contractStore = null, ContractRecordStore? contractRecords = null)
+        ContractAchievementStore? contractStore = null, ContractRecordStore? contractRecords = null,
+        Action<long, string, int, DateTimeOffset, IReadOnlyList<string>>? hangarEarned = null,
+        Action<long>? drainCelebrations = null,
+        Action<BridgeAccountContext, AchievementSnapshot, Func<bool>>? reconcileCelebrations = null,
+        Action<long, string, DateTimeOffset, AchievementProgress>? progressObserved = null)
     {
         _store = store; _remote = remote; _current = current; _evidence = evidence; _changed = changed;
         _earned = earned;
@@ -48,6 +56,8 @@ internal sealed partial class AchievementRuntime : IDisposable
         _cached = cached; _cityStore = cityStore; _contractStore = contractStore;
         _contractRecords = contractRecords;
         _hangarStore = hangarStore; _hangarEvidence = hangarEvidence; _seriesEarned = seriesEarned;
+        _hangarEarned = hangarEarned; _drainCelebrations = drainCelebrations; _reconcileCelebrations = reconcileCelebrations;
+        _progressObserved = progressObserved;
         _time = time ?? TimeProvider.System;
         _timer = new(_time, () => TickAsync(), TimeSpan.Zero, TimeSpan.FromSeconds(2));
         if (startTimer) _timer.Start();
@@ -103,9 +113,13 @@ internal sealed partial class AchievementRuntime : IDisposable
                 _contractStoreRetryAt = 0;
                 var retained = Volatile.Read(ref _published);
                 if (retained is null || retained.Owner != owner.Context || retained.Generation != owner.Generation) Volatile.Write(ref _published, null);
-                Interlocked.Exchange(ref _nextAttempt, 0); }
+                Interlocked.Exchange(ref _nextAttempt, 0);
+                if (owner.Context is not null && Current()) _drainCelebrations?.Invoke(owner.Generation);
+            }
             if (owner.Context is null || !Current()) return;
             _lease ??= _store.Open(owner.Context);
+            // Stores reuse validated content only while NTFS identity/change metadata is unchanged.
+            // Keep the 2-second capture, evidence wakes, retry deadlines and 5-minute refresh intact.
             var pending = _lease.Read();
             var published = ReadPublished(owner);
             var alreadyEarned = published is not null && published.Owner == owner.Context && published.Generation == owner.Generation &&
@@ -127,6 +141,9 @@ internal sealed partial class AchievementRuntime : IDisposable
                 var snapshot = await _remote.ReadAchievementsAsync(owner.Context, owner.Generation, budget.Token).ConfigureAwait(false);
                 var newlyEarned = false;
                 budget.Token.ThrowIfCancellationRequested(); if (!Current()) return; snapshot.Validate();
+                // A successful collection read is complete. The published view
+                // can also incorporate older cache entries and grant responses.
+                _reconcileCelebrations?.Invoke(owner.Context, snapshot, Current);
                 if (published is not null) snapshot = published.Snapshot.MergeConfirmed(snapshot);
                 if (pending is not null && !snapshot.EarnedAt.ContainsKey(Core.Achievements.FirstEntryAchievementPolicy.Id))
                 {
@@ -203,10 +220,11 @@ internal sealed partial class AchievementRuntime : IDisposable
             var records = ReadContractRecords(owner.Context, value?.Snapshot);
             _ = RefreshRarityAsync(owner);
             if (_current() != owner) return Error(request, "achievements.account_changed");
+            var rarity = ReadRarityPublication(owner);
             return value is not null && value.Owner == owner.Context && value.Generation == owner.Generation
                 ? new(BridgeEnvelope.Response(request, new { schemaVersion = value.Snapshot.SchemaVersion,
                     earnedAt = value.Snapshot.EarnedAt, progress = value.Snapshot.Progress,
-                    rarity = ReadRarity(owner), contractRecords = records,
+                    rarity = rarity?.Value, rarityState = RarityState(rarity), contractRecords = records,
                     synchronizedAtUtc = value.ConfirmedAt, refreshFailed = value.RefreshFailed }), []) : Error(request, "achievements.unavailable");
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or BridgeProtocolException or FormatException or OverflowException)
@@ -261,8 +279,12 @@ internal sealed partial class AchievementRuntime : IDisposable
             if (!ids.All(id => receipt.Progress.TryGetValue(id, out var value) && value >= Core.Achievements.HangarAchievementPolicy.Progress(id, pending.Counts))) throw new InvalidDataException();
             foreach (var id in ids)
             {
-                var rank = Enumerable.Range(1, 5).Where(level => receipt.NewlyEarned.Contains($"{id}-{level}")).DefaultIfEmpty().Max();
-                if (rank > 0 && current()) _seriesEarned?.Invoke(generation, id, rank, receipt.EarnedAt[$"{id}-{rank}"]);
+                var ranks = Enumerable.Range(1, 5).Where(level => receipt.NewlyEarned.Contains($"{id}-{level}")).ToArray();
+                if (ranks.Length == 0 || !current()) continue;
+                var rank = ranks[^1];
+                var at = receipt.EarnedAt[$"{id}-{rank}"];
+                if (_hangarEarned is null) _seriesEarned?.Invoke(generation, id, rank, at);
+                else _hangarEarned(generation, id, rank, at, ranks[..^1].Select(level => $"{id}-{level}").ToArray());
             }
             snapshot = snapshot.MergeConfirmed(receipt.Snapshot); // Preserve independently acknowledged city/entry receipts.
             try { _hangarLease.Save(null, current); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
@@ -271,8 +293,9 @@ internal sealed partial class AchievementRuntime : IDisposable
         catch (Exception) when (!token.IsCancellationRequested && current())
         {
             var journey = Core.Achievements.JourneyAchievementPolicy.StantonId;
-            return snapshot with { Progress = snapshot.Progress is { } progress && progress.TryGetValue(journey, out var cities)
-                ? new() { [journey] = cities } : null };
-        } // Hangar series unknown; retain independently verified city/entry evidence.
+            var independent = snapshot.Progress?.Where(p => p.Key == journey ||
+                Core.Achievements.ContractAchievementPolicy.HasProgress(p.Key)).ToDictionary(p => p.Key, p => p.Value);
+            return snapshot with { Progress = independent is { Count: > 0 } ? independent : null };
+        } // Hangar series unknown; retain independently verified journey and contract progress.
     }
 }

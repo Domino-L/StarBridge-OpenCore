@@ -21,94 +21,34 @@ internal sealed partial class OverlayCompositionHudWindow
     partial void ResolveExtendedAppearanceSampleDelay(ref int sampleDelayMs);
     partial void RecordExtendedAppearanceFrameCommit();
 
-    public double AppearanceStartupFocusRemainingMs =>
-#if STARBRIDGE_VERDICT_NEXT
-        _settings.Skin == OverlaySkin.Verdict ? VerdictNextFocusRemainingMs() : 0;
-#else
-        0;
-#endif
-
     private void BeginAppearanceStartup(out bool started, out double durationMs)
     {
         started = false;
         durationMs = 0;
-#if STARBRIDGE_VERDICT_NEXT
-        if (TryBeginVerdictNextStartup(ref started, ref durationMs)) return;
-#endif
-        if (TryBeginVisorIntro(ref started, ref durationMs)) return;
-        TryBeginExtendedAppearanceStartup(ref started, ref durationMs);
+        _visorDrawnSinceShow = false;
+        TryBeginVisorIntro(ref started, ref durationMs);
     }
-
-    private bool BeginExtendedStartupTransition(int settleDelayMs)
-    {
-        var handled = false;
-        TryBeginExtendedStartupTransition(settleDelayMs, ref handled);
-        return handled;
-    }
-
     private AppearanceAnimationState ReadAppearanceAnimationState()
     {
         var state = new AppearanceAnimationState(
             false,
             false,
             false);
-        TryReadExtendedAppearanceAnimationState(ref state);
-#if STARBRIDGE_VERDICT_NEXT
-        if (_state is { VerdictStyle: true }) state = ReadVerdictNextAnimationState();
-#endif
-        // Installed appearance contributions run after the legacy commercial
-        // adapter, which may replace its own animation flags. Optional methods
-        // erase from ordinary builds; this never changes catalog eligibility.
         TryReadInstalledAppearanceAnimationState(ref state);
         ReadVisorAnimationState(ref state);
         return state;
     }
 
-    private ID2D1CommandList? BuildAppearanceGlowMask(ID2D1DeviceContext target)
-    {
-#if STARBRIDGE_VERDICT_NEXT
-        if (_state is { VerdictStyle: true }) return null; // Shared renderer owns its local halo.
-#endif
-        ID2D1CommandList? glowMask = null;
-        TryBuildExtendedAppearanceGlowMask(target, ref glowMask);
-        return glowMask;
-    }
-
-    private void DrawAppearanceGlow(
-        ID2D1DeviceContext target,
-        OverlayCompositionFrameState state,
-        ID2D1CommandList? glowMask)
-    {
-        var handled = false;
-#if STARBRIDGE_VERDICT_NEXT
-        if (state.VerdictStyle) return;
-#endif
-        TryDrawExtendedAppearanceGlow(target, state, glowMask, ref handled);
-    }
-
     private void DisposeAppearanceResources()
     {
-#if STARBRIDGE_VERDICT_NEXT
-        DisposeVerdictNextResources();
-#endif
-        DisposeExtendedAppearanceResources();
         DisposeVisorResources();
         DisposeInstalledAppearanceResources();
     }
 
     private void DrawSceneModules(ID2D1RenderTarget target, OverlayCompositionFrameState state)
     {
-#if STARBRIDGE_VERDICT_NEXT
-        if (state.VerdictStyle) { DrawVerdictNextScene(target, state); return; }
-#endif
         var handled = false;
         TryDrawInstalledAppearanceScene(target, state, ref handled);
-        if (handled)
-        {
-            return;
-        }
-
-        TryDrawExtendedAppearanceScene(target, state, ref handled);
         if (handled)
         {
             return;
@@ -117,13 +57,6 @@ internal sealed partial class OverlayCompositionHudWindow
         DrawStandardScene(target, state);
     }
 
-    partial void TryDrawExtendedAppearanceScene(
-        ID2D1RenderTarget target,
-        OverlayCompositionFrameState state,
-        ref bool handled);
-
-    // Separate seam for an installed external pack: built-in commercial
-    // appearances already implement the Extended methods in private builds.
     partial void TryDrawInstalledAppearanceScene(
         ID2D1RenderTarget target,
         OverlayCompositionFrameState state,
@@ -132,25 +65,6 @@ internal sealed partial class OverlayCompositionHudWindow
     partial void TryReadInstalledAppearanceAnimationState(ref AppearanceAnimationState state);
 
     partial void DisposeInstalledAppearanceResources();
-
-    partial void TryBeginExtendedAppearanceStartup(ref bool started, ref double durationMs);
-
-    partial void TryBeginExtendedStartupTransition(int settleDelayMs, ref bool handled);
-
-    partial void TryReadExtendedAppearanceAnimationState(ref AppearanceAnimationState state);
-
-    partial void TryBuildExtendedAppearanceGlowMask(
-        ID2D1DeviceContext target,
-        ref ID2D1CommandList? glowMask);
-
-    partial void TryDrawExtendedAppearanceGlow(
-        ID2D1DeviceContext target,
-        OverlayCompositionFrameState state,
-        ID2D1CommandList? glowMask,
-        ref bool handled);
-
-    partial void DisposeExtendedAppearanceResources();
-
 
     private void DrawStandardScene(ID2D1RenderTarget target, OverlayCompositionFrameState state)
     {

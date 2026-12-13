@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -16,7 +17,6 @@ import 'package:starbridge_flutter/features/settings/application_support_models.
 import 'package:starbridge_flutter/features/settings/diagnostics_maintenance_panel.dart';
 import 'package:starbridge_flutter/features/settings/flutter_installation_panel.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
-import 'package:starbridge_flutter/features/settings/maintenance_action.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
@@ -243,10 +243,27 @@ void waiting(WidgetTester t, String source) {
   );
 }
 
-ButtonStyleButton template(WidgetTester t, String key) => t
-    .widgetList<MaintenanceAction>(find.byType(MaintenanceAction))
-    .singleWhere((w) => w.button.key == Key(key))
-    .button;
+extension type ActionTemplate(StarBridgeActionButton _button)
+    implements StarBridgeActionButton {
+  // The boundary test uses this alias to check the disconnected state.
+  VoidCallback? get onPressed {
+    final activate = onActivate;
+    return activate == null ? null : () => activate(InteractionSource.pointer);
+  }
+}
+
+ActionTemplate template(WidgetTester t, String key) {
+  final controlKey = Key(key);
+  final button = t.widget<StarBridgeActionButton>(
+    find.byWidgetPredicate(
+      (widget) =>
+          widget is StarBridgeActionButton && widget.controlKey == controlKey,
+    ),
+  );
+  expect(button.kind, StarBridgeActionKind.secondary, reason: key);
+  return ActionTemplate(button);
+}
+
 Future<void> scanReady(
   WidgetTester t,
   BridgeFixture fixture, {
@@ -280,16 +297,19 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
-            final old = template(t, 'flutter-installation-scan').onPressed!;
+            final old = template(t, 'flutter-installation-scan').onActivate!;
             await invoke(t, 'flutter-installation-scan', '检查安装状态', source);
             await t.pump(const Duration(milliseconds: 100));
             waiting(t, source);
             final phase = t.widget(find.byType(HelpSupportWaiting)).key;
-            await runStarBridgeActivation<void>(InteractionSource.pointer, old);
+            await runStarBridgeActivation<void>(
+              InteractionSource.pointer,
+              () => old(InteractionSource.pointer),
+            );
             await t.pump(const Duration(milliseconds: 100));
             expect(fixture.requests, hasLength(1));
             expect(t.widget(find.byType(HelpSupportWaiting)).key, phase);
-            expect(template(t, 'flutter-installation-scan').onPressed, isNull);
+            expect(template(t, 'flutter-installation-scan').onActivate, isNull);
             await fixture.reply(0, {'schemaVersion': 2});
             await t.pumpAndSettle();
             expect(find.byType(HelpSupportWaiting), findsNothing);
@@ -340,7 +360,7 @@ void main() {
             final old = template(
               t,
               'flutter-installation-$operation',
-            ).onPressed!;
+            ).onActivate!;
             await invoke(t, 'flutter-installation-$operation', label, source);
             await t.pumpAndSettle();
             expect(
@@ -355,7 +375,10 @@ void main() {
               source != 'pointer',
             );
             expect(find.byType(HelpSupportWaiting), findsNothing);
-            await runStarBridgeActivation<void>(InteractionSource.pointer, old);
+            await runStarBridgeActivation<void>(
+              InteractionSource.pointer,
+              () => old(InteractionSource.pointer),
+            );
             await t.pump();
             expect(find.byType(AlertDialog), findsOneWidget);
             expect(fixture.requests, hasLength(1));
@@ -429,7 +452,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
-            final old = template(t, 'maintenance-clear-cache').onPressed!;
+            final old = template(t, 'maintenance-clear-cache').onActivate!;
             await invoke(t, 'maintenance-clear-cache', '清理图片缓存', source);
             await t.pumpAndSettle();
             expect(fixture.requests, isEmpty);
@@ -453,7 +476,10 @@ void main() {
             );
             await t.pump(const Duration(milliseconds: 350));
             waiting(t, confirmation);
-            await runStarBridgeActivation<void>(InteractionSource.pointer, old);
+            await runStarBridgeActivation<void>(
+              InteractionSource.pointer,
+              () => old(InteractionSource.pointer),
+            );
             await t.pump();
             expect(fixture.requests, hasLength(1));
             expect(fixture.requests.single.name, 'diagnostics.clearImageCache');
@@ -509,11 +535,14 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
-            final old = template(t, 'maintenance-open-folder').onPressed!;
+            final old = template(t, 'maintenance-open-folder').onActivate!;
             await invoke(t, 'maintenance-open-folder', '打开数据目录', source);
             await t.pump(const Duration(milliseconds: 100));
             waiting(t, source);
-            await runStarBridgeActivation<void>(InteractionSource.pointer, old);
+            await runStarBridgeActivation<void>(
+              InteractionSource.pointer,
+              () => old(InteractionSource.pointer),
+            );
             await t.pump();
             expect(support.opens, 1);
             expect(fixture.requests, isEmpty);

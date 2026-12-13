@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
 import 'package:starbridge_flutter/features/communities/community_workspace_port.dart';
+import 'package:starbridge_flutter/features/communities/community_workspace_controller.dart';
 
 import 'community_workspace_test.dart' show WorkspaceTestPort, workspacePayload;
 import 'community_workspace_view_test.dart' show host;
@@ -50,6 +51,32 @@ void main() {
       findsNothing,
     );
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('transient workspace refresh keeps the authorized roster', (
+    tester,
+  ) async {
+    final port = WorkspaceTestPort();
+    addTearDown(port.changes.close);
+    var reads = 0;
+    port.reader = (target, query, _) async {
+      if (++reads == 2) throw const CommunityFailure('readTransient');
+      return CommunityWorkspace.parse(
+        workspacePayload(target: target, query: query),
+      );
+    };
+    final model = CommunityWorkspaceController(port, 'a' * 32);
+    addTearDown(model.dispose);
+    await model.load();
+    final before = model.workspace!;
+    expect(before.members, isNotEmpty);
+    await model.refreshFromActivity();
+    expect(reads, 2);
+    expect(model.workspace, same(before));
+    await tester.pump(const Duration(seconds: 3));
+    expect(reads, 3);
+    expect(model.workspace?.members, isNotEmpty);
+    expect(model.error, isNull);
   });
 
   testWidgets('leaving the page stops the recovery', (tester) async {

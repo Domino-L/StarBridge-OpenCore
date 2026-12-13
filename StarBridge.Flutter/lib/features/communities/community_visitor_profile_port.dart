@@ -8,3 +8,8 @@ abstract interface class CommunityVisitorProfilePort {
     String memberRef,
   );
 }
+
+abstract interface class CommunityPublicOrganizationPort {
+  bool get publicOrganizationsAvailable;
+  Future<Map<String, Object?>?> readPublicOrganizationBySid(String sid);
+}

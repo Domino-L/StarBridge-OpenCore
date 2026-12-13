@@ -86,17 +86,19 @@ public sealed class GameLogLocator(Func<IReadOnlyList<string>>? installationRoot
     // The caller supplies the shared deadline/lifecycle check and validates files.
     internal IEnumerable<string> CandidatePaths(GameProcessSession process, IEnumerable<string> previousPaths, Action check)
     {
-        var previous = previousPaths.Take(32).ToArray();
-        if (process.State == "running" && ChannelOf(process.LogPath) is not null)
-            yield return process.LogPath!;
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var previous = previousPaths.Take(32).Where(path => IsCandidatePath(path, localAppData)).ToArray();
+        var processPath = IsCandidatePath(process.LogPath, localAppData) ? process.LogPath : null;
+        if (process.State == "running" && processPath is not null)
+            yield return processPath;
         foreach (var path in previous) { check(); yield return path; }
         // Common installation folders first, so a large earlier folder cannot
         // use up the shared limit before them.
         var installed = installationRoots is { } custom ? custom() : CommonInstallationRoots(check);
         var roots = new List<string>(installed);
         check();
-        foreach (var path in previous.Prepend(process.LogPath))
-            if (ChannelOf(path) is not null && Path.GetDirectoryName(Path.GetDirectoryName(path!)) is { } root)
+        foreach (var path in previous.Prepend(processPath))
+            if (path is not null && Path.GetDirectoryName(Path.GetDirectoryName(path)) is { } root)
                 roots.Add(root);
         var inspected = 0;
         foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase).Take(256))
@@ -124,7 +126,11 @@ public sealed class GameLogLocator(Func<IReadOnlyList<string>>? installationRoot
             using (folders)
             {
                 foreach (var channel in new[] { "LIVE", "PTU", "EPTU" })
-                { check(); yield return Path.Combine(root, channel, "Game.log"); }
+                {
+                    check();
+                    var path = Path.Combine(root, channel, "Game.log");
+                    if (IsCandidatePath(path, localAppData)) yield return path;
+                }
                 // Other version names are read only in installation folders or a
                 // StarCitizen folder; an earlier Game.log in Downloads must not
                 // list its siblings as versions.
@@ -140,11 +146,25 @@ public sealed class GameLogLocator(Func<IReadOnlyList<string>>? installationRoot
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException) { break; }
                     if (++inspected > 1024) yield break;
                     if (++perRoot > 64) break;
-                    if (ValidChannel(NormalizeChannel(Path.GetFileName(folder))))
-                        yield return Path.Combine(folder, "Game.log");
+                    var path = Path.Combine(folder, "Game.log");
+                    if (IsCandidatePath(path, localAppData)) yield return path;
                 }
             }
         }
+    }
+
+    private static bool IsCandidatePath(string? path, string localAppData)
+    {
+        if (ChannelOf(path) is null or "CRASHES" or "LOGBACKUPS" or "CRASHDUMPS") return false;
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(path));
+        if (localAppData.Length == 0 || root is null ||
+            !string.Equals(Path.GetFileName(root), "star citizen", StringComparison.OrdinalIgnoreCase)) return true;
+        try
+        {
+            var prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(localAppData)) + Path.DirectorySeparatorChar;
+            return !Path.GetFullPath(root).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException) { return false; }
     }
 
     internal static IReadOnlyList<string> CommonInstallationRoots() => CommonInstallationRoots(null);

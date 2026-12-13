@@ -36,6 +36,8 @@ public sealed class InformationOverlayLocalSourceFrame
     // root's selected-owner guard. A replacement never reuses an old frame.
     internal InformationOverlayLocalSourceFrame RestrictTo(Func<bool> ownerCurrent) =>
         new(_key, _generation, _observation, () => ownerCurrent() && Current() && ownerCurrent(), _now);
+    public bool IsCurrent => ReferenceEquals(this, Unavailable) || Current();
+
     public InformationOverlayLocalObservation Read() => Current() ? _observation : InformationOverlayLocalObservation.Unavailable;
 
     public InformationOverlayModuleReadResult ReadModules(InformationOverlayRuntimeWorkspace workspace)

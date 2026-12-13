@@ -21,6 +21,7 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
         internal AccountBridgeRuntime Owner { get; } = owner;
         internal AsyncWorkRetirement Work { get; } = new();
         internal Action<BridgeEnvelope>? Handler;
+        internal Action<BridgeAccountContext, long>? PointsHandler;
         internal AccountBridgeRuntime.FirstUseBusinessInstallation? Installation { get; } = installation;
         internal InstalledNativeCallbacks? Receipt;
         internal bool Active => Installation is null || Installation.IsActive && Receipt?.HasTransactionAuthority == true;
@@ -29,11 +30,13 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
         {
             if (Installation is null) Owner.EventReady += Handler;
             else Installation.EventReady += Handler;
+            Owner.PointsOwnership.OwnershipChangedForAccount += PointsHandler;
         }
         internal void Unsubscribe()
         {
             if (Installation is null) Owner.EventReady -= Handler;
             else Installation.EventReady -= Handler;
+            Owner.PointsOwnership.OwnershipChangedForAccount -= PointsHandler;
         }
     }
 
@@ -42,12 +45,48 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
         ArgumentNullException.ThrowIfNull(owner);
         _root = owner;
         _current = new(owner);
-        var slot = _current;
-        slot.Handler = envelope => Publish(slot, envelope);
-        slot.Subscribe();
+        SubscribeSlot(_current);
     }
 
     public event Action<BridgeEnvelope>? EventReady;
+    public event Action? PointsOwnershipChanged;
+    public event Action<OverlayScope>? OverlayPointsOwnershipChanged;
+    public event Action? OverlaySourceChanged;
+
+    private void SubscribeSlot(Slot slot)
+    {
+        slot.Handler = envelope => Publish(slot, envelope);
+        slot.PointsHandler = (account, generation) => NotifyPointsOwnershipChanged(slot, account, generation);
+        slot.Subscribe();
+    }
+
+    // Dispatch outside the account transition and installation gates. A late
+    // notification from a retired ledger must not refresh the new slot.
+    private void NotifyPointsOwnershipChanged(Slot slot, BridgeAccountContext? account = null, long generation = -1)
+    {
+        if (PointsOwnershipChanged is null && OverlayPointsOwnershipChanged is null) return;
+        var scope = CaptureOverlayScope();
+        if (!ReferenceEquals(slot, scope.Slot) || !scope.AllowsOnline ||
+            account is not null && !scope.Owns(account, generation) || !scope.IsCurrent) return;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (OverlayPointsOwnershipChanged is { } overlay)
+                foreach (Action<OverlayScope> handler in overlay.GetInvocationList())
+                    if (scope.IsCurrent) InvokeObserver(() => handler(scope));
+            if (PointsOwnershipChanged is { } points)
+                foreach (Action handler in points.GetInvocationList())
+                    if (scope.IsCurrent) InvokeObserver(handler);
+        });
+    }
+    private static void InvokeObserver(Action observer)
+    {
+        try { observer(); }
+        catch (Exception error)
+        {
+            System.Diagnostics.Trace.TraceWarning("Overlay observer failed ({0}).", error.GetType().Name);
+        }
+    }
+
     public long Generation => Read(owner => _root.FirstUseMode?.ControlGeneration ?? owner.Generation, -1L);
 
     private (Slot Slot, AsyncWorkRetirement.Lease? Lease) Enter(CancellationToken token)
@@ -109,6 +148,25 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
     public async ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Binding loss closes normal callbacks. A checked demand may borrow
+        // only the original slot's renewal lane; it cannot run business until
+        // the full transaction and owner gates below become active again.
+        try
+        {
+            Slot recovery;
+            AsyncWorkRetirement.Lease? renewal = null;
+            lock (_gate)
+            {
+                recovery = _current;
+                if (!_disposed && recovery.Installation is { IsActive: false } installation &&
+                    installation.CanRenewOwnerFor(request))
+                    renewal = recovery.Work.Enter(cancellationToken);
+            }
+            using (renewal)
+                if (renewal is not null)
+                    await recovery.Installation!.RenewOwnerAsync(renewal.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
         Slot slot; AsyncWorkRetirement.Lease? admitted;
         try { (slot, admitted) = Enter(cancellationToken); }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
@@ -120,7 +178,12 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
             // Login/restore may legitimately advance this same owner's generation.
             // The original account dispatcher owns that check; slot identity and
             // actual exit admission, not a copied generation, fence pipe replies.
-            return Current(slot, work) ? result : new(BridgeEnvelope.CancelledResponse(request), []);
+            if (!Current(slot, work)) return new(BridgeEnvelope.CancelledResponse(request), []);
+            if (request.Name == "presence.set" && result.Response.Status == BridgeResponseStatuses.Ok &&
+                result.Response.Payload.TryGetProperty("state", out var state) && state.GetString() == "ready" ||
+                result.Events.Any(e => e.Name == "account.changed"))
+                NotifyCommittedOverlaySourceChanged(slot);
+            return result;
         }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
     }
@@ -135,7 +198,22 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
         }
         using var work = admitted;
         if (work is null || envelope.SessionGeneration != slot.Owner.Generation || !Current(slot, work)) return;
+        if (envelope.Name is "presence.changed" or "account.changed")
+            NotifyCommittedOverlaySourceChanged(slot);
         EventReady?.Invoke(envelope);
+    }
+
+    private void NotifyCommittedOverlaySourceChanged(Slot slot)
+    {
+        var scope = CaptureOverlayScope();
+        if (ReferenceEquals(scope.Slot, slot) && scope.Committed && scope.IsCurrent)
+            NotifyOverlaySourceChanged();
+    }
+
+    private void NotifyOverlaySourceChanged()
+    {
+        if (OverlaySourceChanged is { } changed)
+            foreach (Action handler in changed.GetInvocationList()) InvokeObserver(handler);
     }
 
     private Task CloseCallbacks()
@@ -147,6 +225,7 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
     private static Task CloseSlot(Slot slot)
     {
         var drained = slot.Work.Close();
+        slot.Owner.RetireActivities();
         slot.Unsubscribe();
         return drained;
     }

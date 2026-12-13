@@ -20,6 +20,7 @@ final class InMemoryAppPreferences implements AppPreferencesPort {
             applicationBehavior: initial.applicationBehavior,
             holidayAppearance: initial.holidayAppearance,
             performanceMode: initial.performanceMode,
+            showOrganizationPresence: initial.showOrganizationPresence,
             readOwnHealth: initial.readOwnHealth,
             readOwnHealthInBackground: initial.readOwnHealthInBackground,
           ),
@@ -79,6 +80,20 @@ final class InMemoryAppPreferences implements AppPreferencesPort {
   }
 
   @override
+  Future<bool> setTrayLeftClick(TrayLeftClick target) async {
+    _set(_projection.value.effective.copyWith(trayLeftClick: target));
+    return true;
+  }
+
+  @override
+  Future<bool> setShowOrganizationPresence(bool enabled) async {
+    _set(
+      _projection.value.effective.copyWith(showOrganizationPresence: enabled),
+    );
+    return true;
+  }
+
+  @override
   Future<bool> setPerformanceMode(bool enabled) async {
     _set(_projection.value.effective.copyWith(performanceMode: enabled));
     return true;
@@ -110,6 +125,7 @@ final class InMemoryAppPreferences implements AppPreferencesPort {
         applicationBehavior: effective.applicationBehavior,
         holidayAppearance: effective.holidayAppearance,
         performanceMode: effective.performanceMode,
+        showOrganizationPresence: effective.showOrganizationPresence,
         readOwnHealth: effective.readOwnHealth,
         readOwnHealthInBackground: effective.readOwnHealthInBackground,
       ),

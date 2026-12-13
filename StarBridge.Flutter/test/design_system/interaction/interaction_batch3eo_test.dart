@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_select_form_field.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_catalog.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
-import 'package:starbridge_flutter/features/achievements/achievement_entry.dart';
+
+import '../../features/achievements/achievement_hall_test_helpers.dart';
+
 import 'package:starbridge_flutter/features/achievements/achievement_idea_form.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_ideas_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
@@ -90,7 +91,18 @@ Future<void> activate(WidgetTester t, Finder target, String source) async {
   await t.pump();
 }
 
-Finder key(String name) => find.byKey(Key(name));
+Finder key(String name) {
+  if (name.startsWith('achievement-entry-')) {
+    return hallCard(name.substring('achievement-entry-'.length));
+  }
+  return find.byKey(
+    Key(name.replaceFirst('achievement-group-', 'achievement-hall-group-')),
+  );
+}
+
+Future<void> settleAchievementHall(WidgetTester tester) async {
+  await tester.pumpAndSettle();
+}
 
 void main() {
   setUpAll(loadFonts);
@@ -106,6 +118,7 @@ void main() {
             scopedApp(AchievementsPage(account: account, ideas: port), suite),
           );
           await t.pumpAndSettle();
+          await settleAchievementHall(t);
           await activate(t, key('achievement-contribute'), 'pointer');
           await t.pumpAndSettle();
           await t.enterText(key('achievement-idea-name'), 'Old generation');
@@ -150,6 +163,7 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
+          await settleAchievementHall(t);
           await activate(t, key('achievement-contribute'), 'pointer');
           await t.pumpAndSettle();
           await t.enterText(key('achievement-idea-condition'), 'Unsent voyage');
@@ -207,42 +221,21 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
-          await activate(t, key('achievement-group-earned'), 'pointer');
-          await t.pumpAndSettle();
-          expect(find.byType(AchievementEntry), findsNWidgets(24));
-          await activate(t, key('achievement-show-more'), 'keyboard');
-          await t.pumpAndSettle();
-          expect(find.byType(AchievementEntry), findsNWidgets(30));
-          await activate(t, key('achievement-filter-locked'), 'pointer');
-          await t.pumpAndSettle();
-          expect(find.byType(AchievementEntry), findsNothing);
-          await activate(t, key('achievement-filter-all'), 'keyboard');
-          await t.pumpAndSettle();
-          expect(find.byType(AchievementEntry), findsNWidgets(24));
+          await settleAchievementHall(t);
+          expect(await allHallCardIds(t), hasLength(30));
+          await chooseHallOption(t, 'achievement-hall-filter', '尚未收藏');
+          expect(hallCardIds(), isEmpty);
+          await chooseHallOption(t, 'achievement-hall-filter', '全部');
+          expect(await allHallCardIds(t), hasLength(30));
           size(t, const Size(380, 950));
           await t.pumpAndSettle();
-          final picker = t.widget<StarBridgeSelectFormField<String>>(
-            find.byType(StarBridgeSelectFormField<String>),
+          await activate(
+            t,
+            key('achievement-hall-group-bridge:g0'),
+            'keyboard',
           );
-          expect(
-            picker.items!
-                .singleWhere((item) => item.value == 'source-bridge')
-                .enabled,
-            isFalse,
-          );
-          await activate(t, key('achievement-group-control'), 'pointer');
           await t.pumpAndSettle();
-          final option = find.byKey(
-            const ValueKey<Object>(('achievement-groups', 'bridge:g0')),
-          );
-          for (var i = 0; !_inside(option) && i < 16; i++) {
-            await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-            await t.pump();
-          }
-          expect(_inside(option), isTrue);
-          await t.sendKeyEvent(LogicalKeyboardKey.enter);
-          await t.pumpAndSettle();
-          expect(find.byType(AchievementEntry), findsNWidgets(8));
+          expect(await allHallCardIds(t), hasLength(8));
           expect(
             port.reads,
             1,
@@ -269,6 +262,7 @@ void main() {
               scopedApp(AchievementsPage(account: account, ideas: port), suite),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             final opener = key('achievement-contribute');
             if (suite != InteractionSuite.standard && source == 'pointer') {
               expect(t.widget(opener), isA<SuitePressable>());
@@ -326,15 +320,15 @@ void main() {
             await activate(t, key('achievement-idea-close'), source);
             await t.pumpAndSettle();
             expect(find.byType(AchievementIdeaForm), findsNothing);
-          await activate(t, opener, source);
-          await t.pumpAndSettle();
-          await t.enterText(key('achievement-idea-name'), 'Discarded draft');
-          await activate(t, key('achievement-idea-close'), source);
-          await t.pumpAndSettle();
-          await activate(t, key('achievement-idea-discard'), source);
-          await t.pumpAndSettle();
-          expect(find.byType(AchievementIdeaForm), findsNothing);
-          expect(port.receipts, hasLength(2));
+            await activate(t, opener, source);
+            await t.pumpAndSettle();
+            await t.enterText(key('achievement-idea-name'), 'Discarded draft');
+            await activate(t, key('achievement-idea-close'), source);
+            await t.pumpAndSettle();
+            await activate(t, key('achievement-idea-discard'), source);
+            await t.pumpAndSettle();
+            expect(find.byType(AchievementIdeaForm), findsNothing);
+            expect(port.receipts, hasLength(2));
             expect(t.takeException(), isNull);
           } finally {
             await t.pumpWidget(const SizedBox());
@@ -361,6 +355,7 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
+          await settleAchievementHall(t);
           await activate(t, key('achievement-sign-in'), source);
           expect(signs, 1);
           await activate(t, key('achievement-contribute'), source);

@@ -1,3 +1,4 @@
+import 'community_chat_marks.dart';
 import 'community_chat_port.dart';
 
 abstract interface class CommunityChatSendPort {
@@ -11,8 +12,17 @@ final class CommunityChatSendIntent {
     required this.requestId,
     required String text,
     Map<String, Object?>? attachment,
+    Iterable<CommunityChatMentionDraft> mentions = const [],
+    String? replyToMessageRef,
   }) : text = text.trim(),
-       attachment = attachment == null ? null : Map.unmodifiable(attachment) {
+       attachment = attachment == null ? null : Map.unmodifiable(attachment),
+       // Positions are checked against the trimmed text that is sent; a range
+       // that does not read its "@name" there is dropped, the text stays.
+       mentions = communityChatMentionsForSentText(text, mentions),
+       replyToMessageRef =
+           replyToMessageRef != null && _reference.hasMatch(replyToMessageRef)
+           ? replyToMessageRef
+           : null {
     if (!_reference.hasMatch(targetRef) ||
         !_reference.hasMatch(requestId) ||
         text.length > 1000 ||
@@ -49,11 +59,28 @@ final class CommunityChatSendIntent {
   static final _controls = RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]');
   final String targetRef, requestId, text;
   final Map<String, Object?>? attachment;
+
+  /// Todo 60: set only while the matching chat feature is on; otherwise the
+  /// keys are absent from the payload (the Host rejects them).
+  final List<CommunityChatMentionDraft> mentions;
+  final String? replyToMessageRef;
+  CommunityChatSendIntent withoutMentions() => mentions.isEmpty
+      ? this
+      : CommunityChatSendIntent(
+          targetRef: targetRef,
+          requestId: requestId,
+          text: text,
+          attachment: attachment,
+          replyToMessageRef: replyToMessageRef,
+        );
   Map<String, Object?> toPayload() => {
     'targetRef': targetRef,
     'requestId': requestId,
     'text': text,
     'attachment': attachment,
+    if (mentions.isNotEmpty)
+      'mentions': [for (final mention in mentions) mention.toPayload()],
+    'replyToMessageRef': ?replyToMessageRef,
   };
 }
 

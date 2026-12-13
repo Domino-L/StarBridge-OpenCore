@@ -10,6 +10,7 @@ import '../../design_system/tokens/color_tokens.dart';
 import '../../platform/window/menu_screenshot_directory.dart';
 import 'menu_screenshot_directory_controller.dart';
 import 'overlay_settings_command_feedback.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class MenuScreenshotDirectoryCard extends StatefulWidget {
   const MenuScreenshotDirectoryCard({
@@ -87,6 +88,7 @@ class _MenuScreenshotDirectoryCardState
                   value.directory,
                   key: const Key('menu-screenshot-directory-path'),
                   style: Theme.of(context).textTheme.bodySmall,
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
                 const SizedBox(height: 12),
               ],

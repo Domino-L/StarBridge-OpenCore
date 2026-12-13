@@ -176,10 +176,14 @@ public static class BridgeRequestPolicy
         "applicationPreferences.menu.get",
         "applicationPreferences.menu.update",
         "applicationPreferences.menu.startup",
+        // Device-local default-browser window choice; Host rejects account context.
+        "applicationPreferences.menu.externalBrowser.get",
+        "applicationPreferences.menu.externalBrowser.update",
         // Generation and current signed-in owner are checked by the Host menu
         // dispatcher; the renderer must not copy account credentials here.
         "menuHotkey.attach",
         "menuHotkey.window",
+        "menuHotkey.companion",
         "menuHotkey.detach",
         "menuHotkey.settings.get",
         "menuHotkey.settings.update",
@@ -196,6 +200,10 @@ public static class BridgeRequestPolicy
         "menuScreenshotDirectory.chooseDraft",
         "menuScreenshotDirectory.commitDraft",
         "notificationAudio.read",
+        "notificationDnd.read",
+        "notificationDnd.turnOn",
+        "notificationDnd.turnOff",
+        "notificationDnd.save",
         "playReminder.read",
         // One local file, read when the page opens; no account owns it.
         "keyBindings.read",
@@ -223,6 +231,7 @@ public static class BridgeRequestPolicy
         "notificationSettings.consumeActivation",
         "notificationSettings.previewRally",
         "notificationSettings.rallyAlerts",
+        "notificationSettings.rallyHotkeys",
         "notificationAudio.save",
         "notificationAudio.preview",
         "notificationAudio.stop",
@@ -230,6 +239,7 @@ public static class BridgeRequestPolicy
         "overlay.getState",
         "overlay.getWorkspace",
         "overlay.updateWorkspace",
+        "overlay.nightfallSettings.save",
         "overlay.runtime.getState",
         "overlay.runtime.open",
         "overlay.runtime.close",
@@ -238,6 +248,8 @@ public static class BridgeRequestPolicy
         "overlay.editorPreview.content",
         // Device-local one-time line after the 0.7.3 visor switch; no account owns it.
         "overlay.visorNotice.dismiss",
+        // Device-local one-time line after the 0.7.4 switch to the new 夜影; no account owns it.
+        "overlay.nightShadowNotice.dismiss",
         // Authenticated collection owner is derived inside Host, not supplied
         // by the renderer. This exact route cannot report usage or place items.
         "overlay.appearanceProgress.read",
@@ -296,7 +308,8 @@ public static class BridgeRequestPolicy
     public static bool IsMenuInteraction(string requestName) =>
         requestName is "applicationPreferences.menu.get" or "applicationPreferences.menu.update"
             or "applicationPreferences.menu.begin" or "applicationPreferences.menu.finish"
-            or "applicationPreferences.menu.startup";
+            or "applicationPreferences.menu.startup"
+            or "applicationPreferences.menu.externalBrowser.get" or "applicationPreferences.menu.externalBrowser.update";
 }
 
 public class BridgeProtocolException : Exception

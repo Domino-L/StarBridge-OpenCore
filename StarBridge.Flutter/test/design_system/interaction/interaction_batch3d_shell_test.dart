@@ -32,14 +32,13 @@ Future<InMemoryAppPreferences> open(
       interactionStyle: InteractionStyle.values.byName(suite.name),
     ),
   );
-  await t.pumpWidget(
-    StarBridgeApp(
-      composition: AppComposition.forShellReview(
-        preferences: prefs,
-        windowChrome: InMemoryWindowChrome(),
-      ),
+  final app = StarBridgeApp(
+    composition: AppComposition.forShellReview(
+      preferences: prefs,
+      windowChrome: InMemoryWindowChrome(),
     ),
   );
+  await t.pumpWidget(app);
   await t.pumpAndSettle();
   return prefs;
 }
@@ -50,6 +49,7 @@ void main() {
     testWidgets('$suite real shell confirmation stays authoritative', (
       t,
     ) async {
+      // The confirmation flow also checks the personal row's indicator geometry.
       await open(t, suite);
       await t.tap(find.byKey(const ValueKey('/communities')));
       await t.pumpAndSettle();
@@ -74,7 +74,7 @@ void main() {
       )!;
       var answer = Completer<bool>();
       leave.confirm = () => answer.future;
-      await t.tap(find.byKey(const ValueKey('/hangar')));
+      await t.tap(find.byKey(const ValueKey('/tools')));
       await t.pump();
       expect(find.text('Held visitor draft'), findsOneWidget);
       expect(
@@ -90,7 +90,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Held visitor draft'), findsOneWidget);
       answer = Completer<bool>();
-      await t.tap(find.byKey(const ValueKey('/hangar')));
+      await t.tap(find.byKey(const ValueKey('/tools')));
       await t.pump();
       answer.complete(true);
       await t.pumpAndSettle();
@@ -102,9 +102,9 @@ void main() {
             )
             .selected
             .route,
-        '/hangar',
+        '/tools',
       );
-      expect(nav(t).indicatorRect, nav(t).rectOf('/hangar'));
+      expect(nav(t).indicatorRect, nav(t).rectOf('/tools'));
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });

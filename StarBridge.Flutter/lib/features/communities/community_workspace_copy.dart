@@ -31,6 +31,7 @@ const communityWorkspaceCopy = <String, (String, String, String)>{
   'section.announcements': ('公告', '公告', 'Announcements'),
   'section.ships': ('舰船', '艦船', 'Ships'),
   'section.broadcast': ('活动', '活動', 'Activity'),
+  'section.announcement': ('公告', '公告', 'Announcements'),
   'activity.title': ('组织活动', '組織活動', 'Organization activity'),
   'section.manage': ('管理', '管理', 'Manage'),
   // The holo shell's rail (2026-10-23).

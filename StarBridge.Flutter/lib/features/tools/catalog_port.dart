@@ -33,6 +33,7 @@ final class CatalogFailure implements Exception {
   const CatalogFailure([this.code = 'catalog.unavailable']);
   final String code;
   bool get limited => code == 'catalog.rate_limited';
+  bool get offline => code == 'catalog.offline';
 }
 
 abstract interface class CatalogPort {
@@ -87,13 +88,15 @@ final class BridgeCatalogPort implements CatalogPort {
   bool _disposed = false, _paused = false;
   @override
   bool get canOpenWebsite =>
+      !_disposed &&
+      !_paused &&
+      !session.connectionModeChanging &&
       session.hostCapabilities.contains('catalog.openScm');
 
   Future<CatalogRow> _request(String name, CatalogRow input) async {
     if (_disposed ||
         _paused ||
         session.connectionModeChanging ||
-        mode?.allowsOnlineTraffic != true ||
         !session.hostCapabilities.contains(
           name == 'catalog.openScm' ? name : 'catalog.read',
         )) {
@@ -113,7 +116,6 @@ final class BridgeCatalogPort implements CatalogPort {
           generation != session.activeGeneration ||
           generation != response.sessionGeneration ||
           session.connectionModeChanging ||
-          mode?.allowsOnlineTraffic != true ||
           response.status != 'ok' ||
           response.payload['schemaVersion'] != 1) {
         throw const CatalogFailure();

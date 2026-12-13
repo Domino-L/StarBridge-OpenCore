@@ -330,53 +330,57 @@ internal static class ScmCatalogReaderTests
     }
     private static async Task ComposedGate()
     {
-        var host = DispatchProxy.Create<IAccountBridgeHost, CatalogHost>();
-        using var runtime = new AccountBridgeRuntime(host);
-        var time = new TestTime(); var handler = new Handler();
-        typeof(AccountBridgeRuntime).GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(runtime, new ScmCatalogReader(new Uri("https://catalog.invalid/"), handler, time, network: () => runtime.DeviceNetwork));
-        var before = (await runtime.DispatchAsync(BridgeEnvelope.Request("missions.page", System.Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1 }))).Response;
-        Check(before.Status == "error" && handler.Requests.Count == 0, "no gate yet: unavailable without HTTP");
-        typeof(AccountBridgeRuntime).GetField("_ordinaryDeviceNetwork", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(runtime, new StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission(() => true));
-        var after = (await runtime.DispatchAsync(BridgeEnvelope.Request("missions.page", System.Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1 }))).Response;
-        Check(after.Status == "ok" && handler.Requests.Count == 1, "gate installed after composition is used");
+        var allowed = false;
+        var network = new StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission(() => allowed);
+        var time = new TestTime();
+        var handler = new Handler();
+        var links = new List<Uri>();
+        using var catalog = new CatalogBridgeDispatcher(new Uri("https://catalog.invalid/"), network, () => 1, handler, time,
+            openWebsite: links.Add, offline: () => !allowed);
+        var request = BridgeEnvelope.Request("missions.page", System.Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1 });
+        var before = (await catalog.DispatchAsync(request)).Response;
+        Check(before.Error?.Code == "catalog.offline" && handler.Requests.Count == 0, "offline gate sends no HTTP");
+        var open = BridgeEnvelope.Request("catalog.openScm", System.Guid.NewGuid().ToString("N"), 1,
+            new { schemaVersion = 1, kind = "blueprints", id = 73 });
+        Check((await catalog.DispatchAsync(open)).Response.Error?.Code == "catalog.offline" && links.Count == 0,
+            "Offline gate also blocks opening a public link");
+        allowed = true;
+        var after = (await catalog.DispatchAsync(request)).Response;
+        Check(after.Status == "ok" && handler.Requests.Count == 1 && handler.Anonymous, "admitted request is anonymous");
+        Check((await catalog.DispatchAsync(open)).Response.Status == "ok" && links.Count == 1 && handler.Requests.Count == 1,
+            "Admitted public website intent requires neither an account nor a catalogue HTTP request");
     }
     private static async Task StartupPath()
     {
         var root = Path.Combine(Path.GetTempPath(), "StarBridge-Catalog-Startup-" + System.Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var time = new TestTime(); var handler = new Handler();
-        // Same order as CreateDefaultAsync: the online runtime installs its reader first,
-        // then CreateWithFirstUseModeAsync installs the ordinary device gate.
         using var runtime = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(root, _ =>
-        {
-            var created = new AccountBridgeRuntime(DispatchProxy.Create<IAccountBridgeHost, CatalogHost>());
-            created.InstallCatalogReader(new Uri("https://catalog.invalid/"), handler, time);
-            return Task.FromResult(created);
-        }, enableFirstUseModes: false);
-        var response = (await runtime.DispatchAsync(BridgeEnvelope.Request("missions.page", System.Guid.NewGuid().ToString("N"),
+            Task.FromResult(new AccountBridgeRuntime(DispatchProxy.Create<IAccountBridgeHost, CatalogHost>())),
+            enableFirstUseModes: false);
+        using var catalog = new CatalogBridgeDispatcher(new Uri("https://catalog.invalid/"), runtime.PublicNetwork,
+            () => runtime.Generation, handler, time);
+        var response = (await catalog.DispatchAsync(BridgeEnvelope.Request("missions.page", System.Guid.NewGuid().ToString("N"),
             runtime.Generation, new { schemaVersion = 1 }))).Response;
         Check(response.Status == "ok" && handler.Requests.Count == 1, "startup-composed runtime reads catalog data");
         Check(response.Payload.GetProperty("data").GetProperty("rows").GetArrayLength() > 0, "rows returned");
     }
     private static async Task Bridge()
     {
-        var host = DispatchProxy.Create<IAccountBridgeHost, CatalogHost>();
-        using var runtime = new AccountBridgeRuntime(host);
-        var time = new TestTime(); var handler = new Handler();
-        typeof(AccountBridgeRuntime).GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(runtime, new ScmCatalogReader(new Uri("https://catalog.invalid/"), handler, time));
+        var time = new TestTime();
+        var handler = new Handler();
+        using var catalog = new CatalogBridgeDispatcher(new Uri("https://catalog.invalid/"),
+            new StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission(() => true), () => 1, handler, time);
         foreach (var op in ScmCatalogReader.Operations)
         {
             object input = op == "missions.detail" ? new { schemaVersion = 1, guid = GuidText } :
                 op is "blueprints.detail" or "blueprints.missions" ? new { schemaVersion = 1, id = 73 } : new { schemaVersion = 1 };
-            var response = (await runtime.DispatchAsync(BridgeEnvelope.Request(op, System.Guid.NewGuid().ToString("N"), 1, input))).Response;
+            var response = (await catalog.DispatchAsync(BridgeEnvelope.Request(op, System.Guid.NewGuid().ToString("N"), 1, input))).Response;
             Check(response.Status == "ok" && response.AccountContext is null, op + " is anonymously routed");
             time.Advance(1);
         }
         var count = handler.Requests.Count;
-        var stale = await runtime.DispatchAsync(BridgeEnvelope.Request("missions.page", System.Guid.NewGuid().ToString("N"), 2, new { schemaVersion = 1 }));
+        var stale = await catalog.DispatchAsync(BridgeEnvelope.Request("missions.page", System.Guid.NewGuid().ToString("N"), 2, new { schemaVersion = 1 }));
         Check(stale.Response.Status == "error" && handler.Requests.Count == count, "stale generation performs no read");
         Check(handler.Anonymous && handler.Requests.Count == 7, "seven mocked anonymous HTTP requests");
     }
@@ -393,12 +397,12 @@ internal static class ScmCatalogReaderTests
     }
     private static Task Website()
     {
-        var b = AccountBridgeRuntime.CatalogWebsite(Input(new { kind = "blueprints", id = 73 }));
-        var m = AccountBridgeRuntime.CatalogWebsite(Input(new { kind = "missions", title = "示意 & contract" }));
+        var b = CatalogBridgeDispatcher.CatalogWebsite(Input(new { kind = "blueprints", id = 73 }));
+        var m = CatalogBridgeDispatcher.CatalogWebsite(Input(new { kind = "missions", title = "示意 & contract" }));
         Check(b.AbsolutePath == "/search/blueprint" && b.Query == "?blueprintId=73", "blueprint deep link");
         Check(m.Query == "?keyword=" + Uri.EscapeDataString("示意 & contract") && b.Host == m.Host, "encoded mission title and shared website");
-        Check(AccountBridgeRuntime.AdvertisedCapabilities.Contains("catalog.read"), "advertised capability");
-        Check(ScmCatalogReader.Operations.All(AccountBridgeRuntime.IsCatalogRequest), "seven routed operations");
+        Check(CatalogBridgeDispatcher.Capabilities.Contains("catalog.read"), "advertised capability");
+        Check(ScmCatalogReader.Operations.All(CatalogBridgeDispatcher.Handles), "seven routed operations");
         return Task.CompletedTask;
     }
     private static async Task Failure(string mode)

@@ -6,6 +6,23 @@ internal sealed partial class ScmAccountBridgeHost
 {
     // Native-private ownership read through the existing S2 coordinator. It does
     // not link/provision an account, move files, start loops or enable publishing.
+    // STUCK-PATHS-0742 #1 (D807 乙): read the local-data owner while the
+    // candidate's sign-in lane is still open. The handoff seals that lane one
+    // way, so a failure after sealing would need a new browser sign-in.
+    // Read-only: the handoff still reads the owner again under its own gate.
+    internal async Task<bool> ProbeFirstUseOwnerAsync(CancellationToken token)
+    {
+        if (_compatibilityReader is null) return true;
+        try { return await EnsureLocalDataOwnerAsync(token).ConfigureAwait(false); }
+        catch (Exception error) when (error is AccountBridgeHostException or
+            Privacy.LocalPrivacyException or HttpRequestException or IOException or
+            System.Text.Json.JsonException or InvalidOperationException)
+        {
+            Support.IdentityGateJournal.Event("handoff-owner", "probe exception=" + Support.IdentityGateJournal.Type(error));
+            return false;
+        }
+    }
+
     internal sealed class FirstUseBusinessOwnerFacts
     {
         private readonly ScmAccountBridgeHost _owner;
@@ -64,26 +81,41 @@ internal sealed partial class ScmAccountBridgeHost
             }
         }
 
+        internal static readonly TimeSpan HandoffGateWait = TimeSpan.FromSeconds(10);
+
+        // Sign-in success alone does not attach the account: say in the auth log
+        // why the post-sign-in handoff could not read its owner.
+        private static FirstUseBusinessOwnerFacts? HandoffRefused(string reason)
+        {
+            Auth.ScmAuthDiagnostics.Write("account-handoff", "handoff-owner", "failed", "reason=" + reason);
+            Support.IdentityGateJournal.Event("handoff-owner", "refused reason=" + reason);
+            return null;
+        }
+
         internal static async Task<FirstUseBusinessOwnerFacts?> ReadAsync(ScmAccountBridgeHost owner,
             FirstUseScmIdentityFacts identity, CancellationToken token)
         {
-            if (!await owner._mutationGate.WaitAsync(0, token).ConfigureAwait(false)) return null;
+            // A login tail or second click may briefly hold the gate. Giving up at
+            // once failed the handoff and left a signed-in, half-attached client.
+            if (!await owner._mutationGate.WaitAsync(HandoffGateWait, token).ConfigureAwait(false))
+                return HandoffRefused("gate-busy");
             try
             {
-                if (!owner.IsFirstUseIdentityCurrent(identity)) return null;
-                if (owner._compatibilityReader is not null)
-                    await owner.GetCompatibilityStateAsync(identity.Context, token).ConfigureAwait(false);
+                if (!owner.IsFirstUseIdentityCurrent(identity)) return HandoffRefused("identity-changed");
+                if (owner._compatibilityReader is not null &&
+                    !await owner.EnsureLocalDataOwnerAsync(token, force: true).ConfigureAwait(false))
+                    return HandoffRefused("owner-unconfirmed");
                 token.ThrowIfCancellationRequested();
-                if (!owner.IsFirstUseIdentityCurrent(identity)) return null;
+                if (!owner.IsFirstUseIdentityCurrent(identity)) return HandoffRefused("identity-changed");
                 var storage = owner.ResolveLocalDataOwner(identity.Context);
                 var facts = new FirstUseBusinessOwnerFacts(owner, identity, storage,
                     Volatile.Read(ref owner._localOwnerBinding));
-                return facts.IsCurrent ? facts : null;
+                return facts.IsCurrent ? facts : HandoffRefused("owner-changed");
             }
             catch (Exception error) when (error is AccountBridgeHostException or
                 Privacy.LocalPrivacyException or HttpRequestException or IOException or
                 System.Text.Json.JsonException or InvalidOperationException)
-            { return null; }
+            { return HandoffRefused("exception=" + Support.IdentityGateJournal.Type(error)); }
             finally { if (!owner._disposed) owner._mutationGate.Release(); }
         }
     }

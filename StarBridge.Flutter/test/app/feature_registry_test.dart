@@ -2,18 +2,48 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/feature_registry.dart';
+import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
+import 'package:starbridge_flutter/features/tools/key_bindings_page.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 
+import 'points_shop_wiring_test.dart' show PointsRegistryHost;
+
+void _expectToolsOrder(FeatureRegistry registry) {
+  expect(
+    registry.all
+        .where(
+          (item) => item.id == 'tools' || item.navigationParentId == 'tools',
+        )
+        .map((item) => item.id),
+    ['tools', 'keyBindings', 'missions', 'blueprints', 'execHangar'],
+  );
+  expect(
+    registry
+        .inRegion(NavigationRegion.shortcut)
+        .where((item) => item.navigationParentId == 'tools')
+        .map((item) => item.id),
+    ['execHangar', 'keyBindings', 'missions', 'blueprints'],
+  );
+}
+
 void main() {
-  test('messages and friends have distinct destinations and attention sources', () {
-    final app = AppComposition.forShellReview(windowChrome: InMemoryWindowChrome());
-    final messages = app.features.byRoute('/messages');
-    final friends = app.features.byRoute('/friends');
-    expect(messages.icon, StarBridgeIconSemantic.messages);
-    expect(messages.navigationRegion, NavigationRegion.topBar);
-    expect(friends.icon, StarBridgeIconSemantic.friends);
-    expect(identical(messages.attentionCount, friends.attentionCount), isFalse);
-  });
+  test(
+    'messages and friends have distinct destinations and attention sources',
+    () {
+      final app = AppComposition.forShellReview(
+        windowChrome: InMemoryWindowChrome(),
+      );
+      final messages = app.features.byRoute('/messages');
+      final friends = app.features.byRoute('/friends');
+      expect(messages.icon, StarBridgeIconSemantic.messages);
+      expect(messages.navigationRegion, NavigationRegion.topBar);
+      expect(friends.icon, StarBridgeIconSemantic.friends);
+      expect(
+        identical(messages.attentionCount, friends.attentionCount),
+        isFalse,
+      );
+    },
+  );
   const builder = _emptyBuilder;
 
   test('registry rejects duplicate routes', () {
@@ -106,11 +136,11 @@ void main() {
       production.features
           .inRegion(NavigationRegion.personal)
           .map((item) => item.id),
-      ['hangar', 'overlay-settings', 'tools', 'settings'],
+      ['overlay-settings', 'tools', 'settings'],
     );
   });
 
-  test('account menu contains profile, achievements and account settings', () {
+  test('account menu lists profile, hangar, achievements, account', () {
     final production = AppComposition.forShellReview(
       windowChrome: InMemoryWindowChrome(),
     );
@@ -119,15 +149,81 @@ void main() {
       production.features
           .inRegion(NavigationRegion.accountMenu)
           .map((item) => item.id),
-      ['personal-profile', 'achievements', 'account-and-identity'],
-    );
-    expect(
-      production.features
-          .inRegion(NavigationRegion.accountMenu)
-          .map((item) => item.id),
-      isNot(contains('hangar')),
+      ['personal-profile', 'hangar', 'achievements', 'account-and-identity'],
     );
   });
+
+  test('the disconnected registry keeps the batch116 feature IDs', () {
+    final app = AppComposition.forTest(windowChrome: InMemoryWindowChrome());
+    addTearDown(app.dispose);
+    _expectToolsOrder(app.features);
+    expect(
+      app.features.all.map((item) => item.id),
+      unorderedEquals([
+        'home',
+        'party-rooms',
+        'operations',
+        'official-fleet',
+        'marketplace',
+        'communities',
+        'hangar',
+        'overlay-settings',
+        'tools',
+        'keyBindings',
+        'execHangar',
+        'missions',
+        'blueprints',
+        'sharing-settings',
+        'settings',
+        'notification-settings',
+        'screen-reading-settings',
+        'account-and-identity',
+        'messages',
+        'friends',
+        'notifications',
+        'personal-profile',
+        'achievements',
+      ]),
+    );
+  });
+
+  testWidgets(
+    'the host registry keeps tools order and wires host key bindings',
+    (tester) async {
+      final host = PointsRegistryHost();
+      host.session.acceptHostCapabilities(['keyBindings.read']);
+      final preferences = InMemoryAppPreferences();
+      final app = AppComposition.forConnectedProduct(
+        nativeHost: host,
+        preferences: preferences,
+        windowChrome: InMemoryWindowChrome(),
+      );
+      try {
+        _expectToolsOrder(app.features);
+
+        final keyBindings = app.features.all.singleWhere(
+          (item) => item.id == 'keyBindings',
+        );
+        await tester.pumpWidget(
+          Builder(
+            builder: (context) {
+              final page =
+                  keyBindings.buildDestination(context) as KeyBindingsPage;
+              expect(page.port, isNotNull);
+              return const SizedBox.shrink();
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        app.dispose();
+        preferences.dispose();
+        await tester.runAsync(host.close);
+        await tester.pump(Duration.zero);
+      }
+    },
+  );
 
   test('review and test compositions resolve the same feature set', () {
     final review = AppComposition.forShellReview(

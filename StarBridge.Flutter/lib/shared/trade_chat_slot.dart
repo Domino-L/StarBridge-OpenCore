@@ -2,8 +2,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../design_system/interaction/starbridge_action_button.dart';
-import '../design_system/styles/marketplace_palette.dart';
+import '../design_system/styles/attention_badge_palette.dart';
 import '../design_system/tokens/starbridge_tokens.dart';
+
+/// Opens an order card through the trading hall's authorized business read.
+class UnifiedDirectOrderSlot extends InheritedWidget {
+  const UnifiedDirectOrderSlot({required this.open, required super.child, super.key});
+  final Future<void> Function(BuildContext, String)? open;
+
+  static UnifiedDirectOrderSlot? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<UnifiedDirectOrderSlot>();
+
+  @override
+  bool updateShouldNotify(UnifiedDirectOrderSlot oldWidget) => oldWidget.open != open;
+}
 
 /// 交易消息 inside 好友与私信 (0.7.2 G9, approved preview trade-chat-preview).
 /// The trading hall owns trade chat; the messages page only offers the slot,
@@ -94,7 +106,7 @@ class TradeChatGroupSwitch extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: MarketplacePalette.heart,
+                color: AttentionBadgePalette.background,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
@@ -103,7 +115,7 @@ class TradeChatGroupSwitch extends StatelessWidget {
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
                   fontFamily: t.typography.monoFamily,
-                  color: MarketplacePalette.onHeart,
+                  color: AttentionBadgePalette.foreground,
                 ),
               ),
             ),

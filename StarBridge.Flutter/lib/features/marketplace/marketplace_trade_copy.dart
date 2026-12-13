@@ -29,6 +29,12 @@ String tradeTextFor(
 }
 
 const tradeCopy = <String, List<String>>{
+  'confirmInvalidFee': ['请输入 0 至 1,000,000,000,000,000 UEC 的运费。', '請輸入 0 至 1,000,000,000,000,000 UEC 的運費。', 'Enter a shipping fee from 0 to 1,000,000,000,000,000 UEC.'],
+  'confirmAccountChanged': ['账号已切换，请重新打开交易确认。', '帳號已切換，請重新開啟交易確認。', 'The account changed. Reopen the trade confirmation.'],
+  'tradeAlreadyBlocked': ['已屏蔽', '已封鎖', 'Blocked'],
+  'tradeMenuSubmitting': ['提交中…', '提交中…', 'Submitting…'],
+  'retryTradeList': ['重试交易列表', '重試交易列表', 'Retry trade list'],
+  'retryOngoingTrades': ['重试进行中交易', '重試進行中交易', 'Retry in-progress trades'],
   '没有待评价的交易': ['没有待评价的交易', '沒有待評價的交易', 'No trades to review'],
   '交易完成后，可以在这里评价对方。': ['交易完成后，可以在这里评价对方。', '交易完成後，可以在這裡評價對方。', 'You can review the other trader here after completing a trade.'],
   '进行中交易尚未读全': ['进行中交易尚未读全', '進行中交易尚未讀全', 'Some ongoing trades have not been loaded'],

@@ -81,7 +81,7 @@ void main() {
           );
         });
         await t.pumpAndSettle();
-        await activate(t, key('achievement-group-earned'), 'pointer');
+        await activate(t, key('achievement-group-bridge:g0'), 'pointer');
         await t.pumpAndSettle();
         await capture(frame, '${suite.name}-directory');
         size(t, const Size(380, 950));

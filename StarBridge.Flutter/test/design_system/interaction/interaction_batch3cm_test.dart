@@ -234,7 +234,8 @@ void main() {
           expect(feedback(views.last), isNull);
         } finally {
           owner.dispose();
-          await t.pump(const Duration(seconds: 11));
+          // BUILD128 allows the roster read up to 24 seconds to finish.
+          await t.pump(const Duration(seconds: 25));
         }
       },
     );

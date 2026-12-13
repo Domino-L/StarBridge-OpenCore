@@ -36,14 +36,16 @@ internal sealed partial class PrivacyRelayWriter
         { throw new AccountBridgeHostException("events.response_invalid"); }
     }
     internal async Task<EventFeedReceipt> WriteEventFeedAsync(string bearer, string action, long revision,
-        string? sessionId, long sequence, SharedActivityEvent[] events, Action current, CancellationToken token)
+        string? sessionId, long sequence, SharedActivityEvent[] events, Action current, CancellationToken token,
+        PositivePublicationSend? sendPositive = null)
     {
         current();
         using var request = Request(HttpMethod.Post, new Uri(_eventSettings.AbsoluteUri + "/feed"), bearer);
         request.Content = JsonContent.Create(new { schemaVersion = 1, action, revision, sessionId, sequence, events });
         // No retry/readback of a data batch. Uncertain transmission abandons the
         // lease and starts a fresh baseline, never replaying its pending events.
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        Task<HttpResponseMessage> Send() => _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await (sendPositive is null ? Send() : sendPositive(Send, token));
         current();
         RequireEventSuccess(response);
         using var document = await ReadAsync(response, token);

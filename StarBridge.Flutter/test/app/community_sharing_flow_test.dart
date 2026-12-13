@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/runtime/community_sharing_flow.dart';
+import 'package:starbridge_flutter/app/runtime/community_join_pending_store.dart';
 import 'package:starbridge_flutter/app/runtime/startup_prompt_queue.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
@@ -58,7 +59,7 @@ void main() {
               find.byKey(const Key('community-sharing-event-location')),
             )
             .value,
-        isTrue,
+        isFalse,
       );
       expect(
         tester
@@ -132,8 +133,9 @@ void main() {
       events.failSave = true;
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await h.settle(tester);
-      expect(h.port.writes, 0);
-      expect(find.text('活动事件设置未能确认，选择已保留。请重试。'), findsOneWidget);
+      expect(h.port.writes, 1);
+      // CONSENT-STATE D599A: enabling events requires an explicit retry.
+      expect(find.textContaining('未能保存，选择已保留。请重试。'), findsOneWidget);
       events.failSave = false;
       await tester.tap(find.byKey(const Key('community-sharing-none')));
       await h.settle(tester);
@@ -174,6 +176,14 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const Key('community-sharing-confirm')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('community-sharing-later')).hitTestable(),
+          findsOneWidget,
+        );
         await tester.tap(find.byKey(const Key('community-sharing-none')));
         await h.settle(tester);
         expect(h.port.writes, 1);
@@ -184,8 +194,12 @@ void main() {
     );
   }
   testWidgets(
-    'status failure keeps the membership pending and does not republish confirmed hangar on retry',
+    'status failure keeps the membership pending and blocks hangar until scope is saved',
     (tester) async {
+      tester.view.physicalSize = const Size(400, 520);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final p = JoinHangarFixture();
       addTearDown(p.events.close);
       final h = await Harness.create(tester, hangar: p);
@@ -194,14 +208,19 @@ void main() {
       await h.settle(tester);
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await h.settle(tester);
-      expect(find.text('机库选择已保存，状态设置未能确认。请重试。'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      // CONSENT-STATE D599A: positive scope requires explicit confirmation,
+      // and hangar must wait for the scope to be confirmed.
+      expect(find.textContaining('未能保存，选择已保留。请重试。'), findsOneWidget);
       expect(h.port.settings.communities!.any((t) => t.code == 'B'), isFalse);
-      expect(p.selected, {'A', 'B'});
-      expect(p.writes, 1);
+      expect(p.selected, {'A'});
+      expect(p.reads, 0);
+      expect(p.writes, 0);
       h.port.failSave = false;
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await h.settle(tester);
       expect(p.writes, 1);
+      expect(p.selected, {'A', 'B'});
       expect(h.port.writes, 1);
       expect(find.text('Organization C'), findsOneWidget);
       await h.dispose(tester);
@@ -247,8 +266,13 @@ void main() {
     final h = await Harness.create(tester, hangar: p);
     await h.controller.refresh();
     await h.settle(tester);
-    await tester.tap(find.byKey(const Key('community-sharing-hangar')));
+    final hangarChoice = find.byKey(const Key('community-sharing-hangar'));
+    // JOIN-SHARING FIX2: Scroll the added choices into view before opting out.
+    await tester.ensureVisible(hangarChoice);
+    await tester.pumpAndSettle();
+    await tester.tap(hangarChoice.hitTestable());
     await tester.pump();
+    expect(tester.widget<StarBridgeCheckboxTile>(hangarChoice).value, isFalse);
     await tester.tap(find.byKey(const Key('community-sharing-confirm')));
     await h.settle(tester);
     expect(h.port.settings.communities!.last.fields, 15);
@@ -282,12 +306,13 @@ void main() {
       await h.settle(tester);
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await h.settle(tester);
-      expect(find.text('机库设置未能确认，选择已保留。请重试。'), findsOneWidget);
+      // CONSENT-STATE D599A: uncertain enable remains for explicit retry.
+      expect(find.textContaining('未能保存，选择已保留。请重试。'), findsOneWidget);
       expect(find.text('Organization B'), findsOneWidget);
-      expect(h.port.writes, 0);
+      expect(h.port.writes, 1);
       expect(
         h.controller.unconfirmedCommunities.map((t) => t.code),
-        contains('B'),
+        isNot(contains('B')),
       );
       expect(p.writes, 1);
       p.selected.add('B');
@@ -499,7 +524,8 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await h.settle(tester);
-      expect(find.text('未能保存，选择已保留。请重试。'), findsOneWidget);
+      // CONSENT-STATE D599A: a positive scope requires explicit retry.
+      expect(find.textContaining('未能保存，选择已保留。请重试。'), findsOneWidget);
       for (final bit in [1, 2, 4, 8]) {
         expect(
           tester
@@ -517,6 +543,7 @@ void main() {
       expect(h.port.settings.communities!.last.fields, 7);
       expect(find.text('Organization C'), findsOneWidget);
       h.ready = false;
+      h.owner = 'second-account';
       h.port.events.add(null);
       await h.settle(tester);
       expect(find.byKey(const Key('community-sharing-dialog')), findsNothing);
@@ -565,6 +592,7 @@ class Harness {
     this.key, [
     CommunityHangarSharingPort? hangar,
     BridgeClientSession? eventSession,
+    CommunityJoinPendingStore? pendingStore,
   ]) {
     flow = CommunitySharingFlow(
       privacy: controller,
@@ -573,8 +601,11 @@ class Harness {
       membershipChanges: memberships,
       hangarSharing: hangar,
       eventSession: eventSession,
+      accountKey: eventSession == null ? () => owner : null,
+      pendingStore: pendingStore,
     );
   }
+  String owner = 'initial-account';
   final SharingFixture port;
   final LocalPrivacyController controller;
   final StartupPromptQueue queue;
@@ -590,6 +621,8 @@ class Harness {
     BridgeClientSession? eventSession,
     Locale locale = const Locale('zh', 'CN'),
     SharingFixture? fixture,
+    CommunityJoinPendingStore? pendingStore,
+    Widget Function(LocalPrivacyController)? home,
   }) async {
     final port = (fixture ?? SharingFixture())
       ..settings = LocalPrivacySettings.editorDefaults.copyWith(
@@ -615,11 +648,19 @@ class Harness {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        home: const Scaffold(),
+        home: Scaffold(body: home?.call(controller)),
       ),
     );
     await tester.pumpAndSettle();
-    return Harness(port, controller, queue, key, hangar, eventSession);
+    return Harness(
+      port,
+      controller,
+      queue,
+      key,
+      hangar,
+      eventSession,
+      pendingStore,
+    );
   }
 
   Future<void> settle(WidgetTester tester) async {

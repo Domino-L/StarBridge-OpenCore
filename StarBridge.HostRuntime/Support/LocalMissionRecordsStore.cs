@@ -41,12 +41,20 @@ internal sealed class LocalMissionRecordsStore : IDisposable
         return TryRead(_path) ?? TryRead(_path + ".bak") ?? new([]);
     }
 
-    private static MissionRecordsSnapshot? TryRead(string path)
+    internal static MissionRecordsSnapshot? ReadExisting(string directory)
+    {
+        var path = Path.Combine(directory, FileName);
+        CheckFiles(path);
+        return TryRead(path, FileShare.Read | FileShare.Delete);
+    }
+
+    private static MissionRecordsSnapshot? TryRead(string path, FileShare sharing = FileShare.Read)
     {
         try
         {
             if (!File.Exists(path) || new FileInfo(path).Length > MaximumBytes) return null;
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, sharing);
+            if (stream.Length > MaximumBytes) return null;
             var value = JsonSerializer.Deserialize<MissionRecordsSnapshot>(stream, Json);
             if (value is null || value.Records is null || value.Dropped < 0 || value.Records.Length > MaximumRecords ||
                 value.Records.Any(r => r is null || Normalize(r) is null) ||
@@ -145,10 +153,12 @@ internal sealed class LocalMissionRecordsStore : IDisposable
         }
     }
 
-    private void CheckFiles()
+    private void CheckFiles() => CheckFiles(_path);
+
+    private static void CheckFiles(string path)
     {
-        CheckTree(Path.GetDirectoryName(_path)!);
-        foreach (var file in new[] { _path, _path + ".bak", _path + ".lock" })
+        CheckTree(Path.GetDirectoryName(path)!);
+        foreach (var file in new[] { path, path + ".bak", path + ".lock" })
         {
             try { if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) throw new IOException(); }
             catch (FileNotFoundException) { }

@@ -16,6 +16,10 @@ internal static class WpfProducerParityTests
     private static readonly Type Tracker = typeof(GameLogRuntime).Assembly.GetType(
         "StarBridge.HostRuntime.Presence.GameLogSessionTracker", throwOnError: true)!;
     private static readonly MethodInfo Observe = Tracker.GetMethod("Observe", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    // Reflection does not fill optional parameters: pass the line and live flag, then every remaining
+    // parameter at its declared default, so later optional parameters (W2 added offset, stamp, record) keep working.
+    private static void ObserveLine(object host, string line) =>
+        Observe.Invoke(host, [line, false, .. Observe.GetParameters().Skip(2).Select(parameter => parameter.DefaultValue)]);
     private static readonly FieldInfo Fleet = Tracker.GetField("_fleet", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly string[] ComparedProperties = [
         nameof(FleetPlayer.Ship), nameof(FleetPlayer.ShipConfidence), nameof(FleetPlayer.ShipInstanceId),
@@ -53,13 +57,15 @@ internal static class WpfProducerParityTests
             var host = Activator.CreateInstance(Tracker, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
                 binder: null, args: [null], culture: null)!;
             var now = DateTimeOffset.Parse("2026-09-30T12:00:00Z");
-            void Line(string body) { Observe.Invoke(host, [$"<{now:O}> {body}", false]); now = now.AddSeconds(1); }
+            void Line(string body) { ObserveLine(host, $"<{now:O}> {body}"); now = now.AddSeconds(1); }
             Line("nickname=\"FixturePilot\" playerGEID=12345");
             Line("<Join PU> shard[pub_use1_fixture_alpha]");
             Line(route);
             if (boundary == "reset")
             {
-                Tracker.GetMethod("Reset", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(host, null);
+                // W1 added Reset(bool keepDetailedSource = false); pass its declared defaults through reflection.
+                var reset = Tracker.GetMethod("Reset", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                reset.Invoke(host, [.. reset.GetParameters().Select(parameter => parameter.DefaultValue)]);
                 Line("nickname=\"FixturePilot\" playerGEID=12345");
             }
             else if (boundary == "server") Line("<Join PU> shard[pub_use1_fixture_beta]");
@@ -102,7 +108,7 @@ internal static class WpfProducerParityTests
             if (parsed.Player.Equals("LocalPlayer", StringComparison.OrdinalIgnoreCase)) parsed = parsed with { Player = player };
             parsed = quantum.Resolve(FleetEventShipNormalizer.Normalize(parsed));
             legacyFleet.Apply(parsed);
-            Observe.Invoke(host, [line, false]);
+            ObserveLine(host, line);
             if (step == 0) continue; // Host identity warmup deliberately does not publish a player row.
             var expected = legacyFleet.Players.Single(p => p.Name == player);
             var actual = ((FleetState)Fleet.GetValue(host)!).Players.Single(p => p.Name == "LocalPlayer");

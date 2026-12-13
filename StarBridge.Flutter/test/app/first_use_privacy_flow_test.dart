@@ -22,6 +22,10 @@ void main() {
       expect(find.byType(CheckboxListTile), findsNothing);
       expect(find.byType(SwitchListTile), findsNothing);
       expect(find.text('启用状态共享'), findsNWidgets(2));
+      expect(
+        find.text('启用状态共享后，从未设置过的好友和活动事件共享默认开启。从未设置过的机库共享会在保存完整扫描后默认开启，只共享舰船清单和图鉴图。'),
+        findsOneWidget,
+      );
       final summary = tester
           .widget<Text>(find.byKey(const Key('first-privacy-fleet-summary')))
           .data!;
@@ -50,7 +54,7 @@ void main() {
   testWidgets(
     'existing saved choices are preserved without a first-use prompt',
     (tester) async {
-      final h = await Harness.create(tester, ready: false);
+      final h = await Harness.create(tester, ready: false, metadata: false);
       h.port.snapshot = LocalPrivacySnapshot(
         revision: 1,
         settings: LocalPrivacySettings.editorDefaults.copyWith(
@@ -106,7 +110,7 @@ void main() {
   testWidgets(
     'first read failure recovers silently; existing choices are preserved',
     (tester) async {
-      final h = await Harness.create(tester, ready: false);
+      final h = await Harness.create(tester, ready: false, metadata: false);
       h.port.snapshot = LocalPrivacySnapshot(
         revision: 1,
         settings: LocalPrivacySettings.editorDefaults.copyWith(
@@ -413,8 +417,12 @@ class PrivacyFixture implements LocalPrivacyPort, PrivacyPublicationPort {
   Future<LocalPrivacySnapshot> save(LocalPrivacySettings settings) async {
     writes++;
     if (failSave) throw StateError('fixture save failure');
-    if (pendingSave != null) return pendingSave!.future;
-    if (!settings.publicationEnabled) firstUse = false;
+    if (pendingSave case final pending?) {
+      final saved = await pending.future;
+      firstUse = false;
+      return saved;
+    }
+    firstUse = false;
     return snapshot = LocalPrivacySnapshot(
       revision: snapshot.revision + 1,
       savedAt: DateTime.now(),
@@ -428,10 +436,7 @@ class PrivacyFixture implements LocalPrivacyPort, PrivacyPublicationPort {
     int? revision,
     bool firstOfficialDefault = false,
   }) async {
-    if (action == 'apply') {
-      applies++;
-      firstUse = false;
-    }
+    if (action == 'apply') applies++;
     return PrivacyPublicationView(
       action == 'apply' ? 'applied' : 'inactive',
       firstUseRequired: firstUse,

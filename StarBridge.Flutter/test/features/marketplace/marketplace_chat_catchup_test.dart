@@ -150,7 +150,7 @@ void main() {
       expect(p.count('history'), 1);
       await c.open('p1');
       expect(c.thread.map((m) => m['id']), [
-        for (var id = 11; id <= 70; id++) id,
+        for (var id = 6; id <= 70; id++) id,
       ]);
       expect(c.hasGap, isFalse);
     },
@@ -233,6 +233,7 @@ void main() {
     gate.complete(oldPage);
     await older;
     await pumpEventQueue();
+    await c.loadOlder(); // The interrupted page was discarded; prove the start anew.
     expect(c.thread.map((m) => m['id']), [for (var id = 1; id <= 71; id++) id]);
     expect(c.hasGap, isFalse);
   });

@@ -9,6 +9,13 @@ using StarBridge.NativeBridge;
 
 internal static partial class LegacyPasswordLoginTests
 {
+    private sealed class IdentityClock : TimeProvider
+    {
+        internal long Seconds;
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Seconds;
+    }
+
     internal static async Task ScmFriendDiscovery()
     {
         using var transport = new DiscoveryTransport();
@@ -16,21 +23,48 @@ internal static partial class LegacyPasswordLoginTests
         var oauth = new OAuthPkceClient(new ScmHttpClient(transport), new ScmVisitorVault(),
             new ScmOAuthOptions("synthetic", uri, uri, uri, "synthetic", "synthetic", "openid profile.read", "/callback"));
         using var friends = new FriendsReader(uri, transport);
+        var identityClock = new IdentityClock();
         using var host = new ScmAccountBridgeHost(oauth, new ScmProfileCacheStore(), "integration", () => null,
-            initialSession: new ScmOAuthSession("synthetic", "owner", "Pilot", "read-token", DateTimeOffset.UtcNow.AddHours(1), ["profile.read"]), friends: friends);
+            initialSession: new ScmOAuthSession("synthetic", "owner", "Pilot", "read-token", DateTimeOffset.UtcNow.AddHours(1), ["profile.read"]), friends: friends)
+            { FriendIdentityTime = identityClock };
         var context = host.CurrentContext!;
         transport.HasFriend = true;
         transport.Mode = "visible";
         var directoryQuery = BridgePayload.From(new { schemaVersion = 1 });
-        var directory = await host.ReadFriendsAsync(context, directoryQuery, default);
+        // Friend identities are kept for two minutes; each directory read below
+        // happens after that, so every step still sees the friend's current answer.
+        Task<FriendsView> ReadDirectory() { identityClock.Seconds += 121; return host.ReadFriendsAsync(context, directoryQuery, default); }
+        var directory = await ReadDirectory();
         Check(directory.Friends.Single().GameId == "allowed-handle" && directory.Friends.Single().Callsign == "Current Callsign",
             "friend list uses Java permitted Handle and current callsign instead of Relay fields");
         transport.Mode = "ok";
-        directory = await host.ReadFriendsAsync(context, directoryQuery, default);
+        directory = await ReadDirectory();
         Check(directory.Friends.Single().GameId == "", "hiding clears previously shown Handle on next read");
+        var identityReads = transport.IdentityReads;
+        identityClock.Seconds += 119;
+        directory = await host.ReadFriendsAsync(context, directoryQuery, default);
+        Check(transport.IdentityReads == identityReads && directory.Friends.Single().GameId == "",
+            "within two minutes the friend's identity comes from the cache");
+        identityClock.Seconds += 1;
+        await host.ReadFriendsAsync(context, directoryQuery, default);
+        Check(transport.IdentityReads == identityReads + 1, "at two minutes the entry is dropped and read again; hits never extend it");
+
+        transport.Mode = "visible";
+        directory = await ReadDirectory();
+        Check(directory.Friends.Single().GameId == "allowed-handle", "the old directory has a visible identity before recheck");
+        transport.Mode = "identity-denied";
+        directory = await ReadDirectory();
+        Check(directory.Friends.Single() is { IdentityUnavailable: true, Callsign: "—", GameId: "", TargetRef: null, ChatTargetRef: null },
+            "a Relay friend row whose SCM identity is denied only keeps a non-actionable placeholder");
+        CheckNoFriendIdentity(directory);
+
+        // BUILD128 FIX5: the relationship recheck returns the current directory after removal.
         transport.Mode = "removed";
-        try { await host.ReadFriendsAsync(context, directoryQuery, default); throw new Exception("Expected changed relationship."); }
-        catch (AccountBridgeHostException error) { Check(error.Code == "friends.read_unavailable", "relationship removal during identity read invalidates directory"); }
+        directory = await ReadDirectory();
+        Check(directory.Friends.Length == 0 && directory.Incoming.Length == 0 && directory.Outgoing.Length == 0 &&
+              directory.Blocked.Length == 0 && directory.Results.Length == 0,
+            "a friend removed during identity lookup is absent from the rechecked directory");
+        CheckNoFriendIdentity(directory);
         transport.Mode = "ok";
         transport.HasFriend = false;
         var query = BridgePayload.From(new { schemaVersion = 1, query = "Aurora" });
@@ -55,7 +89,7 @@ internal static partial class LegacyPasswordLoginTests
         transport.HasFriend = true;
         transport.Mode = "legacy-directory";
         int identitiesBefore = transport.IdentityReads;
-        directory = await host.ReadFriendsAsync(context, directoryQuery, default);
+        directory = await ReadDirectory();
         Check(directory.Friends.Length == 3 && directory.Friends.All(row => row.Callsign == "测试呼号"),
             "SCM compatibility login retains all three authorized legacy friends without requiring SCM identities");
         Check(directory.Friends.All(row => row.GameId == "Citizen_CN"),
@@ -63,20 +97,23 @@ internal static partial class LegacyPasswordLoginTests
         Check(transport.Writes == 1, "compatibility directory reads never migrate or create friends");
         Check(transport.IdentityReads == identitiesBefore, "legacy friends never require Java identity lookup");
         transport.Mode = "legacy-hidden";
-        directory = await host.ReadFriendsAsync(context, directoryQuery, default);
+        directory = await ReadDirectory();
         Check(directory.Friends.All(row => row.GameId == ""), "Relay-hidden legacy Handles remain hidden");
         transport.Mode = "mixed-directory";
-        directory = await host.ReadFriendsAsync(context, directoryQuery, default);
+        directory = await ReadDirectory();
         Check(directory.Friends.Length == 4 && directory.Friends.Count(row => row.Callsign == "Current Callsign") == 1,
             "mixed directory preserves legacy friends and projects SCM identity separately");
         Check(directory.Friends.Single(row => row.Callsign == "Current Callsign").GameId == "",
             "mixed directory never exposes the Relay copy of a SCM Handle");
         transport.Mode = "malformed-scm-directory";
-        try { await host.ReadFriendsAsync(context, directoryQuery, default); throw new Exception("Expected malformed SCM rejection."); }
+        try { await ReadDirectory(); throw new Exception("Expected malformed SCM rejection."); }
         catch (AccountBridgeHostException error) { Check(error.Code == "friends.data_invalid", "malformed SCM IDs cannot bypass Java identity privacy"); }
         transport.Mode = "mixed-down";
-        try { await host.ReadFriendsAsync(context, directoryQuery, default); throw new Exception("Expected identity outage."); }
-        catch (AccountBridgeHostException error) { Check(error.Code == "friends.read_transient" && error.Retryable, "Java outage never falls back to Relay SCM identity fields"); }
+        directory = await ReadDirectory();
+        Check(directory.Friends.Length == 4 && directory.Friends.Count(row => row.Callsign == "测试呼号" && row.GameId == "Citizen_CN") == 3,
+            "the identity outage preserves the three authorized legacy friends");
+        Check(directory.Friends.Single(row => row.IdentityUnavailable) is { Callsign: "—", GameId: "", TargetRef: null, ChatTargetRef: null },
+            "the SCM identity outage leaves only a non-actionable placeholder for that friend");
         transport.Mode = "ok";
         transport.HasFriend = false;
         await LinkedSearch(host, context, transport);
@@ -85,6 +122,16 @@ internal static partial class LegacyPasswordLoginTests
         try { await host.ReadFriendsAsync(context, query, default); throw new Exception("Expected stale identity."); }
         catch (AccountBridgeHostException) { }
         Check(transport.Searches == before, "logged out owner cannot issue discovery");
+    }
+
+    private static void CheckNoFriendIdentity(FriendsView directory)
+    {
+        var serialized = JsonSerializer.Serialize(directory);
+        Check(!serialized.Contains("allowed-handle", StringComparison.Ordinal) &&
+              !serialized.Contains("Current Callsign", StringComparison.Ordinal) &&
+              !serialized.Contains("Citizen_CN", StringComparison.Ordinal) &&
+              !serialized.Contains(JsonEncodedText.Encode("测试呼号").ToString(), StringComparison.Ordinal),
+            "neither SCM nor Relay Handle or callsign crosses the bridge for the excluded identity");
     }
 
     /// <summary>A linked viewer's friends are listed under a legacy identity search never returns.</summary>
@@ -187,8 +234,9 @@ internal static partial class LegacyPasswordLoginTests
                 IdentityReads++;
                 Check(request.Method == HttpMethod.Get && request.RequestUri.Query == "", "friend identity uses scoped GET");
                 if (Mode == "mixed-down") return new(HttpStatusCode.ServiceUnavailable);
+                if (Mode == "identity-denied") return new(HttpStatusCode.Forbidden);
                 if (Mode == "removed") HasFriend = false;
-                return Reply(new { schemaVersion = 1, businessSubjectId = Id, callSign = "Current Callsign", handle = Mode == "visible" ? "allowed-handle" : "" });
+                return Reply(new { schemaVersion = 1, businessSubjectId = Id, callSign = "Current Callsign", handle = Mode is "visible" or "removed" ? "allowed-handle" : "" });
             }
             if (path == "/app-api/starbridge/v1/participants/search") {
                 Searches++;

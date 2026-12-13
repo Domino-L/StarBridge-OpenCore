@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -264,8 +265,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       final toggle = find.byKey(const Key('exec-auto-game'));
+      final preferenceSwitch = find.ancestor(
+        of: toggle,
+        matching: find.byType(StarBridgeSwitch),
+      );
       await tester.ensureVisible(toggle);
-      expect(tester.widget<StarBridgeSwitch>(toggle).value, isFalse);
+      expect(tester.widget<StarBridgeSwitch>(preferenceSwitch).value, isFalse);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(port.snapshot.reminders.autoDuringGame, isFalse);
@@ -282,12 +287,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<StarBridgeSwitch>(find.byKey(const Key('exec-auto-game')))
-            .value,
-        isTrue,
-      );
+      expect(tester.widget<StarBridgeSwitch>(preferenceSwitch).value, isTrue);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -1107,7 +1107,8 @@ void main() {
         await controller.save(const ExecHangarReminders(enabled: true)),
         false,
       );
-      expect(controller.value.failed, true);
+      expect(controller.value.readFailed, isFalse);
+      expect(controller.value.saveFailure, ExecHangarSaveFailure.unconfirmed);
       expect(controller.value.snapshot!.reminders.enabled, false);
       controller.dispose();
       expect(await controller.read(), false);
@@ -1360,7 +1361,14 @@ void main() {
     await tester.tap(find.byKey(const Key('exec-refresh')));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<FilledButton>(find.byKey(const Key('exec-save'))).onPressed,
+      tester
+          .widget<StarBridgeActionButton>(
+            find.ancestor(
+              of: find.byKey(const Key('exec-save')),
+              matching: find.byType(StarBridgeActionButton),
+            ),
+          )
+          .onActivate,
       isNull,
     );
     expect(find.text('提醒设置已更新。点「撤销修改」载入最新设置，再重新编辑。'), findsOneWidget);

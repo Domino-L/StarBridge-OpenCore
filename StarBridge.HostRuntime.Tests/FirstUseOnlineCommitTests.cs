@@ -53,12 +53,28 @@ internal static partial class FirstUseBusinessOwnerTests
         var installed = await CommitInstallation(f, native);
         clock.Now = clock.Now.AddMinutes(10);
         var operation = Id();
+        using var anonymous = root.PublicNetwork.Enter();
+        Check(anonymous is not null, "Pending sign-in admits public work");
+        var retired = Signal();
+        using var observeRetirement = anonymous!.Token.Register(() => retired.TrySetResult());
         var work = f.Original.Mode.CommitOnlineAsync(3, operation, installed);
+        try
+        {
+            await Finish(retired.Task);
+            using var blocked = root.PublicNetwork.Enter();
+            Check(blocked is null && !work.IsCompleted &&
+                f.Original.Store.Read().Phase == "onlinePending",
+                "Online commit waits for the cancelled public request's physical exit");
+        }
+        finally { anonymous.Dispose(); }
         Check(ReferenceEquals(work, f.Original.Mode.CommitOnlineAsync(3, operation, installed)), "Same transaction owns one physical task.");
         Check((await Finish(work)) is { State: "online", Revision: 4 } &&
             f.Original.Mode.Current.State == "online" && f.Original.Store.Read().Phase == "online" &&
             f.Original.Mode.ControlGeneration == native.Generation && native.Generation != root.Generation &&
             f.Original.Clock.Timers == 7 && installed.IsActive, "Durable commit preserves the same graph after temporary review expires.");
+        using (var onlinePublic = root.PublicNetwork.Enter())
+        using (var onlineAccount = root.DeviceNetwork.Enter())
+            Check(onlinePublic is not null && onlineAccount is not null, "Online admits both gates");
         Check(!Directory.Exists(Path.Combine(f.Original.Local.Root, "privacy-local-v1")) &&
             !File.Exists(Path.Combine(f.Original.Local.Root, "sync-privacy.settings.json")),
             "Installing online during setup saves no sharing consent, scope or visibility.");

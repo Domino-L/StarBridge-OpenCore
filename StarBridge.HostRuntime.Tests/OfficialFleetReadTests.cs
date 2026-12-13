@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -113,6 +114,12 @@ internal static partial class OfficialFleetReadTests
         await Reject(async () => { await host.GetOfficialFleetMembersAsync(owner, Query(filter: "online"), default); }, "Unsupported StarBridge presence filter must fail");
         Require(handler.PublicReads == reads, "Forged sources and filters do not query the public directory");
         handler.NoFleet = true;
+        // 0.7.4 #68: input-validation failures (forged source, unsupported filter) no longer clear the cached
+        // navigation; only authority failures do. Removal is found at the next bootstrap, so expire the
+        // cached navigation here as its TTL would.
+        typeof(ScmAccountBridgeHost).GetField("_fleetNavigation", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, null);
+        var epochField = typeof(ScmAccountBridgeHost).GetField("_fleetNavigationEpoch", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        epochField.SetValue(host, (long)epochField.GetValue(host)! + 1);
         await Reject(async () => { await host.GetOfficialFleetMembersAsync(owner, Query(), default); }, "Removed membership must fail");
         handler.NoFleet = false;
         handler.Duplicate = true;

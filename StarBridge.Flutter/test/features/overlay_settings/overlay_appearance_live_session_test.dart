@@ -285,25 +285,21 @@ void main() {
       throwsFormatException,
     );
   });
-  for (final skin in ['Default', 'NightShadow', 'Verdict', 'HajiCitizen']) {
-    test(
-      '$skin uses the same one-session interface without pet-only branches',
-      () async {
-        final port = Port();
-        final session = OverlayAppearanceLiveSession(port);
-        await session.open(frame(skin));
-        session.update(frame(skin, true));
-        await flush();
-        expect(port.opens.length, 1);
-        expect(port.updates.single.$3.reduceMotion, isTrue);
-        expect(session.appliedRevision, 1);
-        await session.close();
-        session.dispose();
-        expect(port.closes.length, 1);
-        expect(session.phase, OverlayAppearanceLivePhase.closed);
-      },
-    );
-  }
+  test('Visor uses the same session for its preview updates', () async {
+    final port = Port();
+    final session = OverlayAppearanceLiveSession(port);
+    await session.open(frame('Visor'));
+    session.update(frame('Visor', true));
+    await flush();
+    expect(port.opens, hasLength(1));
+    expect(port.updates.single.$3.reduceMotion, isTrue);
+    expect(session.appliedRevision, 1);
+    await session.close();
+    session.dispose();
+    expect(port.closes, hasLength(1));
+    expect(session.phase, OverlayAppearanceLivePhase.closed);
+  });
+
   test('changes during pending open retain only latest draft and clean late session on exit', () async {
     final port = Port()..opening = Completer<String>();
     final session = OverlayAppearanceLiveSession(port);

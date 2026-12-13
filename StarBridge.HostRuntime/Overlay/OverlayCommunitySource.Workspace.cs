@@ -8,6 +8,9 @@ internal sealed partial class OverlayCommunitySource
     internal event Action<BridgeAccountContext, long, string>? MembershipRevoked;
     private sealed record WorkspaceRoster(long Sequence, DateTimeOffset AcceptedAt, InformationOverlayCommunityContent Content);
     private readonly Dictionary<string, WorkspaceRoster> _workspaceRosters = new(StringComparer.Ordinal);
+    private HashSet<string>? _workspaceDirectoryCodes;
+    private string? _workspacePageCode;
+    private string? _failedAutomaticCommunity;
     private DateTimeOffset _latestRosterReadStartedAt;
     private long _rejectedWorkspaceSequence;
     private DateTimeOffset _workspaceRejectedAt;
@@ -58,11 +61,14 @@ internal sealed partial class OverlayCommunitySource
                 _content = null;
             }
             if (_pageCode is not null && !codes.Contains(_pageCode)) _pageCode = null;
+            if (_workspacePageCode is not null && !codes.Contains(_workspacePageCode)) _workspacePageCode = null;
+            if (_failedAutomaticCommunity is not null && !codes.Contains(_failedAutomaticCommunity)) _failedAutomaticCommunity = null;
             if (_automaticCode is not null && !codes.Contains(_automaticCode)) _automaticCode = null;
             if (!_catalog.Select(row => row.Code).ToHashSet(StringComparer.Ordinal).SetEquals(codes))
             { _catalogAt = default; _catalogRevision++; }
-            foreach (var roster in rosters.OrderBy(row => row.Code, StringComparer.Ordinal))
-                ObserveWorkspace(owner, generation, sequence, startedAt, roster);
+            _workspaceDirectoryCodes = codes;
+            foreach (var roster in rosters)
+                ObserveWorkspace(owner, generation, sequence, startedAt, roster, fromDirectory: true);
             _rejectedWorkspaceSequence = sequence;
             DirectoryMembershipConfirmed?.Invoke(owner, generation, codes);
         }
@@ -71,7 +77,7 @@ internal sealed partial class OverlayCommunitySource
     // A second consumer of the same authorized workspace, not a second identity
     // or a disk cache. Reusing a snapshot never restarts its original lease.
     internal void ObserveWorkspace(BridgeAccountContext owner, long generation, long sequence, DateTimeOffset startedAt,
-        InformationOverlayCommunityContent roster)
+        InformationOverlayCommunityContent roster, bool fromDirectory = false)
     {
         lock (_sync)
         {
@@ -87,6 +93,9 @@ internal sealed partial class OverlayCommunitySource
             if (_workspaceRosters.Count >= 32)
                 _workspaceRosters.Remove(_workspaceRosters.MinBy(p => p.Value.AcceptedAt).Key);
             _workspaceRosters[roster.Code] = new(sequence, startedAt, roster with { Members = Array.AsReadOnly(roster.Members.ToArray()) });
+            if (_failedAutomaticCommunity == roster.Code) _failedAutomaticCommunity = null;
+            if (!fromDirectory && _catalogAt == default && _workspaceDirectoryCodes is null && _pageCode is null && !_pageFleet)
+                _workspacePageCode = roster.Code;
             RenewModuleAuthority(roster.Code, startedAt.AddSeconds(40));
             if (_moduleSessions.TryGetValue(roster.Code, out var session))
                 session.Source.ObserveWorkspace(owner, generation, sequence, startedAt, roster);
@@ -150,6 +159,10 @@ internal sealed partial class OverlayCommunitySource
             _rejectedWorkspaceSequence = sequence;
             MembershipRevoked?.Invoke(owner, generation, code);
             RevokeWorkspace(code);
+            _workspaceDirectoryCodes?.Remove(code);
+            if (_workspacePageCode == code) _workspacePageCode = null;
+            if (_failedAutomaticCommunity == code) _failedAutomaticCommunity = null;
+            _catalog = _catalog.Where(row => row.Code != code).ToArray();
             _catalogAt = default;
             _catalogRevision++;
             if (_content?.Code == code)

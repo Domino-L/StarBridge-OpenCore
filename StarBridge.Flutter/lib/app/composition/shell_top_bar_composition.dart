@@ -1,44 +1,110 @@
 import 'package:flutter/widgets.dart';
+import 'package:flutter/foundation.dart';
+
+import '../../features/personal_profile/personal_profile_models.dart';
+import '../../features/personal_profile/personal_profile_wallpaper_backdrop.dart';
+import '../../features/personal_profile/personal_profile_wallpaper_catalog.dart';
 
 import 'app_composition.dart';
 import 'account_menu_motion.dart';
+
 import '../feature_registry.dart';
 import '../shell/chrome/shell_chrome_projection.dart';
 import '../shell/shell_layout_mode.dart';
 import '../shell/shell_navigation_controller.dart';
+import '../../features/points_shop/points_balance.dart';
+import '../../features/points_shop/points_intro_store.dart';
+import '../../features/points_shop/points_scope.dart';
+import '../../features/points_shop/points_balance_capsule.dart';
 import '../shell/widgets/sharing_status_indicator.dart';
 import '../shell/widgets/shell_top_bar.dart';
+import '../shell/widgets/global_quiet_top_bar.dart';
 
 /// Presentation wiring only. Navigation and account command owners are borrowed.
 ShellTopBar composeShellTopBar({
   required AppComposition composition,
   required FeatureDescriptor selected,
+  String? titleKey,
   required ShellChromeProjection projection,
   required ShellLayoutMode mode,
   required ValueChanged<FeatureDescriptor> onSelect,
+  Future<void> Function(FeatureDescriptor)? onPrepareWindow,
   required VoidCallback onPrivacy,
   NavigationInteraction interaction = NavigationInteraction.keyboard,
-}) => ShellTopBar(
-  selected: selected,
-  interaction: interaction,
-  topBarDestinations: composition.features.inRegion(NavigationRegion.topBar),
-  accountMenuDestinations: composition.features.inRegion(
-    NavigationRegion.accountMenu,
-  ),
-  projection: projection,
-  shellChrome: composition.shellChrome,
-  mode: mode,
-  onSelect: onSelect,
-  onAccountLogin: () =>
-      onSelect(composition.features.byRoute('/settings/account')),
-  onAccountLogout: composition.logoutFromMenu,
-  onAccountIssueAction: composition.resolveIssueFromMenu,
-  windowChrome: composition.windowChrome,
-  sharingIndicator: composition.sharingStatus == null
-      ? null
-      : SharingStatusIndicator(
-          monitor: composition.sharingStatus!,
-          compact: mode != ShellLayoutMode.wide,
-          onOpenSettings: onPrivacy,
-        ),
-);
+  BuildContext? context,
+  PointsBalanceSource? pointsBalance,
+  PointsIntroStore? pointsIntro,
+  VoidCallback? onOpenPointsShop,
+  Widget? brand,
+}) {
+  // Balance presentation survives loss of shop capabilities (signed-out host).
+  final scope = context?.dependOnInheritedWidgetOfExactType<PointsScope>();
+  pointsBalance ??= scope?.balance;
+  pointsIntro ??= scope?.intro;
+  if (scope?.enabled == true) {
+    onOpenPointsShop ??= () {
+      if (pointsShopAvailable(context!)) {
+        onSelect(composition.features.byRoute(pointsShopRoute));
+      }
+    };
+  }
+  return ShellTopBar(
+    brand: brand,
+    accountWallpaperId: _AccountWallpaperId(
+      composition.personalProfile.projection,
+    ),
+    accountWallpaperBuilder: (id) => PersonalProfileWallpaperBackdrop(
+      wallpaperId: PersonalProfileWallpaperCatalog.cardWallpaperId(id),
+      quietFailure: true,
+    ),
+    selected: selected,
+    titleKey: titleKey,
+    interaction: interaction,
+    topBarDestinations: composition.features.inRegion(NavigationRegion.topBar),
+    accountMenuDestinations: composition.features.inRegion(
+      NavigationRegion.accountMenu,
+    ),
+    projection: projection,
+    shellChrome: composition.shellChrome,
+    mode: mode,
+    onSelect: onSelect,
+    onPrepareWindow: onPrepareWindow,
+    onAccountLogin: () =>
+        onSelect(composition.features.byRoute('/settings/account')),
+    onAccountLogout: composition.logoutFromMenu,
+    onAccountIssueAction: composition.resolveIssueFromMenu,
+    onAuthorizationUpgrade: composition.updateAuthorizationFromMenu,
+    windowChrome: composition.windowChrome,
+    quietIndicator: GlobalQuietTopBar(source: composition.globalQuiet),
+    pointsIndicator: pointsBalance == null
+        ? null
+        : PointsBalanceCapsule(
+            source: pointsBalance,
+            iconOnly: mode == ShellLayoutMode.iconOnly,
+            intro: pointsIntro,
+            onOpen: onOpenPointsShop,
+            onSignIn: () =>
+                onSelect(composition.features.byRoute('/settings/account')),
+          ),
+    sharingIndicator: composition.sharingStatus == null
+        ? null
+        : SharingStatusIndicator(
+            monitor: composition.sharingStatus!,
+            compact: mode != ShellLayoutMode.wide,
+            onOpenSettings: onPrivacy,
+          ),
+  );
+}
+
+/// Borrow the profile listenable without owning another subscription or state.
+final class _AccountWallpaperId implements ValueListenable<String> {
+  const _AccountWallpaperId(this.source);
+  final ValueListenable<PersonalProfileProjection> source;
+
+  @override
+  String get value => source.value.wallpaperId;
+  @override
+  void addListener(VoidCallback listener) => source.addListener(listener);
+  @override
+  void removeListener(VoidCallback listener) => source.removeListener(listener);
+}

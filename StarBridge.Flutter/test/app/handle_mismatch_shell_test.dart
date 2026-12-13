@@ -9,8 +9,8 @@ import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dar
 import 'package:starbridge_flutter/app/routing/open_destination_intent.dart';
 import 'package:starbridge_flutter/app/shell/starbridge_shell.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
 import 'package:starbridge_flutter/features/settings/settings_page.dart';
+import 'package:starbridge_flutter/features/home/home_page.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
@@ -222,6 +222,15 @@ void main() {
         find.byKey(const ValueKey('handle-mismatch-banner')),
         findsOneWidget,
       );
+      // 12-03 sweep #16: the failure line fits 1280x720 without scrolling.
+      tester.view.physicalSize = const Size(1280, 720);
+      await tester.pumpAndSettle();
+      final dialog = find.byKey(const ValueKey('handle-mismatch-dialog'));
+      expect(dialog, findsOneWidget);
+      final body = tester.state<ScrollableState>(
+        find.descendant(of: dialog, matching: find.byType(Scrollable)).first,
+      );
+      expect(body.position.maxScrollExtent, 0);
       await host.changeOwner();
       await _finishReads(tester);
       expect(composition.handleMismatch.notice, isNull);
@@ -506,7 +515,7 @@ void main() {
 
       navigation.value = const OpenDestinationIntent('/friends');
       await _finishReads(tester);
-      expect(find.byType(FriendsPage), findsOneWidget);
+      expect(find.byType(HomePage), findsOneWidget);
       expect(find.byType(SettingsPage), findsNothing);
       expect(tester.takeException(), isNull);
       expect(

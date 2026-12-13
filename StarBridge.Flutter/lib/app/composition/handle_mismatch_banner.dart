@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_tooltip.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'handle_mismatch_module.dart';
 import '../localization/app_strings.dart';
@@ -53,7 +55,7 @@ class HandleMismatchBanner extends StatelessWidget {
                     style: Theme.of(context).textTheme.labelLarge
                         ?.copyWith(color: tokens.colors.warning),
                   ),
-                  Tooltip(
+                  StarBridgeTooltip(
                     message: handleMismatchPair(strings, notice),
                     child: Text(
                       handleMismatchPair(strings, notice),
@@ -64,9 +66,10 @@ class HandleMismatchBanner extends StatelessWidget {
                   ),
                 ],
               );
-              final action = TextButton(
-                key: const ValueKey('handle-mismatch-action'),
-                onPressed: onOpen,
+              final action = StarBridgeActionButton(
+                controlKey: const ValueKey('handle-mismatch-action'),
+                kind: StarBridgeActionKind.quiet,
+                onActivate: onOpen == null ? null : (_) => onOpen!(),
                 child: Text(strings.text('identity.notice.action')),
               );
               if (constraints.maxWidth < 650 ||

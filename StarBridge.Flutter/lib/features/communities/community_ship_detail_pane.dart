@@ -1,3 +1,4 @@
+import '../../shared/visible_surface.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
@@ -14,6 +15,7 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../shared/ships/ship_catalog_display.dart';
 import '../common/organization_ship_owner.dart';
 import 'community_ship_detail_controller.dart';
+import 'community_ship_info_card.dart';
 import 'community_ships_copy.dart';
 import 'community_ships_port.dart';
 import 'community_ship_loaners.dart';
@@ -74,7 +76,9 @@ class CommunityShipDetailPane extends StatefulWidget {
 }
 
 class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
-    with CommunityVisibleRefresh<CommunityShipDetailPane> {
+    with
+        VisibleSurface<CommunityShipDetailPane>,
+        CommunityVisibleRefresh<CommunityShipDetailPane> {
   late final model = CommunityShipDetailController(
     widget.port,
     widget.page,
@@ -150,32 +154,6 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
     model.dispose();
     super.dispose();
   }
-
-  String date(DateTime? value) {
-    if (value == null) return t('notRecorded');
-    final local = value.toLocal();
-    String two(int part) => part.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
-  }
-
-  Widget fact(String label, String value, {bool price = false}) => SizedBox(
-    width: widget.inline ? 140 : 190,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          t(label),
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: context.tokens.colors.textSecondary),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: price ? TextStyle(color: context.tokens.colors.info) : null,
-        ),
-      ],
-    ),
-  );
 
   String _day(DateTime? value) {
     if (value == null) return t('notRecorded');
@@ -262,6 +240,7 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
                   avatarBytes: widget.avatar,
                   targetFactory: widget.ownerTargetFactory,
                   includeSocialActions: widget.includeSocialActions,
+                  listPresenceKey: communityShipPresenceKey(ship),
                   child: CommunityShipOwnerAvatar(
                     ship: ship,
                     bytes: widget.avatar,
@@ -314,155 +293,48 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
     );
   }
 
-  Widget _content(CommunitySharedShip ship, String owner) => widget.inline
-      ? _inlineContent(ship, owner)
-      : LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  ship.displayName.isEmpty ? ship.code : ship.displayName,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                if (ship.subtitleFor(
-                      Localizations.localeOf(context).languageCode,
-                    )
-                    case final subtitle?)
-                  SelectableText(
-                    subtitle,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: context.tokens.colors.textSecondary),
-                  ),
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 24,
-                  runSpacing: 14,
-                  children: [
-                    SizedBox(
-                      width: 250,
-                      child: Row(
-                        children: [
-                          OrganizationShipOwner(
-                            targetRef: widget.page.targetRef,
-                            ship: ship,
-                            name: owner,
-                            avatarBytes: widget.avatar,
-                            targetFactory: widget.ownerTargetFactory,
-                            includeSocialActions: widget.includeSocialActions,
-                            child: SizedBox(
-                              width: 40,
-                              height: 40,
-                              child: CommunityWorkspaceImage(
-                                bytes: widget.avatar,
-                                icon: StandardIconSemantic.person,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  t('owner'),
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color:
-                                            context.tokens.colors.textSecondary,
-                                      ),
-                                ),
-                                Text(owner.isEmpty ? t('unknown') : owner),
-                                if (ship.ownerGameName.isNotEmpty &&
-                                    ship.ownerGameName != owner)
-                                  Text(ship.ownerGameName),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    fact('sharedAt', date(ship.sharedAt)),
-                    fact('importedAt', date(ship.hangarImportedAt)),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 24,
-                  runSpacing: 14,
-                  children: [
-                    fact(
-                      'spec',
-                      communityShipDisplayText(context, ship.displaySpec),
-                    ),
-                    fact('status', ship.catalogStatus ?? t('unknown')),
-                    fact(
-                      'role',
-                      communityShipDisplayText(context, ship.displayRole),
-                    ),
-                    fact(
-                      'price',
-                      ShipCatalogDisplay.usdText(ship.catalogPriceUsd) ??
-                          t('unpublished'),
-                      price:
-                          ShipCatalogDisplay.usdCents(ship.catalogPriceUsd) !=
-                          null,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                CommunityShipLoaners(ship: ship),
-                Text(
-                  t('catalogImage'),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  height: constraints.maxWidth.clamp(0, 924) * 420 / 1200,
-                  decoration: BoxDecoration(
-                    color: context.tokens.surfaces.raised.fill,
-                    border: Border.all(
-                      color: context.tokens.surfaces.panel.border,
-                    ),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: CommunityCatalogShipImage(
-                    model: ship.code,
-                    asset: ship.catalogImageAsset,
-                  ),
-                ),
-                if (model.canReadImage) ...[
-                  const SizedBox(height: 20),
-                  Text(
-                    t('customImage'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: widget.inline ? 200 : 280,
-                    child: CommunityWorkspaceImage(
-                      key: const Key('community-ship-custom-image'),
-                      bytes: model.image?.bytes,
-                      maxWidth: 1024,
-                      icon: StandardIconSemantic.brokenImage,
-                      loading: model.imageBusy,
-                      loadFailed: model.imageError != null,
-                      failureMessage: t('customImageUnavailable'),
-                      decoder: widget.imageDecoder,
-                      crop: model.image == null
-                          ? null
-                          : (
-                              focusX: model.image!.focusX,
-                              focusY: model.image!.focusY,
-                              zoom: model.image!.zoom,
-                            ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
+  Widget _closeIcon() => StarBridgeIconAction(
+    controlKey: const Key('community-ship-detail-close-icon'),
+    label: t('close'),
+    onActivate: (source) => widget.onClose?.call(source),
+    icon: const StandardIcon(StandardIconSemantic.close),
+  );
+
+  Widget _reportAction() => StarBridgeActionButton(
+    controlKey: const Key('community-ship-report-image'),
+    kind: widget.inline
+        ? StarBridgeActionKind.secondary
+        : StarBridgeActionKind.quiet,
+    onActivate: _reportOpen ? null : (_) => _openReport(),
+    child: Text(t('reportTitle')),
+  );
+
+  List<Widget> _actions() => [
+    if (model.error == 'shipsChanged')
+      StarBridgeActionButton(
+        controlKey: const Key('community-ship-detail-refresh-library'),
+        kind: widget.inline
+            ? StarBridgeActionKind.secondary
+            : StarBridgeActionKind.quiet,
+        onActivate: (source) => widget.onRefreshLibrary?.call(source),
+        child: Text(t('refreshLibrary')),
+      )
+    else if (!model.invalidated)
+      StarBridgeActionButton(
+        controlKey: const Key('community-ship-detail-retry'),
+        kind: widget.inline
+            ? StarBridgeActionKind.secondary
+            : StarBridgeActionKind.quiet,
+        onActivate: model.busy ? null : (_) => unawaited(model.load()),
+        child: Text(t('imageRetry')),
+      ),
+    if (!widget.inline)
+      StarBridgeActionButton(
+        controlKey: const Key('community-ship-detail-close'),
+        onActivate: (source) => widget.onClose?.call(source),
+        child: Text(t('close')),
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -472,7 +344,26 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
         : ship.ownerCallsign.isNotEmpty
         ? ship.ownerCallsign
         : ship.ownerGameName;
-    return Column(
+    if (!widget.inline && ship != null) {
+      return CommunityShipInfoCard(
+        key: ValueKey(ship.shipRef),
+        ship: ship,
+        targetRef: widget.page.targetRef,
+        owner: owner,
+        avatar: widget.avatar,
+        ownerTargetFactory: widget.ownerTargetFactory,
+        includeSocialActions: widget.includeSocialActions,
+        imageDecoder: widget.imageDecoder,
+        canReadImage: model.canReadImage,
+        image: model.image,
+        imageBusy: model.imageBusy,
+        imageFailed: model.imageError != null,
+        close: _closeIcon(),
+        actions: _actions(),
+        report: model.canReportImage ? _reportAction() : null,
+      );
+    }
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!widget.inline) ...[
@@ -484,12 +375,7 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
-              StarBridgeIconAction(
-                controlKey: const Key('community-ship-detail-close-icon'),
-                label: t('close'),
-                onActivate: (source) => widget.onClose?.call(source),
-                icon: const StandardIcon(StandardIconSemantic.close),
-              ),
+              _closeIcon(),
             ],
           ),
           const Divider(height: 20),
@@ -507,48 +393,14 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
                           ),
                         ),
                 )
-              : _content(ship, owner),
+              : _inlineContent(ship, owner),
         ),
         const SizedBox(height: 14),
         Wrap(
           alignment: widget.inline ? WrapAlignment.start : WrapAlignment.end,
           spacing: 10,
           runSpacing: 8,
-          children: [
-            if (model.canReportImage)
-              StarBridgeActionButton(
-                controlKey: const Key('community-ship-report-image'),
-                kind: widget.inline
-                    ? StarBridgeActionKind.secondary
-                    : StarBridgeActionKind.quiet,
-                onActivate: _reportOpen ? null : (_) => _openReport(),
-                child: Text(t('reportTitle')),
-              ),
-            if (model.error == 'shipsChanged')
-              StarBridgeActionButton(
-                controlKey: const Key('community-ship-detail-refresh-library'),
-                kind: widget.inline
-                    ? StarBridgeActionKind.secondary
-                    : StarBridgeActionKind.quiet,
-                onActivate: (source) => widget.onRefreshLibrary?.call(source),
-                child: Text(t('refreshLibrary')),
-              )
-            else if (!model.invalidated)
-              StarBridgeActionButton(
-                controlKey: const Key('community-ship-detail-retry'),
-                kind: widget.inline
-                    ? StarBridgeActionKind.secondary
-                    : StarBridgeActionKind.quiet,
-                onActivate: model.busy ? null : (_) => unawaited(model.load()),
-                child: Text(t('imageRetry')),
-              ),
-            if (!widget.inline)
-              StarBridgeActionButton(
-                controlKey: const Key('community-ship-detail-close'),
-                onActivate: (source) => widget.onClose?.call(source),
-                child: Text(t('close')),
-              ),
-          ],
+          children: [if (model.canReportImage) _reportAction(), ..._actions()],
         ),
         if (widget.inline)
           Padding(
@@ -561,6 +413,9 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
           ),
       ],
     );
+    return widget.inline
+        ? content
+        : Padding(padding: const EdgeInsets.all(16), child: content);
   }
 }
 

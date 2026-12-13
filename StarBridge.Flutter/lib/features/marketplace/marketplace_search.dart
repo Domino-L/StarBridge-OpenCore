@@ -13,6 +13,7 @@ import 'marketplace_copy.dart';
 import 'marketplace_port.dart';
 import 'marketplace_widgets.dart';
 import '../../design_system/surfaces/light_visual_text.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 List<String> marketSearchTerms(
   List<MarketRow> rows,
@@ -651,6 +652,7 @@ class _SearchState extends State<MarketplaceSearch> {
                     ),
                   ),
                 ),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
               if (ghost.isNotEmpty)
                 Positioned.fill(

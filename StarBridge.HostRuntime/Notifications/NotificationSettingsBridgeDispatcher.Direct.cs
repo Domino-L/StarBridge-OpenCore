@@ -31,6 +31,9 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             }
             trace = NotificationDeliveryJournal.TraceFor(request);
             RecordDesktop(NotificationDeliveryStage.FreshEvent);
+            var cardAllowed = AdmitQuiet(QuietKind.CardDirect);
+            var overlayAllowed = AdmitQuiet(QuietKind.OverlayDirect);
+            if (!cardAllowed && !overlayAllowed) return response;
             try {
                 var settings = Read();
                 if (request.AccountContext is null || !NotificationSourcePolicy.Allows(
@@ -67,17 +70,17 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                     request.SessionGeneration == generation() && System.Diagnostics.Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30) &&
                     DirectSourceStillAllowed(request.AccountContext);
                 stillCurrent = Current;
-                if (settings.OverlayEnabled && overlay != null)
-                    overlayNotice = new(id, 0, 0, settings.Preview, Current) {
+                if (overlayAllowed && settings.OverlayEnabled && overlay != null)
+                    overlayNotice = new(id, 0, 0, settings.Preview, () => PeekQuiet(QuietKind.OverlayDirect) && Current()) {
                         DirectMessage = new(settings.Preview == "hiddenDetails" || rows.Length != 1 ? "" : name,
                             settings.Preview == "fullContent" && rows.Length == 1 ? preview : "", rows.Length)
                     };
-                if (!settings.WindowsEnabled || !settings.DirectMessageWindowsEnabled || desktop == null)
+                if (!cardAllowed || !settings.WindowsEnabled || !settings.DirectMessageWindowsEnabled || desktop == null)
                     RecordDesktop(NotificationDeliveryStage.ChannelDisabled);
                 else if (desktopReason.Length != 0)
                     RecordDesktop(NotificationDeliveryStage.EnvironmentSuppressed, desktopReason);
                 else
-                notice = CreateDesktop(id, false, 0, 0, settings, Current) with {
+                notice = CreateDesktop(id, false, 0, 0, settings, () => PeekQuiet(QuietKind.CardDirect) && Current()) with {
                     Diagnostic = outcome => RecordDesktop(NotificationDeliveryStage.NativeLifecycle, outcome),
                     DirectMessage = new(settings.Preview == "hiddenDetails" ? "" : name,
                         settings.Preview == "fullContent" ? preview : "", rows.Length,
@@ -99,11 +102,12 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 if (overlayNotice.IsCurrent() && await overlay!.TryPresentAsync(overlayNotice, overlayDeadline.Token).ConfigureAwait(false))
                     return response;
             } catch (Exception) {
-                // A timed-out submission may already be visible. Never duplicate or replay it.
-                return response;
+                if (token.IsCancellationRequested) return response;
+                // Only confirmed overlay display suppresses the Windows card. Fall back after a
+                // timeout or other failure, even if the overlay might already be visible.
             }
         }
-        if (token.IsCancellationRequested || stillCurrent?.Invoke() != true) return response;
+        if (token.IsCancellationRequested || stillCurrent?.Invoke() != true || !PeekQuiet(QuietKind.CardDirect)) return response;
         publishSocial?.Invoke();
         if (notice == null || !notice.IsCurrent()) return response;
         try {
@@ -143,7 +147,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
         lock (_gate) {
             if (_disposed || token.IsCancellationRequested) return response;
             var count = _friends.Observe(request, response, generation());
-            if (count == 0 || request.AccountContext is null) return response;
+            if (count == 0 || request.AccountContext is null || !AdmitQuiet(QuietKind.CardFriendRequest)) return response;
             try {
                 if (!NotificationSourcePolicy.Allows(_policies.Read(request.AccountContext).For("friends"), NotificationEventKind.JoinRequest)) return response;
                 var settings = Read();
@@ -152,12 +156,12 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 if (!settings.WindowsEnabled || desktop == null || desktopReason.Length != 0) return response;
                 var epoch = _directEpoch;
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                bool Current() => !_disposed && epoch == _directEpoch && request.SessionGeneration == generation() &&
+                bool Current() => !_disposed && epoch == _directEpoch && request.SessionGeneration == generation() && PeekQuiet(QuietKind.CardFriendRequest) &&
                     System.Diagnostics.Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30);
                 var id = Guid.NewGuid();
                 notice = CreateDesktop(id, false, 0, 0, settings, Current) with {
                     FriendRequests = count,
-                    Activated = activationEvent == null ? null : () => Activate(id, Current, "notificationInbox")
+                    Activated = activationEvent == null ? null : () => Activate(id, Current, "friendRequests")
                 };
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or Settings.ApplicationPreferencesException) { return response; }
         }

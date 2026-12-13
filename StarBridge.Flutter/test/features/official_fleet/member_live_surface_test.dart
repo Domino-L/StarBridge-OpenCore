@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_tooltip.dart';
 import 'package:starbridge_flutter/features/common/organization_member_row.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_rail_previews.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_models.dart';
@@ -109,7 +110,9 @@ void main() {
       expect(cardAvatars, findsNWidgets(2));
       final cardAwayLabels = find.descendant(
         of: find.byKey(const Key('official-fleet-tile-members')),
-        matching: find.byTooltip('Pilot · 暂离'),
+        matching: find.byWidgetPredicate(
+          (w) => w is StarBridgeTooltip && w.message == 'Pilot · 暂离',
+        ),
       );
       expect(cardAwayLabels, findsOneWidget);
       local.value = const OfficialFleetSelfPresence(
@@ -143,6 +146,8 @@ void main() {
       expect(cardAwayLabels, findsOneWidget);
       expect(tester.widget(otherRow), same(original));
       await tester.pumpWidget(const SizedBox());
+      // D487 B: dispose the module-owned expiry timer inside the test.
+      module.dispose();
     },
   );
   for (final count in [1, 3]) {
@@ -166,10 +171,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(EmbeddedAvatar), findsNWidgets(count));
-        expect(
-          find.text('游戏中 1 · 在线 ${count - 1} · 暂离 0'),
-          findsOneWidget,
-        );
+        expect(find.text('游戏中 1 · 在线 ${count - 1} · 暂离 0'), findsOneWidget);
       },
     );
   }
@@ -254,6 +256,8 @@ void main() {
       await refresh;
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());
+      // D487 B: dispose the module-owned expiry timer inside the test.
+      module.dispose();
     },
   );
 }

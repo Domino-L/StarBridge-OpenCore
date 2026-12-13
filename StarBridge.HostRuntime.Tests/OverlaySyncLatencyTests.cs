@@ -196,7 +196,7 @@ internal static class OverlaySyncLatencyTests
             new(new(true, SharedActivityEventTypes.All), []));
         public Task<EventSharingRemoteSnapshot> ReadEventsAsync(BridgeAccountContext owner, long generation, CancellationToken token) => Task.FromResult(_saved);
         public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext owner, long generation, long revision, string operation,
-            bool enabled, SharedEventPreferences settings, CancellationToken token) => throw new NotSupportedException();
+            bool enabled, SharedEventPreferences settings, CancellationToken token, Func<bool>? canDefault = null) => throw new NotSupportedException();
         public Task<EventFeedReceipt> WriteEventFeedAsync(BridgeAccountContext owner, long generation, string action, long revision,
             string? session, long sequence, SharedActivityEvent[] events, CancellationToken token)
         {
@@ -242,7 +242,7 @@ internal static class OverlaySyncLatencyTests
         private int _active, _blocked;
         public Task<EventSharingRemoteSnapshot> ReadEventsAsync(BridgeAccountContext owner, long generation, CancellationToken token) => Task.FromResult(_saved);
         public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext owner, long generation, long revision, string operation,
-            bool enabled, SharedEventPreferences settings, CancellationToken token) => throw new NotSupportedException();
+            bool enabled, SharedEventPreferences settings, CancellationToken token, Func<bool>? canDefault = null) => throw new NotSupportedException();
         public async Task<EventFeedReceipt> WriteEventFeedAsync(BridgeAccountContext owner, long generation, string action, long revision,
             string? session, long sequence, SharedActivityEvent[] events, CancellationToken token)
         {

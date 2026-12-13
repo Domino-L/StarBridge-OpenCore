@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Notifications;
@@ -8,6 +9,7 @@ internal static class NotificationPolicyBridgeTests
 {
     private sealed class Directory : IBridgeRequestDispatcher {
         internal DateTimeOffset Joined = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        internal string CommunityCode = "A";
         internal bool Fail, Empty, NoPrimary, SameName;
         internal Action? During;
         internal int Calls;
@@ -34,13 +36,83 @@ internal static class NotificationPolicyBridgeTests
             Check(request.Name == "privacy.communityTargets", "Only existing membership directory or deferred official identity can be read.");
             Calls++; During?.Invoke();
             return ValueTask.FromResult(new BridgeDispatchBatch(Fail ? BridgeEnvelope.ErrorResponse(request, new("unavailable", "fixture")) :
-                BridgeEnvelope.Response(request, new CommunitySharingTargets(2, Empty || NoPrimary ? null : "A",
+                BridgeEnvelope.Response(request, new CommunitySharingTargets(2, Empty || NoPrimary ? null : CommunityCode,
                     Empty ? [] : SameName ? [new("A", "Fixture organization", Joined), new("B", "Fixture organization", Joined)] :
-                    [new("A", "Fixture organization", Joined)])), []));
+                    [new(CommunityCode, "Fixture organization", Joined)])), []));
         }
     }
+    // D389: SCM Core group invitations get their own mode, stored beside the rules so a
+    // rollback to 0.7.3 (which rejects unknown rule sources) still reads the file.
+    private static async Task GroupInvitations()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "notification-policy-groups-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(root);
+        try {
+            var owner = new BridgeAccountContext("fixture", "fixture", "owner");
+            using var settings = new NotificationSettingsBridgeDispatcher(root, () => 1);
+            using var bridge = new NotificationPolicyBridgeDispatcher(settings, new Directory(), () => (owner, 1));
+            async Task<BridgeEnvelope> Call(string name, object payload) => (await bridge.DispatchAsync(BridgeEnvelope.Request(name,
+                Guid.NewGuid().ToString("N"), 1, payload, owner))).Response;
+            Task<BridgeEnvelope> Save(long revision, params (string Source, string Mode)[] rules) => Call("notificationPolicies.save",
+                new { schemaVersion = 1, expectedRevision = revision, operationId = Guid.NewGuid().ToString("N"),
+                    rules = rules.Select(rule => new { sourceRef = rule.Source, mode = rule.Mode }).ToArray() });
+            var read = await Call("notificationPolicies.read", new { schemaVersion = 1 });
+            Check(read.Payload.GetProperty("groupMode").GetString() == "normal", "Group invitations start normal");
+            var saved = await Save(0, ("groups", "doNotDisturb"));
+            Check(saved.Status == "ok" && saved.Payload.GetProperty("groupMode").GetString() == "doNotDisturb" &&
+                saved.Payload.GetProperty("roomMode").GetString() == "normal", "Group invitations save on their own, rooms unchanged");
+            var stored = new NotificationPolicyStore(root).Read(owner);
+            Check(stored.For("groups") == NotificationSourceMode.DoNotDisturb && stored.Rules.All(rule => rule.Source != "groups"),
+                "The group mode is not a rule, so the 0.7.3 rule check still accepts the file");
+            saved = await Save(1, ("room", "importantOnly"));
+            Check(saved.Payload.GetProperty("groupMode").GetString() == "doNotDisturb" &&
+                saved.Payload.GetProperty("roomMode").GetString() == "importantOnly", "A save without the group row keeps the group mode");
+            saved = await Save(2, ("groups", "normal"));
+            stored = new NotificationPolicyStore(root).Read(owner);
+            Check(saved.Payload.GetProperty("groupMode").GetString() == "normal" && stored.Extra?.ContainsKey("groupMode") != true,
+                "Back to normal leaves nothing behind");
+        } finally { try { System.IO.Directory.Delete(root, true); } catch (IOException) { } }
+    }
+
+    // D413: group and room messages have their own mode, default on, stored like D389's.
+    private static async Task SpaceMessages()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "notification-policy-space-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(root);
+        try {
+            var owner = new BridgeAccountContext("fixture", "fixture", "owner");
+            using var settings = new NotificationSettingsBridgeDispatcher(root, () => 1);
+            using var bridge = new NotificationPolicyBridgeDispatcher(settings, new Directory(), () => (owner, 1));
+            async Task<BridgeEnvelope> Call(string name, object payload) => (await bridge.DispatchAsync(BridgeEnvelope.Request(name,
+                Guid.NewGuid().ToString("N"), 1, payload, owner))).Response;
+            Task<BridgeEnvelope> Save(long revision, params (string Source, string Mode)[] rules) => Call("notificationPolicies.save",
+                new { schemaVersion = 1, expectedRevision = revision, operationId = Guid.NewGuid().ToString("N"),
+                    rules = rules.Select(rule => new { sourceRef = rule.Source, mode = rule.Mode }).ToArray() });
+            var read = await Call("notificationPolicies.read", new { schemaVersion = 1 });
+            Check(read.Payload.GetProperty("spaceMessageMode").GetString() == "normal", "Group and room messages start on");
+            var saved = await Save(0, ("spaceMessages", "doNotDisturb"), ("groups", "importantOnly"));
+            Check(saved.Status == "ok" && saved.Payload.GetProperty("spaceMessageMode").GetString() == "doNotDisturb" &&
+                saved.Payload.GetProperty("groupMode").GetString() == "importantOnly" &&
+                saved.Payload.GetProperty("roomMode").GetString() == "normal", "The message mode saves beside the group mode, rooms unchanged");
+            var stored = new NotificationPolicyStore(root).Read(owner);
+            Check(stored.For("spaceMessages") == NotificationSourceMode.DoNotDisturb && stored.Rules.All(rule => rule.Source != "spaceMessages") &&
+                stored.SuppressionRevision("spaceMessages") == 1,
+                "The message mode is not a rule (0.7.3 still reads the file) and muting suppresses what was already admitted");
+            saved = await Save(1, ("room", "importantOnly"));
+            Check(saved.Payload.GetProperty("spaceMessageMode").GetString() == "doNotDisturb" &&
+                saved.Payload.GetProperty("groupMode").GetString() == "importantOnly", "A save without the row keeps both extension modes");
+            saved = await Save(2, ("spaceMessages", "normal"));
+            stored = new NotificationPolicyStore(root).Read(owner);
+            Check(saved.Payload.GetProperty("spaceMessageMode").GetString() == "normal" && stored.Extra?.ContainsKey("spaceMessageMode") != true &&
+                stored.For("groups") == NotificationSourceMode.ImportantOnly, "Back to normal leaves nothing behind and keeps the group mode");
+            Console.WriteLine("PASS D413 group and room message source: default on, extension field, 0.7.3-readable");
+        } finally { try { System.IO.Directory.Delete(root, true); } catch (IOException) { } }
+    }
+
     internal static async Task Run()
     {
+        await GroupInvitations();
+        await SpaceMessages();
         var root = Path.Combine(Path.GetTempPath(), "notification-policy-bridge-" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(root);
         try {
@@ -153,7 +225,97 @@ internal static class NotificationPolicyBridgeTests
             var legacy = (await v2.DispatchAsync(BridgeEnvelope.Request("notificationPolicies.readV2", Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 2 }, owner))).Response;
             Check(legacy.Status == "ok" && legacy.Payload.GetProperty("sources").GetArrayLength() == 1 && v2Directory.OfficialReads == officialCalls,
                 "explicit legacy owner keeps community rules without trying SCM identity or using primary community as official proof");
+
+            foreach (var version in new[] { 3, 1, 2 })
+                await PreserveUnlistedSources(Path.Combine(root, "unlisted-v" + version), owner, version);
+            await RejectUnlistedSourceOverflow(Path.Combine(root, "unlisted-capacity"), owner);
         } finally { System.IO.Directory.Delete(root, true); }
     }
+
+    private static async Task PreserveUnlistedSources(string root, BridgeAccountContext owner, int version)
+    {
+        var directory = new Directory { CommunityCode = "C" };
+        using var settings = new NotificationSettingsBridgeDispatcher(root, () => 1);
+        using var bridge = new NotificationPolicyBridgeDispatcher(settings, directory, () => (owner, 1));
+        var a = NotificationPolicyStore.Organization("A", directory.Joined);
+        var b = NotificationPolicyStore.Organization("B", directory.Joined);
+        var c = NotificationPolicyStore.Organization("C", directory.Joined);
+        var official = NotificationPolicyStore.OfficialFleet(directory.OfficialSource);
+        var extra = new Dictionary<string, JsonElement> { ["futureField"] = JsonSerializer.SerializeToElement("keep") };
+        var seeded = new NotificationPolicyStore(root).Save(owner, 0, Guid.NewGuid().ToString("N"), [
+            new(a, NotificationSourceMode.ImportantOnly),
+            new(b, NotificationSourceMode.DoNotDisturb) {
+                TypeRules = [new("chat", "disabled") { Extra = extra }],
+                QuietHours = new(true, 1320, 480) { Extra = extra },
+                Extra = extra
+            },
+            new(c, NotificationSourceMode.DoNotDisturb),
+            new(official, NotificationSourceMode.DoNotDisturb)
+        ], () => true, extended: true);
+
+        var editedSource = version == 1 ? c : official;
+        var saved = await SaveMode(bridge, owner, version, seeded.Revision, editedSource);
+        Check(saved.Status == "ok", $"V{version} saves successfully with a partial community directory.");
+        var stored = settings.ReadPolicies(owner);
+        foreach (var source in new[] { a, b })
+            Check(JsonSerializer.Serialize(stored.Rule(source)) == JsonSerializer.Serialize(seeded.Rule(source)),
+                $"V{version} keeps unlisted community {source} exactly as saved.");
+        Check(stored.For(editedSource) == NotificationSourceMode.ImportantOnly, $"V{version} applies the submitted rule.");
+        if (version == 1)
+            Check(stored.For(official) == NotificationSourceMode.DoNotDisturb, "V1 keeps the unlisted main fleet rule.");
+        else
+            Check(stored.Rules.All(rule => rule.Source != c), $"V{version} removes the listed mode-only rule omitted by the editor.");
+
+        if (version == 3) {
+            directory.CommunityCode = "A";
+            saved = await SaveMode(bridge, owner, version, stored.Revision, official);
+            Check(saved.Status == "ok" && settings.ReadPolicies(owner).Rules.All(rule => rule.Source != a),
+                "V3 removes a mode-only rule when its community is listed but the editor omits it.");
+        }
+    }
+
+    private static async Task RejectUnlistedSourceOverflow(string root, BridgeAccountContext owner)
+    {
+        // A reconciled v2 file can contain 256 rules. Seed that on-disk state
+        // because an ordinary save cannot create more than 128 new sources.
+        var rules = Enumerable.Range(0, 256).Select(i => new NotificationPolicyRule(
+            NotificationPolicyStore.Organization($"unlisted-{i}", DateTimeOffset.UnixEpoch),
+            NotificationSourceMode.ImportantOnly)).ToArray();
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var ownerHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new[] { owner.Environment, owner.Authority, owner.Subject }))).ToLowerInvariant();
+        var snapshot = new NotificationPolicySnapshot(1, Guid.NewGuid().ToString("N"), rules);
+        var fileContent = new { schemaVersion = 2, owner = ownerHash, snapshot, legacyFingerprint = "missing" };
+        var integrity = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fileContent, json)))
+            .ToLowerInvariant();
+        var policyDirectory = Path.Combine(root, "notification-policies-v2");
+        System.IO.Directory.CreateDirectory(policyDirectory);
+        var path = Path.Combine(policyDirectory, ownerHash + ".json");
+        var before = JsonSerializer.SerializeToUtf8Bytes(new {
+            fileContent.schemaVersion, fileContent.owner, fileContent.snapshot, fileContent.legacyFingerprint, integrity
+        }, json);
+        File.WriteAllBytes(path, before);
+
+        var directory = new Directory();
+        using var settings = new NotificationSettingsBridgeDispatcher(root, () => 1);
+        using var bridge = new NotificationPolicyBridgeDispatcher(settings, directory, () => (owner, 1));
+        var seeded = settings.ReadPolicies(owner);
+        Check(seeded.Revision == 1 && seeded.Rules.Length == 256, "Capacity fixture exposes all 256 saved rules.");
+        var source = NotificationPolicyStore.OfficialFleet(directory.OfficialSource);
+        var response = await SaveMode(bridge, owner, 3, seeded.Revision, source);
+        Check(response.Error?.Code == "notificationPolicies.storage_unavailable",
+            "Adding a rule to 256 unlisted rules returns the existing capacity error.");
+        Check(before.SequenceEqual(File.ReadAllBytes(path)), "A capacity rejection leaves the policy file byte-for-byte unchanged.");
+    }
+
+    private static async Task<BridgeEnvelope> SaveMode(NotificationPolicyBridgeDispatcher bridge, BridgeAccountContext owner,
+        int version, long revision, string source)
+    {
+        var command = version == 1 ? "notificationPolicies.save" : $"notificationPolicies.saveV{version}";
+        return (await bridge.DispatchAsync(BridgeEnvelope.Request(command, Guid.NewGuid().ToString("N"), 1,
+            new { schemaVersion = version, expectedRevision = revision, operationId = Guid.NewGuid().ToString("N"),
+                rules = new[] { new { sourceRef = source, mode = "importantOnly" } } }, owner))).Response;
+    }
+
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 }

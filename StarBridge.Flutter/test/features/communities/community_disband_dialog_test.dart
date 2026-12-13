@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -66,6 +67,34 @@ Future<void> openDisband(
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets('disabled disband confirm has neutral paint before password', (
+    tester,
+  ) async {
+    final port = DisbandFake();
+    addTearDown(port.changes.close);
+    await openDisband(tester, port);
+    final finder = find.byKey(const Key('community-disband-confirm'));
+    final button = tester.widget<FilledButton>(finder);
+    final tokens = tester.element(finder).tokens;
+    expect(button.onPressed, isNull);
+    expect(
+      button.style!.backgroundColor!.resolve({WidgetState.disabled}),
+      tokens.surfaces.raised.fill,
+    );
+    expect(
+      button.style!.backgroundColor!.resolve({WidgetState.disabled}),
+      isNot(tokens.colors.danger),
+    );
+    expect(
+      button.style!.foregroundColor!.resolve({WidgetState.disabled}),
+      tokens.colors.textDisabled,
+    );
+    await tester.enterText(find.byType(TextField), 'fixture');
+    await tester.pumpAndSettle();
+    final enabled = tester.widget<FilledButton>(finder);
+    expect(enabled.onPressed, isNotNull);
+    expect(enabled.style!.backgroundColor!.resolve({}), tokens.colors.danger);
+  });
   for (final (locale, width, index) in [
     (const Locale('zh', 'CN'), 420.0, 0),
     (const Locale('zh', 'TW'), 800.0, 1),

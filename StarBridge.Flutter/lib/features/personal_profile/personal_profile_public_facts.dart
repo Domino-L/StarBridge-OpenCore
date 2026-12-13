@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/styles/profile_showcase_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import 'personal_profile_showcase_frame.dart';
 import 'personal_profile_public_header.dart';
 import 'personal_profile_trade_strip.dart';
 
@@ -168,41 +170,85 @@ Widget personalProfileTradeThenAccount(
   }
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [trade, SizedBox(height: context.tokens.space.lg), account],
+    children: [
+      trade,
+      SizedBox(height: context.tokens.space.lg),
+      account,
+    ],
   );
 }
 
-/// Joins optional owner numbers to the existing asynchronously loaded trade
-/// strip. The composition layer reports which summary it already rendered.
+/// Lets the async owner strip combine SCM account facts with its live data.
 class ProfileOwnerTradeFactsScope extends InheritedWidget {
   const ProfileOwnerTradeFactsScope({
     required this.facts,
     required super.child,
     super.key,
   });
-  final PersonalProfilePublicFacts facts;
 
-  /// The facts this scope supplies, or null outside one.
-  static PersonalProfilePublicFacts? factsOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<ProfileOwnerTradeFactsScope>()
-      ?.facts;
+  final PersonalProfilePublicFacts? facts;
 
   static Widget supplement(
     BuildContext context, {
-    bool hasReputation = false,
-    bool hasCompletedTrades = false,
+    Widget? strip,
+    int? reputation,
+    String? formattedReputation,
+    int? completedTrades,
   }) {
     final facts = context
         .dependOnInheritedWidgetOfExactType<ProfileOwnerTradeFactsScope>()
         ?.facts;
-    return facts == null
-        ? const SizedBox.shrink()
-        : PersonalProfilePublicFactsBlock(
-            facts: facts,
-            showAccount: false,
-            skipReputation: hasReputation,
-            skipCompletedTrades: hasCompletedTrades,
-          );
+    final point = facts?.reputation ?? reputation;
+    final completed = facts?.completedTrades ?? completedTrades;
+    final sell = facts?.sellOrders;
+    final buy = facts?.buyOrders;
+    final numbers = MaterialLocalizations.of(context);
+    final labels = personalProfilePublicFactLabels(context);
+    final hasNumbers =
+        formattedReputation != null ||
+        point != null ||
+        completed != null ||
+        sell != null ||
+        buy != null;
+    if (!hasNumbers) return strip ?? const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          key: const Key('profile-trade-summary'),
+          spacing: context.tokens.space.md,
+          runSpacing: context.tokens.space.sm,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: [
+            if (formattedReputation != null || point != null)
+              ProfileBigNumber(
+                value: formattedReputation ?? numbers.formatDecimal(point!),
+                label: labels.reputation,
+                size: 46,
+                color: ProfileShowcasePalette.reputationFor(
+                  Theme.of(context).brightness,
+                ),
+              ),
+            if (completed != null)
+              ProfileBigNumber(
+                value: numbers.formatDecimal(completed),
+                label: labels.completedTrades,
+              ),
+            if (sell != null)
+              ProfileBigNumber(
+                value: numbers.formatDecimal(sell),
+                label: labels.sellOrders,
+              ),
+            if (buy != null)
+              ProfileBigNumber(
+                value: numbers.formatDecimal(buy),
+                label: labels.buyOrders,
+              ),
+          ],
+        ),
+        if (strip != null) ...[Divider(color: profileHairline(context)), strip],
+      ],
+    );
   }
 
   @override
@@ -223,19 +269,6 @@ personalProfilePublicFactLabels(BuildContext context) => (
   sellOrders: _copy(context, 'sellOrders'),
   buyOrders: _copy(context, 'buyOrders'),
 );
-
-/// The trade card's date line: SCM and game registration and the ban state.
-/// Unknown values are left out, as in [PersonalProfilePublicFactsBlock].
-List<(String, String)> personalProfilePublicFactDates(
-  BuildContext context,
-  PersonalProfilePublicFacts facts,
-) => [
-  if (facts.siteRegisteredDay case final day?)
-    (_copy(context, 'siteRegistered'), _date(context, day)),
-  if (facts.gameRegisteredDay case final day?)
-    (_copy(context, 'gameRegistered'), _date(context, day)),
-  if (_bans(context, facts) case final bans?) (bans.label, bans.value),
-];
 
 /// "2026 年 11 月 2 日" for an ISO day, as on the public facts.
 String personalProfileFactDate(BuildContext context, String iso) =>

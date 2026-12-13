@@ -16,6 +16,11 @@ enum NotificationSettingsFailure {
   readFailed,
   writeFailed,
   writeConflict,
+  rallyHotkeyInvalid,
+  rallyHotkeyReserved,
+  rallyHotkeyDuplicate,
+  rallyHotkeyMenu,
+  rallyHotkeyInformation,
   invalidResponse,
 }
 
@@ -70,6 +75,7 @@ final class NotificationChannelSettings {
     required this.sound,
     this.rallyAlertsEnabled = true,
     this.tradeWindowsEnabled = true,
+    this.eventRemindersEnabled = true,
   });
 
   factory NotificationChannelSettings.newDevice() =>
@@ -92,6 +98,7 @@ final class NotificationChannelSettings {
   final bool rallyAlertsEnabled;
   // 交易提醒 (user 10-28): under the Windows switch, on by default.
   final bool tradeWindowsEnabled;
+  final bool eventRemindersEnabled;
 
   NotificationChannelSettings copyWith({
     bool? inAppEnabled,
@@ -102,6 +109,7 @@ final class NotificationChannelSettings {
     NotificationSoundSettings? sound,
     bool? rallyAlertsEnabled,
     bool? tradeWindowsEnabled,
+    bool? eventRemindersEnabled,
   }) => NotificationChannelSettings(
     inAppEnabled: inAppEnabled ?? this.inAppEnabled,
     windowsDesktopEnabled: windowsDesktopEnabled ?? this.windowsDesktopEnabled,
@@ -112,6 +120,7 @@ final class NotificationChannelSettings {
     sound: sound ?? this.sound,
     rallyAlertsEnabled: rallyAlertsEnabled ?? this.rallyAlertsEnabled,
     tradeWindowsEnabled: tradeWindowsEnabled ?? this.tradeWindowsEnabled,
+    eventRemindersEnabled: eventRemindersEnabled ?? this.eventRemindersEnabled,
   );
 }
 
@@ -158,7 +167,8 @@ final class NotificationSourceRule {
 final class PlayerActivityNotificationSettings {
   const PlayerActivityNotificationSettings({
     required this.enabled,
-    required this.includeOfficialFleet,
+    required this.includeOrganization,
+    this.includeOfficialFleet,
     required this.includeFriends,
     required this.includeCurrentRoom,
     required this.notifyOnline,
@@ -172,7 +182,7 @@ final class PlayerActivityNotificationSettings {
   factory PlayerActivityNotificationSettings.migratedDefault() =>
       const PlayerActivityNotificationSettings(
         enabled: false,
-        includeOfficialFleet: true,
+        includeOrganization: true,
         includeFriends: false,
         includeCurrentRoom: false,
         notifyOnline: true,
@@ -184,7 +194,8 @@ final class PlayerActivityNotificationSettings {
       );
 
   final bool enabled;
-  final bool includeOfficialFleet;
+  final bool includeOrganization;
+  final bool? includeOfficialFleet;
   final bool includeFriends;
   final bool includeCurrentRoom;
   final bool notifyOnline;
@@ -195,7 +206,8 @@ final class PlayerActivityNotificationSettings {
   final bool reduceInGame;
 
   int get audienceCount => [
-    includeOfficialFleet,
+    includeOrganization,
+    includeOfficialFleet == true,
     includeFriends,
     includeCurrentRoom,
   ].where((value) => value).length;
@@ -209,6 +221,7 @@ final class PlayerActivityNotificationSettings {
 
   PlayerActivityNotificationSettings copyWith({
     bool? enabled,
+    bool? includeOrganization,
     bool? includeOfficialFleet,
     bool? includeFriends,
     bool? includeCurrentRoom,
@@ -220,6 +233,7 @@ final class PlayerActivityNotificationSettings {
     bool? reduceInGame,
   }) => PlayerActivityNotificationSettings(
     enabled: enabled ?? this.enabled,
+    includeOrganization: includeOrganization ?? this.includeOrganization,
     includeOfficialFleet: includeOfficialFleet ?? this.includeOfficialFleet,
     includeFriends: includeFriends ?? this.includeFriends,
     includeCurrentRoom: includeCurrentRoom ?? this.includeCurrentRoom,
@@ -265,6 +279,19 @@ final class ContinuousPlayReminderSettings {
   );
 }
 
+typedef RallyHotkeys = ({String accept, String decline});
+
+const RallyHotkeys defaultRallyHotkeys = (accept: 'Alt+8', decline: 'Alt+0');
+
+/// What a rally uses now (R1 11-23): the saved pair, the backup pair when the saved
+/// one collides with the information or menu key ([conflict]), or no pair at all.
+typedef RallyHotkeysInUse = ({
+  String accept,
+  String decline,
+  String state,
+  String? conflict,
+});
+
 @immutable
 final class NotificationSettingsValue {
   NotificationSettingsValue({
@@ -273,6 +300,8 @@ final class NotificationSettingsValue {
     this.directMessageDeliveryAvailable = false,
     this.overlayDeliveryAvailable = false,
     this.rallyAlertsAvailable = false,
+    this.rallyHotkeys,
+    this.rallyHotkeysInUse,
     this.tradeDeliveryAvailable = false,
     required this.channels,
     required List<NotificationSourceRule> sourceRules,
@@ -297,6 +326,8 @@ final class NotificationSettingsValue {
   final bool directMessageDeliveryAvailable;
   final bool overlayDeliveryAvailable;
   final bool rallyAlertsAvailable;
+  final RallyHotkeys? rallyHotkeys;
+  final RallyHotkeysInUse? rallyHotkeysInUse;
   final bool tradeDeliveryAvailable;
   final List<NotificationSourceRule> sourceRules;
   final NotificationPreviewMode previewMode;
@@ -305,6 +336,7 @@ final class NotificationSettingsValue {
 
   NotificationSettingsValue copyWith({
     NotificationChannelSettings? channels,
+    RallyHotkeys? rallyHotkeys,
     List<NotificationSourceRule>? sourceRules,
     NotificationPreviewMode? previewMode,
     PlayerActivityNotificationSettings? playerActivity,
@@ -315,6 +347,8 @@ final class NotificationSettingsValue {
     directMessageDeliveryAvailable: directMessageDeliveryAvailable,
     overlayDeliveryAvailable: overlayDeliveryAvailable,
     rallyAlertsAvailable: rallyAlertsAvailable,
+    rallyHotkeys: rallyHotkeys ?? this.rallyHotkeys,
+    rallyHotkeysInUse: rallyHotkeys == null ? rallyHotkeysInUse : null,
     tradeDeliveryAvailable: tradeDeliveryAvailable,
     channels: channels ?? this.channels,
     sourceRules: sourceRules ?? this.sourceRules,

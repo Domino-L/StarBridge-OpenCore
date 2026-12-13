@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_additional_settings_draft.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_settings_draft.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/window/menu_browser_resume.dart';
 import 'package:starbridge_flutter/platform/window/menu_screenshot_directory.dart';
 import 'package:starbridge_flutter/platform/window/menu_shortcut_settings.dart';
@@ -175,6 +176,45 @@ class _Fixture {
 }
 
 void main() {
+  test('session-unavailable browser does not block local saves', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final pending = fixture.resume.pendingRead = Completer<MenuBrowserResume>();
+    final reload = fixture.additional.reload();
+    pending.completeError(
+      const BridgeClientException('bridge.stale_generation'),
+    );
+    await reload;
+    await fixture.draft.initialize();
+    expect(fixture.draft.failed, isFalse);
+    expect(
+      fixture.additional.sessionUnavailable(MenuAdditionalItem.resume),
+      isTrue,
+    );
+    expect(fixture.additional.resume, isNull);
+    expect(fixture.additional.savedShortcut?.state, 'registered');
+    fixture.draft.change({'showClock': false});
+    fixture.additional.changeShortcut(binding: 'F9');
+    expect(await fixture.draft.save(), isTrue);
+    expect(fixture.window.value.settings['showClock'], isFalse);
+    expect(fixture.shortcut.value.binding, 'F9');
+    expect(fixture.resume.writes, isEmpty);
+  });
+
+  test('browser read I/O failure still reports a workspace failure', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final pending = fixture.resume.pendingRead = Completer<MenuBrowserResume>();
+    final reload = fixture.additional.reload();
+    pending.completeError(StateError('synthetic I/O failure'));
+    await reload;
+    expect(fixture.draft.failed, isTrue);
+    expect(
+      fixture.additional.sessionUnavailable(MenuAdditionalItem.resume),
+      isFalse,
+    );
+  });
+
   test(
     'all additional edits and native chooser stay staged until Save',
     () async {
@@ -401,6 +441,81 @@ void main() {
       expect(f.additional.dirty, isFalse);
       expect(f.additional.directory, isNull);
       f.expectNoWrites();
+    },
+  );
+
+  test(
+    'scope change rebinds only browser memory and keeps unsaved local edits',
+    () async {
+      final f = _Fixture();
+      addTearDown(f.dispose);
+      await f.load();
+      f.additional.changeShortcut(binding: 'F9');
+      await f.additional.chooseDirectory();
+      f.additional.changeResume(false);
+      final account = _Resume()
+        ..value = const MenuBrowserResume(
+          2,
+          true,
+          'https://example.invalid/account',
+          scope: 'bbbb',
+        );
+      f.additional.rebindResume(account);
+      await Future<void>.delayed(Duration.zero);
+      expect(f.additional.shortcutDirty, isTrue);
+      expect(f.additional.shortcut!.binding, 'F9');
+      expect(f.additional.directoryDirty, isTrue);
+      expect(f.additional.directory!.directory, r'C:\synthetic\chosen');
+      expect(
+        f.additional.resumeDirty,
+        isFalse,
+        reason: 'a consent edit for the old scope never applies to the next',
+      );
+      expect(f.additional.resume!.url, 'https://example.invalid/account');
+      expect(identical(f.additional.resumePort, account), isTrue);
+      f.expectNoWrites();
+      expect(await f.draft.save(), isTrue);
+      expect(f.shortcut.value.binding, 'F9');
+      expect(f.directory.commits, hasLength(1));
+      expect(account.writes, isEmpty);
+    },
+  );
+
+  test(
+    'scope change during save keeps the saving port; other items still land',
+    () async {
+      final f = _Fixture();
+      addTearDown(f.dispose);
+      await f.load();
+      f.additional.changeShortcut(binding: 'F9');
+      f.additional.changeResume(false);
+      await f.additional.chooseDirectory();
+      final pending = f.resume.pendingRead = Completer<MenuBrowserResume>();
+      final saving = f.draft.save(clearBrowserMemoryConfirmed: true);
+      await Future<void>.delayed(Duration.zero);
+      final account = _Resume();
+      f.additional.rebindResume(account);
+      expect(
+        identical(f.additional.resumePort, f.resume),
+        isTrue,
+        reason: 'rebind waits until the save settles',
+      );
+      pending.completeError(
+        const BridgeClientException('menuBrowserResume.session_unavailable'),
+      );
+      await saving;
+      await Future<void>.delayed(Duration.zero);
+      expect(f.shortcut.value.binding, 'F9');
+      expect(f.directory.commits, hasLength(1));
+      expect(f.resume.writes, isEmpty);
+      expect(account.writes, isEmpty);
+      expect(identical(f.additional.resumePort, account), isTrue);
+      expect(f.additional.resumeDirty, isFalse);
+      expect(
+        f.additional.sessionUnavailable(MenuAdditionalItem.resume),
+        isFalse,
+      );
+      expect(f.additional.resume!.url, 'https://example.invalid/retained');
     },
   );
 }

@@ -46,7 +46,23 @@ public sealed record SharedEventPreferences(
     [property: JsonRequired] CommunityEventChoice[] Communities)
 {
     public const int MaximumCommunities = 64;
+    // An absent record has no effective scope. Client defaults take effect after a save.
     public static SharedEventPreferences Unconfirmed => new(SharedEventChoice.Unconfirmed, []);
+
+    public static bool Widens(bool desiredEnabled, SharedEventPreferences desired,
+        bool currentEnabled, SharedEventPreferences? current)
+    {
+        if (!desiredEnabled) return false;
+        if (!currentEnabled) current = null;
+        if ((desired.Room.EffectiveTypes & ~(current?.Room.EffectiveTypes ?? SharedActivityEventTypes.None)) != 0)
+            return true;
+        return desired.Communities.Any(row =>
+        {
+            var before = current?.Communities.SingleOrDefault(value =>
+                string.Equals(value.Code, row.Code, StringComparison.OrdinalIgnoreCase) && value.JoinedAt == row.JoinedAt);
+            return (row.Choice.EffectiveTypes & ~(before?.Choice.EffectiveTypes ?? SharedActivityEventTypes.None)) != 0;
+        });
+    }
 
     public SharedEventPreferences ValidatedCopy()
     {

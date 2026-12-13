@@ -12,8 +12,45 @@ internal static class NotificationSettingsTests
             ValueTask.FromResult(new BridgeDispatchBatch(Failed ? BridgeEnvelope.ErrorResponse(request, new("unavailable", "unavailable")) : BridgeEnvelope.Response(request, Value), []));
         public void Dispose() { }
     }
+    private static async Task RallyHotkeyPreferences()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "starbridge-rally-bindings-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(Path.Combine(root, "notification-settings.v1.json"),
+                """{"schemaVersion":1,"revision":0,"inAppEnabled":true,"position":"bottomRight","preview":"sourceOnly"}""");
+            using var settings = new NotificationSettingsBridgeDispatcher(root, () => 1, informationHotkeyBinding: () => "Alt+D7");
+            async Task<BridgeEnvelope> Call(string name, object body) =>
+                (await settings.DispatchAsync(BridgeEnvelope.Request($"notificationSettings.{name}", Guid.NewGuid().ToString("N"), 1, body))).Response;
+            Task<BridgeEnvelope> Save(string accept, string decline) => Call("save", new
+            {
+                schemaVersion = 1, expectedRevision = 0, inAppEnabled = true, position = "bottomRight", preview = "sourceOnly",
+                rallyAcceptBinding = accept, rallyDeclineBinding = decline
+            });
+            var read = await Call("read", new { schemaVersion = 1 });
+            Check(read.Payload.GetProperty("rallyAcceptBinding").GetString() == "Alt+8" &&
+                  read.Payload.GetProperty("rallyDeclineBinding").GetString() == "Alt+0", "Old notification file gets the rally defaults");
+            foreach (var (accept, decline, error) in new[]
+            {
+                ("Shift+F2", "Shift+F2", "duplicate"), ("Alt+M", "Alt+0", "menu"), ("Alt+7", "Alt+0", "information"),
+                ("Escape", "Alt+0", "reserved"), ("Alt+Tab", "Alt+0", "reserved"), ("Alt+F4", "Alt+0", "reserved"),
+                ("Ctrl+Alt+Del", "Alt+0", "reserved")
+            })
+                Check((await Save(accept, decline)).Error?.Code == "notificationSettings.rally_hotkey_" + error, "Rally binding rejected: " + error);
+            Check((await Save("Shift+F2", "Ctrl+9")).Status == "ok", "Valid rally bindings save at the original revision");
+            using var reopened = new NotificationSettingsBridgeDispatcher(root, () => 1);
+            var loaded = (await reopened.DispatchAsync(BridgeEnvelope.Request("notificationSettings.read", "rally-reopen", 1,
+                new { schemaVersion = 1 }))).Response;
+            Check(loaded.Payload.GetProperty("rallyAcceptBinding").GetString() == "Shift+F2" &&
+                  loaded.Payload.GetProperty("rallyDeclineBinding").GetString() == "Ctrl+9", "Rally bindings persist");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     internal static async Task Run() {
+        await RallyHotkeyPreferences();
         var root = Path.Combine(Path.GetTempPath(), "starbridge-notification-settings-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try {
@@ -54,10 +91,23 @@ internal static class NotificationSettingsTests
             Check(!(await Rooms(0)).Payload.TryGetProperty("localReminder", out _), "First read quiet");
             Invite("first", 1);
             var fresh = await Rooms(2);
-            Check(fresh.Payload.GetProperty("localReminder").GetProperty("invitations").GetInt32() == 1 && fresh.AccountContext == owner, "Fresh authenticated reminder and owner retained");
-            Check(fresh.Payload.GetProperty("localReminder").EnumerateObject().Count() == 5, "Only version, revision, counts and desktop eligibility exposed");
+            var firstReminder = fresh.Payload.GetProperty("localReminder");
+            Check(firstReminder.GetProperty("invitations").GetInt32() == 1 && fresh.AccountContext == owner, "Fresh authenticated reminder and owner retained");
+            Check(firstReminder.EnumerateObject().Count() == 7, "Only version, revision, counts, desktop eligibility, overlay outcome and reminder ID exposed");
+            var firstId = firstReminder.GetProperty("reminderId").GetString();
+            Check(firstId?.Length == 32 && Guid.TryParseExact(firstId, "N", out _) &&
+                !firstReminder.GetProperty("desktopEligible").GetBoolean() && !firstReminder.TryGetProperty("desktopTicket", out _),
+                "Windows notifications off still produces a 32-digit hexadecimal reminder ID");
             Check(!(await Rooms(3)).Payload.TryGetProperty("localReminder", out _), "Refresh never repeats");
-            await Save(1, false); Invite("muted", 4);
+            Invite("second", 4);
+            var secondReminder = (await Rooms(4)).Payload.GetProperty("localReminder");
+            var secondId = secondReminder.GetProperty("reminderId").GetString();
+            Check(secondReminder.GetProperty("invitations").GetInt32() == 1 &&
+                secondReminder.GetProperty("revision").GetInt64() == firstReminder.GetProperty("revision").GetInt64() &&
+                !secondReminder.TryGetProperty("desktopTicket", out _) &&
+                secondId?.Length == 32 && Guid.TryParseExact(secondId, "N", out _) && secondId != firstId,
+                "A second single-invitation batch at the same revision gets a different reminder ID without a desktop ticket");
+            await Save(1, false); Invite("muted", 5);
             Check(!(await Rooms(5)).Payload.TryGetProperty("localReminder", out _), "Disabled consumes fresh events");
             await Save(2);
             Check(!(await Rooms(6)).Payload.TryGetProperty("localReminder", out _), "Enable never replays muted history");
@@ -148,12 +198,15 @@ internal static class NotificationSettingsTests
             Check(sink.Seen.Count == 1 && sink.Seen[0].Preview == "hiddenDetails" && sink.Seen[0].IsCurrent(), "Real new invite reaches trusted sink with saved privacy");
             Check(first.Payload.GetProperty("localReminder").GetProperty("overlayHandled").GetBoolean() &&
                 first.Payload.GetProperty("localReminder").GetProperty("desktopEligible").GetBoolean(), "0.7.3: a room invite is a card even when the overlay showed it in game");
+            Check(first.Payload.GetProperty("localReminder").GetProperty("overlayOutcome").GetString() == "shown", "P5 review: a shown overlay reports overlayOutcome shown");
             await Rooms(3); Check(sink.Seen.Count == 1, "Same event not repeated");
             invites.Clear(); await Rooms(4);
             Check(!sink.Seen[0].IsCurrent(), "Withdrawn or expired target invalidates visible reminder");
             sink.Accept = false; Invite("closed", 5);
             var fallback = await Rooms(6);
             Check(fallback.Payload.GetProperty("localReminder").GetProperty("desktopEligible").GetBoolean(), "Unavailable overlay allows eligible desktop");
+            Check(fallback.Payload.GetProperty("localReminder").GetProperty("overlayOutcome").GetString() == "notShown" &&
+                !fallback.Payload.GetProperty("localReminder").TryGetProperty("overlayHandled", out _), "P5 review: an overlay that did not show reports notShown and no overlayHandled");
             await Save(1, false); Invite("muted", 7); await Rooms(8);
             Check(sink.Seen.Count == 2, "Disabled overlay never calls sink");
             var oldSave = await Call("notificationSettings.save", new { schemaVersion = 1, expectedRevision = 2,

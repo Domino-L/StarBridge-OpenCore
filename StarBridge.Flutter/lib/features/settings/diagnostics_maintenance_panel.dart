@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import 'help_support_waiting.dart';
-import 'maintenance_action.dart';
-
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -13,6 +12,7 @@ import '../../platform/bridge/bridge_client_session.dart';
 import 'application_support_module.dart';
 import 'application_support_models.dart';
 import 'diagnostics_maintenance_text.dart';
+import 'help_support_waiting.dart';
 import 'image_cache_maintenance_controller.dart';
 
 class DiagnosticsMaintenancePanel extends StatefulWidget {
@@ -92,30 +92,23 @@ class _DiagnosticsMaintenancePanelState
         if (action == 'clearImageCache') {
           final confirmed = await showStarBridgeDialog<bool>(
             context,
-            builder: (context) => AlertDialog(
-              title: Text(maintenanceText(context, 'clear')),
-              content: Text(maintenanceText(context, 'confirm')),
+            builder: (context) => StarBridgeAlertDialog(
+              title: maintenanceText(context, 'clear'),
+              message: maintenanceText(context, 'confirm'),
               actions: [
-                MaintenanceAction(
-                  TextButton(
-                    key: const Key('maintenance-confirm-cancel'),
-                    onPressed: () => dismissStarBridgeDialog<bool>(
-                      context,
-                      source: captureStarBridgeActivationSource()(),
-                      result: false,
-                    ),
-                    child: Text(maintenanceText(context, 'cancel')),
-                  ),
+                StarBridgeDialogAction.close(
+                  label: maintenanceText(context, 'cancel'),
+                  result: false,
+                  controlKey: const Key('maintenance-confirm-cancel'),
                 ),
-                MaintenanceAction(
-                  FilledButton(
-                    key: const Key('maintenance-confirm-execute'),
-                    onPressed: () => dismissStarBridgeDialog<bool>(
-                      context,
-                      source: captureStarBridgeActivationSource()(),
-                      result: true,
-                    ),
-                    child: Text(maintenanceText(context, 'clear')),
+                StarBridgeDialogAction(
+                  label: maintenanceText(context, 'clear'),
+                  kind: StarBridgeActionKind.danger,
+                  controlKey: const Key('maintenance-confirm-execute'),
+                  onActivate: (source) => dismissStarBridgeDialog<bool>(
+                    context,
+                    source: source,
+                    result: true,
                   ),
                 ),
               ],
@@ -220,23 +213,21 @@ class _DiagnosticsMaintenancePanelState
             spacing: tokens.space.sm,
             runSpacing: tokens.space.sm,
             children: [
-              MaintenanceAction(
-                OutlinedButton(
-                  key: const Key('maintenance-open-folder'),
-                  onPressed: available('openDataDirectory')
-                      ? () => _run('openDataDirectory')
-                      : null,
-                  child: Text(maintenanceText(context, 'folder')),
-                ),
+              StarBridgeActionButton(
+                kind: StarBridgeActionKind.secondary,
+                controlKey: const Key('maintenance-open-folder'),
+                onActivate: available('openDataDirectory')
+                    ? (_) => _run('openDataDirectory')
+                    : null,
+                child: Text(maintenanceText(context, 'folder')),
               ),
-              MaintenanceAction(
-                OutlinedButton(
-                  key: const Key('maintenance-clear-cache'),
-                  onPressed: available('clearImageCache')
-                      ? () => _run('clearImageCache')
-                      : null,
-                  child: Text(maintenanceText(context, 'clear')),
-                ),
+              StarBridgeActionButton(
+                kind: StarBridgeActionKind.secondary,
+                controlKey: const Key('maintenance-clear-cache'),
+                onActivate: available('clearImageCache')
+                    ? (_) => _run('clearImageCache')
+                    : null,
+                child: Text(maintenanceText(context, 'clear')),
               ),
             ],
           ),

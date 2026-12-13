@@ -1,4 +1,10 @@
+import 'dart:async';
+
 import '../../app/feature_registry.dart';
+
+import 'package:flutter/widgets.dart';
+
+import '../../app/preferences/app_preferences_port.dart';
 import '../../design_system/surfaces/light_visual_shadow_scope.dart';
 import 'communities_module.dart';
 import 'communities_page.dart';
@@ -13,6 +19,7 @@ final communitiesFeature = createCommunitiesFeature();
 FeatureDescriptor createCommunitiesFeature({
   CommunitiesPort Function()? createPort,
   CommunitiesModule? module,
+  AppPreferencesPort? preferences,
   LocalPrivacyPort Function()? createAdmissionPrivacy,
   LocalPrivacyController? privacy,
   NotificationSourcesPort Function()? notificationSources,
@@ -26,6 +33,13 @@ FeatureDescriptor createCommunitiesFeature({
   order: 50,
   onPrimaryNavigation: module?.openDiscovery,
   prefetch: module?.prefetch,
+  openSection: (section) {
+    if (section.startsWith('activities:')) {
+      unawaited(module?.openActivity(section.substring('activities:'.length)));
+    }
+  },
+  openActivity: (opening) =>
+      unawaited(module?.openActivity(opening.target.id, opening: opening)),
   primaryNavigationSelected: module?.primaryNavigationSelected,
   confirmLeave: (_) async {
     if (!await confirmOrganizationNotificationLeave()) return false;
@@ -33,12 +47,22 @@ FeatureDescriptor createCommunitiesFeature({
   },
   buildNavigationPanel: module == null
       ? null
-      : (context, iconOnly, selected, activate) => CommunityShortcuts(
-          module: module,
-          iconOnly: iconOnly,
-          selected: selected,
-          activate: activate,
-        ),
+      : (context, iconOnly, selected, activate) {
+          Widget shortcuts(bool showPresence) => CommunityShortcuts(
+            module: module,
+            iconOnly: iconOnly,
+            selected: selected,
+            activate: activate,
+            showPresence: showPresence,
+            notificationSettings: notificationSources != null,
+          );
+          if (preferences == null) return shortcuts(true);
+          return ValueListenableBuilder(
+            valueListenable: preferences.projection,
+            builder: (context, value, _) =>
+                shortcuts(value.effective.showOrganizationPresence),
+          );
+        },
   buildDestination: (_) => OrganizationPersonalSettings(
     privacy: privacy,
     notificationSources: notificationSources,
@@ -48,6 +72,7 @@ FeatureDescriptor createCommunitiesFeature({
       child: CommunitiesPage(
         createPort: createPort ?? UnavailableCommunities.new,
         module: module,
+        rereadOnReconnect: true,
         createAdmissionPrivacy: createAdmissionPrivacy,
       ),
     ),

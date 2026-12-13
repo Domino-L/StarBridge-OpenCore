@@ -31,6 +31,9 @@ void restrictedTestWidgets(
 }) {
   final skip = restrictedFileSkip(name, kind, path);
   if (skip != null) {
+    // testWidgets binds the test framework. When every test in a file is
+    // skipped, setUpAll hooks still run and need that binding.
+    TestWidgetsFlutterBinding.ensureInitialized();
     // testWidgets only accepts a bool. A skipped test preserves the reason.
     test(name, () {}, skip: skip);
   } else {

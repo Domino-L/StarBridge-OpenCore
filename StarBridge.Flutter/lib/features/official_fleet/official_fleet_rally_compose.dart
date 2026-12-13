@@ -35,6 +35,10 @@ class RallyChoice extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.pill = false,
+    this.square = false,
+    this.nativeStyle,
+    this.labelStyle,
+    this.minHeight,
   });
 
   final double order;
@@ -42,15 +46,20 @@ class RallyChoice extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final bool pill;
+  final bool pill, square;
+  final ButtonStyle? nativeStyle;
+  final TextStyle? labelStyle;
+  final double? minHeight;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final colors = tokens.colors;
-    final height = pill
-        ? tokens.density.compactControlHeight
-        : tokens.density.controlHeight - 6;
+    final height =
+        minHeight ??
+        (pill
+            ? tokens.density.compactControlHeight
+            : tokens.density.controlHeight - 6);
     final border = selected
         ? colors.stateAccent
         : pill
@@ -67,11 +76,14 @@ class RallyChoice extends StatelessWidget {
           minHeight: height,
           onActivate: (_) => onTap(),
           nativeStyle:
+              nativeStyle ??
               TextButton.styleFrom(
                 minimumSize: Size(0, height),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 padding: EdgeInsets.symmetric(
-                  horizontal: pill ? tokens.space.sm : tokens.space.xxs,
+                  horizontal: pill || square
+                      ? tokens.space.sm
+                      : tokens.space.xxs,
                   vertical: 4,
                 ),
                 backgroundColor: selected
@@ -80,7 +92,11 @@ class RallyChoice extends StatelessWidget {
                           : colors.stateAccentSoft)
                     : null,
                 shape: RoundedRectangleBorder(
-                  borderRadius: pill ? tokens.shape.pill : tokens.shape.small,
+                  borderRadius: pill
+                      ? tokens.shape.pill
+                      : square
+                      ? BorderRadius.zero
+                      : tokens.shape.small,
                   side: side,
                 ),
               ).copyWith(
@@ -96,11 +112,13 @@ class RallyChoice extends StatelessWidget {
           child: Text(
             label,
             textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: selected || pill
-                  ? colors.textPrimary
-                  : colors.textSecondary,
-            ),
+            style:
+                labelStyle ??
+                Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: selected || pill
+                      ? colors.textPrimary
+                      : colors.textSecondary,
+                ),
           ),
         ),
       ),
@@ -441,9 +459,21 @@ class RallyQuota extends StatelessWidget {
 }
 
 /// Width the rally dialog content gets: 588 at most, otherwise the window minus the
-/// default dialog insets (40 + 40) and content padding (24 + 24). AlertDialog asks for
-/// intrinsic sizes, so the dialog decides narrow layouts from this instead of LayoutBuilder.
+/// dialog insets (the theme's, or 40 + 40) and the content padding (24 + 24, which
+/// AlertDialog itself shrinks as text grows: down to a third at twice the size).
+/// AlertDialog asks for intrinsic sizes, so the dialog decides narrow layouts from this
+/// instead of LayoutBuilder (0.7.4 TODO 30: at 125% the content fits side by side
+/// about 8 px earlier than the old fixed 128 assumed).
 double rallyDialogContentWidth(BuildContext context) {
-  final available = MediaQuery.sizeOf(context).width - 128;
+  final insets =
+      (Theme.of(context).dialogTheme.insetPadding ??
+              const EdgeInsets.symmetric(horizontal: 40, vertical: 24))
+          .horizontal;
+  final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+    1.0,
+    2.0,
+  );
+  final padding = 2 * 24 * (1 - (scale - 1) * 2 / 3);
+  final available = MediaQuery.sizeOf(context).width - insets - padding;
   return available < 0 ? 0 : (available > 588 ? 588 : available);
 }

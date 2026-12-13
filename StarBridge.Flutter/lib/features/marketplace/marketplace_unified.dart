@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -196,8 +197,8 @@ class MarketStatStrip extends StatelessWidget {
                   const SizedBox(height: 2),
                   stats[i].value is Widget
                       ? stats[i].value as Widget
-                      : Text(
-                          '${stats[i].value}',
+                      : MarketChangeText(
+                          '${stats[i].value}', numeric: true,
                           style: TextStyle(
                             fontFamily: stats[i].mono
                                 ? t.typography.monoFamily
@@ -230,20 +231,11 @@ class MarketGoldPrice extends StatelessWidget {
     if (marketNumber(value) == null) {
       return Text('—', style: TextStyle(color: t.colors.textSecondary));
     }
-    return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(
-            text: '¤ ',
-            style: TextStyle(
-              fontSize: size - 2,
-              color: MarketplacePalette.gold.withValues(alpha: .8),
-            ),
-          ),
-          TextSpan(text: marketPrice(context, value)),
-        ],
-      ),
-      semanticsLabel: '¤ ${marketMoney(value)}',
+    return Semantics(
+      label: '¤ ${marketMoney(value)}',
+      excludeSemantics: true,
+      child: MarketChangeText(
+      '¤ ${marketPrice(context, value)}', numeric: true,
       maxLines: 1,
       style: TextStyle(
         fontFamily: t.typography.monoFamily,
@@ -251,6 +243,6 @@ class MarketGoldPrice extends StatelessWidget {
         fontWeight: FontWeight.w600,
         color: MarketplacePalette.gold,
       ),
-    );
+    ));
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/styles/overlay_visor_sim_palette.dart';
+import '../settings/notification_settings_common.dart';
 import 'overlay_visor_layout.dart';
 import 'overlay_visor_sim_panel.dart';
 import 'overlay_workspace_models.dart';
@@ -42,7 +43,10 @@ class OverlayVisorRallySample extends StatelessWidget {
               painter: OverlayVisorRallyPainter(
                 head: strings.text('overlay.sample.rallyHead'),
                 body: strings.text('overlay.sample.rallyBody'),
-                hint: strings.text('overlay.sample.rallyHint'),
+                hint: formatRallyHotkeys(
+                  strings.text('overlay.sample.rallyHint'),
+                  RallyHotkeyScope.of(context),
+                ),
                 unit: unit,
               ),
             ),

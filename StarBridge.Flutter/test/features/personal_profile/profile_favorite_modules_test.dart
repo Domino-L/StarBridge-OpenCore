@@ -70,16 +70,16 @@ void main() {
         shipA,
         shipB,
       });
-      // The hidden module is restored first; then one more fits the cap of 3.
+      // The hidden module is restored first; then more fit the cap of 5 (D187).
       for (var i = 0; i < 20; i++) {
         layout = ProfileFavoriteModules.add(layout);
       }
-      expect(ProfileFavoriteModules.count(layout), 3);
+      expect(ProfileFavoriteModules.count(layout), 5);
       expect(
         layout.where(
           (e) => e.isVisible && PersonalProfileModuleIds.isFavorite(e.moduleId),
         ),
-        hasLength(3),
+        hasLength(5),
       );
       expect(ProfileFavoriteModules.canAdd(layout), isFalse);
       expect(ProfileFavoriteModules.selections(layout), [shipA, shipB]);
@@ -87,13 +87,13 @@ void main() {
     },
   );
   test(
-    'favorite modules stop at three; larger old layouts keep every module',
+    'favorite modules stop at five; larger old layouts keep every module',
     () {
       var layout = ProfileFavoriteModules.materialize(const [], const []);
       for (var i = 0; i < 10; i++) {
         layout = ProfileFavoriteModules.add(layout);
       }
-      expect(ProfileFavoriteModules.count(layout), 3);
+      expect(ProfileFavoriteModules.count(layout), 5);
       expect(
         ProfileFavoriteModules.add(layout).map((e) => e.moduleId),
         layout.map((e) => e.moduleId),
@@ -117,14 +117,15 @@ void main() {
       expect(after.map((e) => e.moduleId), old.map((e) => e.moduleId));
       expect(ProfileFavoriteModules.selections(after), ids);
 
-      // A hidden module of an over-cap layout can still be shown again.
+      // Restoring a hidden module also consumes a visible slot.
       final hidden = PersonalProfileLayout.hide(old, 'favorite-ships-5').layout;
       final restored = ProfileFavoriteModules.add(hidden);
       expect(
         restored.singleWhere((e) => e.moduleId == 'favorite-ships-5').isVisible,
-        isTrue,
+        isFalse,
       );
       expect(ProfileFavoriteModules.count(restored), 12);
+      expect(ProfileFavoriteModules.visibleCount(restored), 11);
     },
   );
   test(

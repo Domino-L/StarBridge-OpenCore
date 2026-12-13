@@ -37,6 +37,8 @@ internal static class MarketplaceTradePolicy
             "buyerCommentId", "buyerRating", "buyerContent", "buyerCommentTime", "sellerCommentId", "sellerRating",
             "sellerContent", "sellerCommentTime", "hasReported", "reportHandleStatus", "itemCount" })
             if (row.TryGetProperty(key, out var value)) result[key] = value.Clone();
+        if ((Auth.ScmHallProjection.Version(row, "updateTime") ?? Auth.ScmHallProjection.Version(row, "timestamp")) is { } version)
+            result["updateTime"] = version;
         if (Text(row, "itemsName") is { } name)
             result["itemsNameHant"] = ScmMarketplaceReader.Traditional(name);
         MarketplaceTradeDetails.ProjectItems(row, result);

@@ -1,5 +1,3 @@
-import '../../design_system/icons/standard_icon.dart';
-
 import 'dart:async';
 
 import 'community_announcement_details.dart';
@@ -9,10 +7,15 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../../shared/visible_surface.dart';
+
+import '../../design_system/icons/standard_icon.dart';
+
 import '../../app/localization/app_strings.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 
@@ -26,237 +29,22 @@ import 'community_announcements_refresh.dart';
 import 'community_editor_surface.dart';
 import 'community_announcements_form.dart';
 import '../common/organization_announcement_outcomes_dialog.dart';
+import '../common/organization_announcement_related_days_field.dart';
 
-class CommunityAnnouncementEntry extends StatefulWidget {
-  const CommunityAnnouncementEntry({
-    required this.port,
-    required this.targetRef,
-    this.onChanged,
-    this.expanded = false,
-    this.embedded = false,
-    this.controller,
-    super.key,
-  });
-  final CommunityAnnouncementsPort port;
-  final String targetRef;
-  final Future<void> Function()? onChanged;
-  final bool expanded;
-  final bool embedded;
-  final CommunityAnnouncementsController? controller;
-  @override
-  State<CommunityAnnouncementEntry> createState() =>
-      CommunityAnnouncementEntryState();
-}
-
-class CommunityAnnouncementEntryState extends State<CommunityAnnouncementEntry>
-    with CommunityAnnouncementsRefresh<CommunityAnnouncementEntry> {
-  late CommunityAnnouncementsController model;
-  StarBridgeDialogRoute<void>? _route;
-  void _retireInactiveRoute() {
-    if (!model.active) retireStarBridgeDialog(_route);
-  }
-
-  final _editorKey = GlobalKey<CommunityAnnouncementsDialogState>();
-  Future<bool> confirmLeave() async =>
-      await _editorKey.currentState?.confirmLeave() ?? true;
-  @override
-  CommunityAnnouncementsController get announcementModel => model;
-  @override
-  void initState() {
-    super.initState();
-    _start();
-  }
-
-  Timer? _deferredEnter;
-
-  void _start() {
-    model =
-        widget.controller ??
-        CommunityAnnouncementsController(widget.port, widget.targetRef);
-    model.addListener(_retireInactiveRoute);
-    _deferredEnter?.cancel();
-    _deferredEnter = null;
-    // A shared controller that already shows a page is re-entered after the
-    // screen switch has played, so the switch never rebuilds the workspace
-    // mid-animation (loading line 2026-10-29: 切到上屏卡顿).
-    if (widget.controller != null && model.page != null) {
-      _deferredEnter = Timer(enterDelay, () {
-        _deferredEnter = null;
-        if (mounted && identical(model, widget.controller)) {
-          unawaited(model.enter());
-        }
-      });
-    } else {
-      unawaited(model.enter());
-    }
-  }
-
-  /// Longer than the screen switch (520 ms).
-  static const enterDelay = Duration(milliseconds: 700);
-
-  @override
-  void didUpdateWidget(covariant CommunityAnnouncementEntry oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.port != widget.port ||
-        oldWidget.targetRef != widget.targetRef ||
-        oldWidget.controller != widget.controller) {
-      final previous = model;
-      previous.removeListener(_retireInactiveRoute);
-      retireStarBridgeDialog(_route);
-      if (oldWidget.controller == null) scheduleMicrotask(previous.dispose);
-      _start();
-    }
-  }
-
-  @override
-  void dispose() {
-    _deferredEnter?.cancel();
-    final previous = model;
-    previous.removeListener(_retireInactiveRoute);
-    retireStarBridgeDialog(_route);
-    if (widget.controller == null) scheduleMicrotask(previous.dispose);
-    super.dispose();
-  }
-
-  Future<void> _open({bool create = false}) async {
-    final current = model;
-    if (_route != null || !current.active) return;
-    StarBridgeDialogRoute<void>? opened;
-    await showStarBridgeDialog<void>(
-      context,
-      barrierDismissible: false,
-      builder: (_) =>
-          CommunityAnnouncementsDialog(model: current, startCreating: create),
-      onRouteCreated: (route) => _route = opened = route,
-    );
-    if (identical(_route, opened)) _route = null;
-    if (mounted &&
-        current == model &&
-        current.active &&
-        current.success != null) {
-      await widget.onChanged?.call();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: model,
-    builder: (context, _) {
-      if (widget.embedded) {
-        return CommunityAnnouncementsDialog(
-          key: _editorKey,
-          model: model,
-          embedded: true,
-        );
-      }
-      if (widget.expanded) {
-        String t(String key) => communityAnnouncementText(context, key);
-        final current = model.page?.current;
-        return Column(
-          key: const ValueKey('community-announcement-expanded'),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    t('current'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                if (model.showManagementActions) ...[
-                  StarBridgeActionButton(
-                    controlKey: const ValueKey(
-                      'community-announcement-create-entry',
-                    ),
-                    kind: StarBridgeActionKind.primary,
-                    onActivate: model.active
-                        ? (_) => _open(create: true)
-                        : null,
-                    child: Text(t('create')),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                StarBridgeActionButton(
-                  controlKey: const ValueKey(
-                    'community-announcement-history-entry',
-                  ),
-                  kind: StarBridgeActionKind.quiet,
-                  onActivate: model.active ? (_) => _open() : null,
-                  child: Text(t('history')),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (model.error != null) ...[
-              Text(
-                t(model.error!),
-                style: TextStyle(color: context.tokens.colors.warning),
-              ),
-              if (model.active)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: StarBridgeActionButton(
-                    controlKey: const Key('announcement-entry-refresh'),
-                    kind: StarBridgeActionKind.quiet,
-                    onActivate: model.loading ? null : (_) => model.refresh(),
-                    child: Text(t('refresh')),
-                  ),
-                ),
-            ],
-            if (current != null)
-              CommunityAnnouncementDetails(
-                key: ValueKey('inline-announcement:${current.announcementRef}'),
-                model: model,
-                entry: current,
-              )
-            else if (model.error == null)
-              Text(t(model.loading ? 'loading' : 'empty')),
-          ],
-        );
-      }
-      final title =
-          model.page?.current?.title ??
-          communityAnnouncementText(
-            context,
-            model.loading ? 'loading' : model.error ?? 'empty',
-          );
-      return StarBridgeActionButton(
-        controlKey: const ValueKey('community-announcement-entry'),
-        onActivate: model.active ? (_) => _open() : null,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const StandardIcon(StandardIconSemantic.campaign),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '${communityAnnouncementText(context, 'current')} · $title',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    },
-  );
-}
+export 'community_announcement_entry.dart';
 
 class CommunityAnnouncementsDialog extends StatefulWidget {
   const CommunityAnnouncementsDialog({
     required this.model,
     this.embedded = false,
     this.startCreating = false,
+    this.initialSelection,
     super.key,
   });
   final CommunityAnnouncementsController model;
   final bool startCreating; // Open straight into a new announcement.
   final bool embedded;
+  final CommunityAnnouncement? initialSelection;
   @override
   State<CommunityAnnouncementsDialog> createState() =>
       CommunityAnnouncementsDialogState();
@@ -264,7 +52,9 @@ class CommunityAnnouncementsDialog extends StatefulWidget {
 
 class CommunityAnnouncementsDialogState
     extends State<CommunityAnnouncementsDialog>
-    with CommunityAnnouncementsRefresh<CommunityAnnouncementsDialog> {
+    with
+        VisibleSurface<CommunityAnnouncementsDialog>,
+        CommunityAnnouncementsRefresh<CommunityAnnouncementsDialog> {
   CommunityAnnouncementsController get model => widget.model;
   @override
   CommunityAnnouncementsController get announcementModel => model;
@@ -276,6 +66,7 @@ class CommunityAnnouncementsDialogState
   @override
   void initState() {
     super.initState();
+    selected = widget.initialSelection;
     title.text = model.title;
     content.text = model.content;
     model.addListener(_changed);
@@ -392,30 +183,24 @@ class CommunityAnnouncementsDialogState
                 context,
                 useRootNavigator: false,
                 barrierDismissible: false,
-                builder: (context) => AlertDialog(
-                  title: Text(heading),
-                  content: Text(body),
+                builder: (context) => StarBridgeAlertDialog(
+                  title: heading,
+                  message: body,
                   actions: [
-                    StarBridgeActionButton(
+                    StarBridgeDialogAction.close(
+                      label: communityAnnouncementText(context, 'cancel'),
+                      result: false,
                       controlKey: const Key('announcement-confirm-cancel'),
-                      kind: StarBridgeActionKind.quiet,
-                      onActivate: (source) => dismissStarBridgeDialog(
-                        context,
-                        source: source,
-                        result: false,
-                      ),
-                      child: Text(communityAnnouncementText(context, 'cancel')),
                     ),
-                    StarBridgeActionButton(
+                    StarBridgeDialogAction(
+                      label: action,
                       controlKey: const Key('announcement-confirm-accept'),
-                      kind: StarBridgeActionKind.quiet,
                       tone: danger ? ActionTone.danger : null,
-                      onActivate: (source) => dismissStarBridgeDialog(
+                      onActivate: (source) => dismissStarBridgeDialog<bool>(
                         context,
                         source: source,
                         result: true,
                       ),
-                      child: Text(action),
                     ),
                   ],
                 ),
@@ -490,19 +275,6 @@ class CommunityAnnouncementsDialogState
       ),
     ),
   );
-  Widget _state(CommunityAnnouncement item) {
-    final colors = context.tokens.colors;
-    final color = item.state == 'published'
-        ? colors.success
-        : item.state == 'withdrawn'
-        ? colors.warning
-        : colors.textSecondary;
-    return Text(
-      t(item.state),
-      style: TextStyle(color: color, fontWeight: FontWeight.w600),
-    );
-  }
-
   Widget _summary(CommunityAnnouncement item, {bool current = false}) =>
       CommunityAnnouncementCard(
         title: item.title,
@@ -513,7 +285,7 @@ class CommunityAnnouncementsDialogState
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _state(item),
+            communityAnnouncementState(context, item.state),
             Text(
               communicationTime(
                 current ? item.publishedAt : item.updatedAt,
@@ -568,6 +340,16 @@ class CommunityAnnouncementsDialogState
         onChanged: () => model.updateDraft(title.text, content.text),
         onSave: model.save,
         onDiscard: _discard,
+        // D520: main fleet announcements can name days for the calendar.
+        extra: switch (model.management) {
+          final session? when session.relatedDaysAvailable =>
+            AnnouncementRelatedDaysField(
+              session: session,
+              editing: model.editBaseline != null,
+              enabled: !model.saving && !confirming,
+            ),
+          _ => null,
+        },
       ),
       if (model.uncertain && model.page != null) ...[
         const Divider(height: 28),

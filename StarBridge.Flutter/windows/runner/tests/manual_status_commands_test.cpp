@@ -7,12 +7,17 @@ int main() {
     std::printf("%s|%s\n", good ? "PASS" : "FAIL", name);
     if (!good) ++failed;
   };
-  check(IsMenuFriendAction("offlineMode"), "friend forwards exact mode intent");
-  check(IsTrayPrimaryAction("offlineMode"), "tray forwards exact mode intent");
-  check(IsMenuFriendAction("resumeOnline"), "friend forwards exact restoration intent");
-  check(IsTrayPrimaryAction("resumeOnline"), "tray forwards exact restoration intent");
+  check(!IsMenuFriendAction("offlineMode"), "manual connection action is rejected");
+  check(!IsTrayPrimaryAction("offlineMode"), "manual connection action is rejected");
+  check(!IsMenuFriendAction("resumeOnline"), "manual connection action is rejected");
+  check(!IsTrayPrimaryAction("resumeOnline"), "manual connection action is rejected");
   check(IsMenuFriendAction("presence") && IsTrayPrimaryAction("presence"), "original presence route retained");
-  for (const char* bad : {"offline", "logout", "offlineMode.extra", "resumeOnline.extra", "onboarding.mode.offline", "presence.offline", ""}) {
+  // 0.7.4 TODO 24: the tray B quick card adds exactly two primary actions.
+  check(IsTrayPrimaryAction("openNow"), "tray forwards open-now intent");
+  check(IsTrayPrimaryAction("restartUpdate"), "tray forwards restart-update intent");
+  check(!IsMenuFriendAction("openNow") && !IsMenuFriendAction("restartUpdate"), "friend menu does not gain tray actions");
+  for (const char* bad : {"offline", "logout", "offlineMode.extra", "resumeOnline.extra", "onboarding.mode.offline", "presence.offline", "",
+                          "openNow.extra", "restartUpdate.extra", "restart", "update", "install", "openNowX", "OpenNow"}) {
     check(!IsMenuFriendAction(bad) && !IsTrayPrimaryAction(bad), "unknown transport action rejected");
   }
   return failed ? 1 : 0;

@@ -157,7 +157,16 @@ internal sealed partial class ScmAccountBridgeHost
                 current?.Invoke();
                 if (_disposed || Generation != input.Generation || GameplayTimeContext != input.Owner)
                     throw new AccountBridgeHostException("privacy_publication.account_changed");
-                await writer.SendAsync(active.AccessToken, payload, ct, current ?? input.RequirePositiveAdmission,
+                void RequireCurrent()
+                {
+                    if (current is not null) current();
+                    else
+                    {
+                        input.RequirePositiveAdmission?.Invoke();
+                        input.RequireCurrentGame?.Invoke();
+                    }
+                }
+                await writer.SendAsync(active.AccessToken, payload, ct, RequireCurrent,
                     allowOfficialPositive: OfficialRealtimeEnabled, admission: input.PositiveAdmission).ConfigureAwait(false);
                 return true;
             }, token, privacyPublication: true).ConfigureAwait(false);

@@ -95,6 +95,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 if (_identityObserved.Contains(key) || _identityObserved.Count >= 256)
                     return Result(false, "unchanged");
                 _identityObserved.Add(key);
+                if (!AdmitQuiet(QuietKind.GameIdentity)) return Result(false, "doNotDisturb", policy);
                 var settings = Read();
                 if (!settings.WindowsEnabled) return Result(false, "disabled");
                 if (desktop is null) return Result(false, "unavailable");

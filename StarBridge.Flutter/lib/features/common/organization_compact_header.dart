@@ -100,6 +100,8 @@ class OrganizationCompactHeader extends StatelessWidget {
                         fit: BoxFit.scaleDown,
                         child: StarBridgePassiveCount(
                           value: metric.$2,
+                          // 0.7.4 TODO 42: ▲/▼ never moves the label.
+                          markerOverlay: true,
                           valueKey: ValueKey(
                             '$keyPrefix-presence-value-${metric.$1}',
                           ),

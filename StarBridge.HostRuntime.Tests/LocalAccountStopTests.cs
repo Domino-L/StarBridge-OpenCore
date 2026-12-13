@@ -331,9 +331,12 @@ internal static class LocalAccountStopTests
         var owner = f.Host.CurrentContext;
         var generation = f.Host.Generation;
         using var observer = new CancellationTokenSource();
+        var publicationCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = held.Token.Register(() => publicationCancelled.TrySetResult());
         var stopping = f.Runtime.StopAccountForLocalModeAsync(generation, observer.Token);
         try
         {
+            await publicationCancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
             Require(!stopping.IsCompleted && work.IsClosed && held.Token.IsCancellationRequested &&
                 !f.Vault.Deleted && f.Host.CurrentContext == owner,
                 "Account stop cleared credentials before publication callback exit.");
@@ -645,8 +648,11 @@ internal static class LocalAccountStopTests
         internal TaskCompletionSource StatisticsStarted = Completion(), StatisticsRelease = Completion();
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Interlocked.Increment(ref AllRequests);
             var path = request.RequestUri!.AbsolutePath;
+            // The ready session's ownership probe does not exercise the account lifecycle routes below.
+            if (request.Method == HttpMethod.Get && path == "/app-api/starbridge/v1/points/owned")
+                return new(HttpStatusCode.NotFound);
+            Interlocked.Increment(ref AllRequests);
             if (path == "/app-api/starbridge/v1/personal-profile" && SelfProfileStatus is { } status)
                 return new(status) { Content = new StringContent("{}") };
             if (path == "/app-api/starbridge/v1/personal-profile" && SelfProfile is { } profile)

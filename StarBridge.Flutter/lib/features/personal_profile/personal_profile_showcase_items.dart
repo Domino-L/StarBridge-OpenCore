@@ -7,7 +7,6 @@ import '../gameplay_time/gameplay_time_controller.dart';
 import 'personal_profile_achievement_showcase.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_module_surface.dart';
-import 'personal_profile_showcase_bodies.dart';
 import 'personal_profile_showcase_frame.dart';
 import 'personal_profile_showcases.dart';
 
@@ -34,16 +33,6 @@ Widget? buildProfileShowcaseItem(
         child: child,
       );
   switch (id) {
-    case PersonalProfileShowcaseIds.tradeCard:
-      final facts = projection.publicFacts;
-      if (facts == null && !editing) return null;
-      return band(
-        'profile.showcase.tradeCard',
-        facts == null
-            ? ProfileCaption(strings.text('profile.tradeCard.ownerHint'))
-            : ProfileTradeCardShowcase(facts: facts),
-        icon: StarBridgeIconSemantic.marketplace,
-      );
     case PersonalProfileShowcaseIds.achievements:
       if (isVisitor) {
         // Only what the server returned for this viewer; never local data.
@@ -111,11 +100,3 @@ Widget? buildProfileShowcaseItem(
   }
   return null;
 }
-
-/// Band title of a showcase-only item.
-String profileShowcaseTitle(BuildContext context, String id) =>
-    AppStrings.of(context).text(switch (id) {
-      PersonalProfileShowcaseIds.achievements =>
-        'profile.showcase.achievements',
-      _ => 'profile.showcase.tradeCard',
-    });

@@ -1,8 +1,10 @@
 import 'community_workspace_controller.dart';
+import 'community_directory_models.dart';
 import 'community_workspace_port.dart';
 import 'community_workspace_reads.dart';
 import 'community_chat_attention.dart';
 import '../../shared/downloadable_image_cache.dart';
+import '../../shared/remote_image_disk_cache.dart';
 
 /// Recent account-scoped workspaces, independent of the lifetime of their pages.
 /// Not a permissions cache: commands still use the Host's current authorization.
@@ -12,6 +14,7 @@ final class CommunityWorkspaceSession implements DownloadableImageCache {
     DateTime Function()? now,
     this.capacity = 4,
     this.attention,
+    this.activityImageCache,
   }) : assert(capacity > 0),
        _now = now ?? DateTime.now;
 
@@ -19,6 +22,7 @@ final class CommunityWorkspaceSession implements DownloadableImageCache {
   late final reads = CommunityWorkspaceReads(_now);
   final int capacity;
   final CommunityChatAttention? attention;
+  final RemoteImageDiskCache? activityImageCache;
   // Dart maps preserve insertion order; successful obtain moves an entry last.
   final _recent = <String, CommunityWorkspaceController>{};
   // LRU eviction must not discard a submitted message or its unknown outcome.
@@ -71,6 +75,7 @@ final class CommunityWorkspaceSession implements DownloadableImageCache {
       port,
       targetRef,
       attention: attention,
+      activityImageCache: activityImageCache,
       now: _now,
       readWorkspace: (target, query, offset, reuse) =>
           reads.read(port, target, query, offset, reuseFresh: reuse),
@@ -93,6 +98,34 @@ final class CommunityWorkspaceSession implements DownloadableImageCache {
   /// A full cache stops speculation instead of churning through memberships.
   /// [includeMedia] false prepares the root and sections only; remaining
   /// portraits/ship media are then loaded when the workspace is opened.
+  Future<bool> prepareNextJoined(
+    CommunityWorkspacePort port,
+    Iterable<CommunityCard> candidates,
+    String culture, {
+    required bool Function() current,
+  }) async {
+    // Only the first eligible workspace speculates media.
+    var includeMedia = true;
+    for (final row in candidates) {
+      if (!current()) return false;
+      if (row.organizationRef == null ||
+          !const {'owner', 'member'}.contains(row.relationship)) {
+        continue;
+      }
+      if (await prepareNext(
+        port,
+        row.targetRef,
+        row.organizationRef!,
+        culture,
+        includeMedia: includeMedia,
+      )) {
+        return true;
+      }
+      includeMedia = false;
+    }
+    return false;
+  }
+
   Future<bool> prepareNext(
     CommunityWorkspacePort port,
     String targetRef,
@@ -145,6 +178,7 @@ final class CommunityWorkspaceSession implements DownloadableImageCache {
           port,
           targetRef,
           attention: attention,
+          activityImageCache: activityImageCache,
           now: _now,
           readWorkspace: (target, query, offset, reuse) =>
               reads.read(port, target, query, offset, reuseFresh: reuse),

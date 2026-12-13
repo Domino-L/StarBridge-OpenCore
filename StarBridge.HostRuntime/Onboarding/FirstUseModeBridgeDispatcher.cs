@@ -9,7 +9,7 @@ public sealed partial class FirstUseModeBridgeDispatcher : IBridgeRequestDispatc
 {
     public const string Capability = "onboarding.mode.v1";
     public const string ReadRequest = "onboarding.mode.read";
-    public const string OfflineRequest = "onboarding.mode.offline";
+    internal const string OfflineRequest = "onboarding.mode.offline";
     public const string HangarRequest = "onboarding.mode.hangar";
     public const string ProfileRequest = "onboarding.mode.profile";
     public const string AchievementsRequest = "onboarding.mode.achievements";
@@ -17,15 +17,27 @@ public sealed partial class FirstUseModeBridgeDispatcher : IBridgeRequestDispatc
     public const string OrganizationsCapability = "onboarding.mode.directory.v1";
     public const string OrganizationsRequest = "onboarding.mode.communities";
     public const string OrganizationMediaRequest = "onboarding.mode.communityMedia";
-    public static bool Handles(string name) => name is ReadRequest or OfflineRequest or HangarRequest or ProfileRequest or AchievementsRequest or ScmAchievementsRequest or OrganizationsRequest or OrganizationMediaRequest;
+    public static bool Handles(string name) => name is ReadRequest or HangarRequest or ProfileRequest or AchievementsRequest or ScmAchievementsRequest or OrganizationsRequest or OrganizationMediaRequest;
     private readonly FirstUseModeRuntime _mode;
-    private readonly NativeAccountRuntimeBinding _native;
+
     private volatile bool _disposed;
     internal FirstUseModeBridgeDispatcher(FirstUseModeRuntime mode, NativeAccountRuntimeBinding native)
-    { _mode = mode; _native = native; }
-    public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
+    { _mode = mode; _mode.RecoveryReasonChanged += OnRecoveryReasonChanged; }
+    public event Action<BridgeEnvelope>? EventReady;
 
-    public async ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token = default)
+    // The client re-reads onboarding.mode.read; the event carries no facts.
+    private void OnRecoveryReasonChanged()
+    {
+        var generation = _mode.ControlGeneration;
+        if (_disposed || generation < 0) return;
+        try { EventReady?.Invoke(BridgeEnvelope.Event("onboarding.changed", generation, 0, new { schemaVersion = 1 })); }
+        catch { /* Display notice only. */ }
+    }
+
+    public ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token = default) =>
+        ValueTask.FromResult(Dispatch(request, token));
+
+    private BridgeDispatchBatch Dispatch(BridgeEnvelope request, CancellationToken token)
     {
         bool Current() => !_disposed && request.SessionGeneration >= 0 && request.SessionGeneration == _mode.ControlGeneration;
         try
@@ -85,22 +97,15 @@ public sealed partial class FirstUseModeBridgeDispatcher : IBridgeRequestDispatc
                     revision = profile?.Revision ?? 0, savedAt = profile?.SavedAt, content = profile?.Content,
                     remote }, preserveRequestAccountContext: false), []);
             }
-            if (request.Name == OfflineRequest)
-            {
-                if (!request.Payload.GetProperty("revision").TryGetInt64(out var revision) || revision < 0 ||
-                    revision != observed.Revision || observed.State != "online")
-                    return Error(request, "firstUse.context_changed");
-                observed = await _mode.ApplyManualOfflineAsync(revision, Guid.NewGuid().ToString("N"),
-                    _native, token).ConfigureAwait(false);
-            }
             token.ThrowIfCancellationRequested();
             if (!Current() || _mode.Current != observed) return Error(request, "firstUse.context_changed");
             var payload = new Dictionary<string, object?> {
                 ["schemaVersion"] = 1, ["revision"] = observed.Revision, ["state"] = observed.State,
                 ["activeMode"] = observed.ActiveMode, ["publicationSuspended"] = observed.PublicationSuspended,
-                ["canEnterOffline"] = _mode.CanEnterManualOffline(_native)
+                ["canEnterOffline"] = false
             };
             if (_mode.OfflineAccount is { } offlineAccount) payload["offlineAccount"] = offlineAccount;
+            if (observed.State == "recoveryRequired" && _mode.RecoveryReason is { } reason) payload["recoveryReason"] = reason;
             if (!Current() || _mode.Current != observed) return Error(request, "firstUse.context_changed");
             return new(BridgeEnvelope.Response(request, payload, preserveRequestAccountContext: false), []);
         }
@@ -134,5 +139,9 @@ public sealed partial class FirstUseModeBridgeDispatcher : IBridgeRequestDispatc
             return Error(request, "firstUse.context_changed");
         return Hangar.HangarReaderDispatcher.InventoryView(request, snapshot, offset, former);
     }
-    public void Dispose() => _disposed = true;
+    public void Dispose()
+    {
+        _disposed = true;
+        _mode.RecoveryReasonChanged -= OnRecoveryReasonChanged;
+    }
 }

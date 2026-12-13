@@ -290,28 +290,40 @@ internal static class FleetPrivacyNotificationTests
         clock.Now = clock.Now.AddSeconds(1); DelayedFeed(4, clock.Now); await delayed.TickAsync();
         Check(sink.Notices.Count == count + 2, "Actual observer still admits the next post-quiet event.");
     }
+    private sealed class ActivityClock : CelebrationTestClock
+    {
+        internal TimeZoneInfo Zone = TimeZoneInfo.Utc;
+        public override TimeZoneInfo LocalTimeZone => Zone;
+    }
+
     private static async Task Activity(string root)
     {
         Directory.CreateDirectory(root);
         var prefs = new PlayerActivityPreferencesStore(root);
         prefs.Save(new(Enabled: true, Scope: 2, Offline: true, StoppedGame: true, BackgroundOnly: false), prefs.Read().Revision);
-        var clock = new Clock { Now = Day.AddHours(21).AddMinutes(59) };
+        var clock = new ActivityClock();
+        clock.ShiftWall(Day.AddHours(21).AddMinutes(59) - clock.GetUtcNow());
         var policies = new NotificationPolicyStore(root);
         policies.Save(Owner, 0, Guid.NewGuid().ToString("N"), [new(Key, NotificationSourceMode.Normal) {
             QuietHours = new(true, 1320, 480) }], () => true, true);
         var sink = new Sink(); long sequence = 0;
-        using var runtime = new PlayerActivityRuntime(root, () => 1, sink, () => new(true, true, false, false), time: clock);
+        using var runtime = new PlayerActivityRuntime(root, () => 1, sink, () => new(true, true, false, false),
+            () => (long)(clock.GetTimestamp() * ((double)System.Diagnostics.Stopwatch.Frequency / clock.TimestampFrequency)), clock);
         runtime.ConfigurePolicyOwner(() => Owner);
         Task Observe(string presence) => runtime.ObserveAsync(new(1, "fixture", "organization", "organization", ++sequence, true,
             [new("pilot", "Pilot", "pilot", presence, false, true, PolicySources: [Key],
                 Organizations: [new(Key, "Synthetic")])], () => true));
         await Observe("offline"); await Observe("online");
         Check(sink.Notices.Count == 1 && sink.Notices[0].IsCurrent(), "Community player activity uses the organization policy.");
-        clock.Now = Day.AddHours(22); await Observe("inGame");
+        clock.Advance(TimeSpan.FromMinutes(1)); await Observe("inGame");
         Check(sink.Notices.Count == 1 && !sink.Notices[0].IsCurrent(), "Community player activity is quiet and pending cards retire.");
-        clock.Now = Day.AddDays(1).AddHours(8); await Observe("inGame");
+        clock.Advance(TimeSpan.FromHours(10)); await Observe("inGame");
         Check(sink.Notices.Count == 1 && !sink.Notices[0].IsCurrent(), "Activity consumed during quiet hours is not replayed after sleep.");
-        clock.Now = clock.Now.AddSeconds(1); await Observe("online");
+        clock.Advance(TimeSpan.FromSeconds(1)); await Observe("online");
+        // 0.7.4 #67/#68: a new game edge after quiet hours still needs to settle.
+        Check(sink.Notices.Count == 1, "Post-quiet game activity is held during settling.");
+        clock.Advance(runtime.GameSettle);
+        await runtime.OfflineSettleWork.WaitAsync(TimeSpan.FromSeconds(3));
         Check(sink.Notices.Count == 2, "New activity resumes after quiet hours.");
         clock.Zone = TimeZoneInfo.CreateCustomTimeZone("activity-zone-change", TimeSpan.FromHours(2), "fixture", "fixture");
         Check(!sink.Notices.Last().IsCurrent(), "Time zone changes retire pending activity cards.");

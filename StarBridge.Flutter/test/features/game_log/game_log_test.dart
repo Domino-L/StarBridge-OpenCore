@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/game_log/game_log_controller.dart';
+import 'package:starbridge_flutter/features/game_log/game_log_header_cells.dart';
 import 'package:starbridge_flutter/features/game_log/game_log_panel.dart';
 import 'package:starbridge_flutter/features/game_log/game_session_overview.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
@@ -54,6 +56,8 @@ class Harness {
   final channels = <String>['LIVE', 'PTU'];
   final verifiedChannels = <String>[];
   String? handle, recentHandle, path, error, observedAtUtc;
+  Object? localIdentityConfirmed;
+  bool includeLocalIdentityConfirmed = false;
   bool hold = false, wrongOwner = false, enabled = false;
   int changes = 0;
   BridgeEnvelope? held;
@@ -115,11 +119,13 @@ class Harness {
           name: r.name,
           correlationId: r.correlationId,
           sessionGeneration: r.sessionGeneration,
-          accountContext: BridgeAccountContext(
-            environment: 'test',
-            authority: 'scm',
-            subject: wrongOwner ? 'other' : 'synthetic-a',
-          ),
+          accountContext: r.name == 'gameLog.read' && r.accountContext == null
+              ? null
+              : BridgeAccountContext(
+                  environment: 'test',
+                  authority: 'scm',
+                  subject: wrongOwner ? 'other' : 'synthetic-a',
+                ),
           status: error == null || r.name == 'account.getCurrent'
               ? 'ok'
               : 'error',
@@ -142,6 +148,8 @@ class Harness {
                   'expectedHandle': 'Pilot_A',
                   'match': match,
                   'enabled': enabled,
+                  if (includeLocalIdentityConfirmed)
+                    'localIdentityConfirmed': localIdentityConfirmed,
                   'channel': channel,
                   'selection': selection,
                   'channels': channels,
@@ -192,6 +200,38 @@ class Harness {
 }
 
 void main() {
+  testWidgets('owner pending shows connection state and recovers on scheduled read', (
+    tester,
+  ) async {
+    final h = Harness()..error = 'gameLog.ownerPending';
+    await tester.pumpWidget(support.app(GameLogPanel(controller: h.controller)));
+    await tester.pump();
+    final strings = AppStrings.of(tester.element(find.byType(GameLogPanel)));
+    expect(h.controller.value.error, 'ownerPending');
+    expect(find.text(strings.text('gameLog.ownerPending')), findsOneWidget);
+    expect(find.text(strings.text('gameLog.storage')), findsNothing);
+    await tester.pumpWidget(
+      support.app(GameSessionOverview(controller: h.controller)),
+    );
+    // Header cell and body both carry the short status, as for other states.
+    expect(find.text(strings.text('gameLog.ownerPendingShort')), findsWidgets);
+    expect(find.text(strings.text('gameLog.sessionUnavailable')), findsNothing);
+    await tester.pumpWidget(support.app(Column(children: [
+      GameLogHeaderCell.log(controller: h.controller),
+      GameLogHeaderCell.session(controller: h.controller),
+    ])));
+    expect(find.text(strings.text('gameLog.ownerPendingShort')), findsNWidgets(2));
+    final reads = h.requests.where((r) => r.name == 'gameLog.read').length;
+    h.error = null;
+    h.state = 'notRunning';
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(h.requests.where((r) => r.name == 'gameLog.read').length, reads + 1);
+    expect(h.controller.value.error, isNull);
+    expect(find.text(strings.text('gameLog.ownerPending')), findsNothing);
+    await h.close(tester);
+  });
+
   testWidgets('successful identity reread clears transient account change', (
     tester,
   ) async {
@@ -319,24 +359,32 @@ void main() {
       await h.close(tester);
     },
   );
-  testWidgets('signed out game overview does not pretend to keep loading', (
-    tester,
-  ) async {
-    final h = Harness();
-    await tester.pump();
-    await tester.pumpWidget(
-      support.app(GameSessionOverview(controller: h.controller)),
-    );
-    h.account.value = h.account.value.copyWith(
-      sessionState: AccountSessionState.signedOut,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('登录账号后显示本机游戏识别信息。'), findsOneWidget);
-    expect(find.byKey(const Key('game-session-identity')), findsNothing);
-    expect(find.text('正在读取'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-    await h.close(tester);
-  });
+  testWidgets(
+    'signed out game overview reads local status without an account',
+    (tester) async {
+      final h = Harness()
+        ..state = 'notRunning'
+        ..enabled = true;
+      await tester.pump();
+      await tester.pumpWidget(
+        support.app(GameSessionOverview(controller: h.controller)),
+      );
+      await tester.pumpAndSettle();
+      h.requests.clear();
+      h.account.value = h.account.value.copyWith(
+        sessionState: AccountSessionState.signedOut,
+      );
+      await tester.pumpAndSettle();
+      expect(h.requests.map((request) => request.name), ['gameLog.read']);
+      expect(h.requests.single.accountContext, isNull);
+      expect(h.controller.value.state, 'notRunning');
+      expect(find.text('登录账号后显示本机游戏识别信息。'), findsNothing);
+      expect(find.byKey(const Key('game-session-state')), findsOneWidget);
+      expect(find.text('正在读取'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await h.close(tester);
+    },
+  );
   const render = bool.fromEnvironment('GAME_LOG_GOLDENS');
   setUpAll(() async {
     if (!render) return;
@@ -413,7 +461,7 @@ void main() {
     picker.complete('C:/synthetic/Game.log');
     await tester.pump();
     await task;
-    expect(h.controller.value.visible, isFalse);
+    expect(h.controller.value.visible, isTrue);
     expect(h.requests.where((r) => r.name == 'gameLog.select'), isEmpty);
     await h.close(tester);
   });

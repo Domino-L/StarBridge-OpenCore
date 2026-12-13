@@ -35,16 +35,24 @@ public sealed class StorageMigrationBridgeDispatcher(StorageMigrationSelection s
             if (request.Name == ResultRequest)
             {
                 var result = _results?.Read();
-                return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, state = result?.State ?? "none",
+                // Installer refusals retain the existing failure state and add a
+                // machine-readable reason without changing successful/legacy payloads.
+                if (result?.RefusalCode is { } refusalCode)
+                    return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, state = result.State,
+                        nonce = result.Nonce, source = result.Source, destination = result.Destination,
+                        completedAt = result.CompletedAt, refusalCode }, preserveRequestAccountContext: false), []);
+                // Flutter requires all six keys; "none" sends four nulls (null-field audit 11-23).
+                return new(BridgeEnvelope.Response(request, BridgePayload.KeepNulls(new { schemaVersion = 1, state = result?.State ?? "none",
                     nonce = result?.Nonce, source = result?.Source, destination = result?.Destination,
-                    completedAt = result?.CompletedAt }, preserveRequestAccountContext: false), []);
+                    completedAt = result?.CompletedAt }), preserveRequestAccountContext: false), []);
             }
             if (request.Name == ChooseRequest)
             {
                 var choice = await selection.ChooseAsync(Current, cancellationToken);
-                return new(BridgeEnvelope.Response(request, new { schemaVersion = 1,
+                // Flutter requires all five keys; "unchanged" sends three nulls (null-field audit 11-23).
+                return new(BridgeEnvelope.Response(request, BridgePayload.KeepNulls(new { schemaVersion = 1,
                     state = choice is null ? "unchanged" : "confirmation-required", ticket = choice?.Ticket,
-                    source = choice?.Source, destination = choice?.Destination }, preserveRequestAccountContext: false), []);
+                    source = choice?.Source, destination = choice?.Destination }), preserveRequestAccountContext: false), []);
             }
             var key = request.Name == ConfirmRequest ? "ticket" : "nonce";
             if (!request.Payload.TryGetProperty(key, out var field) || field.ValueKind != JsonValueKind.String ||

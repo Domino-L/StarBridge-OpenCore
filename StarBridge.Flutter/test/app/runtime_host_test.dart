@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/bootstrap/shell_review_configuration.dart';
 import 'package:starbridge_flutter/app/runtime/starbridge_runtime_host.dart';
+import 'package:starbridge_flutter/app/startup/startup_loading_page.dart';
+import 'package:starbridge_flutter/app/startup/startup_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -20,9 +22,107 @@ import 'package:starbridge_flutter/platform/host/native_host_connector.dart';
 import 'package:starbridge_flutter/platform/lifecycle/in_memory_application_lifecycle.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 import 'package:starbridge_flutter/features/settings/settings_entry_dialog.dart';
+import 'package:starbridge_flutter/design_system/controls/semantic_action_style.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_timed_snack_bar.dart';
+
+import '../design_system/interaction/snack_bar_test_support.dart'
+    show expectTimedReadout;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  const messages = MethodChannel('starbridge/messages-primary');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    messenger.setMockMethodCallHandler(messages, (call) async {
+      // This runtime fixture has no secondary engine. Match the runner's
+      // affirmative empty-engine flush without inventing other capabilities.
+      if (call.method == 'flushDrafts') return true;
+      throw MissingPluginException();
+    });
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(messages, null));
+  testWidgets(
+    'native and legacy startup retry both use the shared Host retry path',
+    (tester) async {
+      _startupViewport(tester);
+      const channel = MethodChannel('starbridge/application-lifecycle');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var active = true;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'startupWindowState') {
+          return {'active': active, 'language': 'en'};
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      var attempts = 0;
+      final nativeAttempt = Completer<NativeHostLease>();
+      final legacyAttempt = Completer<NativeHostLease>();
+      final lease = _createSignedOutLease(startupChoiceMade: true);
+      await tester.pumpWidget(
+        StarBridgeRuntimeHost(
+          environment: const {},
+          initialNativeLoading: true,
+          windowChrome: InMemoryWindowChrome(),
+          reconnectDelay: const Duration(hours: 1),
+          nativeHostConnector: _CallbackNativeHostConnector(() async {
+            switch (++attempts) {
+              case 1:
+                throw const NativeHostConnectionException('host.start_failed');
+              case 2:
+                return nativeAttempt.future;
+              default:
+                return legacyAttempt.future;
+            }
+          }),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(StartupLoadingPage), findsNothing);
+      expect(attempts, 1);
+      final startup = tester
+          .widget<StarBridgeApp>(find.byType(StarBridgeApp))
+          .startupSession!;
+      expect(startup.value, StartupPhase.hostUnavailable);
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('startupRetryRequested'),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(attempts, 2);
+      // Automatic reconnect preserves the failure phase. Both explicit
+      // entries must use the manual retry transition on this same session.
+      expect(startup.value, StartupPhase.connecting);
+      nativeAttempt.completeError(
+        const NativeHostConnectionException('host.start_failed'),
+      );
+      await tester.pump();
+      expect(startup.value, StartupPhase.hostUnavailable);
+      active = false;
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('startupNativeWindowUnavailable'),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(find.byType(StartupLoadingPage), findsOneWidget);
+      await tester.tap(find.byKey(const Key('startup-retry')));
+      await tester.pump();
+      expect(attempts, 3);
+      expect(startup.value, StartupPhase.connecting);
+      legacyAttempt.complete(lease);
+      await tester.pumpAndSettle();
+      expect(find.byType(StartupLoadingPage), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'declining mandatory terms completely exits despite tray preference',
     (tester) async {
@@ -664,7 +764,7 @@ void main() {
   );
 
   testWidgets(
-    'actual account timeout allows entry while retaining unknown account state',
+    'signed-out account timeout enters signed out without an unknown notice',
     (tester) async {
       _startupViewport(tester);
       final lease = _createSignedOutLease(
@@ -681,9 +781,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 61));
       await tester.pumpAndSettle();
-      expect(find.text('暂时无法确认账号状态'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('startup-enter')));
-      await tester.pumpAndSettle();
+      // 12-08 rule (调度): with no remembered account, a timed-out first read
+      // is signed out: sign-in is offered and no "unknown account" notice.
+      expect(find.text('暂时无法确认账号状态'), findsNothing);
       expect(find.byKey(const Key('startup-loading-page')), findsNothing);
       expect(find.byKey(const Key('account-command')), findsOneWidget);
       expect(lease.preferencesUpdateCount, 0);
@@ -800,6 +900,45 @@ void main() {
     expect(find.byKey(const Key('startup-loading-page')), findsNothing);
     expect(find.text('Native Host 暂时不可用，应用正在自动重连。'), findsOneWidget);
     expect(find.text('Aster Lin'), findsNothing);
+  });
+
+  testWidgets('a first-close choice that cannot be saved shows a red readout', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final lease = _createSignedOutLease(
+      startupChoiceMade: true,
+      closeBehaviorChoiceMade: false,
+      rejectPreferencesUpdate: () => true,
+    );
+    final lifecycle = InMemoryApplicationLifecycle();
+    addTearDown(lifecycle.dispose);
+    await tester.pumpWidget(
+      StarBridgeRuntimeHost(
+        environment: const {},
+        windowChrome: InMemoryWindowChrome(),
+        nativeHostConnector: _CallbackNativeHostConnector(() async => lease),
+        applicationLifecycle: lifecycle,
+        reconnectDelay: const Duration(hours: 1),
+      ),
+    );
+    await tester.pumpAndSettle();
+    lifecycle.requestClose();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('first-close-background')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('关闭行为未能保存，请检查后台连接后重试。'), findsOneWidget);
+    await expectTimedReadout(
+      tester,
+      tone: ActionTone.danger,
+      duration: starBridgeTransientDuration,
+    );
+    expect(lifecycle.hideCount, 0);
+    expect(lifecycle.exitCount, 0);
   });
 
   testWidgets('first close persists the choice before hiding to tray', (
@@ -1104,6 +1243,7 @@ _TestNativeHostLease _createSignedOutLease({
   Future<void>? retryAccountGate,
   String Function()? accountState,
   bool Function()? rejectPreferencesRead,
+  bool Function()? rejectPreferencesUpdate,
   bool stallAccount = false,
   List<BridgeEnvelope>? reminderRequests,
   List<BridgeEnvelope>? migrationRequests,
@@ -1322,13 +1462,14 @@ _TestNativeHostLease _createSignedOutLease({
       }
       if (request.name == 'applicationPreferences.update') {
         final patch = request.payload['patch'];
-        if (patch is Map && patch['applicationBehavior'] is Map) {
+        final rejected = rejectPreferencesUpdate?.call() == true;
+        if (!rejected && patch is Map && patch['applicationBehavior'] is Map) {
           preferenceState.applicationBehavior = Map<String, Object?>.from(
             patch['applicationBehavior'] as Map,
           );
           preferenceState.updateCount++;
         }
-        preferencesRevision++;
+        if (!rejected) preferencesRevision++;
         await pair.host.send(
           BridgeEnvelope(
             protocolVersion: 1,
@@ -1337,7 +1478,7 @@ _TestNativeHostLease _createSignedOutLease({
             correlationId: request.correlationId,
             sessionGeneration: request.sessionGeneration,
             payload: {
-              'schemaVersion': 1,
+              'schemaVersion': rejected ? 0 : 1,
               'revision': preferencesRevision,
               'storageState': 'ready',
               'preferences': {

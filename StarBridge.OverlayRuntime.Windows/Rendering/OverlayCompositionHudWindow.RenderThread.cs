@@ -40,6 +40,39 @@ namespace StarBridge.Desktop;
 /// <summary>Render thread, frame loop and device resources: window, strokes and text formats.</summary>
 internal sealed partial class OverlayCompositionHudWindow
 {
+    internal static Func<bool>? TestFailDeviceCreation;
+    internal static Func<(uint VendorId, uint DeviceId, bool Software)>? TestAdapterIdentity;
+    internal static Func<bool>? TestFailCompositionDevice;
+    private const int DxgiErrorUnsupported = unchecked((int)0x887A0004);
+
+    // DXGI_ERROR_UNSUPPORTED / E_FAIL: what D3D11CreateDevice(Hardware) returns without a usable GPU driver.
+    internal static bool IsHardwareUnsupported(int hresult) =>
+        hresult is DxgiErrorUnsupported or unchecked((int)0x80004005);
+
+    // A failed adapter query is not proof of a software adapter: carry on with the hardware device.
+    private static (uint VendorId, uint DeviceId, bool Software)? TryReadAdapterIdentity(IDXGIDevice device)
+    {
+        try { return TestAdapterIdentity?.Invoke() ?? ReadAdapterIdentity(device); }
+        catch (Exception) { return null; }
+    }
+
+    // D630: a software adapter (Microsoft Basic Render Driver / WARP, or any adapter flagged Software)
+    // would draw the whole overlay on the CPU, so it counts as "this PC's graphics can't run the overlay".
+    internal static bool IsSoftwareAdapter(uint vendorId, uint deviceId, bool softwareFlag) =>
+        softwareFlag || (vendorId == 0x1414 && deviceId == 0x8C);
+
+    private static (uint VendorId, uint DeviceId, bool Software) ReadAdapterIdentity(IDXGIDevice device)
+    {
+        device.GetAdapter(out var adapter).CheckError();
+        using (adapter)
+        using (var adapter1 = adapter.QueryInterface<IDXGIAdapter1>())
+        {
+            var description = adapter1.Description1;
+            return (description.VendorId, description.DeviceId,
+                (description.Flags & AdapterFlags.Software) != 0);
+        }
+    }
+
     private void RenderThreadMain()
     {
         var readyStopwatch = Stopwatch.StartNew();
@@ -48,6 +81,7 @@ internal sealed partial class OverlayCompositionHudWindow
             _renderDispatcher = Dispatcher.CurrentDispatcher;
             if (IsDisposeRequested())
             {
+                if (_nativeWindowDispatcher is not null) RunOnNativeWindowThread(ReleaseNativeWindow);
                 _started.Set();
                 return;
             }
@@ -72,15 +106,28 @@ internal sealed partial class OverlayCompositionHudWindow
                 return;
             }
 
-            ShowWindow(_source!.Handle, SwShowna);
-            EnableMouseClickThrough();
-            StartHitTraceDiagnostics();
-            StartTopmostGuard();
-
+            if (_nativeWindowDispatcher is null) ShowInitialNativeWindow();
             _frameScheduler = new OverlayFrameScheduler(_renderDispatcher, RenderAnimationFrame);
             StartVisorOpeningFrames();
-
-            _started.Set();
+            if (_nativeWindowDispatcher is null)
+            {
+                _started.Set();
+            }
+            else
+            {
+                RunOnNativeWindowThread(() =>
+                {
+                    try
+                    {
+                        if (!IsDisposeRequested()) ShowInitialNativeWindow();
+                    }
+                    catch (Exception exception)
+                    {
+                        _startupException = exception;
+                    }
+                    finally { _started.Set(); }
+                });
+            }
             LogPerformance("dcomp-hud-render-ready", readyStopwatch);
             Dispatcher.Run();
         }
@@ -89,7 +136,9 @@ internal sealed partial class OverlayCompositionHudWindow
             _startupException = exception;
             _started.Set();
             LogPerformance("dcomp-hud-render-failed", readyStopwatch, force: true);
-            DesktopRuntimeDiagnostics.WriteCrashLog(exception);
+            if (exception is OverlayGraphicsUnsupportedException unsupported)
+                DesktopRuntimeDiagnostics.WriteDiagnosticLog($"dcomp-hud-graphics-unsupported | 0x{unsupported.HResult:X8}");
+            else DesktopRuntimeDiagnostics.WriteCrashLog(exception);
             DisposeOnRenderThread();
         }
     }
@@ -104,6 +153,7 @@ internal sealed partial class OverlayCompositionHudWindow
 
     private void RenderAnimationFrame()
     {
+        if (VisorTemporarilyHidden) return;
         var appearanceChanged = true;
         PrepareExtendedAppearanceAnimationFrame(ref appearanceChanged);
         var eventSlideActive = IsEventSlideActive();
@@ -111,18 +161,23 @@ internal sealed partial class OverlayCompositionHudWindow
         var appearanceAnimation = ReadAppearanceAnimationState();
         var appearanceStartupActive = appearanceAnimation.StartupActive;
         var eventFlowActive = appearanceAnimation.EventFlowActive;
-        var ambientFlowActive = appearanceAnimation.AmbientFlowActive;
+        var ambientFlowActive = appearanceAnimation.AmbientFlowActive || _visorHideVersion != 0;
         var chatBarrageActive = IsChatBarrageActive();
-        var fleetNoticeExitActive = IsFleetNoticeExitActive();
         var memberMotionActive = IsMemberMotionActive();
         var calmMotionActive = IsCalmMotionActive();
         var requestedFramesPerSecond = contentRevealActive || appearanceStartupActive
             ? ResolveStartupTransitionFramesPerSecond(_settings.StartupTransitionFrameRate)
             : ResolveMotionFramesPerSecond(_settings.AnimationFrameRate);
         var framesPerSecond = _adaptiveFramePacer.Resolve(requestedFramesPerSecond, Environment.TickCount64);
+        // an appearance's slow motion alone (the band's last-minute blink) needs no more than its cap: the overlay's own frames only.
+        // The visor reports its own motion as ambient flow (ReadVisorAnimationState), and its cap already means nothing else in the
+        // visor moves, so ambient flow does not count against it here.
+        if (_state is { VisorStyle: true } && _visorRenderer is { MotionFrameCap: > 0 } visor && !eventSlideActive && !contentRevealActive &&
+            !appearanceStartupActive && !eventFlowActive && !chatBarrageActive && !memberMotionActive && !calmMotionActive)
+            framesPerSecond = Math.Min(framesPerSecond, visor.MotionFrameCap);
         var sampleDelayMs = 0;
         if (!eventSlideActive && !contentRevealActive && !appearanceStartupActive &&
-            !eventFlowActive && !chatBarrageActive && !fleetNoticeExitActive && !memberMotionActive && !calmMotionActive)
+            !eventFlowActive && !chatBarrageActive && !memberMotionActive && !calmMotionActive)
             ResolveExtendedAppearanceSampleDelay(ref sampleDelayMs);
         _frameScheduler?.UpdateFrameRate(framesPerSecond, sampleDelayMs);
 
@@ -142,23 +197,27 @@ internal sealed partial class OverlayCompositionHudWindow
         // an identical surface. Other native motion still requires every frame.
         var nativeMotionRequiresPaint = _appearanceMotionInvalidator.ObserveContinuousMotion(
             eventSlideActive || contentRevealActive || appearanceStartupActive ||
-            eventFlowActive || chatBarrageActive || fleetNoticeExitActive || memberMotionActive || calmMotionActive);
+            eventFlowActive || chatBarrageActive || memberMotionActive || calmMotionActive);
         if (appearanceChanged || nativeMotionRequiresPaint) DrawFrame();
-        if (!IsFleetNoticeExitActive() && _fleetNoticeExitStartedAtUtc != DateTimeOffset.MinValue)
-        {
-            _fleetNoticeExitState = null;
-            _fleetNoticeExitStartedAtUtc = DateTimeOffset.MinValue;
-            fleetNoticeExitActive = false;
-        }
-
-        if (!eventSlideActive && !contentRevealActive && !appearanceStartupActive && !eventFlowActive && !ambientFlowActive && !chatBarrageActive && !fleetNoticeExitActive && !memberMotionActive && !calmMotionActive)
+        // DrawFrame may start the incoming look's opening. Its schedule must
+        // survive even when the outgoing frame had no animation left.
+        if (!eventSlideActive && !contentRevealActive && !appearanceStartupActive && !eventFlowActive && !ambientFlowActive && !chatBarrageActive && !memberMotionActive && !calmMotionActive &&
+            !ReadAppearanceAnimationState().StartupActive)
         {
             _frameScheduler?.Stop();
             _lastEventFlowFrameAtUtc = DateTimeOffset.MinValue;
         }
     }
 
-    private void CreateWindowAndResources()
+    private void ShowInitialNativeWindow()
+    {
+        ShowWindow(NativeHandle, SwShowna);
+        EnableMouseClickThrough();
+        StartHitTraceDiagnostics();
+        StartTopmostGuard();
+    }
+
+    private void CreateNativeWindow()
     {
         var parameters = new HwndSourceParameters("StarBridge Overlay DirectComposition HUD")
         {
@@ -166,16 +225,22 @@ internal sealed partial class OverlayCompositionHudWindow
             PositionY = _top,
             Width = _pixelWidth,
             Height = _pixelHeight,
-            WindowStyle = WsPopup | WsVisible,
+            WindowStyle = _nativeWindowDispatcher is null ? WsPopup | WsVisible : WsPopup,
             ExtendedWindowStyle = OverlayHwndDiagnostics.ClickThroughExtendedStyle,
             UsesPerPixelOpacity = true
         };
 
         _source = new HwndSource(parameters);
+        Volatile.Write(ref _nativeHandle, _source.Handle);
         ProtectCreatedPreviewWindow(_source.Handle);
         _source.AddHook(WindowProc);
         OverlayHwndDiagnostics.LogState(_source.Handle, "experimental-hud-created");
+    }
 
+    private void CreateWindowAndResources()
+    {
+        if (_nativeWindowDispatcher is null) CreateNativeWindow();
+        var handle = NativeHandle;
         var featureLevels = new[]
         {
             D3DFeatureLevel.Level_11_1,
@@ -184,15 +249,31 @@ internal sealed partial class OverlayCompositionHudWindow
             D3DFeatureLevel.Level_10_0
         };
 
-        _d3dDevice = D3D11Api.D3D11CreateDevice(
-            DriverType.Hardware,
-            DeviceCreationFlags.BgraSupport,
-            featureLevels);
+        // Only a definite "no hardware D3D11" answer or a software adapter locks the overlay
+        // (12-05 review P1); anything else (out of memory, DirectComposition, adapter query) stays retryable.
+        if (TestFailDeviceCreation?.Invoke() == true)
+            throw new OverlayGraphicsUnsupportedException(new COMException(null, DxgiErrorUnsupported));
+        try
+        {
+            _d3dDevice = D3D11Api.D3D11CreateDevice(
+                DriverType.Hardware,
+                DeviceCreationFlags.BgraSupport,
+                featureLevels);
+        }
+        catch (Exception exception) when (IsHardwareUnsupported(exception.HResult))
+        {
+            throw new OverlayGraphicsUnsupportedException(exception);
+        }
 
         _dxgiDevice = _d3dDevice!.QueryInterface<IDXGIDevice>();
+        if (TryReadAdapterIdentity(_dxgiDevice) is { } adapter &&
+            IsSoftwareAdapter(adapter.VendorId, adapter.DeviceId, adapter.Software))
+            throw new OverlayGraphicsUnsupportedException(new COMException("software adapter", DxgiErrorUnsupported));
+        if (TestFailCompositionDevice?.Invoke() == true)
+            throw new COMException("fixture composition failure", unchecked((int)0x8007000E));
         _compositionDevice = DCompApi.DCompositionCreateDevice<IDCompositionDevice>(_dxgiDevice);
-        _compositionDevice.CreateTargetForHwnd(_source.Handle, true, out _target);
-        OverlayHwndDiagnostics.LogState(_source.Handle, "experimental-hud-target-bound");
+        _compositionDevice.CreateTargetForHwnd(handle, true, out _target);
+        OverlayHwndDiagnostics.LogState(handle, "experimental-hud-target-bound");
         _compositionDevice.CreateVisual(out _rootVisual);
         _compositionDevice.CreateSurface(
             (uint)_pixelWidth,
@@ -210,7 +291,7 @@ internal sealed partial class OverlayCompositionHudWindow
         CreateStrokeStyles();
         _writeFactory = DWrite.DWriteCreateFactory<IDWriteFactory>(DWriteFactoryType.Shared);
         CreateTextFormats();
-        EnableMouseClickThrough();
+        if (_nativeWindowDispatcher is null) EnableMouseClickThrough();
     }
 
     private void StartTopmostGuard()
@@ -343,4 +424,10 @@ internal sealed partial class OverlayCompositionHudWindow
         format.WordWrapping = wordWrapping;
         return format;
     }
+}
+
+internal sealed class OverlayGraphicsUnsupportedException : Exception
+{
+    internal OverlayGraphicsUnsupportedException(Exception inner)
+        : base("Overlay graphics are unsupported.", inner) => HResult = inner.HResult;
 }

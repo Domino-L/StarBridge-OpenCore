@@ -76,6 +76,8 @@ class _StarBridgeCheckboxTileState extends State<StarBridgeCheckboxTile> {
   @override
   void initState() {
     super.initState();
+    KeyboardModality.retain();
+    KeyboardModality.listenable.addListener(_modalityChanged);
     _focus.addListener(_focusChanged);
     if (widget.autofocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -120,8 +122,14 @@ class _StarBridgeCheckboxTileState extends State<StarBridgeCheckboxTile> {
     }
   }
 
+  void _modalityChanged() {
+    if (mounted && _focus.hasFocus) setState(() {});
+  }
+
   @override
   void dispose() {
+    KeyboardModality.listenable.removeListener(_modalityChanged);
+    KeyboardModality.release();
     _focus.dispose();
     super.dispose();
   }
@@ -139,8 +147,9 @@ class _StarBridgeCheckboxTileState extends State<StarBridgeCheckboxTile> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(4),
           border:
-              _focus.hasFocus &&
-                  (_source == InteractionSource.keyboard || data.reduceMotion)
+              // Keyboard focus only (also under reduced motion); the source
+              // only shapes activation motion (review P1-4).
+              _focus.hasFocus && KeyboardModality.showsFocus
               ? Border.all(color: data.palette.focusRing, width: 2)
               : null,
         ),

@@ -1,4 +1,5 @@
 import '../communities/community_announcement_write_port.dart';
+import 'organization_announcement_related_days.dart';
 
 /// Optional official management protocol. Capability admission is not authority.
 /// Native Host owns durable attempts; these types contain no raw authority/CAS.
@@ -116,7 +117,14 @@ final class OrganizationAnnouncementIntent {
     String? announcementRef,
     String? title,
     String? content,
+    AnnouncementRelatedDays? relatedDays,
+    bool clearRelatedDays = false,
   }) {
+    // D520: days ride on publish and edit only; clearing needs an existing one.
+    if ((relatedDays != null || clearRelatedDays) && action == 'withdraw' ||
+        clearRelatedDays && (relatedDays != null || action != 'edit')) {
+      throw const FormatException('Related days');
+    }
     final value = CommunityAnnouncementIntent(
       targetRef: _reference(editRef),
       requestId: _reference(requestId),
@@ -125,20 +133,35 @@ final class OrganizationAnnouncementIntent {
       title: title,
       content: content,
     );
-    return OrganizationAnnouncementIntent._(_source(sourceRef), value);
+    return OrganizationAnnouncementIntent._(
+      _source(sourceRef),
+      value,
+      relatedDays,
+      clearRelatedDays,
+    );
   }
-  const OrganizationAnnouncementIntent._(this.sourceRef, this._value);
+  const OrganizationAnnouncementIntent._(
+    this.sourceRef,
+    this._value, [
+    this.relatedDays,
+    this.clearRelatedDays = false,
+  ]);
   factory OrganizationAnnouncementIntent.parse(Map<String, Object?> row) {
     final action = _action(row['action']);
-    _keys(row, {
-      'schemaVersion',
-      'sourceRef',
-      'editRef',
-      'requestId',
-      'action',
-      if (action != 'publish') 'announcementRef',
-      if (action != 'withdraw') ...['title', 'content'],
-    });
+    _keys(
+      row,
+      {
+        'schemaVersion',
+        'sourceRef',
+        'editRef',
+        'requestId',
+        'action',
+        if (action != 'publish') 'announcementRef',
+        if (action != 'withdraw') ...['title', 'content'],
+      },
+      optional: {if (action != 'withdraw') 'relatedDays'},
+    );
+    final days = row['relatedDays'];
     _schema(row);
     return OrganizationAnnouncementIntent(
       sourceRef: _source(row['sourceRef']),
@@ -150,8 +173,16 @@ final class OrganizationAnnouncementIntent {
           : _reference(row['announcementRef']),
       title: action == 'withdraw' ? null : _text(row['title'], 48),
       content: action == 'withdraw' ? null : _text(row['content'], 1200),
+      relatedDays: days == null ? null : AnnouncementRelatedDays.parse(days),
+      clearRelatedDays: row.containsKey('relatedDays') && days == null,
     );
   }
+
+  /// D520: the days to save with the announcement, or null to leave them.
+  final AnnouncementRelatedDays? relatedDays;
+
+  /// D520: an edit that removes the announcement's days.
+  final bool clearRelatedDays;
   final String sourceRef;
   final CommunityAnnouncementIntent _value;
   String get editRef => _value.targetRef;
@@ -168,6 +199,8 @@ final class OrganizationAnnouncementIntent {
     'action': action,
     if (action != 'publish') 'announcementRef': announcementRef,
     if (action != 'withdraw') ...{'title': title, 'content': content},
+    if (relatedDays != null) 'relatedDays': relatedDays!.toWire(),
+    if (clearRelatedDays) 'relatedDays': null,
   };
 }
 
@@ -179,7 +212,24 @@ final class OrganizationAnnouncementOutcome {
     this.action,
     this.error,
     this.revision,
+    this.relatedDays,
   });
+
+  /// D520: what happened to the related days ("saved", "failed", ...).
+  final String? relatedDays;
+
+  OrganizationAnnouncementOutcome _withRelatedDays(String? value) =>
+      value == null
+      ? this
+      : OrganizationAnnouncementOutcome._(
+          requestId,
+          status,
+          sourceRef: sourceRef,
+          action: action,
+          error: error,
+          revision: revision,
+          relatedDays: value,
+        );
   factory OrganizationAnnouncementOutcome.parseManage(
     Map<String, Object?> row,
     OrganizationAnnouncementIntent intent,
@@ -194,16 +244,26 @@ final class OrganizationAnnouncementOutcome {
         'action',
         'status',
       },
-      optional: const {'revision', 'error'},
+      optional: const {'revision', 'error', 'relatedDays'},
     );
     _schema(row);
+    final days = row['relatedDays'];
+    if (days != null &&
+        !const {'saved', 'cleared', 'failed', 'unchanged'}.contains(days)) {
+      throw const FormatException();
+    }
     if (row['sourceRef'] != intent.sourceRef ||
         row['editRef'] != intent.editRef ||
         row['requestId'] != intent.requestId ||
         row['action'] != intent.action) {
       throw const FormatException();
     }
-    return _result(row, intent.requestId, intent.sourceRef, intent.action);
+    return _result(
+      row,
+      intent.requestId,
+      intent.sourceRef,
+      intent.action,
+    )._withRelatedDays(days as String?);
   }
   factory OrganizationAnnouncementOutcome.parseQuery(
     Map<String, Object?> row,

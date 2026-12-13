@@ -50,7 +50,7 @@ abstract interface class DesktopNotificationDestinationPort {
 }
 
 /// A destination with its opaque Host reference: `trade` (a transaction ref)
-/// and `tradeChat` (a trade conversation ref); other destinations have none.
+/// and `tradeChat` (a trade conversation ref), or `roomReminders` (a rally ref).
 typedef DesktopNotificationTarget = ({String destination, String? ref});
 
 abstract interface class DesktopNotificationTargetPort {
@@ -175,8 +175,27 @@ final class BridgeDesktopNotificationPort
             ? (destination: destination as String, ref: ref)
             : null;
       }
-      return destination == 'roomReminders' ||
-              destination == 'notificationInbox' ||
+      // C7: an SCM Core group, opened in the messages page.
+      if (destination == 'groupChat') {
+        return (
+          destination: 'groupChat',
+          ref: ref is String && _ref.hasMatch(ref) ? ref : null,
+        );
+      }
+      if (destination == 'roomReminders') {
+        return (
+          destination: 'roomReminders',
+          ref: ref is String && _ref.hasMatch(ref) ? ref : null,
+        );
+      }
+      if (destination == 'directMessages') {
+        return (
+          destination: 'directMessages',
+          ref: ref is String && _ref.hasMatch(ref) ? ref : null,
+        );
+      }
+      return destination == 'notificationInbox' ||
+              destination == 'friendRequests' ||
               destination == 'directMessages' ||
               destination == 'communities' ||
               destination == 'officialFleet' ||

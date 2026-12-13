@@ -395,35 +395,42 @@ List<Widget> listingPublishReview(BuildContext context, MarketplaceListingsContr
         border: Border.all(color: marketLine(context)),
         borderRadius: BorderRadius.circular(9),
       ),
-      child: Column(
+      // Two columns: labels as wide as the widest one, every value starting
+      // at the same left edge (user 11-22: “这里最好左对齐吧”).
+      child: Table(
+        key: const Key('listing-confirm-rows'),
+        columnWidths: const {
+          0: IntrinsicColumnWidth(),
+          1: FlexColumnWidth(),
+        },
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        border: TableBorder(
+          horizontalInside: BorderSide(color: marketLine(context)),
+        ),
         children: [
           for (final (i, (label, value)) in rows.indexed)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              decoration: BoxDecoration(
-                border: i == 0
-                    ? null
-                    : Border(top: BorderSide(color: marketLine(context))),
-              ),
-              child: Row(
-                children: [
-                  Text(
+            TableRow(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 8, 16, 8),
+                  child: Text(
                     label,
                     style: TextStyle(
                       fontSize: 13,
                       color: context.tokens.colors.textSecondary,
                     ),
                   ),
-                  const Spacer(),
-                  Flexible(
-                    child: Text(
-                      value,
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    value,
+                    key: ValueKey(('listing-confirm-value', i)),
+                    textAlign: TextAlign.left,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
         ],
       ),

@@ -313,9 +313,11 @@ internal static class OverlayPresetMigrationTests
                         : File.ReadAllBytes(path).SequenceEqual(bytes),
                     "Restart never rewrites an already committed v2 document beyond the one-time background scaling.");
             }
+            static bool HasMigratedBackground(OverlayWorkspacePresetSnapshot preset) =>
+                preset.Settings.EventNotificationBackgroundOpacity == 0.35 && preset.Layout.All(item =>
+                    item.BackgroundOpacity == (item.Key == "Chat" ? 0.35 : 0.15));
             foreach (var preset in resumed.Presets.Where(p => committed.ContainsKey(DocumentPath(candidate, p.Id))))
-                Check(preset.Settings.EventNotificationBackgroundOpacity == 0.15 && preset.Layout.All(item => item.BackgroundOpacity == 0.15),
-                    "a committed document reads at the old look (15%) whether or not the restart wrote");
+                Check(HasMigratedBackground(preset), "a committed classic document projects on the 0.7.4 scale after restart");
             foreach (var (name, bytes) in originals)
             {
                 Check(File.ReadAllBytes(Path.Combine(candidate, name)).SequenceEqual(bytes), "Restart preserves legacy and account files.");
@@ -326,10 +328,11 @@ internal static class OverlayPresetMigrationTests
             Save(Store(candidate), Store(candidate).Load());
             var reread = Store(candidate).Load();
             bool AtOldLook(OverlayWorkspacePresetSnapshot preset) => !committed.ContainsKey(DocumentPath(candidate, preset.Id)) ||
-                preset.Settings.EventNotificationBackgroundOpacity == 0.15 && preset.Layout.All(item => item.BackgroundOpacity == 0.15);
+                HasMigratedBackground(preset);
             Check(File.Exists(marker) && reread.Presets.All(AtOldLook) && Store(candidate).Load().Presets.All(AtOldLook) &&
-                  committed.Keys.All(path => OverlayPresetDocument.Parse(File.ReadAllText(path)).Settings.EventNotificationBackgroundOpacity == 0.15),
-                "after the first save a committed preset stays at 15%, scaled exactly once");
+                  committed.Keys.All(path => OverlayPresetDocument.Parse(File.ReadAllText(path)).Settings.EventNotificationBackgroundOpacity ==
+                      (path == DocumentPath(candidate, reread.ActivePresetId) ? 0.35 : 0.15)),
+                "after the first save the active preset stores its inverse and unchanged presets keep the 0.7.3 value");
         }
     }
 

@@ -193,6 +193,7 @@ class _TagPickerState extends State<_TagPicker> {
                   decoration: InputDecoration(labelText: t('searchTags')),
                   onChanged: (value) =>
                       setState(() => query = value.trim().toLowerCase()),
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
               const SizedBox(height: 8),

@@ -12,7 +12,9 @@ import 'package:starbridge_flutter/design_system/styles/future_restraint_style.d
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/onboarding/bridge_onboarding_adapter.dart';
+import 'package:starbridge_flutter/features/onboarding/first_use_setup_entry.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_page.dart';
+import 'package:starbridge_flutter/features/settings/help_support_settings_page.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
@@ -21,32 +23,31 @@ import 'package:starbridge_flutter/platform/host/native_host_connector.dart';
 import '../features/onboarding/bridge_onboarding_adapter_test.dart' show wire;
 
 final class _Host implements NativeHostLease {
-  _Host({bool enabled = true, bool startup = false}) {
+  _Host({bool enabled = true}) {
     session = BridgeClientSession(connection: pair.client, sessionGeneration: 3)
       ..acceptHostCapabilities([
         if (enabled) BridgeOnboardingAdapter.capability,
-        if (startup) 'onboarding.startup.v1',
       ]);
     subscription = pair.host.incoming.listen((request) async {
       requests.add(request);
-      final isGuide = request.name.startsWith('onboarding.');
-      final payload = request.name == 'onboarding.startup.read'
-          ? <String, Object?>{
-              'schemaVersion': 1,
-              'eligibility': startupEligibility ?? eligibility,
-              'reason': (startupEligibility ?? eligibility) == 'unknown'
-                  ? 'unreadableProgress'
-                  : (startupEligibility ?? eligibility) == 'returning'
-                  ? 'previousUse'
-                  : 'freshInstallation',
-              'hasProgress': false,
-            }
-          : wire();
+      if (request.name == 'onboarding.read') await readGate?.future;
+      final isGuide =
+          request.name.startsWith('onboarding.') &&
+          !(failRead && request.name == 'onboarding.read');
+      final payload = wire();
       if (payload['facts'] case final Map<String, Object?> facts) {
         facts['eligibility'] = eligibility;
       }
       if (request.name == 'onboarding.saveProgress') {
         payload['saved'] = request.payload['checkpoint'];
+      }
+      if (completed && request.name == 'onboarding.read') {
+        payload['completed'] = {
+          'step': 'summary',
+          'mode': 'local',
+          'sourceKey': null,
+          'evidenceKey': null,
+        };
       }
       await pair.host.send(
         BridgeEnvelope(
@@ -72,7 +73,9 @@ final class _Host implements NativeHostLease {
   final requests = <BridgeEnvelope>[];
   late final StreamSubscription<BridgeEnvelope> subscription;
   String eligibility = 'firstUse';
-  String? startupEligibility;
+  Completer<void>? readGate;
+  bool failRead = false;
+  bool completed = false;
   final termination = Completer<NativeHostTermination>();
   @override
   late final BridgeClientSession session;
@@ -89,7 +92,11 @@ final class _Host implements NativeHostLease {
   }
 }
 
-Future<void> _pump(WidgetTester tester, StartupPromptQueue queue) async {
+Future<void> _pump(
+  WidgetTester tester,
+  StartupPromptQueue queue, {
+  Widget home = const Scaffold(body: Text('Original primary route')),
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       navigatorObservers: [queue],
@@ -102,254 +109,74 @@ Future<void> _pump(WidgetTester tester, StartupPromptQueue queue) async {
         AppStringsDelegate(),
         ...GlobalMaterialLocalizations.delegates,
       ],
-      home: const Scaffold(body: Text('Original primary route')),
+      home: home,
     ),
   );
   await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets(
-    'a queued recovery reread becoming healthy resumes the original automatic offer',
-    (tester) async {
-      final host = _Host(startup: true)..startupEligibility = 'unknown';
-      final preferences = InMemoryAppPreferences();
-      final composition = AppComposition.forConnectedProduct(
-        nativeHost: host,
-        preferences: preferences,
-      );
-      final queue = StartupPromptQueue(
-        quietPeriod: const Duration(milliseconds: 5),
-      );
-      var ready = false;
-      final flow = ProductFirstUseFlow(
-        composition: composition,
-        queue: queue,
-        ready: () => ready,
-        current: () => true,
-      );
-      await _pump(tester, queue);
-      flow.wake();
-      await tester.pumpAndSettle();
-      expect(flow.blocksOptionalPrompts, true);
-      host.startupEligibility = 'firstUse';
-      ready = true;
-      queue.wake();
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('first-use-recovery-dialog')), findsNothing);
-      expect(find.byType(OnboardingPage), findsOneWidget);
-      expect(find.textContaining('Step 2 · Game identity'), findsOneWidget);
-      expect(find.text('Get your StarBridge ready'), findsNothing);
-      expect(find.byKey(const Key('onboarding-back')), findsOneWidget);
-      expect(
-        host.requests.where(
-          (r) => ['onboarding.execute', 'onboarding.finish'].contains(r.name),
-        ),
-        isEmpty,
-      );
-      // Only the opening UI checkpoint is recorded so any exit can resume.
-      final opening = host.requests
-          .where((r) => r.name == 'onboarding.saveProgress')
-          .toList();
-      expect(opening, hasLength(1));
-      expect(
-        (opening.single.payload['checkpoint']! as Map)['step'],
-        'identity',
-      );
-      expect((opening.single.payload['checkpoint']! as Map)['mode'], 'local');
-      // Returning to the first visible step does not grant identity or consent.
-      await tester.tap(find.byKey(const Key('onboarding-back')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Step 1 · Game log'), findsOneWidget);
-      expect(find.byKey(const Key('onboarding-back')), findsNothing);
-      expect(
-        host.requests
-            .where((r) => r.name == 'onboarding.execute')
-            .map((r) => r.payload['action']),
-        ['locateLogs'],
-      );
-      await tester.pumpWidget(const SizedBox());
-      flow.dispose();
-      queue.dispose();
-      composition.dispose();
-      preferences.dispose();
-      await tester.runAsync(host.close);
-      await tester.pump();
-    },
-  );
-  for (final choice in ['keep', 'recheck', 'open']) {
+  for (final complete in [false, true]) {
     testWidgets(
-      'product recovery $choice uses original reads and navigation only',
+      'settings and cached manual action close after ${complete ? "setup completes" : "returning status"}',
       (tester) async {
-        final host = _Host(startup: true)..eligibility = 'unknown';
+        final host = _Host();
         final preferences = InMemoryAppPreferences();
         final composition = AppComposition.forConnectedProduct(
           nativeHost: host,
           preferences: preferences,
         );
-        final queue = StartupPromptQueue(
-          quietPeriod: const Duration(milliseconds: 5),
-        );
+        final queue = StartupPromptQueue();
         final flow = ProductFirstUseFlow(
           composition: composition,
           queue: queue,
-          ready: () => true,
+          ready: () => false,
           current: () => true,
         );
-        await _pump(tester, queue);
-        flow.wake();
-        await tester.pumpAndSettle();
-        final reads = host.requests
-            .where((r) => r.name == 'onboarding.startup.read')
-            .length;
-        if (choice == 'recheck') host.eligibility = 'returning';
-        await tester.tap(find.byKey(Key('first-use-recovery-$choice')));
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const Key('first-use-recovery-dialog')),
-          findsNothing,
-        );
-        expect(
-          find.byType(OnboardingPage),
-          choice == 'open' ? findsOneWidget : findsNothing,
-        );
-        expect(
-          host.requests
-              .where((r) => r.name == 'onboarding.startup.read')
-              .length,
-          reads + (choice == 'recheck' ? 1 : 0),
-        );
-        expect(
-          host.requests.where(
-            (r) => [
-              'onboarding.finish',
-              'onboarding.saveProgress',
-            ].contains(r.name),
+        await _pump(
+          tester,
+          queue,
+          home: FirstUseSetupEntry(
+            open: flow.open,
+            manualEntryAvailable: flow.manualEntryAvailable,
+            child: const Scaffold(body: HelpSupportSettingsPage()),
           ),
-          isEmpty,
         );
-        expect(
-          host.requests
-              .where((r) => r.name == 'onboarding.execute')
-              .map((r) => r.payload['action']),
-          choice == 'open' ? ['locateLogs'] : isEmpty,
-        );
-        // No second offer and no implicit completed marker after keeping/rechecking.
         flow.wake();
         await tester.pumpAndSettle();
-        expect(
-          find.byKey(const Key('first-use-recovery-dialog')),
-          findsNothing,
+        final button = find.byKey(const Key('first-use-setup-entry'));
+        expect(button, findsOneWidget);
+        host.completed = complete;
+        host.eligibility = complete ? 'firstUse' : 'returning';
+        host.requests.clear();
+        // The button was painted before the Host changed. Its click must read
+        // the new disposition before opening, saving or preparing the mode.
+        await tester.ensureVisible(button);
+        await tester.pump();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
+        await tester.pumpAndSettle();
+        expect(host.requests, isNotEmpty);
+        expect(host.requests.map((r) => r.name).toSet(), {'onboarding.read'});
+        expect(find.byType(OnboardingPage), findsNothing);
+        expect(flow.manualEntryAvailable.value, false);
+        expect(button, findsOneWidget);
+        host.requests.clear();
+        await tester.tap(button, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(host.requests, isEmpty);
         await tester.pumpWidget(const SizedBox());
         flow.dispose();
         queue.dispose();
         composition.dispose();
         preferences.dispose();
         await tester.runAsync(host.close);
-        await tester.pump();
       },
     );
   }
-  testWidgets(
-    'unknown startup evidence cancels an older queued automatic setup even when guide facts remain firstUse',
-    (tester) async {
-      final host = _Host(startup: true);
-      final preferences = InMemoryAppPreferences();
-      final composition = AppComposition.forConnectedProduct(
-        nativeHost: host,
-        preferences: preferences,
-      );
-      final queue = StartupPromptQueue(
-        quietPeriod: const Duration(milliseconds: 5),
-      );
-      var ready = false;
-      final flow = ProductFirstUseFlow(
-        composition: composition,
-        queue: queue,
-        ready: () => ready,
-        current: () => true,
-      );
-      await _pump(tester, queue);
-      flow.wake();
-      await tester.pumpAndSettle();
-      expect(flow.blocksOptionalPrompts, true);
-      host.startupEligibility = 'unknown';
-      flow.wake();
-      await tester.pumpAndSettle();
-      ready = true;
-      queue.wake();
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('first-use-recovery-dialog')),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const Key('first-use-recovery-keep')));
-      await tester.pumpAndSettle();
-      expect(find.byType(OnboardingPage), findsNothing);
-      expect(
-        host.requests.where(
-          (r) => [
-            'onboarding.execute',
-            'onboarding.finish',
-            'onboarding.saveProgress',
-          ].contains(r.name),
-        ),
-        isEmpty,
-      );
-      await tester.pumpWidget(const SizedBox());
-      flow.dispose();
-      queue.dispose();
-      composition.dispose();
-      preferences.dispose();
-      await tester.runAsync(host.close);
-      await tester.pump();
-    },
-  );
-  testWidgets(
-    'unknown original records present recovery choices, not automatic setup or writes',
-    (tester) async {
-      final host = _Host(startup: true)..eligibility = 'unknown';
-      final preferences = InMemoryAppPreferences();
-      final composition = AppComposition.forConnectedProduct(
-        nativeHost: host,
-        preferences: preferences,
-      );
-      final queue = StartupPromptQueue(
-        quietPeriod: const Duration(milliseconds: 5),
-      );
-      final flow = ProductFirstUseFlow(
-        composition: composition,
-        queue: queue,
-        ready: () => true,
-        current: () => true,
-      );
-      await _pump(tester, queue);
-      flow.wake();
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('first-use-recovery-dialog')),
-        findsOneWidget,
-      );
-      expect(find.byType(OnboardingPage), findsNothing);
-      expect(
-        host.requests.where(
-          (r) =>
-              r.name == 'onboarding.execute' ||
-              r.name == 'onboarding.finish' ||
-              r.name == 'onboarding.saveProgress',
-        ),
-        isEmpty,
-      );
-      await tester.pumpWidget(const SizedBox());
-      flow.dispose();
-      queue.dispose();
-      composition.dispose();
-      preferences.dispose();
-      await tester.pump();
-      await host.close();
-    },
-  );
   testWidgets(
     'product manual entry consumes the queued startup offer and preserves original owners',
     (tester) async {
@@ -402,12 +229,15 @@ void main() {
       flow.wake();
       await tester.pumpAndSettle();
       expect(find.byType(OnboardingPage), findsNothing);
+      expect(flow.manualEntryAvailable.value, true);
       expect(identical(composition.account, originalAccount), true);
       expect(identical(composition.overlaySettings, originalOverlay), true);
       expect(
         host.requests.where(
           (r) =>
-              r.name == 'onboarding.execute' || r.name == 'onboarding.finish',
+              (r.name == 'onboarding.execute' &&
+                  r.payload['action'] != 'locateLogs') ||
+              r.name == 'onboarding.finish',
         ),
         isEmpty,
       );
@@ -416,11 +246,20 @@ void main() {
       await tester.pump();
     },
   );
-  for (final eligibility in ['firstUse', 'returning', 'unknown']) {
+  for (final eligibility in [
+    'firstUse',
+    'returning',
+    'unknown',
+    'readFailure',
+  ]) {
     testWidgets('product automatic route obeys Host $eligibility eligibility', (
       tester,
     ) async {
-      final host = _Host()..eligibility = eligibility;
+      final readGate = Completer<void>();
+      final host = _Host()
+        ..eligibility = eligibility == 'readFailure' ? 'firstUse' : eligibility
+        ..failRead = eligibility == 'readFailure'
+        ..readGate = readGate;
       final preferences = InMemoryAppPreferences();
       final composition = AppComposition.forConnectedProduct(
         nativeHost: host,
@@ -450,22 +289,30 @@ void main() {
       }
 
       addTearDown(close);
+      expect(ownsDeviceChoices, [true]);
       expect(identical(composition.firstUseSession, host.session), true);
       await _pump(tester, queue);
       flow.wake();
       await tester.pumpAndSettle();
       expect(
+        host.requests.where((r) => r.name == 'onboarding.read'),
+        isNotEmpty,
+      );
+      expect(ownsDeviceChoices, [true]);
+      expect(find.byType(OnboardingPage), findsNothing);
+      readGate.complete();
+      await tester.pumpAndSettle();
+      expect(
         find.byType(OnboardingPage),
         eligibility == 'firstUse' ? findsOneWidget : findsNothing,
       );
-      // Setup holds the standalone startup prompt until Host eligibility is
-      // known, then keeps it only when setup will ask the choice itself.
-      expect(ownsDeviceChoices.first, true);
       expect(ownsDeviceChoices.last, eligibility == 'firstUse');
       expect(
         host.requests.where(
           (r) =>
-              r.name == 'onboarding.execute' || r.name == 'onboarding.finish',
+              (r.name == 'onboarding.execute' &&
+                  r.payload['action'] != 'locateLogs') ||
+              r.name == 'onboarding.finish',
         ),
         isEmpty,
       );
@@ -474,6 +321,7 @@ void main() {
         flow.wake();
         await flow.open(queue.navigator!.context);
         expect(find.byType(OnboardingPage), findsOneWidget);
+        expect(ownsDeviceChoices, everyElement(isTrue));
         await tester.tap(find.byKey(const Key('onboarding-close')));
         await tester.pumpAndSettle();
         await tester.runAsync(
@@ -497,12 +345,14 @@ void main() {
           reason: 'A saved exit must pop the real product route without claiming completion',
         );
         expect(flow.blocksOptionalPrompts, false);
+        expect(ownsDeviceChoices.last, false);
         flow.wake();
         await tester.pumpAndSettle();
         expect(find.byType(OnboardingPage), findsNothing);
       }
       await tester.pumpWidget(const SizedBox());
       await close();
+      expect(ownsDeviceChoices.last, false);
       await tester.pump();
     });
   }
@@ -518,11 +368,13 @@ void main() {
     final queue = StartupPromptQueue(
       quietPeriod: const Duration(milliseconds: 5),
     );
+    final ownsDeviceChoices = <bool>[];
     final flow = ProductFirstUseFlow(
       composition: composition,
       queue: queue,
       ready: () => true,
       current: () => true,
+      onOwnsDeviceChoices: ownsDeviceChoices.add,
     );
     var closed = false;
     Future<void> close() async {
@@ -537,6 +389,7 @@ void main() {
     }
 
     addTearDown(close);
+    expect(ownsDeviceChoices, [false]);
     await _pump(tester, queue);
     flow.wake();
     await flow.open(queue.navigator!.context);

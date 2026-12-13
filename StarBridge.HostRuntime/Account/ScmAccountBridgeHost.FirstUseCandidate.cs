@@ -16,6 +16,7 @@ internal sealed partial class ScmAccountBridgeHost
             var next = generations.Next(Generation);
             _firstUseGenerations = generations;
             Interlocked.Exchange(ref _generation, next);
+            _communities?.ClearOfficialChatAuthorDisplay();
         }
     }
 

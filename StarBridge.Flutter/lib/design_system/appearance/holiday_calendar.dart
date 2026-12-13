@@ -1,4 +1,5 @@
 import 'holiday_halloween_theme.dart';
+import 'holiday_newyear_theme.dart';
 import 'holiday_theme.dart';
 
 /// 节日日历：告诉外观层"现在是哪个节日"，以及"下次什么时候会变"。
@@ -8,7 +9,8 @@ import 'holiday_theme.dart';
 abstract interface class HolidayCalendar {
   List<HolidayTheme> get themes;
 
-  /// [localNow] 这一天生效的节日；没有就返回 null。
+  /// [localNow] 是本机本地墙上时间（生产调用方传 DateTime.now()），
+  /// 不是尚未转换的 UTC 时刻。这一天生效的节日；没有就返回 null。
   HolidayTheme? activeOn(DateTime localNow);
 
   /// [localNow] 之后、第一个"生效节日会变"的本地零点。
@@ -20,7 +22,9 @@ abstract interface class HolidayCalendar {
 
 final class BuiltInHolidayCalendar implements HolidayCalendar {
   BuiltInHolidayCalendar([List<HolidayTheme>? themes])
-    : themes = themes ?? [xmasHolidayTheme, halloweenHolidayTheme];
+    : themes =
+          themes ??
+          [xmasHolidayTheme, newyearHolidayTheme, halloweenHolidayTheme];
 
   @override
   final List<HolidayTheme> themes;
@@ -43,13 +47,14 @@ final class BuiltInHolidayCalendar implements HolidayCalendar {
     }
 
     for (final theme in themes) {
-      for (final year in [today.year, today.year + 1]) {
+      final wallYear = localNow.year;
+      for (final year in [wallYear - 1, wallYear, wallYear + 1]) {
         consider(theme.start.at(year));
         // 结束日的第二天零点才改回。
-        consider(theme.end.at(year).add(const Duration(days: 1)));
+        consider(DateTime(year, theme.end.month, theme.end.day + 1));
       }
     }
     // 没有任何节日时，一天看一次也够了。
-    return earliest ?? today.add(const Duration(days: 1));
+    return earliest ?? DateTime(today.year, today.month, today.day + 1);
   }
 }

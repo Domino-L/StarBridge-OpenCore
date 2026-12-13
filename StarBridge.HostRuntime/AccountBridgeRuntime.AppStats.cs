@@ -1,0 +1,25 @@
+namespace StarBridge.HostRuntime;
+
+public sealed partial class AccountBridgeRuntime
+{
+    // The existing sharing authority checks consent, PublicationEnabled,
+    // visibility and pauses. A public-network lease is never account consent.
+    internal long? AppStatsHeartbeatScope
+    {
+        get
+        {
+            var owner = GameplayOwner();
+            if (_disposed || _localBusinessRetired || owner.Context is null || !HasSignedInAccount ||
+                (_host is Account.ScmAccountBridgeHost scm && !scm.AllowsAppStatsHeartbeat(owner.Generation)) ||
+                _privacyPublication?.IsPositivePublicationAllowed(owner.Context, owner.Generation) != true)
+                return null;
+            return !_disposed && !_localBusinessRetired && HasSignedInAccount && GameplayOwner() == owner &&
+                (_host is not Account.ScmAccountBridgeHost current || current.AllowsAppStatsHeartbeat(owner.Generation))
+                ? owner.Generation : null;
+        }
+    }
+
+    internal CancellationToken AppStatsHeartbeatCancellation(long generation) =>
+        AppStatsHeartbeatScope == generation && _host is Account.ScmAccountBridgeHost scm
+            ? scm.AppStatsHeartbeatCancellation(generation) : new CancellationToken(true);
+}

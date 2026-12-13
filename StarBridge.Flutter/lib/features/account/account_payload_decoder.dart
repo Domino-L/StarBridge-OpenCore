@@ -77,6 +77,19 @@ abstract final class AccountPayloadDecoder {
     return _parseSessionState(_requiredString(payload, 'state'));
   }
 
+  static List<String> missingAuthorizationScopes(Map<String, Object?> payload) {
+    final upgrade = payload['authorizationUpgrade'];
+    if (upgrade is! Map<String, Object?> || upgrade['required'] != true) {
+      return const [];
+    }
+    final missing = upgrade['missing'];
+    if (missing is! List || missing.isEmpty ||
+        missing.any((scope) => scope is! String || scope.isEmpty)) {
+      return const [];
+    }
+    return List<String>.unmodifiable(missing.cast<String>());
+  }
+
   static AccountCompatibilityProjection compatibility(
     Map<String, Object?> payload, {
     required bool canLinkExisting,

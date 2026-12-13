@@ -22,6 +22,7 @@ class StarBridgeNativeIconAction extends StatefulWidget {
     this.constraints,
     this.focusNode,
     this.autofocus = false,
+    this.focusWhenDisabled = false,
     this.selected,
     this.controlKey,
     this.onHintVisibilityChanged,
@@ -41,6 +42,9 @@ class StarBridgeNativeIconAction extends StatefulWidget {
   final BoxConstraints? constraints;
   final FocusNode? focusNode;
   final bool autofocus;
+
+  /// Keep an unavailable action reachable so its tooltip can explain why.
+  final bool focusWhenDisabled;
   final bool? selected;
   final Key? controlKey;
   final ValueChanged<bool>? onHintVisibilityChanged;
@@ -114,6 +118,26 @@ class _NativeIconActionState extends State<StarBridgeNativeIconAction> {
       style: widget.style,
       themeStyle: IconButtonTheme.of(context).style,
     );
+    Widget button = IconButton(
+      key: widget.controlKey,
+      focusNode: enabled || !widget.focusWhenDisabled ? _focus : null,
+      statesController: _ink.states,
+      autofocus: widget.autofocus,
+      isSelected: widget.selected,
+      constraints: widget.constraints,
+      padding: widget.padding,
+      iconSize: widget.iconSize,
+      style: style,
+      onPressed: enabled ? () => _activate(context, _source) : null,
+      icon: widget.icon,
+    );
+    if (!enabled && widget.focusWhenDisabled) {
+      button = Focus(
+        focusNode: _focus,
+        autofocus: widget.autofocus,
+        child: button,
+      );
+    }
     // The action belongs to the viewport, not the passive hint's portal.
     return Semantics(
       container: true,
@@ -121,8 +145,8 @@ class _NativeIconActionState extends State<StarBridgeNativeIconAction> {
       button: true,
       toggled: widget.selected,
       enabled: enabled,
-      focusable: enabled,
-      focused: enabled ? _focus.hasFocus : null,
+      focusable: enabled || widget.focusWhenDisabled,
+      focused: enabled || widget.focusWhenDisabled ? _focus.hasFocus : null,
       excludeSemantics: true,
       onTap: enabled
           ? () => _activate(context, InteractionSource.keyboard)
@@ -154,19 +178,7 @@ class _NativeIconActionState extends State<StarBridgeNativeIconAction> {
                 onPointerCancel: (_) => _source = InteractionSource.keyboard,
                 // Keep the recognizer alive when reduce changes mid-press.
                 // Only owned ink features retire, never the pending gesture.
-                child: IconButton(
-                  key: widget.controlKey,
-                  focusNode: _focus,
-                  statesController: _ink.states,
-                  autofocus: widget.autofocus,
-                  isSelected: widget.selected,
-                  constraints: widget.constraints,
-                  padding: widget.padding,
-                  iconSize: widget.iconSize,
-                  style: style,
-                  onPressed: enabled ? () => _activate(context, _source) : null,
-                  icon: widget.icon,
-                ),
+                child: button,
               ),
             ),
           ),

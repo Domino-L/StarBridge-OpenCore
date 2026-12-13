@@ -27,19 +27,28 @@ final class GuideBinding {
     if (!port.supported) return null;
     final account = composition.account.projection;
     final chrome = composition.shellChrome.projection;
-    // Re-read per account/profile switch, not on every account refresh.
-    final context = ValueNotifier<(int, AccountSessionState)>((
+    final mode = composition.manualPresence?.connectionMode;
+    // A Host handoff can become ready after the account projection updates.
+    final context =
+        ValueNotifier<(int, AccountSessionState, ConnectionModeState?)>((
+          account.value.generation,
+          account.value.sessionState,
+          mode?.snapshot.state,
+        ));
+    void follow() => context.value = (
       account.value.generation,
       account.value.sessionState,
-    ));
-    void follow() =>
-        context.value = (account.value.generation, account.value.sessionState);
+      mode?.snapshot.state,
+    );
     account.addListener(follow);
     final online = ValueNotifier(chrome.value.accountSignedIn);
-    final mode = composition.manualPresence?.connectionMode;
     bool isLocal() => mode?.snapshot.state == ConnectionModeState.local;
     final local = ValueNotifier(isLocal());
-    void modeChanged() => local.value = isLocal();
+    void modeChanged() {
+      local.value = isLocal();
+      follow();
+    }
+
     mode?.addListener(modeChanged);
     final controller = GuideController(port, reload: context);
     void game() {

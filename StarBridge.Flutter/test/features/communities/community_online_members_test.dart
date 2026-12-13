@@ -31,10 +31,10 @@ void main() {
     expect(model.total, 1);
     expect(model.scanned, 1);
     expect(model.members, hasLength(1));
-    pending.completeError(const CommunityFailure('unavailable'));
+    pending.completeError(const CommunityFailure('readTransient'));
     await read;
     expect(model.members, hasLength(1));
-    expect(model.error, 'unavailable');
+    expect(model.error, 'readTransient');
     port.reader = (_, _, _) async => throw const CommunityFailure('notAllowed');
     await model.refresh();
     expect(model.members, isEmpty);

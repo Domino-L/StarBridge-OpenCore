@@ -173,6 +173,7 @@ class _PixelInputState extends State<_PixelInput> {
         _blurSource = InteractionSource.pointer;
         _focus.unfocus();
       },
+      contextMenuBuilder: starBridgeTextContextMenu,
     ),
   );
 }

@@ -26,7 +26,7 @@ internal static partial class AccountSessionRestoreTests
         foreach (var expired in new[] { false, true })
         {
             var root = Path.Combine(HostDataRoot.CurrentRoot, "cx-l07-" + Guid.NewGuid().ToString("N"));
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var vault = new RaceVault();
             var key = options.AuthorityId + ":subject-1";
             vault.SaveRefreshToken(key, "synthetic-refresh");

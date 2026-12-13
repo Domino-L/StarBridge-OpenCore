@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../tokens/starbridge_tokens.dart';
+import '../../app/runtime/frame_governor.dart';
 import 'scm_brand_mark.dart';
 
 /// Native rendering of the approved SCM intro V3 success timeline (2.2 s).
@@ -34,6 +35,8 @@ class ScmSuccessMotion extends StatefulWidget {
 
 class _ScmSuccessMotionState extends State<ScmSuccessMotion>
     with SingleTickerProviderStateMixin {
+  late final ValueListenable<bool> _motion = decorativeMotion();
+  bool _visible = true;
   late final AnimationController _clock = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 2200),
@@ -56,6 +59,7 @@ class _ScmSuccessMotionState extends State<ScmSuccessMotion>
   @override
   void initState() {
     super.initState();
+    _motion.addListener(_updateWaiting);
     unawaited(_load());
   }
 
@@ -87,7 +91,11 @@ class _ScmSuccessMotionState extends State<ScmSuccessMotion>
       return;
     }
     if (widget.loading) {
-      _clock.repeat(period: const Duration(seconds: 20));
+      if (!_motion.value || !_visible) {
+        _clock.stop();
+      } else {
+        _clock.repeat(period: const Duration(seconds: 20));
+      }
     } else if (widget.play) {
       _clock.duration = Duration(
         milliseconds: widget.brief
@@ -100,6 +108,10 @@ class _ScmSuccessMotionState extends State<ScmSuccessMotion>
     } else {
       _clock.value = 1;
     }
+  }
+
+  void _updateWaiting() {
+    if (_started && widget.loading) _run();
   }
 
   @override
@@ -116,6 +128,7 @@ class _ScmSuccessMotionState extends State<ScmSuccessMotion>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
     final reduced = _reduced;
     final resumeWaiting = _lastReduced == true && !reduced && widget.loading;
     _lastReduced = reduced;
@@ -123,10 +136,12 @@ class _ScmSuccessMotionState extends State<ScmSuccessMotion>
     // Resume only an ongoing wait. Do not replay an already settled success.
     if (resumeWaiting && _started && _art != null) _run();
     _start();
+    _updateWaiting();
   }
 
   @override
   void dispose() {
+    _motion.removeListener(_updateWaiting);
     _clock.dispose();
     super.dispose();
   }

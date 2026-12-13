@@ -1,8 +1,13 @@
 import 'community_directory_models.dart';
 
 final class CommunityFailure implements Exception {
-  const CommunityFailure(this.code);
+  const CommunityFailure(this.code) : beforeDispatch = false, reason = null;
+  const CommunityFailure.beforeDispatch(this.code, {this.reason})
+    : beforeDispatch = true;
+
+  final bool beforeDispatch;
   final String code;
+  final String? reason;
 }
 
 abstract interface class CommunitiesPort {

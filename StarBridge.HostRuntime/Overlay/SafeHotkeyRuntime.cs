@@ -4,9 +4,7 @@ namespace StarBridge.HostRuntime.Overlay;
 /// session. Null binding removes a route. Invalid/conflicting bindings throw.</summary>
 public interface ISafeHotkeyRuntime
 {
-    /// <summary>Shortcuts Windows refused to register while the user's choice is on;
-    /// they keep working through Raw Input. Null when there are none.</summary>
-    string? HotkeyRegistrationFailures => null;
+    string? MenuHotkeyBinding => null;
     ValueTask ConfigureTemporaryHotkeyAsync(int commandId, string? binding,
         CancellationToken cancellationToken = default);
     ValueTask ConfigureHostHotkeyAsync(int commandId, string? binding, long lease,
@@ -16,6 +14,6 @@ public interface ISafeHotkeyRuntime
 
 public static class TemporaryHotkeyDefaults
 {
-    public const string Accept = "Ctrl+Alt+Y";
-    public const string Decline = "Ctrl+Alt+N";
+    public const string Accept = "Alt+8";
+    public const string Decline = "Alt+0";
 }

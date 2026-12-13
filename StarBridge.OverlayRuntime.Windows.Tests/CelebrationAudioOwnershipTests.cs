@@ -64,7 +64,8 @@ internal static class CelebrationAudioOwnershipTests
             AchievementCelebration Notice(string receipt) => new("scm-1", DateTimeOffset.UtcNow, 1, () => current,
                 DisplayName: "Synthetic", Receipt: receipt);
             AchievementCelebrationPlayback Playback() => new(_ => new Surface(), () => true,
-                audio.TryPlayAchievement, audio.StopAchievement, activity);
+                (notice, owns) => NativeAchievementCelebrationRuntime.PlayNotice(notice, owns, audio.TryPlayAchievement),
+                audio.StopAchievement, activity);
             using var playback = Playback();
             playback.Submit(Notice("first")); playback.Advance(0);
             Check(output.Plays == 1 && activity.IsActive, "Real dispatcher starts the first soundtrack.");

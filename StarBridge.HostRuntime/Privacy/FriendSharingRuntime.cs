@@ -12,6 +12,8 @@ internal sealed partial class FriendSharingRuntime : IDisposable
     private readonly Func<PrivacyPublicationInput?> _current;
     private readonly Func<bool> _allowed;
     private readonly Func<PlayerPresenceVisibilityMode> _visibility;
+    private readonly Func<CancellationToken, Task>? _initializeDefaults;
+    private readonly Func<CancellationToken, Task>? _initializeOfficialFleetDefault;
     private readonly TimeProvider _time;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -29,12 +31,15 @@ internal sealed partial class FriendSharingRuntime : IDisposable
 
     internal FriendSharingRuntime(IFriendSharingRemote remote, Func<PrivacyPublicationInput?> current,
         Func<bool> allowed, Func<PlayerPresenceVisibilityMode> visibility, bool startTimer = true,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null, Func<CancellationToken, Task>? initializeDefaults = null,
+        Func<CancellationToken, Task>? initializeOfficialFleetDefault = null)
     {
         _remote = remote; _current = current; _allowed = allowed; _visibility = visibility;
         _time = timeProvider ?? TimeProvider.System;
+        _initializeDefaults = initializeDefaults;
+        _initializeOfficialFleetDefault = initializeOfficialFleetDefault;
         _publisher = CreatePublisher();
-        _timer = new(_time, TickAsync,
+        _timer = new(_time, () => TickAsync(fromTimer: true),
             TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         if (startTimer) _timer.Start();
     }
@@ -42,10 +47,11 @@ internal sealed partial class FriendSharingRuntime : IDisposable
     private FriendSharingPublication CreatePublisher() => new(Snapshot,
         (value, ct) => Observe("start", () => _remote.WriteFriendLiveAsync(value.Input, "start", value.Revision, null, 0, null, ct)),
         async (value, session, sequence, source, ct) => { await Observe("publish", () => _remote.WriteFriendLiveAsync(value.Input, "publish", value.Revision, session, sequence, source, ct)); },
-        async (value, session, ct) => {
-            var action = _shutdown ? "offline" : "stop";
+        async (value, session, offline, ct) => {
+            var action = _shutdown || offline ? "offline" : "stop";
             await Observe(action, () => _remote.WriteFriendLiveAsync(value.Input, action, value.Revision, session, 0, null, ct));
-        });
+            return action == "offline";
+        }, _current, _time);
     private async Task<T> Observe<T>(string action, Func<Task<T>> operation)
     {
         void Record(string outcome) { try { Diagnostic?.Invoke(action, outcome); } catch { /* Evidence cannot alter publication. */ } }
@@ -68,7 +74,12 @@ internal sealed partial class FriendSharingRuntime : IDisposable
         if (_disposed || input is null || _saved?.Fields is not { } fields || _owner is null ||
             input.Owner != _owner.Owner || input.Generation != _owner.Generation) return null;
         return new(input, _saved.Revision, fields, !_shutdown && _paused == 0 && _allowed() &&
-            _lastRead != default, _visibility());
+            _lastRead != default, ReadVisibility());
+    }
+    private PlayerPresenceVisibilityMode ReadVisibility()
+    {
+        try { return _visibility(); }
+        catch { return PlayerPresenceVisibilityMode.Invisible; }
     }
     internal void Pause() => Interlocked.Increment(ref _paused);
     internal void Resume() => Interlocked.Decrement(ref _paused);
@@ -79,14 +90,25 @@ internal sealed partial class FriendSharingRuntime : IDisposable
         token = work.Token;
         if (shutdown) _shutdown = true;
         await _gate.WaitAsync(token);
-        try { await _publisher.StopAsync(token); State = "inactive"; return true; }
+        try { await _publisher.StopAsync(token, RequiresOffline()); State = "inactive"; return true; }
         catch { State = "unconfirmed"; return false; }
         finally { _gate.Release(); }
     }
-    internal async Task TickAsync()
+    internal Task TickAsync() => TickAsync(fromTimer: false);
+
+    private async Task TickAsync(bool fromTimer)
     {
         using var work = _work.Enter(default);
         if (work is null || _disposed) return;
+        if (!_shutdown)
+        {
+            try
+            {
+                await Task.WhenAll(_initializeDefaults?.Invoke(work.Token) ?? Task.CompletedTask,
+                    (fromTimer ? _initializeOfficialFleetDefault?.Invoke(work.Token) : null) ?? Task.CompletedTask);
+            }
+            catch (OperationCanceledException) { return; }
+        }
         Interlocked.Exchange(ref _tickPending, 1);
         if (!await _gate.WaitAsync(0)) return;
         try {
@@ -118,9 +140,9 @@ internal sealed partial class FriendSharingRuntime : IDisposable
             }
             _owner = input;
             if (input is null) { State = "inactive"; return; }
-            if (_paused != 0 || _shutdown || !_allowed() || !input.IdentityConfirmed ||
-                _visibility() is not (PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame))
-            { await _publisher.StopAsync(_lifetime.Token); State = "inactive"; return; }
+            var offline = RequiresOffline();
+            if (offline || _paused != 0 || _shutdown || !_allowed() || !input.IdentityConfirmed)
+            { await _publisher.StopAsync(_lifetime.Token, offline); State = "inactive"; return; }
             if (_saved is null || _time.GetUtcNow() - _lastRead >= TimeSpan.FromMinutes(5))
             {
                 try {
@@ -148,7 +170,7 @@ internal sealed partial class FriendSharingRuntime : IDisposable
             if (!FriendSharingPublication.IsTransient(error, _lifetime.Token)) {
                 var owner = _owner;
                 _saved = null; _lastRead = default;
-                try { await _publisher.StopAsync(_lifetime.Token); } catch { }
+                try { await _publisher.StopAsync(_lifetime.Token, RequiresOffline()); } catch { }
                 if (owner is not null && IsRevisionRejection(error)) {
                     // Retire first, then read the current policy in this round.
                     // Never retry a rejected publication or reuse its revision.
@@ -172,6 +194,7 @@ internal sealed partial class FriendSharingRuntime : IDisposable
     {
         using var work = _work.Enter(token);
         if (work is null || _disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
+        if (_initializeDefaults is not null) await _initializeDefaults(work.Token);
         var result = await Observe("read", () => _remote.ReadFriendSharingAsync(owner, generation, work.Token));
         if (!work.IsCurrent || _disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
         return result;
@@ -188,22 +211,58 @@ internal sealed partial class FriendSharingRuntime : IDisposable
             await _gate.WaitAsync(token);
             try
             {
-            token.ThrowIfCancellationRequested();
-            if (_disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
-            _saved = null; _lastRead = default;
-            // Remote narrowing must remain possible even when withdrawal failed.
-            try { await _publisher.StopAsync(token); } catch (Exception e) when (e is not OperationCanceledException) { }
-            token.ThrowIfCancellationRequested();
-            if (_disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
-            var result = await Observe("save", () => _remote.SaveFriendSharingAsync(owner, generation, revision, operation, fields, token));
-            if (!work.IsCurrent || _disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
-            State = "inactive";
-            return result;
+                token.ThrowIfCancellationRequested();
+                if (_disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
+                var stopAfterSave = fields == FriendSharedFields.None;
+                FriendSharedFields? reduced = null;
+                if (!stopAfterSave && revision > 0)
+                {
+                    // Only the revision being replaced can establish that fields are being removed.
+                    var previous = _owner is { } savedOwner && savedOwner.Owner == owner && savedOwner.Generation == generation
+                        ? _saved : null;
+                    if (previous?.Revision != revision)
+                        previous = await Observe("read", () => _remote.ReadFriendSharingAsync(owner, generation, token));
+                    if (previous is { Fields: { } before } && previous.Revision == revision)
+                    {
+                        new FriendSharingPreferences(fields).Validate();
+                        var retained = fields & before;
+                        stopAfterSave = retained == fields;
+                        if (!stopAfterSave && retained != before) reduced = retained;
+                    }
+                }
+                _saved = null; _lastRead = default;
+                FriendSharingRemoteSnapshot? result = null;
+                if (stopAfterSave)
+                    result = await SaveSettingsAsync(operation, fields);
+                else if (reduced is { } narrowedFields)
+                    revision = (await SaveSettingsAsync(Guid.NewGuid().ToString("N"), narrowedFields)).Revision;
+
+                try
+                {
+                    await _publisher.StopAsync(token, RequiresOffline());
+                    State = "inactive";
+                }
+                catch (Exception error)
+                {
+                    State = "unconfirmed";
+                    if (error is OperationCanceledException && (!stopAfterSave || token.IsCancellationRequested)) throw;
+                }
+                if (result is null) result = await SaveSettingsAsync(operation, fields);
+                if (!work.IsCurrent || _disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
+                return result;
+
+                Task<FriendSharingRemoteSnapshot> SaveSettingsAsync(string operationId, FriendSharedFields desired)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (_disposed) throw new AccountBridgeHostException("friendsSharing.account_changed");
+                    return Observe("save", () => _remote.SaveFriendSharingAsync(owner, generation, revision, operationId, desired, token));
+                }
             }
             finally { _gate.Release(); }
         }
         finally { Resume(); }
     }
+    private bool RequiresOffline() => FriendSharingPublicationSnapshot.RequiresOffline(ReadVisibility());
 }
 
 internal sealed class FriendSharingDispatcher(FriendSharingRuntime runtime, Func<(BridgeAccountContext? Context, long Generation)> current)

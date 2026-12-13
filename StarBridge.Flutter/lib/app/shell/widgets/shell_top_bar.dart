@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../../design_system/appearance/appearance_scope.dart';
+import '../../../design_system/appearance/frame_backing.dart';
 import '../../../design_system/tokens/color_tokens.dart';
 import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -16,39 +18,58 @@ import '../shell_layout_mode.dart';
 import '../shell_navigation_controller.dart';
 import 'overlay_scene_selector.dart';
 import 'top_bar_actions.dart';
+import 'top_bar_window_drag.dart';
 import 'window_controls.dart';
 
 class ShellTopBar extends StatelessWidget {
   const ShellTopBar({
     required this.selected,
+    this.titleKey,
     required this.topBarDestinations,
     required this.accountMenuDestinations,
     required this.projection,
     required this.shellChrome,
     required this.mode,
     required this.onSelect,
+    this.onPrepareWindow,
     required this.onAccountLogin,
     required this.onAccountLogout,
     required this.onAccountIssueAction,
+    this.onAuthorizationUpgrade,
     required this.windowChrome,
     this.interaction = NavigationInteraction.keyboard,
     this.sharingIndicator,
+    this.pointsIndicator,
+    this.quietIndicator,
+    this.accountWallpaperId,
+    this.accountWallpaperBuilder,
+    this.brand,
     super.key,
   });
 
   final FeatureDescriptor selected;
+  final String? titleKey;
   final List<FeatureDescriptor> topBarDestinations;
   final List<FeatureDescriptor> accountMenuDestinations;
   final ShellChromeProjection projection;
   final ShellChromePort shellChrome;
   final ShellLayoutMode mode;
   final ValueChanged<FeatureDescriptor> onSelect;
+  final Future<void> Function(FeatureDescriptor)? onPrepareWindow;
   final VoidCallback onAccountLogin;
   final VoidCallback onAccountLogout;
   final VoidCallback onAccountIssueAction;
+  final VoidCallback? onAuthorizationUpgrade;
   final WindowChromePort windowChrome;
   final Widget? sharingIndicator;
+  final Widget? pointsIndicator, quietIndicator;
+  final ValueListenable<String>? accountWallpaperId;
+  final Widget Function(String? id)? accountWallpaperBuilder;
   final NavigationInteraction interaction;
+
+  /// The brand at the far left. It keeps one width for the window width, so
+  /// docking or collapsing the sidebar below never moves the bar.
+  final Widget? brand;
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +78,7 @@ class ShellTopBar extends StatelessWidget {
     return Container(
       height: tokens.density.topBarHeight,
       decoration: BoxDecoration(
-        color: tokens.surfaces.chrome.fill,
+        color: context.frameSurfaceFill(SurfaceRole.chrome),
         border: Border(
           bottom: BorderSide(
             color: tokens.surfaces.chrome.border,
@@ -65,87 +86,107 @@ class ShellTopBar extends StatelessWidget {
           ),
         ),
       ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const AppearanceSurfaceBackdrop(role: SurfaceRole.chrome),
-          Row(
-            textDirection: TextDirection.ltr,
-            children: [
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) => Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanStart: (_) =>
-                              unawaited(windowChrome.beginDrag()),
-                          onDoubleTap: () =>
-                              unawaited(windowChrome.toggleMaximize()),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: tokens.space.lg,
-                            ),
-                            child: Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: StarBridgeInteractionRegion(
-                                child: StarBridgePageSwitcher(
-                                  key: const ValueKey('shell-title-switcher'),
-                                  instant:
-                                      interaction ==
-                                      NavigationInteraction.keyboard,
-                                  // 只显示页面名；说明小字按用户要求去掉（"去掉小字"）。
-                                  child: Text(
-                                    strings.text(selected.labelKey),
-                                    key: ValueKey(selected.route),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.fade,
-                                    softWrap: false,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium,
+      // Everything on the bar except its controls drags the window.
+      child: TopBarWindowDrag(
+        windowChrome: windowChrome,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const AppearanceSurfaceBackdrop(role: SurfaceRole.chrome),
+            Row(
+              textDirection: TextDirection.ltr,
+              children: [
+                if (brand != null) FrameBacking(child: brand!),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => Row(
+                      children: [
+                        Expanded(
+                          // The title is not a control: it lets the press
+                          // through to the drag layer.
+                          child: IgnorePointer(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: tokens.space.lg,
+                              ),
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: FrameBacking(
+                                  child: StarBridgeInteractionRegion(
+                                    child: StarBridgePageSwitcher(
+                                      key: const ValueKey(
+                                        'shell-title-switcher',
+                                      ),
+                                      instant:
+                                          interaction ==
+                                          NavigationInteraction.keyboard,
+                                      // 只显示页面名；说明小字按用户要求去掉（"去掉小字"）。
+                                      child: Text(
+                                        strings.text(
+                                          titleKey ?? selected.labelKey,
+                                        ),
+                                        key: ValueKey(
+                                          titleKey ?? selected.labelKey,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.fade,
+                                        softWrap: false,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: (constraints.maxWidth - 160).clamp(
-                            tokens.density.controlHeight,
-                            double.infinity,
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: (constraints.maxWidth - 160).clamp(
+                              tokens.density.controlHeight,
+                              double.infinity,
+                            ),
+                          ),
+                          child: FrameBacking(
+                            child: OverlaySceneSelector(
+                              projection: projection.overlay,
+                              port: shellChrome,
+                              mode: mode,
+                            ),
                           ),
                         ),
-                        child: OverlaySceneSelector(
-                          projection: projection.overlay,
-                          port: shellChrome,
-                          mode: mode,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const TopBarDivider(),
-              TopBarActions(
-                descriptors: topBarDestinations,
-                accountMenuDestinations: accountMenuDestinations,
-                projection: projection,
-                mode: mode,
-                onSelect: onSelect,
-                onAccountLogin: onAccountLogin,
-                onAccountLogout: onAccountLogout,
-                onAccountIssueAction: onAccountIssueAction,
-                sharingIndicator: sharingIndicator,
-              ),
-              SizedBox(width: tokens.space.xs),
-              WindowControls(windowChrome: windowChrome),
-            ],
-          ),
-        ],
+                const TopBarDivider(),
+                FrameBacking(
+                  child: TopBarActions(
+                    accountWallpaperId: accountWallpaperId,
+                    accountWallpaperBuilder: accountWallpaperBuilder,
+                    descriptors: topBarDestinations,
+                    accountMenuDestinations: accountMenuDestinations,
+                    projection: projection,
+                    mode: mode,
+                    onSelect: onSelect,
+                    onPrepareWindow: onPrepareWindow,
+                    onAccountLogin: onAccountLogin,
+                    onAccountLogout: onAccountLogout,
+                    onAccountIssueAction: onAccountIssueAction,
+                    onAuthorizationUpgrade: onAuthorizationUpgrade,
+                    sharingIndicator: sharingIndicator,
+                    pointsIndicator: pointsIndicator,
+                    quietIndicator: quietIndicator,
+                  ),
+                ),
+                SizedBox(width: tokens.space.xs),
+                FrameBacking(child: WindowControls(windowChrome: windowChrome)),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

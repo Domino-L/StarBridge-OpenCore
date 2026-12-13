@@ -32,6 +32,7 @@ import 'overlay_source_limit_notice.dart';
 import 'overlay_roster_editor.dart';
 import 'overlay_workspace_appearance_center.dart';
 import 'overlay_workspace_appearance_entry.dart';
+import 'overlay_nightfall_settings.dart';
 import 'overlay_workspace_controls.dart';
 import 'overlay_workspace_editor_state.dart';
 import 'overlay_calm_display_controls.dart';
@@ -48,6 +49,7 @@ import 'overlay_workspace_preview_stage.dart';
 import 'overlay_workspace_runtime_card.dart';
 import 'overlay_workspace_schema.dart';
 import 'overlay_workspace_global_group.dart';
+import 'overlay_nightshade_notice.dart';
 import 'overlay_visor_switch_notice.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
@@ -70,6 +72,14 @@ class OverlayWorkspacePage extends StatefulWidget {
 class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
   String _group = overlayWorkspaceGroupOrder.first;
   bool _appearanceCenterOpen = false;
+
+  // Opening the appearance center also ends the one-time 夜影 line.
+  void _openAppearanceCenter() {
+    widget.module.visorNotice.closeVerdict();
+    widget.module.visorNotice.closeNightShadow();
+    setState(() => _appearanceCenterOpen = true);
+  }
+
   bool _settingsOpen = false;
   final _editor = OverlayWorkspaceEditorState();
   final _previewKey = GlobalKey();
@@ -77,6 +87,14 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
   int _retryEpoch = 0;
   ValueGetter<InteractionSource> _retrySource = () =>
       InteractionSource.programmatic;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (OverlayAppearanceEntryRequest.take(context)) {
+      _appearanceCenterOpen = true;
+    }
+  }
 
   @override
   void didUpdateWidget(OverlayWorkspacePage old) {
@@ -248,6 +266,25 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
                 )
               : const SizedBox.shrink(),
         ),
+        ValueListenableBuilder<bool>(
+          valueListenable: widget.module.visorNotice.nightShadowVisible,
+          builder: (_, show, _) => show
+              ? OverlayNightShadowNotice(
+                  onClose: widget.module.visorNotice.closeNightShadow,
+                  onOpenAppearanceCenter: _openAppearanceCenter,
+                )
+              : const SizedBox.shrink(),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: widget.module.visorNotice.verdictVisible,
+          builder: (_, show, _) => show
+              ? OverlayNightShadowNotice(
+                  appearanceId: 'Verdict',
+                  onClose: widget.module.visorNotice.closeVerdict,
+                  onOpenAppearanceCenter: _openAppearanceCenter,
+                )
+              : const SizedBox.shrink(),
+        ),
         if (_group == OverlayWorkspaceGlobalGroup.group)
           OverlayWorkspaceGlobalGroup(
             settings: projection.settings!,
@@ -269,14 +306,15 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
             appearances: projection.snapshot!.appearances,
             onChanged: widget.module.updateSetting,
             onExperiencePreset: widget.module.applyExperiencePreset,
-            footer: _moduleStyleControls(projection),
+            footer: _group == 'appearance'
+                ? OverlayNightfallSettings.forModule(widget.module)
+                : _moduleStyleControls(projection),
             // Appearance Center stays the full appearance page; this group keeps
             // the quick fields and links to it.
             header: _group == 'appearance'
                 ? OverlayWorkspaceAppearanceEntry(
                     projection: projection,
-                    onPressed: () =>
-                        setState(() => _appearanceCenterOpen = true),
+                    onPressed: _openAppearanceCenter,
                   )
                 : overlayWorkspaceModuleSourceField(
                     _group,
@@ -293,9 +331,6 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
             onEnabledChanged: (value) =>
                 widget.module.updateHotkey(enabled: value),
             // the same switch as the full-screen editor's (11-13 请你定 3)
-            onRegisterHotKeyChanged: (value) =>
-                widget.module.updateHotkey(registerHotKey: value),
-            registrationFailures: projection.runtime.hotkeyRegistrationFailures,
           ),
       ],
     ),
@@ -371,8 +406,7 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
                   onExport: () => _exportPreset(active),
                   onExportSource: (source) =>
                       _exportPreset(active, source: source),
-                  onOpenAppearance: () =>
-                      setState(() => _appearanceCenterOpen = true),
+                  onOpenAppearance: _openAppearanceCenter,
                 ),
               ),
               if (widget.scenes case final scenes?
@@ -600,6 +634,7 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
                 labelText: _copy(context, 'overlay.workspace.importLabel'),
                 helperText: _copy(context, 'overlay.workspace.importHelp'),
               ),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
         ),

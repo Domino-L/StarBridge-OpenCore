@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../app/menu_overlay/tools/menu_tools.dart';
+import 'menu_tool_preferences_wire.dart';
 import '../bridge/bridge_client_session.dart';
 import 'menu_settings_read.dart';
 import 'menu_toolbar_preferences.dart';
@@ -10,25 +12,38 @@ import 'menu_restore_preferences.dart';
 import 'menu_browser_preferences.dart';
 import 'menu_image_preferences.dart';
 import 'menu_screenshot_preferences.dart';
+import 'menu_browser_favorites.dart';
 
 class MenuWindowPreferences {
-  const MenuWindowPreferences(this.revision, this.layout, this.settings);
+  const MenuWindowPreferences(
+    this.revision,
+    this.layout,
+    this.settings, {
+    this.scmWebsiteRoot,
+  });
   final int revision;
   final Map<String, Object?> layout, settings;
-  static const panelIds = {
-    'friends',
-    'comms',
-    'organizations',
-    'rooms',
-    'hud',
-    'screenshot',
-    'image',
-    'browser',
-    'settings',
-    'execHangar',
-    'marketplace',
-    'officialFleet',
+
+  /// D402: the SCM website root the host resolved for this region. Read-only:
+  /// it travels to the menu with the presentation and is never saved.
+  final String? scmWebsiteRoot;
+  static const scmWebsiteRoots = {
+    'https://flowcld.xyz/',
+    'https://scm.flowcld.com/',
   };
+
+  /// The same preferences with another layout (keeps [scmWebsiteRoot]).
+  MenuWindowPreferences withLayout(Map<String, Object?> next) =>
+      MenuWindowPreferences(
+        revision,
+        next,
+        settings,
+        scmWebsiteRoot: scmWebsiteRoot,
+      );
+  static final panelIds = Set<String>.unmodifiable({
+    ...menuToolsById.keys,
+    'settings',
+  });
   static const defaults = MenuWindowPreferences(
     0,
     {'version': 1, 'panels': [], 'open': []},
@@ -50,7 +65,7 @@ class MenuWindowPreferences {
         (raw['revision'] as int) < 0) {
       return null;
     }
-    final layout = raw['layout'], settings = raw['settings'];
+    var layout = raw['layout'], settings = raw['settings'];
     if (layout is! Map ||
         settings is! Map ||
         layout.length != 3 ||
@@ -72,6 +87,9 @@ class MenuWindowPreferences {
             'browser',
             'image',
             'screenshot',
+            // In memory only: encode always moves it to `tools`, so a saved
+            // `settings` keeps the 0.7.3 shape.
+            'browserFavorites',
           }.contains(key),
         ) ||
         layout['version'] != 1 ||
@@ -79,15 +97,7 @@ class MenuWindowPreferences {
         layout['panels'] is! List) {
       return null;
     }
-    final panels = layout['panels'] as List;
-    final open = layout['open'] as List;
     if (MenuRestorePreferences.fromSettings(settings) == null ||
-        open.length > panelIds.length ||
-        open.any((id) => !panelIds.contains(id)) ||
-        open.toSet().length != open.length ||
-        (open.isNotEmpty &&
-            MenuRestorePreferences.fromSettings(settings)?.remembersWindows !=
-                true) ||
         const [
           'restoreDesktop',
           'restoreAfterRestart',
@@ -95,8 +105,7 @@ class MenuWindowPreferences {
         ].any((key) => settings.containsKey(key) && settings[key] is! bool)) {
       return null;
     }
-    if (panels.length > 9 ||
-        settings['showClock'] is! bool ||
+    if (settings['showClock'] is! bool ||
         settings['showContext'] is! bool ||
         settings['dimming'] is! num) {
       return null;
@@ -112,53 +121,128 @@ class MenuWindowPreferences {
         MenuDesktopWidgets.parse(settings['widgets']) == null) {
       return null;
     }
+    if (settings.containsKey('browserFavorites') &&
+        MenuBrowserFavorites.parse(settings['browserFavorites']) == null) {
+      return null;
+    }
     if (settings.containsKey('toolbar') &&
         (settings['toolbar'] == null ||
             MenuToolbarPreferences.parse(settings['toolbar']) == null)) {
       return null;
     }
-    final ids = <String>{};
-    for (final panel in panels) {
-      if (panel is! Map ||
-          panel.length != 2 ||
-          !panelIds.contains(panel['id']) ||
-          !ids.add(panel['id'] as String)) {
-        return null;
-      }
-      final bounds = panel['bounds'];
-      if (bounds is! List || bounds.length != 4) return null;
-      for (var i = 0; i < 4; i++) {
-        final n = bounds[i];
-        if (n is! num ||
-            !n.isFinite ||
-            n.abs() > 1000000 ||
-            (i >= 2 && n <= 0)) {
-          return null;
-        }
-      }
+    if (raw.containsKey('tools') && raw['tools'] != null) {
+      final merged = decodeMenuToolPreferences(layout, settings, raw['tools']);
+      if (merged == null) return null;
+      layout = merged.layout;
+      settings = merged.settings;
     }
+    final panels = parseMenuToolPanels(layout['panels']);
+    final open = parseMenuToolIds(layout['open']);
+    final rawToolbar = settings['toolbar'];
+    final toolbar = MenuToolbarPreferences.parse(rawToolbar);
+    if (panels == null ||
+        open == null ||
+        (open.isNotEmpty &&
+            MenuRestorePreferences.fromSettings(settings)?.remembersWindows !=
+                true) ||
+        toolbar == null) {
+      return null;
+    }
+    if (rawToolbar is Map &&
+        (rawToolbar['order'] as List).any(
+          (id) => !toolbar.order.contains(id),
+        )) {
+      settings = {
+        ...settings,
+        'toolbar': {...rawToolbar, 'order': toolbar.order},
+      };
+    }
+    final root = raw['scmWebsiteRoot'];
     return MenuWindowPreferences(
       raw['revision'] as int,
       Map<String, Object?>.from(layout),
       Map<String, Object?>.from(settings),
+      scmWebsiteRoot: scmWebsiteRoots.contains(root) ? root as String : null,
     );
   }
 
   Map<String, Object?> toMap() => {
     'revision': revision,
-    'layout': layout,
-    'settings': settings,
+    ...encodeMenuToolPreferences(layout, settings),
   };
   MenuWindowPreferences withSettingsPatch(Map<String, Object?> patch) {
     final next = {...settings, ...patch};
-    return MenuWindowPreferences(revision, {
-      ...layout,
-      if (MenuRestorePreferences.fromSettings(next)?.remembersWindows != true)
-        'open': <String>[],
-    }, next);
+    return MenuWindowPreferences(
+      revision,
+      {
+        ...layout,
+        if (MenuRestorePreferences.fromSettings(next)?.remembersWindows != true)
+          'open': <String>[],
+      },
+      next,
+      scmWebsiteRoot: scmWebsiteRoot,
+    );
+  }
+
+  /// Workspace export only contains registered windows. Keep the saved data for
+  /// tools this client cannot restore.
+  MenuWindowPreferences withWorkspaceLayout(Map<String, Object?> next) =>
+      MenuWindowPreferences(
+        revision,
+        {
+          ...next,
+          'panels': _retainUnknown(
+            layout['panels'] as List,
+            next['panels'] as List,
+            (row) => (row as Map)['id'],
+          ),
+          'open':
+              MenuRestorePreferences.fromSettings(settings)?.remembersWindows ==
+                  true
+              ? _retainUnknown(
+                  layout['open'] as List,
+                  next['open'] as List,
+                  (id) => id,
+                )
+              : <String>[],
+        },
+        settings,
+        scmWebsiteRoot: scmWebsiteRoot,
+      );
+
+  static List<Object?> _retainUnknown(
+    List previous,
+    List next,
+    Object? Function(Object?) id,
+  ) {
+    final current = next.where((row) => panelIds.contains(id(row))).iterator;
+    final result = <Object?>[];
+    for (final row in previous) {
+      if (!panelIds.contains(id(row))) {
+        result.add(row);
+      } else if (current.moveNext()) {
+        result.add(current.current);
+      }
+    }
+    while (current.moveNext()) {
+      result.add(current.current);
+    }
+    // Over the cap, drop unknown entries from the end; never a known window.
+    for (
+      var i = result.length - 1;
+      i >= 0 && result.length > menuToolPreferenceLimit;
+      i--
+    ) {
+      if (!panelIds.contains(id(result[i]))) result.removeAt(i);
+    }
+    return result;
   }
 
   String encode() => jsonEncode(toMap());
+
+  /// For the menu surface: the saved document plus the read-only website root.
+  String encodePresentation() =>
+      jsonEncode({...toMap(), 'scmWebsiteRoot': ?scmWebsiteRoot});
 }
 
 abstract interface class MenuWindowPreferencesPort {
@@ -186,13 +270,13 @@ final class BridgeMenuWindowPreferences implements MenuWindowPreferencesPort {
 
   @override
   Future<MenuWindowPreferences> save(MenuWindowPreferences value) async {
+    final document = value.toMap()..remove('revision');
     final result = await session.request(
       'applicationPreferences.menu.update',
       payload: {
         'schemaVersion': 1,
         'expectedRevision': value.revision,
-        'layout': value.layout,
-        'settings': value.settings,
+        ...document,
       },
       timeout: const Duration(seconds: 3),
     );

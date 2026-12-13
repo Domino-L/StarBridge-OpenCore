@@ -11,7 +11,6 @@ internal interface IOverlayHost
 
     void Show();
 
-    void BeginStartupTransition(int settleDelayMs = 0);
 
     void Close();
 

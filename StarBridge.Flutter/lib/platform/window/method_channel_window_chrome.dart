@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'window_chrome_port.dart';
+import '../../app/diagnostics/social_window_open_diagnostics.dart';
 
 final class MethodChannelWindowChrome implements WindowChromePort {
   MethodChannelWindowChrome() {
@@ -44,6 +45,10 @@ final class MethodChannelWindowChrome implements WindowChromePort {
   }
 
   Future<void> _handleNativeMethod(MethodCall call) async {
+    if (call.method == 'mainWindowActivation') {
+      await SocialWindowOpenDiagnostics.mainActivation(call.arguments);
+      return;
+    }
     if (call.method == 'windowStateChanged' && call.arguments is bool) {
       _isMaximized.value = call.arguments as bool;
     }

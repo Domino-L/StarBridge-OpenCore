@@ -5,6 +5,8 @@ namespace StarBridge.HostRuntime.Account;
 
 internal sealed partial class ScmAccountBridgeHost
 {
+    internal bool HasOfficialAnnouncementDays => _communities?.ActivityResourceBaseUri is not null;
+
     public Task<object> ReadOfficialFleetAnnouncementEditorAsync(BridgeAccountContext context, JsonElement body, CancellationToken token) =>
         ObserveOfficialAnnouncement("official-announcement-editor", () => OfficialAnnouncementManagementAsync(context, body, "editor", token));
     public Task<object> ManageOfficialFleetAnnouncementsAsync(BridgeAccountContext context, JsonElement body, CancellationToken token) =>

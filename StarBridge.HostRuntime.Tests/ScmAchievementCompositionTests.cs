@@ -105,7 +105,8 @@ internal static class ScmAchievementCompositionTests
         var series = typeof(AccountBridgeRuntime).GetMethod("PublishSeriesEarned", flags)!;
         foreach (var (id, rank) in new[] { ("hangar-home", 3), ("hangar-home", 4), ("journey-lorville", 0) })
             _ = series.Invoke(runtime, [probe.Generation, id, rank, at]);
-        var rarity = sink.Notices.Where(n => n.Receipt is null).Select(n => (n.AchievementId, n.Rank, n.RarityTier, n.RarityBasisPoints));
+        var own = sink.Notices.Where(n => n.Receipt?.StartsWith("own:", StringComparison.Ordinal) == true).ToArray();
+        var rarity = own.Select(n => (n.AchievementId, n.Rank, n.RarityTier, n.RarityBasisPoints));
         (string Id, int Rank, string? Tier, int? BasisPoints)[] expected =
         [
             ("first-entry", 0, "rare", 120),
@@ -113,7 +114,9 @@ internal static class ScmAchievementCompositionTests
             ("hangar-home", 4, null, null),
             ("journey-lorville", 0, null, 3000)
         ];
-        if (!rarity.SequenceEqual(expected)) throw new Exception("Actual host callbacks must attach the owner-scoped cached tier and ratio by id and rank");
+        if (!rarity.SequenceEqual(expected) || own.Any(n => n.Backlog ||
+            n.Receipt != OwnAchievementCelebrationStore.Receipt(OwnAchievementCelebrationStore.Key(n.AchievementId, n.Rank))))
+            throw new Exception("Actual host callbacks must attach the owner-scoped cached rarity and a live receipt by id and rank");
         Console.WriteLine("PASS composed app rarity: first entry, ranked hangar key, missing tier/ratio and percentage-only journey");
     }
 }

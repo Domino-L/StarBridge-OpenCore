@@ -2,13 +2,18 @@ import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 
 /// Which SCM route the Host uses (user-approved preview, 2026-10-29). The Host
-/// owns every address; this side only ever sees the four closed values below.
-enum ScmRouteMode { auto, overseas }
+/// owns the endpoints.
+enum ScmRouteMode { auto, domestic, overseas }
 
 enum ScmRouteActive { domestic, overseas }
 
 /// Why this run fell back to (or was pinned to) the overseas route.
-enum ScmRouteReason { domesticUnavailable, domesticLoginFailed, userOverseas }
+enum ScmRouteReason {
+  domesticUnavailable,
+  domesticLoginFailed,
+  userOverseas,
+  forcedDomesticUnavailable,
+}
 
 final class ScmRouteStatus {
   const ScmRouteStatus({
@@ -22,7 +27,7 @@ final class ScmRouteStatus {
   final ScmRouteActive active;
   final ScmRouteReason? reason;
 
-  /// The saved mode differs from the one this run started with.
+  /// The saved mode or the newly detected route takes effect after restart.
   final bool restartRequired;
 }
 
@@ -31,16 +36,83 @@ abstract interface class ScmRoutePort {
   Future<ScmRouteStatus> save(ScmRouteMode mode);
 }
 
-final class BridgeScmRoute implements ScmRoutePort {
+abstract interface class ScmRouteInvalidationPort {
+  Stream<void> get invalidations;
+}
+
+final class ScmRouteRedetection {
+  const ScmRouteRedetection(
+    this.status,
+    this.isDomestic, {
+    this.domesticPreflightFailed = false,
+  });
+
+  final ScmRouteStatus status;
+  final bool? isDomestic;
+  final bool domesticPreflightFailed;
+}
+
+abstract interface class ScmRouteRedetectionPort {
+  bool get supportsRedetection;
+  Future<ScmRouteRedetection> redetect();
+}
+
+abstract interface class ScmRouteRedetectionProvider {
+  ScmRouteRedetectionPort? get routeRedetection;
+}
+
+final class BridgeScmRoute
+    implements ScmRoutePort, ScmRouteRedetectionPort, ScmRouteInvalidationPort {
   BridgeScmRoute(this._session);
   final BridgeClientSession _session;
 
+  @override
+  Stream<void> get invalidations => _session.events
+      .where(
+        (event) =>
+            event.name == 'account.changed' ||
+            event.name == 'bootstrap.invalidated',
+      )
+      .map((_) {});
+
   static const readRequest = 'account.scmRouteRead';
   static const saveRequest = 'account.scmRouteSave';
+  static const redetectRequest = 'account.scmRouteRedetect';
 
   static bool supported(BridgeClientSession session) =>
       session.hostCapabilities.contains(readRequest) &&
       session.hostCapabilities.contains(saveRequest);
+
+  @override
+  bool get supportsRedetection =>
+      _session.hostCapabilities.contains(redetectRequest);
+
+  @override
+  Future<ScmRouteRedetection> redetect() async {
+    final payload = (await _session.request(
+      redetectRequest,
+      payload: const {'schemaVersion': 1},
+      timeout: const Duration(seconds: 25),
+    )).payload;
+    final status = payload['status'];
+    final isDomestic = payload['isDomestic'];
+    final domesticPreflightFailed = payload['domesticPreflightFailed'];
+    final hasPreflightResult = payload.containsKey('domesticPreflightFailed');
+    if (payload.length != (hasPreflightResult ? 3 : 2) ||
+        !payload.containsKey('isDomestic') ||
+        status is! Map<String, Object?> ||
+        (isDomestic != null && isDomestic is! bool) ||
+        (hasPreflightResult && domesticPreflightFailed is! bool)) {
+      throw const BridgeFormatException(
+        'SCM redetection response is incompatible.',
+      );
+    }
+    return ScmRouteRedetection(
+      parse(status),
+      isDomestic as bool?,
+      domesticPreflightFailed: domesticPreflightFailed == true,
+    );
+  }
 
   @override
   Future<ScmRouteStatus> read() async => parse(

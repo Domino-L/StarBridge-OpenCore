@@ -101,6 +101,9 @@ final class CommunityWorkspaceMembers {
                 workspace.matchedCount > workspace.members.length,
             fetchedAt: workspace.fetchedAt,
             refreshing: model.busy,
+            // Background reads also set busy; only a visible refresh lands
+            // without row light (0.7.4 TODO 42).
+            visibleRefresh: model.showProgress,
             refreshingIndicator: refreshingIndicator == null
                 ? null
                 : Row(
@@ -249,18 +252,22 @@ final class CommunityWorkspaceMembers {
       regionText: (region) => roomServerRegion(context, region),
       locale: AppStrings.of(context).locale,
     );
+    final target = model.error != null
+        ? null
+        : UserTarget.community(
+            model.targetRef,
+            member.memberRef,
+            query: member.gameName,
+          );
     final identity = OrganizationMemberIdentity(
       name: member.displayName,
+      listPresenceKey: model.error == null
+          ? 'presence.${member.publicPresence}'
+          : null,
       gameId: member.gameName,
       isSelf: member.isSelf,
       avatarBytes: model.image(member.memberRef),
-      target: model.error != null
-          ? null
-          : UserTarget.community(
-              model.targetRef,
-              member.memberRef,
-              query: member.gameName,
-            ),
+      target: target,
       actions: [
         if (canTransfer)
           AvatarMenuAction(
@@ -294,42 +301,44 @@ final class CommunityWorkspaceMembers {
     final roleColor = member.roleColor.toUpperCase() == '#9DAAB3'
         ? null
         : Color(int.parse('ff${member.roleColor.substring(1)}', radix: 16));
-    final actions = canTransfer || canOpenRemoval || canAssign
-        ? StarBridgeMenuAnchor(
+    // One list for the "⋯" button and the row's right-click menu (context
+    // menu step 3): role in its own group, then the red, confirmed actions.
+    final manage = [
+      if (canAssign)
+        StarBridgeMenuEntry(
+          id: 'assign-member-${member.memberRef}',
+          label: memberRoleText(context, 'assignRole'),
+          group: 'manage',
+          onActivate: (source) =>
+              unawaited(runStarBridgeActivation<void>(source, assign)),
+          child: Text(memberRoleText(context, 'assignRole')),
+        ),
+      if (canTransfer)
+        StarBridgeMenuEntry(
+          id: 'transfer-owner-${member.memberRef}',
+          label: ownershipTransferText(context, 'transfer'),
+          group: 'danger',
+          tone: StarBridgeMenuTone.danger,
+          child: Text(ownershipTransferText(context, 'transfer')),
+          onActivate: (source) =>
+              unawaited(runStarBridgeActivation<void>(source, transfer)),
+        ),
+      if (canOpenRemoval)
+        StarBridgeMenuEntry(
+          id: 'remove-member-${member.memberRef}',
+          label: memberRemovalText(context, 'remove'),
+          group: 'danger',
+          tone: StarBridgeMenuTone.danger,
+          child: Text(memberRemovalText(context, 'remove')),
+          onActivate: (source) =>
+              unawaited(runStarBridgeActivation<void>(source, remove)),
+        ),
+    ];
+    final actions = manage.isEmpty
+        ? null
+        : StarBridgeMenuAnchor(
             semanticLabel: t('actions'),
-            entries: [
-              if (canTransfer)
-                StarBridgeMenuEntry(
-                  id: 'transfer-owner-${member.memberRef}',
-                  label: ownershipTransferText(context, 'transfer'),
-                  child: Text(
-                    ownershipTransferText(context, 'transfer'),
-                    style: TextStyle(color: context.tokens.colors.danger),
-                  ),
-                  onActivate: (source) => unawaited(
-                    runStarBridgeActivation<void>(source, transfer),
-                  ),
-                ),
-              if (canOpenRemoval)
-                StarBridgeMenuEntry(
-                  id: 'remove-member-${member.memberRef}',
-                  label: memberRemovalText(context, 'remove'),
-                  child: Text(
-                    memberRemovalText(context, 'remove'),
-                    style: TextStyle(color: context.tokens.colors.danger),
-                  ),
-                  onActivate: (source) =>
-                      unawaited(runStarBridgeActivation<void>(source, remove)),
-                ),
-              if (canAssign)
-                StarBridgeMenuEntry(
-                  id: 'assign-member-${member.memberRef}',
-                  label: memberRoleText(context, 'assignRole'),
-                  onActivate: (source) =>
-                      unawaited(runStarBridgeActivation<void>(source, assign)),
-                  child: Text(memberRoleText(context, 'assignRole')),
-                ),
-            ],
+            entries: manage,
             builder: (context, controller, focus, toggle) =>
                 StarBridgeIconAction(
                   controlKey: ValueKey('member-actions-${member.memberRef}'),
@@ -338,8 +347,7 @@ final class CommunityWorkspaceMembers {
                   icon: const StandardIcon(StandardIconSemantic.moreHoriz),
                   onActivate: toggle,
                 ),
-          )
-        : null;
+          );
     return OrganizationMemberEntry(
       reference: member.memberRef,
       lastOnlineDays: member.lastOnlineDays,
@@ -353,6 +361,19 @@ final class CommunityWorkspaceMembers {
       presence: OrganizationMemberPresence.values.byName(member.publicPresence),
       runtime: runtime,
       actions: actions,
+      contextLabel: memberBoardText(context, 'menu'),
+      contextEntries: [
+        ...organizationMemberEntries(
+          context,
+          reference: member.memberRef,
+          openProfile: member.isSelf
+              ? null
+              : userProfileOpener(context, target),
+          callsign: member.callsign,
+          gameId: member.gameName,
+        ),
+        ...manage,
+      ],
     );
   }
 }

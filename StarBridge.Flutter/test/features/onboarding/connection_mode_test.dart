@@ -145,45 +145,41 @@ void main() {
       );
     });
   }
-  test(
-    'one confirmed offline write blocks presence and duplicate clicks',
-    () async {
-      final port = ModePort(), mode = ConnectionModeController(port);
-      final source = ValueNotifier(
-        const ManualPresenceSnapshot(
-          scope: 7,
-          confirmedMode: PresenceVisibility.online,
-          canChange: true,
-        ),
-      );
-      var presenceWrites = 0;
-      final presence = ManualPresenceController(
-        source: source,
-        connectionMode: mode,
-        write: (_, _) async {
-          presenceWrites++;
-        },
-      );
-      await mode.refresh();
-      expect(presence.canEnterOffline, true);
-      final writing = presence.selectOffline();
-      expect(presence.busy, true);
-      expect(presence.isOffline, false);
-      expect(presence.selfKey, 'presence.unknown');
-      await presence.select(PresenceVisibility.invisible);
-      expect(await presence.selectOffline(), false);
-      expect(port.writes, [4]);
-      port.pending!.complete(modeFact('offline'));
-      expect(await writing, true);
-      expect(presence.selfKey, 'presence.manualOffline');
-      expect(presence.canChange, false);
-      expect(presenceWrites, 0);
-      presence.dispose();
-      source.dispose();
-      mode.dispose();
-      await port.events.close();
-    },
-  );
+  test('an in-flight connection-mode write blocks presence changes', () async {
+    final port = ModePort(), mode = ConnectionModeController(port);
+    final source = ValueNotifier(
+      const ManualPresenceSnapshot(
+        scope: 7,
+        confirmedMode: PresenceVisibility.online,
+        canChange: true,
+      ),
+    );
+    var presenceWrites = 0;
+    final presence = ManualPresenceController(
+      source: source,
+      connectionMode: mode,
+      write: (_, _) async {
+        presenceWrites++;
+      },
+    );
+    await mode.refresh();
+    final writing = mode.enterOffline();
+    expect(presence.busy, true);
+    expect(presence.isOffline, false);
+    expect(presence.selfKey, 'presence.unknown');
+    expect(presence.canChange, false);
+    await presence.select(PresenceVisibility.invisible);
+    expect(port.writes, [4]);
+    port.pending!.complete(modeFact('offline'));
+    expect(await writing, true);
+    expect(presence.selfKey, 'presence.manualOffline');
+    expect(presence.canChange, false);
+    expect(presenceWrites, 0);
+    presence.dispose();
+    source.dispose();
+    mode.dispose();
+    await port.events.close();
+  });
   for (final state in [
     'recoveryRequired',
     'signInRequired',

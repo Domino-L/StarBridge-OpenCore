@@ -7,11 +7,13 @@ import '../../../design_system/tokens/starbridge_tokens.dart';
 class AttentionIconBadge extends StatelessWidget {
   const AttentionIconBadge({
     required this.count,
+    this.background,
     required this.child,
     super.key,
   });
   final int count;
   final Widget child;
+  final Color? background;
   @override
   Widget build(BuildContext context) => Stack(
     clipBehavior: Clip.none,
@@ -21,7 +23,9 @@ class AttentionIconBadge extends StatelessWidget {
         PositionedDirectional(
           top: -4,
           end: -6,
-          child: IgnorePointer(child: AttentionCount(count: count)),
+          child: IgnorePointer(
+            child: AttentionCount(count: count, background: background),
+          ),
         ),
     ],
   );
@@ -45,7 +49,8 @@ class AttentionBadge extends StatelessWidget {
 }
 
 class AttentionCount extends StatelessWidget {
-  const AttentionCount({required this.count, super.key});
+  const AttentionCount({required this.count, this.background, super.key});
+  final Color? background;
   final int count;
   @override
   Widget build(BuildContext context) {
@@ -61,7 +66,7 @@ class AttentionCount extends StatelessWidget {
         ),
         padding: EdgeInsets.symmetric(horizontal: tokens.space.xxs),
         decoration: BoxDecoration(
-          color: AttentionBadgePalette.background,
+          color: background ?? AttentionBadgePalette.background,
           borderRadius: tokens.shape.pill,
           border: Border.all(
             color: tokens.surfaces.chrome.fill,

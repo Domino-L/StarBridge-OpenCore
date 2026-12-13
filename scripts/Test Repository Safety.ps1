@@ -36,7 +36,14 @@ $contentPatterns = [ordered]@{
 }
 $emailPattern =
     '(?i)(?<![A-Z0-9._%+\-])[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}(?![A-Z0-9.\-])'
-$userPathPattern = '(?i)[A-Z]:\\Users\\([^\\\s"'']+)'
+# Drive form with either slash, doubled backslashes in string literals, and the Git Bash form:
+#   C:\Users\Example
+#   C:/Users/Example
+#   /c/Users/Example
+$userPathPattern = '(?i)(?:[A-Z]:|/[a-z])[\\/]+Users[\\/]+([^\\/\s"''`)]+)'
+# Reviewed placeholders: Example, plus test-only names (tray quick card "me",
+# ApplicationSupportTests "someone-else", HangarCloudSyncTests "x").
+$userPathPlaceholders = @('Example', 'me', 'someone-else', 'x')
 $findings = [Collections.Generic.List[string]]::new()
 $reviewedLicensePaths = @{}
 foreach ($inventoryRelative in @('flutter-packages.json', 'open-core/flutter-packages.json')) {
@@ -82,8 +89,31 @@ try {
         throw "Could not enumerate tracked files."
     }
 
+    # Private media rule (D525, user 12-02): private pictures, notification audio and the own-health model
+    # may be tracked only in the private repository under private-media/ (sources the build installs from).
+    # Their installed copies stay Git-ignored, .wav files live only in private-media/notification-audio/,
+    # and the public export manifest may never name private-media/.
+    $privateMediaInstalled = @{}
+    $privateMediaManifest = Join-Path $Root 'packaging/private-media/private-media-074.json'
+    if (Test-Path -LiteralPath $privateMediaManifest) {
+        foreach ($entry in (Get-Content -LiteralPath $privateMediaManifest -Raw -Encoding UTF8 | ConvertFrom-Json).entries) {
+            $privateMediaInstalled[([string]$entry.asset).Replace('\', '/').ToLowerInvariant()] = $true
+        }
+    }
     foreach ($relativePath in $trackedFiles) {
         $gitPath = $relativePath.Replace('\', '/')
+        if ($privateMediaInstalled.ContainsKey($gitPath.ToLowerInvariant())) {
+            $findings.Add("$relativePath [installed private media copy; keep it ignored, track the source under private-media/]")
+            continue
+        }
+        if ($gitPath -match '(?i)\.wav$' -and $gitPath -notmatch '^private-media/notification-audio/[^/]+\.wav$') {
+            $findings.Add("$relativePath [audio outside private-media/notification-audio/]")
+            continue
+        }
+        if ($gitPath -eq 'open-core-manifest.json' -and
+            [IO.File]::ReadAllText((Join-Path $Root $relativePath)) -match '(?i)private-media/') {
+            $findings.Add("$relativePath [public export names private-media/]")
+        }
         if ($gitPath -match $blockedPathPattern) {
             $findings.Add("$relativePath [blocked file type]")
             continue
@@ -146,7 +176,7 @@ try {
         }
 
         foreach ($match in [regex]::Matches($text, $userPathPattern)) {
-            if (-not $match.Groups[1].Value.Equals("Example", [StringComparison]::OrdinalIgnoreCase)) {
+            if (-not ($userPathPlaceholders | Where-Object { $match.Groups[1].Value.Equals($_, [StringComparison]::OrdinalIgnoreCase) })) {
                 $findings.Add("$relativePath [local user path]")
                 break
             }

@@ -3,24 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../composition/app_composition.dart';
-import '../composition/first_use_setup_composition.dart';
 import '../../features/onboarding/bridge_onboarding_adapter.dart';
-import '../../features/onboarding/bridge_device_review_adapter.dart';
-import '../../features/onboarding/bridge_local_statistics_adapter.dart';
-import '../../features/onboarding/bridge_local_history_adapter.dart';
-import '../../features/onboarding/bridge_native_overlay_observation.dart';
-import '../../features/onboarding/bridge_online_review_adapter.dart';
-import '../../features/onboarding/bridge_online_installation_adapter.dart';
-import '../../features/onboarding/bridge_onboarding_profile_adapter.dart';
-import '../../features/onboarding/bridge_recognition_check_adapter.dart';
 import '../../features/onboarding/onboarding_entry.dart';
 import 'first_use_onboarding_flow.dart';
 import 'startup_prompt_queue.dart';
-import 'first_use_recovery_flow.dart';
-import '../../features/onboarding/first_use_recovery_dialog.dart';
 
 /// One primary-window route over the already connected composition. Existing
-/// device editors, preview and account refresh remain their original owners.
+/// account and setup persistence remain with their existing owners.
 final class ProductFirstUseFlow {
   ProductFirstUseFlow({
     required this.composition,
@@ -37,28 +26,10 @@ final class ProductFirstUseFlow {
       onOwnsDeviceChoices?.call(false);
       return;
     }
-    // Until the Host says setup is not needed, setup owns the startup and
-    // close choices; the standalone prompts must not ask them first.
     onOwnsDeviceChoices?.call(true);
     _port = BridgeOnboardingAdapter(
       session,
       onGenerationAdvanced: _refreshOwners,
-    );
-    _recovery = FirstUseRecoveryFlow(
-      onHealthy: wake,
-      session: session,
-      mode: composition.manualPresence?.connectionMode,
-      queue: queue,
-      ready: () => _current && ready() && !_opening,
-      current: () => _current,
-      show: (notice) async {
-        final context = queue.navigator?.context;
-        return context == null ? null : showFirstUseRecovery(context, notice);
-      },
-      openSetup: () async {
-        final context = queue.navigator?.context;
-        if (context != null) await open(context);
-      },
     );
     _flow = FirstUseOnboardingFlow(
       port: _port!,
@@ -84,11 +55,11 @@ final class ProductFirstUseFlow {
   final StartupPromptQueue queue;
   final bool Function() ready, current;
 
-  /// Reports whether first-use setup will ask startup and close behaviour.
+  /// Holds startup and close choices until the first-use guide decision or exit.
   final ValueChanged<bool>? onOwnsDeviceChoices;
+  final manualEntryAvailable = ValueNotifier(false);
   BridgeOnboardingAdapter? _port;
   FirstUseOnboardingFlow? _flow;
-  FirstUseRecoveryFlow? _recovery;
   Future<void>? _checking;
   bool _checkAgain = false;
   StreamSubscription<Object?>? _events;
@@ -96,15 +67,15 @@ final class ProductFirstUseFlow {
   bool get _current => !_disposed && current();
   bool get supported => _current && _port != null;
   bool get blocksOptionalPrompts =>
-      _opening ||
-      (_flow?.blocksOptionalPrompts ?? false) ||
-      (_recovery?.blocksOptionalPrompts ?? false);
+      _opening || (_flow?.blocksOptionalPrompts ?? false);
   void wake() {
     if (_current) {
-      if (_checking != null) {
-        _checkAgain = true;
-      } else {
-        unawaited(_checking = _check());
+      if (!_opening) {
+        if (_checking != null) {
+          _checkAgain = true;
+        } else {
+          unawaited(_checking = _check());
+        }
       }
       queue.wake();
     }
@@ -112,20 +83,16 @@ final class ProductFirstUseFlow {
 
   Future<void> _check() async {
     try {
-      if (_current) {
-        final hold = await _recovery?.check() ?? false;
-        if (!_current) return;
-        if (hold) {
-          _flow?.deferAutomaticEntry();
-          onOwnsDeviceChoices?.call(true);
-        } else {
-          await _flow?.check();
-          if (_current) {
-            onOwnsDeviceChoices?.call(_flow?.lastEligible ?? false);
-          }
+      if (_current && !_opening) {
+        await _flow?.check();
+        if (_current && !_opening) {
+          manualEntryAvailable.value = _flow?.lastEligible == true;
         }
       }
     } finally {
+      if (!_current || _flow?.lastEligible != true) {
+        onOwnsDeviceChoices?.call(false);
+      }
       _checking = null;
       if (_checkAgain && _current) {
         _checkAgain = false;
@@ -143,65 +110,47 @@ final class ProductFirstUseFlow {
   }
 
   Future<void> open(BuildContext context) async {
-    final session = composition.firstUseSession;
-    if (!supported || _opening || !context.mounted || session == null) return;
+    if (!supported || _opening || !context.mounted) return;
     _opening = true;
-    _flow?.consumeManualEntry();
-    _recovery?.consumeManualEntry();
-    final native = BridgeNativeOverlayObservation(session);
-    final history = BridgeLocalHistoryAdapter(session);
-    final profile = BridgeOnboardingProfileAdapter(session);
-    final editors = FirstUseDeviceEditors(
-      preferences: composition.preferences,
-      overlay: composition.overlaySettings,
-      notifications: composition.notificationSettings,
-      playReminder: composition.continuousPlay,
-      audio: composition.notificationAudio,
-      session: session,
-    );
+    var opened = false;
     try {
       await openFirstUseSetup(
         context,
         _port!,
-        appBehavior: composition.preferences,
-        skipWelcomeIntro: true,
-        deviceReview: BridgeDeviceReviewAdapter(session),
-        localStatistics: BridgeLocalStatisticsAdapter(session),
-        localHistory: history.supported ? history : null,
-        nativeOverlay: native,
-        onlineReview: BridgeOnlineReviewAdapter(
-          session,
-          onModeChanged: () async {
-            if (_current) {
-              await composition.manualPresence?.connectionMode.refresh();
-            }
-          },
-        ),
-        onlineInstallation: BridgeOnlineInstallationAdapter(session),
-        onOnlineInstalled: _refreshOwners,
-        profile: profile,
-        recognition: BridgeRecognitionCheckAdapter(session),
-        editDeviceSettings: (section) => editors.open(context, section),
-        openNativePreview: () => editors.openNativePreview(context),
+        isCurrent: () => supported,
+        onOpening: () {
+          opened = true;
+          manualEntryAvailable.value = false;
+          _flow?.consumeManualEntry();
+        },
+        setupSignIn: () async {
+          final account = composition.account;
+          await account.beginLogin();
+          final projection = account.projection.value;
+          return projection.isSignedIn
+              ? null
+              : projection.failure?.code ?? 'firstUse.sign_in_not_confirmed';
+        },
       );
     } finally {
-      try {
-        profile.dispose();
-        await native.dispose();
-      } finally {
-        _opening = false;
-        if (_current) {
+      _opening = false;
+      onOwnsDeviceChoices?.call(false);
+      if (_current) {
+        if (opened) {
           await _refreshOwners();
-          queue.wake();
+        } else {
+          manualEntryAvailable.value = false;
         }
+        wake();
       }
     }
   }
 
   void dispose() {
     _disposed = true;
+    onOwnsDeviceChoices?.call(false);
     unawaited(_events?.cancel());
     _flow?.dispose();
-    _recovery?.dispose();
+    manualEntryAvailable.dispose();
   }
 }

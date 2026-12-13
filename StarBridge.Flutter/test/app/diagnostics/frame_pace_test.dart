@@ -16,6 +16,8 @@ import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/settings/frame_pace_panel.dart';
 
+import '../../support/data_root_fixture.dart';
+
 FrameTiming _frame({
   required int buildMs,
   required int rasterMs,
@@ -57,6 +59,55 @@ final class _Engine {
 }
 
 void main() {
+  test(
+    'recorder marker and log follow the locator after construction',
+    () async {
+      final f = DataRootFixture();
+      addTearDown(f.dispose);
+      final engine = _Engine();
+      final recorder = FramePaceRecorder(
+        directory: f.oldDirectory('Diagnostics'),
+        dataRoot: f.resolver,
+        addTimings: engine.add,
+        removeTimings: engine.remove,
+        readActivity: () async => null,
+        windowSize: () => null,
+      );
+      addTearDown(recorder.dispose);
+      f.select();
+      expect(await recorder.setEnabled(true), isTrue);
+      expect(f.newFile('Diagnostics/frame-pace.on').existsSync(), isTrue);
+      expect(f.oldFile('Diagnostics/frame-pace.on').existsSync(), isFalse);
+      await recorder.setEnabled(false);
+      expect(f.newFile('Diagnostics/frame-pace.on').existsSync(), isFalse);
+    },
+  );
+
+  test(
+    'diagnostics log copies and follows locator updates while queued',
+    () async {
+      final f = DataRootFixture();
+      addTearDown(f.dispose);
+      final source = f.oldDirectory('Diagnostics');
+      final log = FramePaceLog(source, dataRoot: f.resolver);
+      await log.append([
+        {'sample': 1},
+      ]);
+      f.select();
+      await log.append([
+        {'sample': 2},
+      ]);
+      expect(
+        f.oldFile('Diagnostics/frame-pace.jsonl').readAsLinesSync(),
+        hasLength(1),
+      );
+      expect(
+        f.newFile('Diagnostics/frame-pace.jsonl').readAsLinesSync(),
+        hasLength(2),
+      );
+    },
+  );
+
   late Directory temp;
   setUp(() => temp = Directory.systemTemp.createTempSync('sb-frame-pace-'));
   tearDown(() {

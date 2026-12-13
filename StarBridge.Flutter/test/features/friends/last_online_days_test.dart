@@ -153,40 +153,6 @@ void main() {
     }
   });
 
-  for (final presence in ['Offline', 'InGame', 'AppOnline', 'Away', null]) {
-    for (final days in [3, null]) {
-      testWidgets('friends presence=$presence days=$days', (tester) async {
-        final port = friends.PendingPort();
-        await tester.pumpWidget(
-          friends.page(const Locale('zh', 'CN'), () => port),
-        );
-        await tester.pump();
-        port.requests.first.complete(
-          FriendsReadResult(
-            FriendsReadState.ready,
-            snapshot: parseFriendsSnapshot(
-              friends.directory()
-                ..['friends'] = [
-                  {
-                    ...friends.row('Fixture'),
-                    'shared': {'presence': presence, 'lastOnlineDays': days},
-                  },
-                ],
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(
-          find.textContaining('上次在线 3 天前'),
-          days != null && (presence == 'Offline' || presence == null)
-              ? findsOneWidget
-              : findsNothing,
-        );
-        await tester.pumpWidget(const SizedBox());
-      });
-    }
-  }
-
   for (final presence in ['offline', 'online']) {
     for (final days in [3, null]) {
       testWidgets('directory and chat header presence=$presence days=$days', (

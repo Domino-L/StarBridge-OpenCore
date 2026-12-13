@@ -144,38 +144,33 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // D589: online and invisible are segments in the account menu header.
+    final presenceSwitch = find.byKey(const Key('account-presence-switch'));
+    final invisible = find.descendant(
+      of: presenceSwitch,
+      matching: find.text('隐身'),
+    );
+    expect(presenceSwitch, findsNothing);
     await tester.tap(find.byKey(const Key('account-identity-command')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('manual-presence-invisible')), findsNothing);
-    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    await mouse.moveTo(
-      tester.getCenter(find.byKey(const Key('account-presence-menu'))),
-    );
-    await tester.pump(const Duration(seconds: 1));
-    expect(
-      find.byKey(const Key('manual-presence-invisible')),
-      findsNothing,
-      reason: 'Presence options open on click, not hover.',
-    );
-    await mouse.removePointer();
-    await tester.tap(find.byKey(const Key('account-presence-menu')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('manual-presence-inGame')), findsNothing);
+    expect(invisible.hitTestable(), findsOneWidget);
+    Focus.of(tester.element(invisible)).requestFocus();
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('manual-presence-invisible')), findsNothing);
-    expect(find.byKey(const Key('account-presence-menu')), findsNothing);
+    expect(presenceSwitch, findsNothing);
     await tester.tap(find.byKey(const Key('account-identity-command')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('manual-presence-invisible')), findsNothing);
-    await tester.tap(find.byKey(const Key('account-presence-menu')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('manual-presence-invisible')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('manual-presence-invisible')));
+    await tester.tap(invisible);
     await tester.pumpAndSettle();
     expect(control.snapshot.selfKey, 'presence.invisible');
-    expect(find.text('隐身'), findsNWidgets(3));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('account-app-presence')),
+        matching: find.text('好友列表里你显示为离线，仍可收发私信。'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     control.dispose();
@@ -225,16 +220,8 @@ void main() {
                 .color;
         expect(dot('online'), colors.info);
         expect(dot('invisible'), colors.offline);
-        expect(dot('offline'), colors.danger);
-        expect(find.byType(MenuItemButton), findsNWidgets(3));
-        expect(
-          tester
-              .widget<MenuItemButton>(
-                find.byKey(const Key('manual-presence-offline')),
-              )
-              .onPressed,
-          isNull,
-        );
+        expect(find.byType(MenuItemButton), findsNWidgets(2));
+        expect(find.byKey(const Key('manual-presence-offline')), findsNothing);
         expect(find.byKey(const Key('manual-presence-inGame')), findsNothing);
         expect(
           tester
@@ -405,12 +392,23 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('manual-presence-invisible')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('manual-presence-self')), findsNWidgets(2));
-    for (final text in tester.widgetList<Text>(
-      find.byKey(const Key('manual-presence-self')),
-    )) {
-      expect(text.data, '隐身');
-    }
+    // 0.7.4 tray B: the identity badge shows the confirmed state and the
+    // tray marks the same choice as its selected segment.
+    expect(
+      tester.widget<Text>(find.byKey(const Key('manual-presence-self'))).data,
+      '隐身',
+    );
+    BoxDecoration segment(String id) =>
+        tester
+                .widget<DecoratedBox>(
+                  find.byKey(
+                    ValueKey('tray-presence-segment-manual-presence-$id'),
+                  ),
+                )
+                .decoration
+            as BoxDecoration;
+    expect(segment('invisible').border, isNotNull);
+    expect(segment('online').border, isNull);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     control.dispose();

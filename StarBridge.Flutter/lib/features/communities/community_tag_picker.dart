@@ -133,6 +133,7 @@ class _CommunityTagPickerState extends State<CommunityTagPicker> {
                   ),
                   onChanged: (text) =>
                       setState(() => query = text.trim().toLowerCase()),
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
               const SizedBox(height: 12),

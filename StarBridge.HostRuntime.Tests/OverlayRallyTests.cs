@@ -127,6 +127,7 @@ internal static class OverlayRallyTests
         await IndependentAlerts();
         await SettingsAndPreview();
         await HotkeyLifecycle();
+        await RallyKeysFollowLiveKeys();
         await DelayedHotkeyLeases();
         await SaveDisablesActiveRally();
         Audio();
@@ -188,12 +189,14 @@ internal static class OverlayRallyTests
         internal readonly List<BridgeEnvelope> Events = [];
         internal int Sounds;
         internal bool SoundResult = true;
+        internal string? Information = "Alt+O";
         internal Fixture(bool banner = true, bool overlay = true)
         {
             Directory.CreateDirectory(Root);
             Dispatcher = new(Root, () => 1, overlay: overlay ? Overlay : null,
                 rallyBanner: banner ? Banner : null, playRally: current => { Sounds++; return current() && SoundResult; }, time: Time,
-                hotkeys: Hotkeys, hostEvent: (session, name, payload) => BridgeEnvelope.Event(name, session, 7, payload));
+                hotkeys: Hotkeys, hostEvent: (session, name, payload) => BridgeEnvelope.Event(name, session, 7, payload),
+                informationHotkeyBinding: () => Information);
             Dispatcher.EventReady += Events.Add;
         }
         internal void Settings(bool enabled = true, bool overlay = false, string preview = "sourceOnly") =>
@@ -219,6 +222,7 @@ internal static class OverlayRallyTests
     private sealed class Hotkeys : ISafeHotkeyRuntime
     {
         internal readonly List<(int Command, string? Binding)> Calls = [];
+        public string? MenuHotkeyBinding { get; set; }
         internal readonly Dictionary<int, string> Routes = [];
         internal readonly Dictionary<int, long> Leases = [];
         internal string Mode = "ok";
@@ -240,6 +244,77 @@ internal static class OverlayRallyTests
                 throw Mode == "conflict" ? new InvalidOperationException("conflict") : new ArgumentException("invalid");
             if (binding is null) { Routes.Remove(id); Leases.Remove(id); }
             else { Routes[id] = binding; Leases[id] = lease; }
+        }
+    }
+
+    /// <summary>
+    /// R1 (11-23): a rally resolves one pair against the live information and menu keys, for the banner and the routes
+    /// alike; the backup pair stands in (and the settings say so) when the saved pair collides; with both pairs taken
+    /// the rally still shows, with no keys and no routes; custom keys carry through a rally and a change applies to the
+    /// next one; a retired field left in the file does not break reading.
+    /// </summary>
+    private static async Task RallyKeysFollowLiveKeys()
+    {
+        static void Keys(Fixture f, string accept, string decline) =>
+            File.WriteAllText(Path.Combine(f.Root, "notification-settings.v1.json"), JsonSerializer.Serialize(
+                new LocalNotificationSettings(InAppEnabled: false, RallyAcceptBinding: accept, RallyDeclineBinding: decline), BridgeProtocol.JsonOptions));
+        async Task<JsonElement> InUse(Fixture f)
+        {
+            var read = await f.Call("read", new { schemaVersion = 1 });
+            Check(read.Status == "ok", "settings read");
+            return read.Payload.GetProperty("rallyHotkeysInUse");
+        }
+        using (var f = new Fixture())
+        {
+            f.Information = "Alt+8"; // an old device whose information key is the new default
+            await f.Eligible();
+            await f.Observe("read", f.Rally("10000000000000000000000000000001"));
+            await f.Dispatcher.RallyHotkeysIdle;
+            Check(f.Hotkeys.Routes.GetValueOrDefault(100) == RallyHotkeyBindings.BackupAccept &&
+                f.Hotkeys.Routes.GetValueOrDefault(101) == RallyHotkeyBindings.BackupDecline, "the backup pair registers when the saved pair collides");
+            var notice = f.Banner.Items.Single();
+            Check(notice.AcceptBinding == RallyHotkeyBindings.BackupAccept && notice.DeclineBinding == RallyHotkeyBindings.BackupDecline,
+                "the banner shows the pair the routes use");
+            var inUse = await InUse(f);
+            Check(inUse.GetProperty("state").GetString() == "backup" && inUse.GetProperty("conflict").GetString() == "information" &&
+                inUse.GetProperty("accept").GetString() == "Ctrl+Alt+8", "the settings say the backup pair stands in, and why");
+        }
+        using (var f = new Fixture())
+        {
+            f.Information = "Alt+8"; f.Hotkeys.MenuHotkeyBinding = "Ctrl+Alt+0"; // both pairs taken
+            await f.Eligible();
+            await f.Observe("read", f.Rally("10000000000000000000000000000002"));
+            await f.Dispatcher.RallyHotkeysIdle;
+            var notice = f.Banner.Items.Single();
+            Check(f.Hotkeys.Calls.Count == 0 && notice.AcceptBinding == "" && notice.DeclineBinding == "",
+                "with both pairs taken the rally shows with no keys and registers no routes");
+            Check((await InUse(f)).GetProperty("state").GetString() == "unavailable", "the settings say no pair can be used");
+        }
+        using (var f = new Fixture())
+        {
+            Keys(f, "Shift+F2", "Ctrl+9");
+            await f.Eligible();
+            await f.Observe("read", f.Rally("10000000000000000000000000000003"));
+            await f.Dispatcher.RallyHotkeysIdle;
+            Check(f.Hotkeys.Routes.GetValueOrDefault(100) == "Shift+F2" && f.Hotkeys.Routes.GetValueOrDefault(101) == "Ctrl+9" &&
+                f.Banner.Items.Single().AcceptBinding == "Shift+F2", "custom keys reach the routes and the banner together");
+            Keys(f, "Ctrl+Alt+7", "Ctrl+Alt+6");
+            await f.Observe("read", f.Rally("10000000000000000000000000000003"));
+            await f.Dispatcher.RallyHotkeysIdle;
+            Check(f.Hotkeys.Routes.GetValueOrDefault(100) == "Shift+F2", "a rally on show keeps the keys it started with");
+            await f.Observe("read", f.Rally("10000000000000000000000000000004"));
+            await f.Dispatcher.RallyHotkeysIdle;
+            Check(f.Hotkeys.Routes.GetValueOrDefault(100) == "Ctrl+Alt+7" && f.Hotkeys.Routes.GetValueOrDefault(101) == "Ctrl+Alt+6",
+                "the next rally takes the changed keys");
+        }
+        using (var f = new Fixture())
+        {
+            var file = Path.Combine(f.Root, "notification-settings.v1.json");
+            var old = "{\"schemaVersion\":1,\"revision\":3,\"inAppEnabled\":true,\"position\":\"bottomRight\",\"preview\":\"sourceOnly\",\"registerHotKey\":true}";
+            File.WriteAllText(file, old);
+            var read = await f.Call("read", new { schemaVersion = 1 });
+            Check(read.Status == "ok" && read.Payload.GetProperty("revision").GetInt32() == 3 && File.ReadAllText(file) == old,
+                "a retired field left in the file is ignored and the file is not rewritten by reading");
         }
     }
 
@@ -587,10 +662,10 @@ internal static class OverlayRallyTests
             Check(audio.TryPlayRally(() => true), "open menu allows enabled menu sound");
             time.Advance(TimeSpan.FromSeconds(2)); menu = false;
             celebration.Report(true);
-            Check(audio.TryPlayAchievement(() => true) && !audio.TryPlayRally(() => true), "achievement excludes rally audio");
+            Check(audio.TryPlayAchievement(null, () => true) && !audio.TryPlayRally(() => true), "achievement excludes rally audio");
             time.Advance(TimeSpan.FromSeconds(6));
             audio.DrainDeferred();
-            Check(output.Played.Last().SequenceEqual(NotificationWaveGain.Apply(action, 1, 160)), "rally cannot replace a held achievement");
+            Check(output.Played.Last().SequenceEqual(NotificationWaveGain.Apply(action, 1)), "rally cannot replace a held achievement");
             audio.StopAchievement(); celebration.Report(false); audio.DrainDeferred();
             Check(output.Played.Last().SequenceEqual(action), "queued rally audio resumes after playback ends");
             var journal = File.ReadAllText(Path.Combine(root, "notification-delivery-diagnostics.log"));

@@ -4,6 +4,7 @@ import 'notification_settings_models.dart';
 
 Object playerActivityKey(PlayerActivityNotificationSettings v) => (
   v.enabled,
+  v.includeOrganization,
   v.includeOfficialFleet,
   v.includeFriends,
   v.includeCurrentRoom,
@@ -25,6 +26,8 @@ bool sameNotificationSettings(
     v.channels.directMessageWindowsEnabled,
     v.channels.tradeWindowsEnabled,
     v.channels.overlayEnabled,
+    v.channels.rallyAlertsEnabled,
+    v.rallyHotkeys,
     v.channels.desktopPosition,
     v.channels.sound.enabled,
     v.previewMode,

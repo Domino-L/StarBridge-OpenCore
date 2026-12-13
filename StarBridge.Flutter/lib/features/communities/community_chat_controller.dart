@@ -12,8 +12,10 @@ import 'community_author_projection_port.dart';
 import 'community_author_projection.dart';
 import 'community_chat_author_window.dart';
 import 'community_chat_local_models.dart';
+import 'community_chat_local_reconciliation.dart';
 import 'community_chat_seen_authors.dart';
 import 'community_chat_author_lifecycle.dart';
+import 'community_chat_compose.dart';
 
 export 'community_chat_local_models.dart';
 
@@ -91,6 +93,10 @@ final class CommunityChatController extends ChangeNotifier {
     _referenceRenewed = true;
   }
 
+  /// Host message references lapse after a few minutes. The next read takes
+  /// the latest page again, so the messages on screen get fresh references.
+  void renewMessageReferences() => _referenceRenewed = true;
+
   final DateTime Function() _now;
   final Duration Function()? elapsed;
   DateTime? _lastSuccessfulRead;
@@ -114,6 +120,7 @@ final class CommunityChatController extends ChangeNotifier {
   StreamSubscription<void>? _authorSubscription;
   List<CommunityChatMessage> _messages = [];
   List<CommunityChatMessage> get messages => List.unmodifiable(_messages);
+  String? get ownSenderRef => _messages.lastOwnSenderRef;
 
   late final _authors = CommunityChatAuthorLifecycle(
     port: port,
@@ -197,6 +204,9 @@ final class CommunityChatController extends ChangeNotifier {
   }
 
   String? sendError;
+
+  /// Mentions and the reply target for the next message (todo 60).
+  late final compose = CommunityChatCompose(onChanged: notifyListeners);
   CommunityChatSendIntent? _pendingSend;
   int _draftRevision = 0, _sentRevision = 0;
   bool get sendUncertain => _pendingSend != null && !sending;
@@ -217,6 +227,7 @@ final class CommunityChatController extends ChangeNotifier {
     if (!canRestore(message)) return;
     _draft = message.intent.text;
     _draftAttachment = message.intent.attachment;
+    compose.restore(message.intent);
     _draftRevision++;
     _localMessages.remove(message);
     sendError = null;
@@ -234,6 +245,7 @@ final class CommunityChatController extends ChangeNotifier {
 
   void updateDraft(String value) {
     if (!_active || value == _draft) return;
+    compose.textChanged(value);
     _draft = value;
     _draftRevision++;
     notifyListeners();
@@ -244,6 +256,7 @@ final class CommunityChatController extends ChangeNotifier {
     if (!_active || sending) return;
     _draft = '';
     _draftAttachment = null;
+    compose.clear();
     if (!localEcho) {
       _pendingSend = null;
       sendError = null;
@@ -263,6 +276,7 @@ final class CommunityChatController extends ChangeNotifier {
     if (retry == null ? !canSubmit : !canRetry(retry)) return;
     final epoch = _epoch;
     final random = Random.secure();
+    final extras = compose.extras();
     try {
       _pendingSend = CommunityChatSendIntent(
         targetRef: targetRef,
@@ -272,6 +286,12 @@ final class CommunityChatController extends ChangeNotifier {
         ).join(),
         text: retry?.intent.text ?? _draft,
         attachment: retry?.intent.attachment ?? _draftAttachment,
+        mentions: retry == null || !compose.features.mentions
+            ? extras.mentions
+            : retry.intent.mentions,
+        replyToMessageRef: retry == null || !compose.features.replies
+            ? extras.replyToMessageRef
+            : retry.intent.replyToMessageRef,
       );
     } on FormatException {
       sendError = 'dataInvalid';
@@ -285,6 +305,7 @@ final class CommunityChatController extends ChangeNotifier {
         _localMessages.add(CommunityLocalMessage(intent, _now()));
         _draft = '';
         _draftAttachment = null;
+        compose.clear();
         _draftRevision++;
       } else {
         retry.intent = intent;
@@ -308,7 +329,12 @@ final class CommunityChatController extends ChangeNotifier {
       } else if (result.status == 'rejected') {
         _pendingSend = null;
         sendError = result.error ?? 'unavailable';
-        _localResult(intent, 'failed', error: sendError);
+        // The Host refused the new keys: off here until the next open.
+        if (sendError == 'dataInvalid' &&
+            (intent.mentions.isNotEmpty || intent.replyToMessageRef != null)) {
+          compose.featuresRejected();
+        }
+        _localMessages.settle(intent, 'failed', error: sendError);
         if ({
           'identityUnavailable',
           'notAllowed',
@@ -318,12 +344,12 @@ final class CommunityChatController extends ChangeNotifier {
         }
       } else {
         sendError = result.error ?? 'outcomeUnknown';
-        _localResult(intent, 'unknown', error: sendError);
+        _localMessages.settle(intent, 'unknown', error: sendError);
       }
     } catch (_) {
       if (_current(epoch) && _pendingSend == intent) {
         sendError = 'outcomeUnknown';
-        _localResult(intent, 'unknown', error: sendError);
+        _localMessages.settle(intent, 'unknown', error: sendError);
       }
     } finally {
       if (_current(epoch)) {
@@ -340,21 +366,10 @@ final class CommunityChatController extends ChangeNotifier {
     }
   }
 
-  void _localResult(
-    CommunityChatSendIntent intent,
-    String state, {
-    String? error,
-    int? sequence,
-  }) => _localMessages
-      .where((m) => identical(m.intent, intent))
-      .firstOrNull
-      ?.settle(state, error, sequence);
-
   void _confirmSend({int? sequence}) {
-    if (_pendingSend case final intent?) {
-      _localResult(intent, 'sent', sequence: sequence);
-    }
+    _localMessages.settle(_pendingSend, 'sent', sequence: sequence);
     if (!localEcho && _draftRevision == _sentRevision) {
+      compose.clear();
       _draft = '';
       _draftAttachment = null;
       _draftRevision++;
@@ -585,15 +600,7 @@ final class CommunityChatController extends ChangeNotifier {
           )) {
         _confirmSend();
       }
-      // Only authenticated self-authored history can replace a local bubble.
-      _localMessages.removeWhere(
-        (local) => _messages.any(
-          (message) =>
-              message.isSelf &&
-              (message.localRequestId == local.intent.requestId ||
-                  local.sequence != null && message.sequence == local.sequence),
-        ),
-      );
+      reconcileCommunityLocalMessages(_localMessages, _messages);
       if (older || after == 0 && !renewed) hasOlder = page.hasOlder;
       if (trimmed) hasOlder = false;
       if (renewalPort != null && _messages.isNotEmpty) {

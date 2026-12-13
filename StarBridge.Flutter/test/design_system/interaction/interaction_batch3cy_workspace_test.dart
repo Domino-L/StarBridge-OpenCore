@@ -44,9 +44,9 @@ void main() {
         owner.open('unknown-owner-panel');
         final leases = owner.openPanels.toList();
         final result = menuPanelRecoveryIdentities(leases);
-        expect(result.keys, [BridgePreviewPanel.friends]);
+        expect(result.keys, ['friends']);
         expect(
-          result[BridgePreviewPanel.friends],
+          result['friends'],
           same(leases.firstWhere((l) => l.id == 'friends')),
         );
         expect(owner.openPanels, orderedEquals(leases));
@@ -118,8 +118,7 @@ void main() {
               find.byType(BridgePreviewDock),
             );
             final lease =
-                primary.recoveryIdentities[BridgePreviewPanel.friends]!
-                    as MenuPanelLease;
+                primary.recoveryIdentities['friends']! as MenuPanelLease;
             expect(lease.id, 'friends');
             final updates = saved.length;
             await openContext(t, 'keyboard');
@@ -135,10 +134,7 @@ void main() {
               final current = t.widget<BridgePreviewDock>(
                 find.byType(BridgePreviewDock),
               );
-              expect(
-                current.recoveryIdentities[BridgePreviewPanel.friends],
-                same(lease),
-              );
+              expect(current.recoveryIdentities['friends'], same(lease));
             } else if (action == 'cancel') {
               await t.sendKeyEvent(LogicalKeyboardKey.escape);
               await t.pumpAndSettle();
@@ -155,10 +151,7 @@ void main() {
               final current = t.widget<BridgePreviewDock>(
                 find.byType(BridgePreviewDock),
               );
-              expect(
-                current.recoveryIdentities[BridgePreviewPanel.friends],
-                isNot(same(lease)),
-              );
+              expect(current.recoveryIdentities['friends'], isNot(same(lease)));
               expect(t.getRect(panel).left, -150);
             }
             expect(t.takeException(), isNull);

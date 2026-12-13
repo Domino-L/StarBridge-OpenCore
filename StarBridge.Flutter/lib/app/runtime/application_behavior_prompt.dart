@@ -108,8 +108,32 @@ class _ApplicationBehaviorPromptState
                     ),
                   )
             : null;
+        // Tight padding so both questions fit a 1280x720 window unscrolled;
+        // the status sits on the button row, so save feedback stays visible.
         return AlertDialog(
           key: const Key('app-behavior-prompt'),
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: t.space.xl,
+            vertical: t.space.md,
+          ),
+          titlePadding: EdgeInsets.fromLTRB(
+            t.space.lg,
+            t.space.lg,
+            t.space.lg,
+            0,
+          ),
+          contentPadding: EdgeInsets.fromLTRB(
+            t.space.lg,
+            t.space.sm,
+            t.space.lg,
+            0,
+          ),
+          actionsPadding: EdgeInsets.fromLTRB(
+            t.space.lg,
+            t.space.md,
+            t.space.lg,
+            t.space.lg,
+          ),
           title: Text(
             copy.text(
               both
@@ -135,14 +159,14 @@ class _ApplicationBehaviorPromptState
                     style: small,
                   ),
                   if (chosen != null) ...[
-                    SizedBox(height: t.space.md),
+                    SizedBox(height: t.space.sm),
                     Text(
                       '✓ $chosen',
                       key: const Key('app-behavior-prompt-chosen'),
                       style: small,
                     ),
                   ],
-                  SizedBox(height: t.space.lg),
+                  SizedBox(height: t.space.md),
                   AppBehaviorQuestions(
                     copy: copy,
                     view: view,
@@ -154,54 +178,61 @@ class _ApplicationBehaviorPromptState
                     currentStartup: _behavior?.launchAtStartup,
                     currentClose: _behavior?.keepRunningInBackground,
                   ),
-                  SizedBox(height: t.space.md),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      status,
-                      key: const Key('app-behavior-prompt-status'),
-                      style: TextStyle(color: tone),
-                    ),
-                  ),
                 ],
               ),
             ),
           ),
           actions: [
-            if (!_done)
-              StarBridgeActionButton(
-                controlKey: const Key('app-behavior-prompt-later'),
-                kind: StarBridgeActionKind.quiet,
-                onActivate: view.busy
-                    ? null
-                    : (source) => dismissStarBridgeDialog(
-                        context,
-                        result: false,
-                        source: source,
-                      ),
-                child: Text(copy.text('behaviorPrompt.later')),
-              ),
-            StarBridgeActionButton(
-              controlKey: const Key('app-behavior-prompt-save'),
-              kind: StarBridgeActionKind.primary,
-              onActivate: _done
-                  ? (source) => dismissStarBridgeDialog(
-                      context,
-                      result: true,
-                      source: source,
-                    )
-                  : view.canSave
-                  ? (_) => _save()
-                  : null,
-              child: Text(
-                copy.text(
-                  _done
-                      ? 'behaviorPrompt.done'
-                      : view.failed
-                      ? 'behaviorPrompt.retry'
-                      : 'behaviorPrompt.save',
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      status,
+                      key: const Key('app-behavior-prompt-status'),
+                      style: small?.copyWith(color: tone),
+                    ),
+                  ),
                 ),
-              ),
+                SizedBox(width: t.space.md),
+                if (!_done)
+                  StarBridgeActionButton(
+                    controlKey: const Key('app-behavior-prompt-later'),
+                    kind: StarBridgeActionKind.quiet,
+                    onActivate: view.busy
+                        ? null
+                        : (source) => dismissStarBridgeDialog(
+                            context,
+                            result: false,
+                            source: source,
+                          ),
+                    child: Text(copy.text('behaviorPrompt.later')),
+                  ),
+                if (!_done) SizedBox(width: t.space.sm),
+                StarBridgeActionButton(
+                  controlKey: const Key('app-behavior-prompt-save'),
+                  kind: StarBridgeActionKind.primary,
+                  onActivate: _done
+                      ? (source) => dismissStarBridgeDialog(
+                          context,
+                          result: true,
+                          source: source,
+                        )
+                      : view.canSave
+                      ? (_) => _save()
+                      : null,
+                  child: Text(
+                    copy.text(
+                      _done
+                          ? 'behaviorPrompt.done'
+                          : view.failed
+                          ? 'behaviorPrompt.retry'
+                          : 'behaviorPrompt.save',
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         );

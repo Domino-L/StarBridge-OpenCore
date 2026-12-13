@@ -11,6 +11,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import 'official_fleet_models.dart';
 import 'official_fleet_refresh_notice.dart';
 import 'official_fleet_profile_identity_source.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class OfficialFleetProfileSection extends StatelessWidget {
   const OfficialFleetProfileSection({
@@ -242,7 +243,19 @@ class _OfficialRankLine extends StatelessWidget {
     final rankName =
         fleet.officialRankName ?? strings.text('officialFleet.rank.unknown');
     final rank = fleet.officialRankValue;
+    // The Host never has a verified RSI star count for SCM ranks, so a missing
+    // value is the normal case: show the official title alone, no star bar.
+    if (rank == null) {
+      return Text(
+        rankName,
+        key: const Key('official-fleet-rank-title'),
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.labelMedium
+            ?.copyWith(color: tokens.domainColors.command.foreground),
+      );
+    }
     return Row(
+      key: const Key('official-fleet-rank-stars'),
       mainAxisSize: MainAxisSize.min,
       children: [
         for (var index = 1; index <= 5; index++) ...[
@@ -250,7 +263,7 @@ class _OfficialRankLine extends StatelessWidget {
             width: 4,
             height: 13,
             decoration: BoxDecoration(
-              color: (rank ?? 0) >= index
+              color: rank >= index
                   ? tokens.domainColors.command.foreground
                   : tokens.surfaces.panel.border,
               borderRadius: tokens.shape.small,
@@ -261,9 +274,7 @@ class _OfficialRankLine extends StatelessWidget {
         SizedBox(width: tokens.space.sm),
         Flexible(
           child: Text(
-            rank == null
-                ? strings.text('officialFleet.rank.unavailable')
-                : '$rankName · $rank★',
+            '$rankName · $rank★',
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelMedium
                 ?.copyWith(color: tokens.domainColors.command.foreground),
@@ -453,6 +464,7 @@ class _NarrativeBlock extends StatelessWidget {
               SelectableText(
                 body,
                 style: Theme.of(context).textTheme.bodyMedium,
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ],
           ),

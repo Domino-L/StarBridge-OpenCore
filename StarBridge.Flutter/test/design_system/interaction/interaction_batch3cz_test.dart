@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/tray/tray_quick_panel.dart';
 import 'package:starbridge_flutter/app/presence/manual_presence.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_native_icon_action.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts;
@@ -26,7 +25,14 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.byType(StarBridgeNativeIconAction), findsOneWidget);
+      // 0.7.4 tray B: overlay settings is also an icon action now.
+      expect(
+        find.ancestor(
+          of: find.byKey(const Key('tray-close')),
+          matching: find.byType(StarBridgeNativeIconAction),
+        ),
+        findsOneWidget,
+      );
       await t.tap(find.byKey(const Key('tray-close')));
       expect(closes, 1);
       await t.pumpWidget(const SizedBox());
@@ -34,11 +40,20 @@ void main() {
     },
   );
   testWidgets(
-    'Esc on a closed tray status trigger still dismisses the original panel',
+    'Esc on a focused tray presence segment still dismisses the original panel',
     (t) async {
       var closes = 0;
-      final source = ValueNotifier(const ManualPresenceSnapshot(scope: 1));
-      final control = ManualPresenceController(source: source);
+      final source = ValueNotifier(
+        const ManualPresenceSnapshot(
+          scope: 1,
+          confirmedMode: PresenceVisibility.online,
+          canChange: true,
+        ),
+      );
+      final control = ManualPresenceController(
+        source: source,
+        write: (_, _) async {},
+      );
       try {
         await t.pumpWidget(
           scopedApp(
@@ -51,13 +66,15 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
-        final trigger = t.widget<StarBridgeActionButton>(
-          find.ancestor(
-            of: find.byKey(const Key('tray-presence-menu')),
-            matching: find.byType(StarBridgeActionButton),
-          ),
+        final segment = t.widget(
+          find.byKey(const Key('tray-manual-presence-online')),
         );
-        trigger.focusNode!.requestFocus();
+        final focus = switch (segment) {
+          SuitePressable(:final focusNode) => focusNode!,
+          ButtonStyleButton(:final focusNode) => focusNode!,
+          _ => throw StateError('No public focus target'),
+        };
+        focus.requestFocus();
         await t.pump();
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await t.pump();
@@ -71,7 +88,7 @@ void main() {
     },
   );
   testWidgets(
-    'tray visibility menu uses approved surface and stays open during an unconfirmed write',
+    'tray presence segments keep feedback visible during an unconfirmed write',
     (t) async {
       final source = ValueNotifier(
         const ManualPresenceSnapshot(
@@ -96,14 +113,11 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
-        await t.tap(find.byKey(const Key('tray-presence-menu')));
-        await t.pump();
-        await t.pump();
-        expect(find.byType(SuiteSurfaceTransition), findsOneWidget);
+        // 0.7.4 tray B: no menu surface; the segment writes directly and the
+        // shared feedback line appears under the segments.
+        await t.tap(find.byKey(const Key('tray-manual-presence-invisible')));
         await t.pumpAndSettle();
-        await t.tap(find.byKey(const Key('manual-presence-invisible')));
-        await t.pumpAndSettle();
-        expect(find.byType(SuiteSurfaceTransition), findsOneWidget);
+        expect(find.byType(SuiteSurfaceTransition), findsNothing);
         expect(
           find.byKey(const Key('manual-presence-feedback')),
           findsOneWidget,

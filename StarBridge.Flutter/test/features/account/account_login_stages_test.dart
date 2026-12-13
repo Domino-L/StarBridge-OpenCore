@@ -7,7 +7,10 @@ import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/account_read_preparation.dart';
+import 'package:starbridge_flutter/features/account/bridge_account_failure.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
+import 'package:starbridge_flutter/features/settings/scm_route_port.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 
 // User request 2026-10-22: right after sign-in the account page still showed
@@ -55,7 +58,111 @@ final class _StagedLoginPort
   Future<void> close() => source.close();
 }
 
+final class _FailedRoutePort
+    implements
+        AccountPort,
+        ScmRouteRedetectionProvider,
+        ScmRouteRedetectionPort {
+  _FailedRoutePort({required this.supportsRedetection});
+
+  @override
+  final bool supportsRedetection;
+  int detections = 0;
+
+  @override
+  ScmRouteRedetectionPort? get routeRedetection =>
+      supportsRedetection ? this : null;
+
+  @override
+  Future<ScmRouteRedetection> redetect() async {
+    detections++;
+    return const ScmRouteRedetection(
+      ScmRouteStatus(
+        mode: ScmRouteMode.auto,
+        active: ScmRouteActive.overseas,
+        reason: null,
+        restartRequired: true,
+      ),
+      true,
+    );
+  }
+
+  @override
+  Stream<AccountInvalidation> get invalidations => const Stream.empty();
+  @override
+  Future<AccountPortResult> read() async => const AccountPortResult.completed(
+    AccountHostSnapshot.signedOut(generation: 0),
+  );
+  @override
+  Future<AccountPortResult> execute(AccountPortCommand command) async =>
+      command is BeginAccountLogin
+      ? AccountPortResult.failed(
+          mapAccountBridgeFailure(
+            const BridgeClientException(
+              'account.login_overseas_route_unreachable',
+              retryable: true,
+            ),
+          ),
+        )
+      : read();
+  @override
+  Future<void> close() async {}
+}
+
 void main() {
+  for (final supportsRedetection in [true, false]) {
+    testWidgets(
+      'overseas login error, redetection capability = $supportsRedetection',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 720);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final port = _FailedRoutePort(supportsRedetection: supportsRedetection);
+        final composition = AppComposition.forTest(
+          windowChrome: InMemoryWindowChrome(),
+          accountPort: port,
+        );
+        await tester.pumpWidget(StarBridgeApp(composition: composition));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('account-command')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('account-menu-account-and-identity')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('account-login')));
+        await tester.pumpAndSettle();
+        final dialog = find.byKey(const Key('account-login-dialog'));
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.textContaining('当前使用海外线路，连接 SCM 失败。'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('account-login-retry')), findsOneWidget);
+        expect(find.byKey(const Key('account-cancel-login')), findsOneWidget);
+        final redetect = find.byKey(const Key('account-login-redetect-route'));
+        expect(redetect, supportsRedetection ? findsOneWidget : findsNothing);
+        if (supportsRedetection) {
+          await tester.tap(redetect);
+          await tester.pumpAndSettle();
+          expect(port.detections, 1);
+          expect(find.text('检测结果：国内线路。'), findsOneWidget);
+          expect(find.text('改动会在重启应用后生效。'), findsOneWidget);
+        }
+        // 12-03 sweep #17: the error and route result fit 1280x720 unscrolled.
+        final body = tester.state<ScrollableState>(
+          find.descendant(of: dialog, matching: find.byType(Scrollable)).first,
+        );
+        expect(body.position.maxScrollExtent, 0);
+        await tester.tap(find.byKey(const Key('account-cancel-login')));
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   testWidgets('sign-in finishes only after the account details are read', (
     tester,
   ) async {

@@ -61,11 +61,8 @@ final class GuideHub {
   final run = ValueNotifier<GuideTourRun?>(null);
   final _anchors = <String, GlobalKey>{};
 
-  /// Auto-starts already attempted during the current visit and context.
-  final _autoTried = <String>{};
   String? _route;
   int _epoch = 0;
-  Set<String> _seen = const {};
 
   /// Bumps when anchors come or go so the layer re-measures.
   final anchorsChanged = ValueNotifier<int>(0);
@@ -87,13 +84,9 @@ final class GuideHub {
   }
 
   void visit(String route) {
+    // Detached notification cards own their requested/enabled-here lifetime;
+    // navigating the main window must not dismiss a card in another engine.
     if (route != _route) {
-      _autoTried.clear();
-      // The notifications card is for this visit; leaving retires it.
-      if (_route == '/notifications') {
-        windowsNoticeRequested.value = false;
-        windowsNoticeEnabledHere.value = false;
-      }
       // Leaving the page a tour belongs to ends it: a page tour counts as
       // seen (the user moved on), a do-it tour does not (its flow is gone).
       final current = run.value;
@@ -104,38 +97,18 @@ final class GuideHub {
     _route = route;
     final done = _visitDone[route];
     if (done != null) controller.markDone(done);
-    _maybeAutoStart();
   }
 
   void _stateChanged() {
     final state = controller.value;
     // A profile switch or an unavailable Host ends whatever was running for
-    // the old profile and forgets its attempts; nothing carries over.
+    // the old profile.
     if (controller.epoch != _epoch || !state.available) {
       _epoch = controller.epoch;
-      _autoTried.clear();
       _drop();
       windowsNoticeRequested.value = false;
       windowsNoticeEnabledHere.value = false;
     }
-    // "Show tips again" in Settings brings automatic tours back too.
-    if (!state.seen.containsAll(_seen)) _autoTried.clear();
-    _seen = state.seen;
-    _maybeAutoStart();
-  }
-
-  /// Whether [spec] may start now for the current profile and page. Checked
-  /// again when a deferred start runs, so nothing queued for an old context
-  /// or page can start later.
-  bool _mayAutoStart(GuideTourSpec spec, int epoch, String? route) {
-    final state = controller.value;
-    return !_disposed &&
-        controller.epoch == epoch &&
-        state.available &&
-        state.eligible &&
-        !state.seen.contains(spec.seenId) &&
-        run.value == null &&
-        _route == route;
   }
 
   void _defer(bool Function() valid, VoidCallback start) {
@@ -145,22 +118,10 @@ final class GuideHub {
     });
   }
 
-  void _maybeAutoStart() {
-    final epoch = controller.epoch, route = _route;
-    for (final spec in guideTours.values) {
-      // Do-it tours have no route: their first business event starts them.
-      if (spec.route == null || spec.route != route) continue;
-      if (!_mayAutoStart(spec, epoch, route)) continue;
-      if (!_autoTried.add(spec.id)) continue;
-      _defer(() => _mayAutoStart(spec, epoch, route), () => start(spec.id));
-    }
-  }
-
   /// A page reports a business event after it really happened (reader
   /// opened, read finished, saved, created). The running tour jumps to the
   /// step after the one this event completes — also when it arrives early
-  /// (e.g. the form was filled and created in one go). Without a tour, the
-  /// first event of a do-it tour starts it at step 2 (eligible, unseen only).
+  /// (e.g. the form was filled and created in one go).
   void report(String event) {
     if (_disposed) return;
     final current = run.value;
@@ -177,33 +138,10 @@ final class GuideHub {
       }
       return;
     }
-    final epoch = controller.epoch, route = _route;
-    for (final spec in guideTours.values) {
-      if (spec.kind != GuideTourKind.doIt) continue;
-      if (spec.steps.first.until != event) continue;
-      if (!_mayAutoStart(spec, epoch, route)) return;
-      // The start belongs to this flow instance: closing the flow before the
-      // deferred start runs (reader left, form cancelled) voids it.
-      final flow = spec.steps.length > 1 ? spec.steps[1].flow : null;
-      final instance = _flowInstance[flow] ?? 0;
-      _defer(
-        () =>
-            _mayAutoStart(spec, epoch, route) &&
-            (_flowInstance[flow] ?? 0) == instance,
-        () => start(spec.id, at: 1),
-      );
-      return;
-    }
   }
 
-  /// Bumps each time a flow instance closes; deferred starts compare it.
-  final _flowInstance = <String?, int>{};
-
-  /// A business flow instance went away without finishing (form cancelled,
-  /// reader left): a tour step that needs it ends the tour, unseen.
   void flowClosed(String flow) {
     if (_disposed) return;
-    _flowInstance[flow] = (_flowInstance[flow] ?? 0) + 1;
     final current = run.value;
     if (current != null && current.step.flow == flow) _drop();
   }

@@ -40,6 +40,7 @@ class OnboardingPage extends StatefulWidget {
     this.onlineReview,
     this.profile,
     this.recognition,
+    this.setupSignIn,
     super.key,
   });
   final OnboardingController controller;
@@ -54,6 +55,7 @@ class OnboardingPage extends StatefulWidget {
   final OnlineReviewController? onlineReview;
   final OnboardingProfileController? profile;
   final RecognitionCheckController? recognition;
+  final Future<String?> Function()? setupSignIn;
 
   @override
   State<OnboardingPage> createState() => _OnboardingPageState();
@@ -62,6 +64,9 @@ class OnboardingPage extends StatefulWidget {
 class _OnboardingPageState extends State<OnboardingPage> {
   bool _closing = false;
   bool _guided = false;
+  bool _signInStep = false;
+  bool _signingIn = false;
+  String? _signInFailure;
 
   @override
   void initState() {
@@ -163,6 +168,91 @@ class _OnboardingPageState extends State<OnboardingPage> {
     }
   }
 
+  Future<void> _setupSignIn() async {
+    final signIn = widget.setupSignIn;
+    if (signIn == null || _signingIn) return;
+    setState(() {
+      _signingIn = true;
+      _signInFailure = null;
+    });
+    try {
+      final failure = await signIn();
+      if (!mounted) return;
+      if (failure == null) {
+        await widget.controller.refresh();
+        await widget.controller.finishSetup();
+      } else {
+        setState(() => _signInFailure = failure);
+      }
+    } finally {
+      if (mounted) setState(() => _signingIn = false);
+    }
+  }
+
+  Widget _twoStepSetup(OnboardingCopy copy, OnboardingView view) {
+    final controller = widget.controller;
+    final available = view.facts.available && !view.busy && !_signingIn;
+    final canSignIn = available && widget.setupSignIn != null;
+    return PopScope(
+      canPop: view.completed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_signingIn) unawaited(_close());
+      },
+      child: OnboardingFrame(
+        view: view,
+        copy: copy,
+        setupStep: _signInStep ? 2 : 1,
+        canGoBack: _signInStep,
+        interactionBlocked: _signingIn,
+        canContinue: available && (_signInStep || view.facts.logReady),
+        nextLabelKey: _signInStep ? 'skipStep' : null,
+        onBack: () => setState(() => _signInStep = false),
+        onClose: () => unawaited(_close()),
+        onNext: () {
+          if (_signInStep) {
+            unawaited(controller.finishSetup());
+          } else {
+            setState(() => _signInStep = true);
+          }
+        },
+        body: view.completed
+            ? const SizedBox.shrink()
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!_signInStep) ...[
+                    OnboardingStepBody(controller: controller, copy: copy),
+                    StarBridgeActionButton(
+                      controlKey: const Key('onboarding-skip-log'),
+                      kind: StarBridgeActionKind.quiet,
+                      onActivate: available
+                          ? (_) => setState(() => _signInStep = true)
+                          : null,
+                      child: Text(copy.text('skipStep')),
+                    ),
+                  ] else if (!view.facts.onlineChoicesReviewed) ...[
+                    if (widget.setupSignIn == null)
+                      Text(copy.text('unavailable')),
+                    if (_signInFailure case final code?)
+                      Text(copy.failure(code, alwaysShowCode: true)),
+                    StarBridgeActionButton(
+                      controlKey: const Key('onboarding-sign-in'),
+                      onActivate: canSignIn
+                          ? (_) => unawaited(_setupSignIn())
+                          : null,
+                      child: Text(
+                        copy.text(
+                          _signInFailure == null ? 'setupSignIn' : 'retry',
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final copy = OnboardingCopy(Localizations.localeOf(context));
@@ -180,6 +270,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       ]),
       builder: (context, _) {
         final view = widget.controller.value;
+        if (widget.controller.twoStepSetup) return _twoStepSetup(copy, view);
         final deviceBusy =
             widget.appBehavior?.value.busy == true ||
             widget.deviceReview?.value.busy == true ||

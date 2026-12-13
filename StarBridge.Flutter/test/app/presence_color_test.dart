@@ -96,8 +96,13 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('account-command')));
       await tester.pumpAndSettle();
-      expect(textColor('account-app-presence'), colors.info);
-      expect(textColor('account-game-presence'), colors.warning);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('profile-card-status')))
+            .style
+            ?.color,
+        colors.info,
+      );
       await tester.tap(find.byKey(const Key('account-command')));
       await tester.pumpAndSettle();
 

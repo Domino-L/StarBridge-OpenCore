@@ -4,9 +4,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_expandable_text.dart';
+
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog_owner.dart';
 import '../direct_messages/direct_messages_module.dart';
@@ -147,8 +150,9 @@ class _SendDialogState extends State<CommunityInvitationSendDialog> {
       final source = rows.where((row) => row.key == selected?.key).firstOrNull;
       final locked = model.locked || model.activeOperationId != null;
       final activity = model.busy ? _activity : _joinedActivity;
-      return AlertDialog(
-        title: Text(t('sendTitle')),
+      return StarBridgeAlertDialog(
+        title: t('sendTitle'),
+        maxWidth: 540,
         content: SizedBox(
           width: 540,
           height: 360,
@@ -258,10 +262,9 @@ class _SendDialogState extends State<CommunityInvitationSendDialog> {
                                     ),
                                     subtitle: row.description.isEmpty
                                         ? null
-                                        : Text(
+                                        : StarBridgeExpandableText(
                                             row.description,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
+                                            collapsedLines: 2,
                                           ),
                                     selected: source?.key == row.key,
                                   ),
@@ -290,15 +293,18 @@ class _SendDialogState extends State<CommunityInvitationSendDialog> {
           ),
         ),
         actions: [
-          StarBridgeActionButton(
-            controlKey: const Key('invitation-send-close'),
-            kind: StarBridgeActionKind.quiet,
-            onActivate: model.busy
-                ? null
-                : (source) => dismissStarBridgeDialog(context, source: source),
-            child: Text(t('close')),
-          ),
-          StarBridgeActionButton(
+          if (model.busy)
+            StarBridgeDialogAction(
+              label: t('close'),
+              controlKey: const Key('invitation-send-close'),
+            )
+          else
+            StarBridgeDialogAction.close(
+              label: t('close'),
+              controlKey: const Key('invitation-send-close'),
+            ),
+          StarBridgeDialogAction(
+            label: t('send'),
             controlKey: const ValueKey('send-organization-invitation'),
             kind: StarBridgeActionKind.primary,
             onActivate:
@@ -310,14 +316,6 @@ class _SendDialogState extends State<CommunityInvitationSendDialog> {
                     destinationRef: widget.recipient.ref,
                     maxUses: 1,
                   ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const StandardIcon(StandardIconSemantic.send),
-                const SizedBox(width: 8),
-                Text(t('send')),
-              ],
-            ),
           ),
         ],
       );

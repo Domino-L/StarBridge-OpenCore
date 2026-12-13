@@ -192,8 +192,9 @@ final class BridgeExecHangar
     }
     final generation = session.activeGeneration;
     final reply = await session.request(name, payload: payload);
-    if (session.activeGeneration != generation) {
-      throw const BridgeFormatException('Stale hangar response.');
+    final activeGeneration = session.activeGeneration;
+    if (activeGeneration != generation) {
+      throw BridgeStaleGenerationException(generation, activeGeneration);
     }
     return parse(reply.payload);
   }

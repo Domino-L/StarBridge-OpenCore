@@ -44,6 +44,41 @@ class _WidgetState extends State<MenuExecHangarWidget> {
   Timer? _timer;
   bool _reading = false, _failed = false;
   int _lastRead = 0;
+  Object? _paintedClock;
+
+  // Compare exactly the time-dependent display. The one-second scheduler
+  // still owns the existing refresh budget, even when the display is static.
+  Object get _clockContent {
+    final summary = _snapshot;
+    if (summary == null) return (false, false);
+    final now = summary.now.add(_clock.elapsed);
+    final phase = summary.phases
+        .where((p) => !now.isBefore(p.start) && now.isBefore(p.end))
+        .firstOrNull;
+    final leaving = phase?.open == true && phase!.green == 0 && phase.red == 0;
+    final reliable =
+        summary.reliable &&
+        summary.fetchedAt != null &&
+        now.difference(summary.fetchedAt!) <= const Duration(hours: 6);
+    final next = phase == null
+        ? null
+        : phase.open
+        ? summary.windows
+              .where((w) => !now.isBefore(w.open) && now.isBefore(w.close))
+              .firstOrNull
+              ?.close
+        : summary.windows.where((w) => w.open.isAfter(now)).firstOrNull?.open;
+    if (!reliable || next == null) return (false, leaving);
+    return (
+      true,
+      phase!.open,
+      phase.green,
+      phase.red,
+      next,
+      execHangarCountdown(next, now),
+    );
+  }
+
   String t(String key) => AppStrings.of(context).text('execHangar.$key');
   @override
   void initState() {
@@ -57,7 +92,7 @@ class _WidgetState extends State<MenuExecHangarWidget> {
         _lastRead = _clock.elapsed.inSeconds;
         _read();
       }
-      setState(() {});
+      if (_clockContent != _paintedClock) setState(() {});
     });
   }
 
@@ -90,6 +125,7 @@ class _WidgetState extends State<MenuExecHangarWidget> {
 
   @override
   Widget build(BuildContext context) {
+    _paintedClock = _clockContent;
     final summary = _snapshot;
     final now = summary?.now.add(_clock.elapsed);
     final reliable =

@@ -1,4 +1,5 @@
 import '../../design_system/interaction/faded_name_tip.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -15,11 +16,13 @@ import '../../design_system/icons/window_control_icon.dart';
 import '../../design_system/styles/window_caption_palette.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../localization/app_strings.dart';
 import '../menu_overlay/menu_friends_view.dart';
+import '../../shared/auxiliary_window_memory.dart';
 import '../runtime/frame_governor.dart';
 import '../social_windows/window_presentation.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -40,6 +43,7 @@ class FriendsWindowApp extends StatefulWidget {
 }
 
 class _FriendsWindowAppState extends State<FriendsWindowApp> {
+  final _memory = AuxiliaryWindowMemory();
   static const _channel = MethodChannel('starbridge/friends-surface');
   WindowPresentation _presentation = const WindowPresentation();
   StarBridgeTokens get _clientTokens => _presentation.tokens;
@@ -49,16 +53,18 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
   bool _pending = false, _failed = false;
   // A current snapshot supersedes only startup failure, not action failures.
   bool _hasSnapshot = false;
-  bool _maximized = false;
 
   @override
   void initState() {
     super.initState();
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'snapshot') _accept(call.arguments);
-      if (call.method == 'windowState' && call.arguments is bool && mounted) {
-        setState(() => _maximized = call.arguments as bool);
+      if (call.method == 'captureIdleState') {
+        final state = _memory.capture();
+        state['canReclaim'] = state['canReclaim'] == true && !_pending;
+        return state;
       }
+      if (call.method == 'snapshot') _accept(call.arguments);
+      // The window has no maximize control (D622); windowState is ignored.
     });
     unawaited(_ready());
   }
@@ -82,7 +88,9 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
         (opening == _opening && revision < _revision)) {
       return;
     }
-    if (opening > _opening && opening > 0) {
+    final newOpening = opening > _opening;
+    if (!_hasSnapshot) _memory.restore(payload['retainedState']);
+    if (newOpening && opening > 0) {
       LoadingMetrics.current?.route('/friends');
       LoadingMetrics.current?.auxiliaryOpening(
         LoadingAuxiliarySurface.friends,
@@ -105,13 +113,15 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
         unawaited(_painted(opening));
       }
     });
+    // A hidden secondary engine cannot rely on setState to request a frame.
+    if (newOpening) SchedulerBinding.instance.scheduleForcedFrame();
   }
 
   Future<void> _painted(int opening) async {
     try {
       await _channel.invokeMethod<void>('painted', {'opening': opening});
     } on PlatformException {
-      // Native timeout restores the ordinary page if presentation fails.
+      // Native timeout reports opening failure to the primary window.
     } on MissingPluginException {
       // Widget-only preview.
     }
@@ -183,11 +193,16 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    builder: (context, child) => FadedNameTip(child: StarBridgeInteractionConfiguration(
-      suite: _presentation.interactionSuite,
-      reduceMotion: _presentation.reduceMotion,
-      child: child!,
-    )),
+    builder: (context, child) => AuxiliaryWindowScope(
+      memory: _memory,
+      child: FadedNameTip(
+        child: StarBridgeInteractionConfiguration(
+          suite: _presentation.interactionSuite,
+          reduceMotion: _presentation.reduceMotion,
+          child: child!,
+        ),
+      ),
+    ),
     scrollBehavior: const StarBridgeScrollBehavior(),
     debugShowCheckedModeBanner: false,
     locale: _presentation.locale,
@@ -214,10 +229,22 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
         ),
         child: Column(
           children: [
-            // Same surface as the roster. Native hit-testing owns the title's
-            // drag / double-click region and leaves the right 132 DIPs interactive.
-            SizedBox(
+            // Feedback 14 (12-03): its own band in the main window's title
+            // colour. Native hit-testing owns the title's drag / double-click
+            // region. The two remaining caption controls occupy 88 DIPs.
+            Container(
+              key: const ValueKey('friends-window-caption'),
               height: 34,
+              // The line is painted over the band so the 34 px geometry paired
+              // with native hit-testing is unchanged.
+              color: _clientTokens.surfaces.chrome.fill,
+              foregroundDecoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: _clientTokens.surfaces.chrome.border,
+                  ),
+                ),
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -237,13 +264,6 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
                     _strings.text('window.minimize'),
                     WindowGlyph.minimize,
                     'minimize',
-                  ),
-                  _captionButton(
-                    _strings.text(
-                      _maximized ? 'window.restore' : 'window.maximize',
-                    ),
-                    _maximized ? WindowGlyph.restore : WindowGlyph.maximize,
-                    'toggleMaximize',
                   ),
                   _captionButton(
                     _strings
@@ -280,6 +300,7 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
                   child: MenuFriendsPanel(
                     key: ValueKey('$_opening:${_view.scope}'),
                     embedded: true,
+                    inWindow: true,
                     view: _view,
                     onClose: () => unawaited(_windowControl('close')),
                     onAction: (a, k, v) => unawaited(_action(a, k, v)),

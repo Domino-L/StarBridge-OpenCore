@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
+
 import 'exec_hangar_port.dart';
 
 /// Device-local tool state lives with the feature, rather than each page visit.
-final class CachedExecHangar
+final class CachedExecHangar extends ChangeNotifier
     implements ExecHangarPort, ExecHangarExperiencePort {
   CachedExecHangar(
     this._source, {
@@ -37,6 +39,8 @@ final class CachedExecHangar
   int _epoch = 0;
 
   ExecHangarSnapshot? get snapshot => _snapshot;
+  bool get readFailed => _readFailed;
+  bool _readFailed = false;
   Duration get age => _elapsed() - _acceptedElapsed;
 
   /// Time since the last successful read; polling cadence uses this, while
@@ -60,6 +64,8 @@ final class CachedExecHangar
     _readElapsed = _elapsed();
     _acceptedWall = _wallNow();
     _snapshot = value;
+    _readFailed = false;
+    notifyListeners();
   }
 
   @override
@@ -79,6 +85,12 @@ final class CachedExecHangar
       final value = await _source.read(refresh: refresh);
       if (epoch == _epoch) _accept(value);
       return _snapshot ?? value;
+    } catch (_) {
+      if (epoch == _epoch) {
+        _readFailed = true;
+        notifyListeners();
+      }
+      rethrow;
     } finally {
       if (epoch == _epoch) _pending = null;
     }

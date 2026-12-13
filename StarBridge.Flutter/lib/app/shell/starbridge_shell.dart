@@ -1,3 +1,8 @@
+import 'auxiliary_window_preparation.dart';
+import '../../shared/guide/guide_scope.dart';
+import 'shell_messages_navigation.dart';
+import '../routing/chat_window_entry.dart';
+
 import 'dart:async';
 
 import '../diagnostics/loading_diagnostics.dart';
@@ -8,7 +13,6 @@ import '../tray/tray_application_binding.dart';
 import '../../platform/window/taskbar_attention_binding.dart';
 import '../friends_window/friends_window_binding.dart';
 import '../social_windows/social_window_binding.dart';
-import '../composition/social_window_actions.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -16,25 +20,30 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_page_route.dart';
+import '../../design_system/interaction/starbridge_snack_bar_content_region.dart';
+import '../../design_system/interaction/starbridge_snack_bar.dart';
+import '../localization/app_strings.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import '../composition/app_composition.dart';
+import '../composition/official_fleet_rally_banner.dart';
 import '../feature_registry.dart';
 import '../runtime/example_scene_control.dart';
-import '../runtime/online_restore_flow.dart';
 import '../routing/open_destination_intent.dart';
 import '../../platform/host/desktop_notification_port.dart';
-import '../composition/room_invitation_navigation.dart';
-import '../routing/room_invitation_destination.dart';
-import '../routing/destination_section.dart';
+import 'shell_inbox_navigation.dart';
+import 'shell_social_windows.dart';
+import 'social_window_access.dart';
 import 'shell_layout_mode.dart';
 import 'trade_reminder_destination.dart';
 import '../composition/announcement_reminder_destination.dart';
 import 'shell_destination_shortcuts.dart';
 import 'shell_focus_traversal.dart';
 import 'shell_navigation_controller.dart';
+import 'shell_tray_binding.dart';
 import 'widgets/navigation_pane.dart';
-import '../composition/shell_top_bar_composition.dart';
+import 'widgets/brand_home_button.dart';
 import 'widgets/shell_workspace_frame.dart';
-import 'widgets/shell_runtime_notices.dart';
+import 'widgets/shell_workspace_content.dart';
 import 'widgets/shell_user_page_frame.dart';
 
 class StarBridgeShell extends StatefulWidget {
@@ -46,6 +55,7 @@ class StarBridgeShell extends StatefulWidget {
     this.onHandleMismatch,
     this.navigationRequests,
     this.userNavigation,
+    this.windowPreparation,
     super.key,
   });
 
@@ -56,6 +66,7 @@ class StarBridgeShell extends StatefulWidget {
   final Future<void> Function()? onHandleMismatch;
   final ValueListenable<OpenDestinationIntent?>? navigationRequests;
   final UserPageNavigation? userNavigation;
+  final AuxiliaryWindowPreparation? windowPreparation;
 
   @override
   State<StarBridgeShell> createState() => _StarBridgeShellState();
@@ -64,47 +75,64 @@ class StarBridgeShell extends StatefulWidget {
 class _StarBridgeShellState extends State<StarBridgeShell> {
   late final ShellNavigationController _navigation;
   TrayApplicationBinding? _tray;
-  OnlineRestoreFlow? _onlineRestore;
   TaskbarAttentionBinding? _taskbar;
   late final _taskbarScope =
       widget.taskbarAttentionScope ?? TaskbarAttentionScope();
   FriendsWindowBinding? _friendsWindow;
+  late ShellMessagesNavigation _messagesNavigation;
   SocialWindowBinding? _messagesWindow, _notificationsWindow;
   VoidCallback? _unbindLoadingTour;
+  GuideHub? _guideHub;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _guideHub = GuideScope.maybeOf(context);
+    _notificationsWindow?.guide = _guideHub;
+    _friendsWindow?.guide = _guideHub;
+  }
 
   void _bindSocialWindows() {
     _messagesWindow?.dispose();
     _notificationsWindow?.dispose();
     final composition = widget.composition;
-    Future<void> navigate(String route) async {
-      if (!mounted) return;
-      await _openDestination(route);
-    }
-
-    _messagesWindow = composeSocialWindow(
-      kind: 'messages',
+    final windows = composeShellSocialWindows(
       composition: composition,
       context: context,
-      navigate: navigate,
-      openProfile: (builder) async {
-        if (mounted) {
-          await _openUserPage(context, builder, 'navigation.profile');
-        }
-      },
+      mounted: () => mounted,
+      openDestination: _openDestination,
+      onOpeningFailed: _socialWindowUnavailable,
+      openProfile: (builder) =>
+          _openUserPage(context, builder, 'navigation.profile'),
     );
-    _notificationsWindow = composeSocialWindow(
-      kind: 'notifications',
-      composition: composition,
-      context: context,
-      navigate: navigate,
-      openProfile: (_) async {},
+    _messagesWindow = windows.messages;
+    _messagesNavigation = ShellMessagesNavigation(
+      onOpeningFailed: _socialWindowUnavailable,
+      mounted: () => mounted && identical(widget.composition, composition),
+      window: () => _messagesWindow,
+      available: () =>
+          socialWindowDisabledReason(
+            '/messages',
+            composition.shellChrome.projection.value,
+          ) ==
+          null,
+      openInbox: () =>
+          _openSocialWindow(composition.features.byRoute('/messages')),
     );
+    composition.openMessagesWindow = _messagesNavigation.openConversation;
+    composition.openChatWindow = _openChatWindow;
+    _notificationsWindow = windows.notifications;
+    _notificationsWindow?.guide = _guideHub;
     composition.friends.detachedVisibleConversation = () =>
         _messagesWindow?.visibleConversationKey;
   }
 
   StreamSubscription<DesktopReminderActivation>? _notificationClicks;
   final _userNavigator = GlobalKey<NavigatorState>();
+  // D611: windows are prepared on button hover/focus, never at startup.
+  late final _windowPreparation =
+      widget.windowPreparation ?? AuxiliaryWindowPreparation();
+  final _workspaceAnchor = LayerLink();
   String? _userTitle;
   NavigationInteraction _titleInteraction = NavigationInteraction.keyboard;
   int _titleNavigationSerial = 0;
@@ -115,7 +143,6 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
     _titleNavigationSerial++;
     _titleInteraction = _navigation.lastInteraction;
   }
-
   final _userLeaves = <UserPageLeaveGuard>[];
   Future<bool> _confirmUserLeaves() async {
     for (final guard in _userLeaves.reversed.toList()) {
@@ -124,19 +151,16 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
     }
     return true;
   }
-
   Future<bool> _leaveAvatarDialog(BuildContext source) async {
-    final root = Navigator.of(source, rootNavigator: true);
-    if (root.canPop()) {
-      final route = ModalRoute.of(source);
-      if (route is PopupRoute) {
-        await root.maybePop();
-        if (route.isActive) return false;
-      }
+    final route = ModalRoute.of(source);
+    if (route is PopupRoute && route.isActive) {
+      // Close the popup on the navigator it lives on: a panel or nested
+      // navigator is not the root, and the root's top is not this popup.
+      await route.navigator?.maybePop();
+      if (route.isActive) return false;
     }
     return mounted;
   }
-
   Future<void> _openUserPage(
     BuildContext source,
     WidgetBuilder builder,
@@ -154,10 +178,9 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
     if (!current()) return;
     final guard = _navigation.selected.confirmLeave;
     if (guard != null && !await guard(context)) return;
-    if (!current()) return;
+    if (!current() || !mounted) return;
     await _pushUserPage(builder, title);
   }
-
   Future<void> _pushUserPage(WidgetBuilder builder, String title) async {
     final previousTitle = _userTitle;
     final navigationSerial = _titleNavigationSerial;
@@ -215,7 +238,6 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
       );
     }
   }
-
   Future<void> _openOwnPage(BuildContext source) async {
     if (!await _leaveAvatarDialog(source) || !mounted) return;
     await _select(
@@ -225,7 +247,6 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
           : NavigationInteraction.pointer,
     );
   }
-
   @override
   void initState() {
     super.initState();
@@ -257,152 +278,64 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
       return LoadingTourSelection.workspace;
     });
   }
-
   void _openRequestedDestination() {
     final request = widget.navigationRequests?.value;
     if (!mounted || request == null) return;
     unawaited(_openDestination(request.route));
   }
-
-  bool _openingRoomInvitation = false;
-  Future<void> _openDestination(String route) async {
-    final invitations = isRoomInvitationDestination(route);
-    if (invitations && _openingRoomInvitation) return;
-    if (invitations) _openingRoomInvitation = true;
-    try {
-      final (path, section) = invitations
-          ? ('/rooms', null)
-          : destinationSection(route);
-      final destination = widget.composition.features.byRoute(path);
-      if (section != null) destination.openSection?.call(section);
-      var selected = false;
-      await _select(
-        destination,
-        NavigationInteraction.pointer,
-        onSelected: () => selected = true,
-      );
-      if (!mounted ||
-          !selected ||
-          !invitations ||
-          !identical(_navigation.selected, destination)) {
-        return;
-      }
-      if (!await openRoomInvitationDestination(
-        context,
-        widget.composition,
-        route,
-        isCurrent: () =>
-            mounted && identical(_navigation.selected, destination),
-      )) {
-        if (mounted) _reminderUnavailable();
-      }
-    } finally {
-      if (invitations) _openingRoomInvitation = false;
-    }
+  final _inboxNavigation = ShellInboxNavigation();
+  Future<void> _openDestination(String route) {
+    final composition = widget.composition;
+    return _inboxNavigation.open(
+      context,
+      composition,
+      route,
+      isCurrent: () => mounted && identical(widget.composition, composition),
+      isSelected: (destination) => identical(_navigation.selected, destination),
+      selectionRevision: () => _navigation.revision,
+      select: _select,
+      onUnavailable: _reminderUnavailable,
+    );
   }
-
+  Future<void> _prepareWindow(FeatureDescriptor destination) =>
+      _windowPreparation.prepare(
+        destination.route,
+        friends: () async => await _friendsWindow?.prepare() ?? false,
+        notifications: () async =>
+            await _notificationsWindow?.prepare() ?? false,
+        messages: () async => await _messagesWindow?.prepare() ?? false,
+      );
   void _bindTray() {
-    _onlineRestore?.dispose();
-    final composition = widget.composition,
-        connection = widget.composition.manualPresence;
-    _onlineRestore = connection == null
-        ? null
-        : OnlineRestoreFlow(
-            connection: connection,
-            account: composition.account,
-            context: () => mounted ? context : null,
-            current: () =>
-                mounted &&
-                identical(widget.composition, composition) &&
-                !widget.exampleSceneControl.active,
-          );
     _taskbar?.dispose();
     _taskbar = widget.composition.createTaskbarAttention(_taskbarScope);
     _tray?.dispose();
-    _tray = TrayApplicationBinding(
-      preferences: widget.composition.preferences.projection,
-      chrome: widget.composition.shellChrome.projection,
-      overlay: widget.composition.overlaySettings,
-      presence: widget.composition.manualPresence,
-      openOverlaySettings: () async {
-        if (!mounted) return;
-        final destination = widget.composition.features.byRoute('/overlay');
-        await _select(destination, NavigationInteraction.pointer);
-        if (!mounted || !identical(_navigation.selected, destination)) {
-          throw StateError('Navigation cancelled');
-        }
-      },
+    _tray = createShellTrayBinding(
+      composition: () => widget.composition,
+      mounted: () => mounted,
+      select: _select,
+      selected: () => _navigation.selected,
     );
   }
-
   void _bindFriendsWindow() {
     _friendsWindow?.dispose();
     final composition = widget.composition;
-    _friendsWindow = FriendsWindowBinding(
-      preferences: composition.preferences,
-      create: composition.createFriendsWindowSession,
+    _friendsWindow = composeShellFriendsWindow(
+      composition: composition,
+      context: context,
+      guide: _guideHub,
+      mounted: () => mounted,
       openMessages: (current) async {
         if (current() && mounted) {
-          await _select(
-            composition.features.byRoute('/messages'),
-            NavigationInteraction.pointer,
-          );
+          await _openSocialWindow(composition.features.byRoute('/messages'));
         }
       },
-      openChat: (target, current) async {
-        if (!current() || !mounted) return;
-        final conversation = friendWindowConversation(
-          reference: target.reference,
-          name: target.name,
-          avatar: target.avatar,
-          stableKey: target.stableKey,
-          presence: target.presence,
-          gameId: target.gameId,
-        );
-        if (!kIsWeb &&
-            defaultTargetPlatform == TargetPlatform.windows &&
-            await _messagesWindow!.open(target: conversation)) {
-          return;
-        }
-        await _select(
-          composition.features.byRoute('/messages'),
-          NavigationInteraction.pointer,
-        );
-        if (!current() ||
-            !mounted ||
-            _navigation.selected.route != '/messages') {
-          return;
-        }
-        composition.friends.requestConversation(conversation);
-      },
-      openProfile: (target) async {
-        if (!mounted ||
-            !target.isCurrent() ||
-            composition.userInteractions == null) {
-          return;
-        }
-        if (!await _confirmUserLeaves() || !mounted || !target.isCurrent()) {
-          return;
-        }
-        final guard = _navigation.selected.confirmLeave;
-        if (guard != null && !await guard(context)) return;
-        if (!mounted || !target.isCurrent()) return;
-        unawaited(
-          _pushUserPage(
-            (_) => socialUserProfile(
-              composition,
-              source: target.source,
-              reference: target.reference,
-              query: target.query,
-              avatar: target.avatar,
-            ),
-            'navigation.profile',
-          ),
-        );
-      },
+      messages: () => _messagesWindow,
+      onOpeningFailed: _socialWindowUnavailable,
+      confirmUserLeaves: _confirmUserLeaves,
+      selected: () => _navigation.selected,
+      pushUserPage: _pushUserPage,
     );
   }
-
   void _listenToNotifications() {
     final Object? port = widget.composition.desktopNotifications;
     if (port is DesktopNotificationActivationPort) {
@@ -411,7 +344,6 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
       );
     }
   }
-
   @override
   void didUpdateWidget(covariant StarBridgeShell oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -430,6 +362,8 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
       widget.navigationRequests?.addListener(_openRequestedDestination);
     }
     if (oldWidget.composition != widget.composition) {
+      oldWidget.composition.openMessagesWindow = null;
+      oldWidget.composition.openChatWindow = null;
       _bindTray();
       _bindSocialWindows();
       _bindFriendsWindow();
@@ -441,13 +375,15 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
       _listenToNotifications();
     }
   }
-
   // A reminder click lands on the workspace root of one destination.
   void _openFromReminder(FeatureDescriptor destination) {
+    if (_isSocialWindow(destination)) {
+      unawaited(_openSocialWindow(destination));
+      return;
+    }
     _userNavigator.currentState?.popUntil((route) => route.isFirst);
     _navigation.select(destination, interaction: NavigationInteraction.pointer);
   }
-
   Future<void> _openReminder(
     DesktopNotificationActivationPort port,
     DesktopReminderActivation activation,
@@ -488,6 +424,12 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
         );
         return;
       }
+      if (destination == 'tradeChat') {
+        await _openChatWindow(
+          OpenChatWindowIntent(trade: true, tradeReference: target?.ref),
+        );
+        return;
+      }
       final trade = tradeReminderDestination(
         widget.composition.features,
         destination,
@@ -512,31 +454,30 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
         }
         return;
       }
-      if (destination == 'notificationInbox') {
-        if (!kIsWeb &&
-            defaultTargetPlatform == TargetPlatform.windows &&
-            await _notificationsWindow!.open()) {
-          return;
-        }
-        _userNavigator.currentState?.popUntil((route) => route.isFirst);
-        _navigation.select(
-          widget.composition.features.byRoute('/notifications'),
-          interaction: NavigationInteraction.pointer,
-        );
+      final friends = destination == 'friendRequests'; // D574: in friends
+      if (friends || destination == 'notificationInbox') {
+        final route = friends ? '/friends' : '/notifications';
+        await _openSocialWindow(widget.composition.features.byRoute(route));
         return;
       }
       if (destination == 'directMessages') {
-        if (!kIsWeb &&
-            defaultTargetPlatform == TargetPlatform.windows &&
-            await _messagesWindow!.open()) {
+        if (socialWindowDisabledReason('/messages', widget.composition.shellChrome.projection.value) != null) {
+          await _openSocialWindow(widget.composition.features.byRoute('/messages'));
           return;
         }
-        _userNavigator.currentState?.popUntil((route) => route.isFirst);
-        widget.composition.directMessageRequests?.value++;
-        _navigation.select(
-          widget.composition.features.byRoute('/messages'),
-          interaction: NavigationInteraction.pointer,
-        );
+        if (!await _messagesNavigation.openReminder(target?.ref) &&
+            mounted &&
+            socialWindowDisabledReason(
+                  '/messages',
+                  widget.composition.shellChrome.projection.value,
+                ) ==
+                null) {
+          _socialWindowUnavailable();
+        }
+        return;
+      }
+      if (destination == 'groupChat') {
+        await _openGroupChat(target?.ref);
         return;
       }
       if (destination == 'officialFleet') {
@@ -547,30 +488,44 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
         _openFromReminder(widget.composition.features.byRoute('/communities'));
         return;
       }
+      if (destination == 'roomReminders' && target?.ref != null) {
+        final source = widget.composition.officialFleet.rally
+            .activeFleetForRally(target?.ref);
+        final fleet = widget.composition.officialFleet.projection.value.fleet;
+        if (source != null && fleet?.sourceRef == source) {
+          final feature = widget.composition.features.byRoute('/fleet');
+          feature.openSection?.call('activities:${source.split(':').last}');
+          _openFromReminder(feature);
+          return;
+        }
+      }
       final rooms = widget.composition.partyRooms;
-      final ready = await rooms.refreshForNotification();
+      final ready =
+          !rooms.homeShelfOnly && await rooms.refreshForNotification();
       if (!current()) return;
       if (!ready) {
-        _reminderUnavailable();
+        // D381: Core invitations and join requests live on the Core room page.
+        if (rooms.homeShelfOnly) {
+          _openFromReminder(widget.composition.features.byRoute('/rooms'));
+        } else {
+          _reminderUnavailable();
+        }
         return;
       }
-      _userNavigator.currentState?.popUntil((route) => route.isFirst);
-      _navigation.select(
+      await _openSocialWindow(
         widget.composition.features.byRoute('/notifications'),
-        interaction: NavigationInteraction.pointer,
       );
     } finally {
       _selecting = false;
     }
   }
-
   void _reminderUnavailable() {
-    if (!mounted) return;
-    showShellReminderUnavailable(context);
+    if (mounted) showShellReminderUnavailable(context);
   }
-
   @override
   void dispose() {
+    widget.composition.openMessagesWindow = null;
+    widget.composition.openChatWindow = null;
     _unbindLoadingTour?.call();
     _messagesWindow?.dispose();
     _notificationsWindow?.dispose();
@@ -585,50 +540,97 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
     unawaited(_notificationClicks?.cancel());
     _tray?.dispose();
     _navigation.dispose();
-    _onlineRestore?.dispose();
     _taskbar?.dispose();
     super.dispose();
   }
-
   @override
   Widget build(BuildContext context) {
-    return shellDestinationShortcuts(
-      context: context,
-      features: widget.composition.features,
-      selectForSearch: (destination) async {
-        var selected = false;
-        await _select(
-          destination,
-          NavigationInteraction.keyboard,
-          onSelected: () => selected = true,
-        );
-        return mounted && selected;
-      },
-      openDestination: _openDestination,
-      child: Scaffold(
-        body: ShellWindowFrame(
-          child: ListenableBuilder(
-            listenable: Listenable.merge([
-              _navigation,
-              widget.composition.shellChrome.projection,
-            ]),
-            builder: (context, _) {
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  final mode = ShellLayoutResolver.resolve(
-                    constraints.maxWidth,
-                  );
-                  final projection =
-                      widget.composition.shellChrome.projection.value;
-                  return FocusTraversalGroup(
-                    policy: ShellFocusTraversalPolicy(),
-                    child: Row(
-                      textDirection: TextDirection.ltr,
-                      children: [
-                        FocusTraversalOrder(
-                          order: const NumericFocusOrder(0),
-                          child: StarBridgeNavigationPane(
-                            registry: widget.composition.features,
+    final composition = widget.composition;
+    final features = composition.features;
+    final chrome = composition.shellChrome.projection;
+    final example = widget.exampleSceneControl;
+    final rallyBanner = officialFleetRallyBanner(composition, _workspaceAnchor);
+    void selectFromTopBar(FeatureDescriptor destination) =>
+        unawaited(_select(destination, currentNavigationInteraction));
+    void openPrivacy() => unawaited(
+      _select(
+        features.byRoute('/settings/privacy'),
+        NavigationInteraction.pointer,
+      ),
+    );
+    return ChatWindowScope(
+      chrome: chrome,
+      openWindow: _openChatWindow,
+      child: shellDestinationShortcuts(
+        openGroup: _openGroupChat,
+        context: context,
+        features: features,
+        selectForSearch: (destination) async {
+          var selected = false;
+          await _select(
+            destination,
+            NavigationInteraction.keyboard,
+            onSelected: () => selected = true,
+          );
+          return mounted && selected;
+        },
+        openDestination: _openDestination,
+        child: ShellNavigationLayout(
+          builder: (context, mode) {
+            return StarBridgeSnackBarContentRegion(
+              leftInset: mode.navigationWidth(context.tokens.density),
+              child: Scaffold(
+                body: ShellWindowFrame(
+                  child: ListenableBuilder(
+                    listenable: Listenable.merge([_navigation, chrome]),
+                    builder: (context, _) {
+                      final projection = chrome.value;
+                      final selected = _navigation.selected;
+                      final collapse = NavigationCollapseScope.maybeOf(context);
+                      final home = features.home;
+                      return FocusTraversalGroup(
+                        policy: ShellFocusTraversalPolicy(),
+                        child: ShellWorkspaceContent(
+                          composition: composition,
+                          interaction: _titleInteraction,
+                          selected: selected,
+                          titleKey: _userTitle,
+                          projection: projection,
+                          mode: mode,
+                          onSelect: selectFromTopBar,
+                          onPrepareWindow: _prepareWindow,
+                          onPrivacy: openPrivacy,
+                          example: example,
+                          onRetryConnection: widget.onRetryConnection,
+                          onHandleMismatch: widget.onHandleMismatch,
+                          workspaceAnchor: _workspaceAnchor,
+                          userNavigator: _userNavigator,
+                          navigation: _navigation,
+                          rallyBanner: rallyBanner,
+                          sidebarWidth: mode.navigationWidth(
+                            context.tokens.density,
+                          ),
+                          brand: TopBarBrand(
+                            mode: collapse?.openMode ?? mode,
+                            selected: identical(_navigation.selected, home),
+                            onPressed: () => unawaited(
+                              _selectPrimary(
+                                home,
+                                NavigationInteraction.pointer,
+                              ),
+                            ),
+                            onKeyboardPressed: () => unawaited(
+                              _selectPrimary(
+                                home,
+                                NavigationInteraction.keyboard,
+                              ),
+                            ),
+                            onDrag: () =>
+                                unawaited(composition.windowChrome.beginDrag()),
+                            onPointerInside: collapse?.onTopBarPointerInside,
+                          ),
+                          sidebar: StarBridgeNavigationPane(
+                            registry: features,
                             onActivateWithSource:
                                 (descriptor, interaction) async {
                                   await _select(descriptor, interaction);
@@ -655,119 +657,121 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
                                 },
                             selected: _navigation.selected,
                             interaction: _navigation.lastInteraction,
-                            onSelect: (descriptor, interaction) =>
-                                unawaited(_select(descriptor, interaction)),
-                          ),
-                        ),
-                        Expanded(
-                          child: FocusTraversalOrder(
-                            order: const NumericFocusOrder(1),
-                            child: Column(
-                              children: [
-                                composeShellTopBar(
-                                  composition: widget.composition,
-                                  interaction: _titleInteraction,
-                                  selected: _userTitle == null
-                                      ? _navigation.selected
-                                      : widget.composition.features.byRoute(
-                                          _userTitle == 'navigation.profile'
-                                              ? '/profile'
-                                              : '/friends',
-                                        ),
-                                  projection: projection,
-                                  mode: mode,
-                                  onSelect: (descriptor) => unawaited(
-                                    _select(
-                                      descriptor,
-                                      currentNavigationInteraction,
-                                    ),
-                                  ),
-                                  onPrivacy: () => unawaited(
-                                    _select(
-                                      widget.composition.features.byRoute(
-                                        '/settings/privacy',
-                                      ),
-                                      NavigationInteraction.pointer,
-                                    ),
-                                  ),
-                                ),
-                                ...shellRuntimeNotices(
-                                  composition: widget.composition,
-                                  projection: projection,
-                                  exampleSceneControl:
-                                      widget.exampleSceneControl,
-                                  onRetryConnection: widget.onRetryConnection,
-                                  onHandleMismatch: widget.onHandleMismatch,
-                                  onOpenPrivacy: () => unawaited(
-                                    _select(
-                                      widget.composition.features.byRoute(
-                                        '/settings/privacy',
-                                      ),
-                                      NavigationInteraction.pointer,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: ShellWorkspaceNavigator(
-                                    navigatorKey: _userNavigator,
-                                    navigation: _navigation,
-                                  ),
-                                ),
-                              ],
+                            onSelect: (descriptor, interaction) => unawaited(
+                              _selectPrimary(descriptor, interaction),
                             ),
                           ),
                         ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            );
+          },
         ),
-      ),
-    ).withRuntimePrompts(widget.composition.features);
+      ).withRuntimePrompts(widget.composition.features),
+    );
   }
-
+  Future<void> _selectPrimary(
+    FeatureDescriptor destination,
+    NavigationInteraction interaction,
+  ) => _select(
+    destination,
+    interaction,
+    onSelected: _navigation.prepareExplicitOpen(destination, () => mounted),
+  );
+  Future<void> _openChatWindow(OpenChatWindowIntent intent) async {
+    final composition = widget.composition;
+    if (socialWindowDisabledReason('/messages', composition.shellChrome.projection.value) != null) return;
+    if (intent.tradeReference case final reference? when composition.tradeChat?.unified == true) {
+      if (!await composition.tradeChat!.openCounterparty(reference) && mounted) {
+        _socialWindowUnavailable();
+      }
+      return;
+    }
+    await _messagesNavigation.open(intent);
+  }
+  Future<void> _openGroupChat(String? key) async {
+    if (socialWindowDisabledReason(
+          '/messages',
+          widget.composition.shellChrome.projection.value,
+        ) !=
+        null) {
+      await _openSocialWindow(widget.composition.features.byRoute('/messages'));
+      return;
+    }
+    if (!await _messagesNavigation.openGroup(key) && mounted) {
+      _socialWindowUnavailable();
+    }
+  }
   bool _selecting = false;
-
+  bool _isSocialWindow(FeatureDescriptor descriptor) =>
+      descriptor.id == 'friends' ||
+      descriptor.route == '/notifications' ||
+      descriptor.route == '/messages';
+  Future<bool> _openSocialWindow(FeatureDescriptor descriptor) =>
+      openShellSocialWindow(
+        context: context,
+        composition: widget.composition,
+        descriptor: descriptor,
+        mounted: () => mounted,
+        friendsWindow: _friendsWindow,
+        messagesWindow: _messagesWindow,
+        notificationsWindow: _notificationsWindow,
+        onOpeningFailed: _socialWindowUnavailable,
+      );
+  void _socialWindowUnavailable() {
+    if (!mounted) return;
+    showStarBridgeSnackBar(
+      context,
+      SnackBar(
+        content: Text(AppStrings.of(context).text('socialWindow.unavailable')),
+      ),
+    );
+  }
   Future<void> _select(
     FeatureDescriptor descriptor,
     NavigationInteraction interaction, {
     VoidCallback? onSelected,
+    Future<bool> Function(BuildContext)? sameDestinationGuard,
+    bool Function()? destinationCurrent,
   }) => runStarBridgeActivation(
     interaction == NavigationInteraction.keyboard ||
             currentStarBridgeActivationSource == InteractionSource.keyboard
         ? InteractionSource.keyboard
         : InteractionSource.pointer,
-    () => _selectWithOrigin(descriptor, interaction, onSelected: onSelected),
+    () => _selectWithOrigin(
+      descriptor,
+      interaction,
+      onSelected: onSelected,
+      sameDestinationGuard: sameDestinationGuard,
+      destinationCurrent: destinationCurrent,
+    ),
   );
-
   Future<void> _selectWithOrigin(
     FeatureDescriptor descriptor,
     NavigationInteraction interaction, {
     VoidCallback? onSelected,
+    Future<bool> Function(BuildContext)? sameDestinationGuard,
+    bool Function()? destinationCurrent,
   }) async {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
-      final window = descriptor.route == '/messages'
-          ? _messagesWindow
-          : descriptor.route == '/notifications'
-          ? _notificationsWindow
-          : null;
-      if (window != null && (await window.open() || !mounted)) return;
-    }
-    if (!kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.windows &&
-        descriptor.id == 'friends' &&
-        _friendsWindow != null) {
-      if (await _friendsWindow!.open() || !mounted) return;
-      // Keep the existing page available if a native secondary view cannot open.
+    if (_isSocialWindow(descriptor)) {
+      if (destinationCurrent?.call() == false) return;
+      await _openSocialWindow(descriptor);
+      return;
     }
     if (_selecting) return;
     _selecting = true;
     try {
       if (!await _confirmUserLeaves() || !mounted) return;
-      if (identical(_navigation.selected, descriptor)) {
+      final same = identical(_navigation.selected, descriptor);
+      final guard = same
+          ? sameDestinationGuard
+          : _navigation.selected.confirmLeave;
+      if (guard != null && !await guard(context)) return;
+      if (!mounted || destinationCurrent?.call() == false) return;
+      if (same) {
         setState(() {
           _navigation.recordInteraction(
             currentStarBridgeActivationSource == InteractionSource.keyboard
@@ -780,9 +784,6 @@ class _StarBridgeShellState extends State<StarBridgeShell> {
         onSelected?.call();
         return;
       }
-      final guard = _navigation.selected.confirmLeave;
-      if (guard != null && !await guard(context)) return;
-      if (!mounted) return;
       _userNavigator.currentState?.popUntil((route) => route.isFirst);
       _navigation.select(
         descriptor,

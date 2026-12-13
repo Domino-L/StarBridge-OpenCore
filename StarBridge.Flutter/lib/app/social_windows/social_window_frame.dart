@@ -8,19 +8,22 @@ import '../../design_system/interaction/starbridge_caption_action.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
 
-/// Geometry is paired with native caption hit-testing: 34 high, 3 x 44 controls.
+/// Caption controls are 44 x 34. Notifications have minimize and close;
+/// messages also have maximize. Native caption geometry is owned by the host.
 class SocialWindowFrame extends StatelessWidget {
   const SocialWindowFrame({
     required this.title,
     required this.child,
     required this.control,
     this.maximized = false,
+    this.popup = false,
     super.key,
   });
   final String title;
   final Widget child;
   final bool maximized;
   final void Function(String) control;
+  final bool popup;
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
@@ -55,8 +58,19 @@ class SocialWindowFrame extends StatelessWidget {
         ),
         child: Column(
           children: [
-            SizedBox(
+            // Feedback 14 (12-03): the native drag strip is its own band in
+            // the main window's title colour, holding the window buttons.
+            Container(
+              key: const ValueKey('social-window-caption'),
               height: 34,
+              // The line is painted over the band so the 34 px geometry paired
+              // with native hit-testing is unchanged.
+              color: tokens.surfaces.chrome.fill,
+              foregroundDecoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: tokens.surfaces.chrome.border),
+                ),
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -76,13 +90,14 @@ class SocialWindowFrame extends StatelessWidget {
                     WindowGlyph.minimize,
                     'minimize',
                   ),
-                  button(
-                    strings.text(
-                      maximized ? 'window.restore' : 'window.maximize',
+                  if (!popup)
+                    button(
+                      strings.text(
+                        maximized ? 'window.restore' : 'window.maximize',
+                      ),
+                      maximized ? WindowGlyph.restore : WindowGlyph.maximize,
+                      'toggleMaximize',
                     ),
-                    maximized ? WindowGlyph.restore : WindowGlyph.maximize,
-                    'toggleMaximize',
-                  ),
                   button(
                     strings
                         .text('window.closeNamed')

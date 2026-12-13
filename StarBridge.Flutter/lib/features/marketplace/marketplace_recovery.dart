@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+
 import 'marketplace_copy.dart';
 import 'marketplace_port.dart';
+import 'marketplace_pending_write.dart';
 import 'marketplace_states.dart' show marketTextAction;
 
 String marketplaceFailureCode(Object error) => switch (error) {
@@ -34,6 +37,12 @@ const marketplaceRecoveryCopy = <String, List<String>>{
   '请求未发出，请检查填写内容后重试': ['请求未发出，请检查填写内容后重试', '請求未送出，請檢查填寫內容後重試', 'Request not sent. Check the fields and try again'],
   '当前账号或连接已变化，请刷新后重试': ['当前账号或连接已变化，请刷新后重试', '目前帳號或連線已變更，請重新整理後重試', 'Account or connection changed. Refresh and try again'],
   '写入未确认，请刷新挂单后核对': ['写入未确认，请刷新挂单后核对', '寫入未確認，請重新整理掛單後核對', 'Write not confirmed. Refresh and check your listings'],
+  '结果还在确认中': ['结果还在确认中', '結果仍在確認中', 'The result is still being checked'],
+  marketPreviousWritePending: ['上一次的结果还在确认中', '上一次的結果仍在確認中', 'The previous result is still being checked'],
+  marketAbandonedWriteWarning: ['可能已经提交，请先到列表核对', '可能已經送出，請先到列表核對', 'This may have been submitted. Check the list first'],
+  '放弃待核对': ['放弃待核对', '放棄待核對', 'Stop checking'],
+  '再查一次': ['再查一次', '再查一次', 'Check again'],
+  '操作未生效': ['操作未生效', '操作未生效', 'The change did not take effect'],
   '刷新核对': ['刷新核对', '重新整理並核對', 'Refresh and check'],
   '请先刷新核对上次操作结果，再编辑或发布挂单': ['请先刷新核对上次操作结果，再编辑或发布挂单', '請先重新整理並核對上次操作結果，再編輯或發布掛單', 'Refresh and check the last action before editing or publishing listings'],
   '保存后有效期从现在重新计算': ['保存后有效期从现在重新计算', '儲存後有效期從現在重新計算', 'Saving restarts the validity period from now'],
@@ -47,6 +56,34 @@ String recoveryText(BuildContext context, String key) {
   if (values == null) return key;
   final locale = marketLocale(context);
   return values[locale == 'en' ? 2 : locale == 'hant' ? 1 : 0];
+}
+
+class MarketplacePendingActions extends StatelessWidget {
+  const MarketplacePendingActions({
+    this.label, this.onCheck, this.onAbandon, super.key,
+  });
+  final String? label;
+  final VoidCallback? onCheck, onAbandon;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 8,
+    children: [
+      if (label != null && label!.isNotEmpty) Text(label!),
+      Text(recoveryText(context, marketPreviousWritePending)),
+      marketTextAction(onPressed: onCheck, child: Text(recoveryText(context, '再查一次'))),
+      marketTextAction(
+        onPressed: onAbandon == null ? null : () {
+          onAbandon!();
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(starBridgeTimedSnackBar(
+            content: Text(recoveryText(context, marketAbandonedWriteWarning)),
+          ));
+        },
+        child: Text(recoveryText(context, '放弃待核对')),
+      ),
+    ],
+  );
 }
 
 class MarketplaceAuthNotice extends StatelessWidget {

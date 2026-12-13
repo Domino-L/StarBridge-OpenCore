@@ -12,9 +12,11 @@ import 'package:starbridge_flutter/features/account/in_memory_account_adapter.da
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_feature.dart';
 
+import 'achievement_page_test_support.dart' show settleAchievementHall;
+
 void main() {
   testWidgets(
-    'returning to the same achievement feature retains data and scroll',
+    'returning to the same achievement feature retains data without a fresh read',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1080, 420);
@@ -60,18 +62,11 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await settleAchievementHall(tester);
       final summary = tester
           .widget<Text>(find.byKey(const Key('achievement-summary')))
-          .data;
-      final scroll = find.byKey(const Key('achievement-collection-scroll'));
-      await tester.drag(scroll, const Offset(0, -550));
-      await tester.pumpAndSettle();
-      final position = tester
-          .widget<SingleChildScrollView>(scroll)
-          .controller!
-          .offset;
-      expect(position, greaterThan(100));
+          .textSpan!
+          .toPlainText();
       final reads = port.reads;
       navigate(() => visible = false);
       await tester.pumpAndSettle();
@@ -83,13 +78,13 @@ void main() {
         reads,
         reason: 'A fresh same-session return must not reread or replace the first frame.',
       );
+      await settleAchievementHall(tester);
       expect(
-        tester.widget<Text>(find.byKey(const Key('achievement-summary'))).data,
+        tester
+            .widget<Text>(find.byKey(const Key('achievement-summary')))
+            .textSpan!
+            .toPlainText(),
         summary,
-      );
-      expect(
-        tester.widget<SingleChildScrollView>(scroll).controller!.offset,
-        position,
       );
       await tester.pumpWidget(const SizedBox.shrink());
     },

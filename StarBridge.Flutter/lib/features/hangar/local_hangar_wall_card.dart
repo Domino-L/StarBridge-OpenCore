@@ -17,9 +17,11 @@ import 'hangar_combat_motion.dart';
 import 'local_hangar_card_image.dart';
 import 'local_hangar_copy.dart';
 import 'local_hangar_image_cache.dart';
+import 'local_hangar_image_scope.dart';
 import 'local_hangar_images.dart';
 import 'local_hangar_manufacturers.dart';
 import 'local_hangar_names.dart';
+import 'local_hangar_official_name.dart';
 import 'local_hangar_presentation.dart';
 
 const localHangarArtAspect = 1 / shipArtCardAspectRatio;
@@ -113,6 +115,7 @@ class LocalHangarMakerMark extends StatelessWidget {
     required this.height,
     required this.maxWidth,
     this.onArt = false,
+    this.inkBottom = false,
     super.key,
   });
   final LocalHangarManufacturer? maker;
@@ -121,19 +124,25 @@ class LocalHangarMakerMark extends StatelessWidget {
   /// On artwork the mark is always the light one, whatever the appearance.
   final bool onArt;
 
+  /// For a mark anchored to a corner: its ink, not its file, meets the bottom
+  /// edge (D301). The file is never wider than the box allows, so the drawn
+  /// height is [height] and the shift is exact.
+  final bool inkBottom;
+
   @override
   Widget build(BuildContext context) {
     final mark = maker;
-    final dark = onArt || HangarWallPalette.of(context).isDark;
-    if (mark == null || !LocalHangarMakerLogos.instance.has(mark, dark: dark)) {
+    if (mark == null || !LocalHangarMakerLogos.instance.has(mark)) {
       return const SizedBox.shrink();
     }
     final ratio = MediaQuery.devicePixelRatioOf(context);
-    // Shown as supplied: no recolor, outline, shadow or effect on the mark.
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: height),
+    final image = ColorFiltered(
+      colorFilter: ColorFilter.mode(
+        onArt ? HangarWallPalette.onArt : context.tokens.colors.textPrimary,
+        BlendMode.srcIn,
+      ),
       child: Image.asset(
-        LocalHangarMakerLogos.asset(mark.key, dark: dark),
+        LocalHangarMakerLogos.asset(mark.key),
         height: height,
         fit: BoxFit.contain,
         alignment: Alignment.centerLeft,
@@ -141,6 +150,15 @@ class LocalHangarMakerMark extends StatelessWidget {
         excludeFromSemantics: true,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       ),
+    );
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: height),
+      child: inkBottom && mark.markGap > 0
+          ? FractionalTranslation(
+              translation: Offset(0, mark.markGap),
+              child: image,
+            )
+          : image,
     );
   }
 }
@@ -170,8 +188,10 @@ String localHangarShipSummary(
   final maker = LocalHangarManufacturers.of(ship);
   final model = LocalHangarNames.model(locale, ship);
   final name = LocalHangarNames.primary(locale, ship);
+  final removalDate = former ? c.formerRemovalDate(context, ship) : null;
   return [
     name,
+    ship.officialName,
     if (model != name) model,
     if (ship.title != model) ship.title,
     maker?.name(c) ?? LocalHangarManufacturers.unknownName(ship),
@@ -182,8 +202,8 @@ String localHangarShipSummary(
     if (item.priceCents != null)
       '${c.usd(item.priceCents! / 100)} ${c.priceBasis}',
     if (instanceCount > 1) c.instance(instanceIndex, instanceCount),
-    if (former && ship.removedAt != null)
-      '${c.removedAt} ${c.dateTime(context, ship.removedAt!)}',
+    if (!former && ship.catalogImageOnly) c.catalogImageTag,
+    if (removalDate != null) '${c.removedAt} $removalDate',
   ].whereType<String>().join(' · ');
 }
 
@@ -336,9 +356,10 @@ class _LocalHangarWallCardState extends State<LocalHangarWallCard> {
                               bottom: 4,
                               child: LocalHangarMakerMark(
                                 maker: maker,
-                                height: 22,
-                                maxWidth: 70,
+                                height: maker?.wideMark == true ? 28 : 22,
+                                maxWidth: maker?.wideMark == true ? 88 : 70,
                                 onArt: true,
+                                inkBottom: true,
                               ),
                             ),
                           if (_hover)
@@ -365,11 +386,29 @@ class _LocalHangarWallCardState extends State<LocalHangarWallCard> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: nameStyle,
+                              _CatalogImageTagged(
+                                tagged: !widget.former && ship.catalogImageOnly,
+                                tag: c.catalogImageTag,
+                                style: lineStyle?.copyWith(
+                                  fontSize: compact ? 10 : 11,
+                                ),
+                                child: switch (ship.officialName) {
+                                  final officialName? when !compact =>
+                                    LocalHangarOfficialName(
+                                      title: name,
+                                      officialName: officialName,
+                                      titleStyle: nameStyle,
+                                      nameStyle: lineStyle,
+                                    ),
+                                  _ => Text(
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    // Keeps a trailing tag next to an ellipsized name.
+                                    textWidthBasis: TextWidthBasis.longestLine,
+                                    style: nameStyle,
+                                  ),
+                                },
                               ),
                               Row(
                                 children: [
@@ -504,4 +543,35 @@ class _FavoriteMark extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The small "图鉴图" note after a ship name (user D59): others only see the
+/// catalog image of this ship. The name shrinks first; the note stays whole.
+class _CatalogImageTagged extends StatelessWidget {
+  const _CatalogImageTagged({
+    required this.tagged,
+    required this.tag,
+    required this.style,
+    required this.child,
+  });
+  final bool tagged;
+  final String tag;
+  final TextStyle? style;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => !tagged
+      ? child
+      : Row(
+          children: [
+            Flexible(child: child),
+            const SizedBox(width: 6),
+            Text(
+              tag,
+              key: const Key('hangar-card-catalog-image-tag'),
+              maxLines: 1,
+              style: style,
+            ),
+          ],
+        );
 }

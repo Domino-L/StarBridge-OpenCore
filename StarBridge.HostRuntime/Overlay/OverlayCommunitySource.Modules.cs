@@ -25,7 +25,6 @@ internal sealed partial class OverlayCommunitySource
         }
     }
     private readonly Dictionary<string, ModuleAuthority> _moduleAuthorities = new(StringComparer.Ordinal);
-    private string? _focusedModuleCommunity;
 
     // Only accepted roster publications may renew continuity. A probe never
     // renews it, and a publication after the old deadline starts a new lifetime.
@@ -55,7 +54,7 @@ internal sealed partial class OverlayCommunitySource
         {
             CheckScope();
             if (_disposed || _choiceFailed || _scope != (owner, generation)) return null;
-            Read(); // Ordinary capture may adopt a shared workspace. Probes may not.
+            ReadOwn(); // Ordinary capture may adopt a shared workspace. Probes may not.
             return PeekResolutionContext(owner, generation, room);
         }
     }
@@ -88,9 +87,29 @@ internal sealed partial class OverlayCommunitySource
                 _ => null
             };
             if (choice is null) return null;
-            // C7 means a focused organization, not an arbitrary directory row.
-            return new(key, generation, now, choice, room, _focusedModuleCommunity, leases)
-            { Fleet = FleetLease(owner, generation), FocusedFleet = _pageFleet };
+            bool Joined(string code) => _workspaceDirectoryCodes?.Contains(code) ?? _catalog.Any(target => target.Code == code);
+            var recent = _pageCode is { } page && (Joined(page) || leases.ContainsKey(page)) ? page :
+                _workspacePageCode is { } workspacePage && (Joined(workspacePage) || leases.ContainsKey(workspacePage)) ? workspacePage : null;
+            var onlyCommunity = _workspaceDirectoryCodes is { } directory
+                ? directory.Count == 1 ? directory.Single() : null
+                : _catalog.Count == 1 ? _catalog[0].Code : null;
+            var unavailable = _moduleSessions.Values.Where(session =>
+                session.Source._transientFailures > 0 ||
+                session.Source._catalogAt == default && session.Source._authorityRejectionVersion > 0)
+                .Select(session => session.Code).ToHashSet(StringComparer.Ordinal);
+            if (_failedAutomaticCommunity is { } failed) unavailable.Add(failed);
+            var canRequestFleet = CanRequestAutomaticFleet(owner, generation);
+            return new(key, generation, now, choice, room, recent, leases)
+            {
+                Fleet = FleetLease(owner, generation),
+                FocusedFleet = _pageFleet && canRequestFleet,
+                CanRequestFleet = canRequestFleet,
+                OnlyCommunityCode = onlyCommunity,
+                AutomaticDirectoryPending = _catalogAt == default && _workspaceDirectoryCodes is null &&
+                    _authorityRejectionVersion == 0 && _transientFailures == 0,
+                FleetReadUnavailable = FleetReadUnavailable(owner, generation),
+                UnavailableCommunityReads = unavailable,
+            };
         }
     }
 
@@ -116,7 +135,7 @@ internal sealed partial class OverlayCommunitySource
             if (_disposed || _choiceFailed || _scope != (owner, generation)) return null;
             if (_moduleSessions.TryGetValue(code, out var session)) return session.Source.ReadModuleSource(owner, generation, code);
             var key = OverlaySceneChoiceStore.Hash(owner);
-            if (!WantsFleet && Read() is { } selected && selected.Code == code)
+            if (!WantsFleet && ReadOwn() is { } selected && selected.Code == code)
             {
                 var authority = ModuleAuthorityFor(code, _validUntil);
                 return new(new(_isFleetSession ? OverlaySourceMode.Fleet : OverlaySourceMode.Community, code, key, generation, _validUntil),

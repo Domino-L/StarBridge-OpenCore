@@ -376,11 +376,14 @@ void main() {
     await tester.tap(find.text('Watch'));
     await tester.pumpAndSettle();
     expect(c.savingPreferences, isTrue);
-    expect(c.favorites, isEmpty);
+    expect(c.favorites, [1]);
+    expect(port.prefs['favorites'], isEmpty);
     await capture(tester, 'fixture-local-watch-saving-1280-dark');
     port.saveGate!.complete();
     await tester.pumpAndSettle();
+    expect(c.savingPreferences, isFalse);
     expect(c.favorites, [1]);
+    expect(port.prefs['favorites'], [1]);
     await tester.pumpWidget(const SizedBox());
     c.dispose();
   });

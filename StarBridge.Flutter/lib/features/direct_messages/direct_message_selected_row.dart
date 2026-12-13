@@ -29,3 +29,24 @@ Conversation? refreshSelectedFromDirectory(
   }
   return current.withoutPresence();
 }
+
+/// History advances the preview; the directory and receipts own unread counts.
+Conversation advanceConversationFromHistory(
+  Conversation row,
+  String ref,
+  DirectMessage latest,
+) => row.ref != ref || latest.time.isBefore(row.time)
+    ? row
+    : Conversation(
+        row.ref,
+        row.name,
+        latest.text,
+        latest.time,
+        row.unread,
+        row.state,
+        avatar: row.avatar,
+        conversationKey: row.conversationKey,
+        gameId: row.gameId,
+        presence: row.presence,
+        lastOnlineDays: row.lastOnlineDays,
+      );

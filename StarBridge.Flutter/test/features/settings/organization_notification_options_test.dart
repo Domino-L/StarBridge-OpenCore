@@ -601,11 +601,16 @@ void main() {
           expect(strings.text(full), isNot(full));
           expect(strings.text(full), isNot(contains('待确认')));
         }
+        // TODO 75: community members and main fleet members are now separate switches.
         final label = strings.text(
-          'settings.notification.activity.audience.officialFleet',
+          'settings.notification.activity.audience.organization',
         );
         expect(label, isNot(contains('RSI')));
         expect(label, isNot(contains('主舰队')));
+        expect(
+          strings.text('settings.notification.activity.audience.officialFleet'),
+          anyOf('主舰队成员', '主艦隊成員', 'Main fleet members'),
+        );
       }
     },
   );
@@ -662,7 +667,7 @@ void main() {
         );
         expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
         expect(
-          find.textContaining('Ctrl+Alt+Y'),
+          find.textContaining('Alt+8'),
           official ? findsOneWidget : findsNothing,
         );
         expect(find.byType(ExpansionTile), findsNothing);

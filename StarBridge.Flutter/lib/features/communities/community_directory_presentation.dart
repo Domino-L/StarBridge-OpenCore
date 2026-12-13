@@ -7,6 +7,7 @@ import 'communities_module.dart';
 import 'community_directory_card.dart';
 import 'community_gameplay_tags.dart';
 import 'community_logo.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Presentation shared by the directory and its selected-card fallback.
 final class CommunityDirectoryPresentation {
@@ -137,7 +138,10 @@ final class CommunityDirectoryPresentation {
             ),
           if (detail && row.description.isNotEmpty) ...[
             const SizedBox(height: 18),
-            SelectableText(row.description),
+            SelectableText(
+              row.description,
+              contextMenuBuilder: starBridgeTextContextMenu,
+            ),
           ],
           if (detail && row.recruiting) ...[
             const SizedBox(height: 18),
@@ -154,6 +158,7 @@ final class CommunityDirectoryPresentation {
               row.recruitingNote.isEmpty
                   ? t('card.noRecruitingNote')
                   : row.recruitingNote,
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ],
           if (detail && row.relationship == 'owner') ...[

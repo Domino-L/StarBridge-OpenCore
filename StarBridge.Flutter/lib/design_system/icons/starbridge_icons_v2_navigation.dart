@@ -23,16 +23,23 @@ final List<IconSpec> navigationIconsV2 = [
     },
     note: '组织旗帜：悬挂旗 + 星芒徽记',
   ),
-  IconSpec('officialFleet', '主舰队', iconGroups[0], ['SB.officialFleet', 'Menu.fleet'], (g) {
-    g.spark(12, 10.5, 3.8, ry: 5.2, waist: 0.9);
-    for (final s in [-1.0, 1.0]) {
-      double x(double v) => 12 + s * v;
-      g.p([x(4.4), 8.4, x(10), 5.6]);
-      g.p([x(4.4), 11.2, x(9.4), 10]);
-      if (g.fine) g.p([x(4.4), 14, x(8), 14.2]);
-    }
-    g.p([7, 17, 12, 20.5, 17, 17]);
-  }, note: '中队徽章：星芒 + 多面翼'),
+  IconSpec(
+    'officialFleet',
+    '主舰队',
+    iconGroups[0],
+    ['SB.officialFleet', 'Menu.fleet'],
+    (g) {
+      g.spark(12, 10.5, 3.8, ry: 5.2, waist: 0.9);
+      for (final s in [-1.0, 1.0]) {
+        double x(double v) => 12 + s * v;
+        g.p([x(4.4), 8.4, x(10), 5.6]);
+        g.p([x(4.4), 11.2, x(9.4), 10]);
+        if (g.fine) g.p([x(4.4), 14, x(8), 14.2]);
+      }
+      g.p([7, 17, 12, 20.5, 17, 17]);
+    },
+    note: '中队徽章：星芒 + 多面翼',
+  ),
   IconSpec(
     'room',
     '房间',
@@ -91,25 +98,32 @@ final List<IconSpec> navigationIconsV2 = [
     ], close: true);
     if (g.fine) g.l(12, 7.5, 12, 10.5);
   }, note: '俯视舰影，替换火箭'),
-  IconSpec('marketplace', '交易', iconGroups[0], ['SB.marketplace', 'Menu.market'], (g) {
-    g.p([
-      12,
-      3,
-      19.8,
-      7.5,
-      19.8,
-      16.5,
-      12,
-      21,
-      4.2,
-      16.5,
-      4.2,
-      7.5,
-    ], close: true);
-    g.p([4.2, 7.5, 12, 12, 19.8, 7.5]);
-    g.l(12, 12, 12, 21);
-    if (g.fine) g.l(8.1, 5.25, 15.9, 9.75);
-  }, note: '货运箱（SCU）'),
+  IconSpec(
+    'marketplace',
+    '交易',
+    iconGroups[0],
+    ['SB.marketplace', 'Menu.market'],
+    (g) {
+      g.p([
+        12,
+        3,
+        19.8,
+        7.5,
+        19.8,
+        16.5,
+        12,
+        21,
+        4.2,
+        16.5,
+        4.2,
+        7.5,
+      ], close: true);
+      g.p([4.2, 7.5, 12, 12, 19.8, 7.5]);
+      g.l(12, 12, 12, 21);
+      if (g.fine) g.l(8.1, 5.25, 15.9, 9.75);
+    },
+    note: '货运箱（SCU）',
+  ),
   IconSpec('tools', '工具', iconGroups[0], ['SB.tools'], (g) {
     g.cut(3.5, 8.5, 20.5, 20);
     g.p([9, 8.5, 9, 5, 15, 5, 15, 8.5]);
@@ -132,6 +146,12 @@ final List<IconSpec> navigationIconsV2 = [
     }
     g.l(3, 20.5, 17, 20.5);
   }, note: '双层平面：游戏层 + 浮动信息层'),
+  IconSpec('allTools', '全部工具', iconGroups[0], ['Menu.grid'], (g) {
+    g.rect(4, 4, 10.5, 10.5);
+    g.rect(13.5, 4, 20, 10.5);
+    g.rect(4, 13.5, 10.5, 20);
+    g.rect(13.5, 13.5, 20, 20);
+  }, note: '菜单常用栏最右的全部工具'),
   IconSpec('dashboard', '概览', iconGroups[0], ['Std.dashboard'], (g) {
     g.rect(3.5, 3.5, 10.5, 12.5);
     g.cut(13.5, 3.5, 20.5, 8.5, 2.2);

@@ -72,7 +72,12 @@ void main() {
               returned = true;
             }
           }
-          if (call.method == 'painted' || call.method == 'layout') return null;
+          // 'title' is presentation only (ChatFlash074 chat window title).
+          if (call.method == 'painted' ||
+              call.method == 'layout' ||
+              call.method == 'title') {
+            return null;
+          }
           if (call.method == 'rpc') {
             final op = (call.arguments as Map)['op'];
             if (op == 'directory') return <Object?>[];

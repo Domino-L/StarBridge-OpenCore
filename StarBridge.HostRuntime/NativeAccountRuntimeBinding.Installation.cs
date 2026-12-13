@@ -19,8 +19,7 @@ public sealed partial class NativeAccountRuntimeBinding
             var installed = new Slot(installation.Owner, installation);
             var receipt = new InstalledNativeCallbacks(this, installed, prepared);
             installed.Receipt = receipt;
-            installed.Handler = envelope => Publish(installed, envelope);
-            installed.Subscribe();
+            SubscribeSlot(installed);
             _current = installed;
             // Real Native admission can precede the durable mode commit. Even
             // cancellation before that commit cannot rewind the pipe's epoch.
@@ -60,6 +59,7 @@ public sealed partial class NativeAccountRuntimeBinding
             }
         }
         internal bool HasExitedSuccessfully => Volatile.Read(ref _exit)?.IsCompletedSuccessfully == true;
+        internal void RefreshPointsOwnership() => binding.NotifyPointsOwnershipChanged(slot);
         // Exact captured slot only: late retirement cannot close a recovered
         // local slot. AsyncWorkRetirement owns the one physical drain task.
         internal Task RetireAsync()

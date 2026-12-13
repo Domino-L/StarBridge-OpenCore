@@ -1,4 +1,5 @@
-import 'exec_hangar_motion_controls.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 
@@ -16,7 +17,6 @@ import '../../shared/diagnostics/loading_metrics.dart';
 
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
-import '../../design_system/icons/standard_icon.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -65,6 +65,9 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
   int _lastReadSecond = 0;
   bool _dirty = false;
   int _draftRevision = 0;
+  // Confirmation settles the submitted edit, not changes made after readback failed.
+  int _editSequence = 0;
+  int? _submittedEditSequence;
   ExecHangarReminders _draft = const ExecHangarReminders();
   final _form = GlobalKey<FormState>();
   final _beforeOpen = TextEditingController(text: '5');
@@ -147,8 +150,14 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
 
   void _changed() {
     if (!mounted) return;
-    final snapshot = _controller!.value.snapshot;
+    final view = _controller!.value;
+    final snapshot = view.snapshot;
     if (!identical(snapshot, _snapshot) && snapshot != null) {
+      if (_dirty &&
+          view.canRebaseDraft &&
+          _draftRevision == _snapshot?.revision) {
+        _draftRevision = snapshot.revision;
+      }
       _snapshot = snapshot;
       final cached = widget.port is CachedExecHangar
           ? widget.port as CachedExecHangar
@@ -164,10 +173,21 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
       _lastReadSecond = -sinceRead.inSeconds;
       if (!_dirty) _resetDraft();
     }
+    if (view.saveConfirmed &&
+        _dirty &&
+        _submittedEditSequence == _editSequence) {
+      _resetDraft();
+    }
     setState(() {});
   }
 
+  bool get _draftConflict =>
+      _dirty &&
+      (_snapshot?.revision != _draftRevision ||
+          _controller?.value.saveFailure == ExecHangarSaveFailure.conflict);
+
   void _resetDraft() {
+    _editSequence++;
     _draft = _snapshot?.reminders ?? const ExecHangarReminders();
     _draftRevision = _snapshot?.revision ?? 0;
     _beforeOpen.text = '${_draft.beforeOpenMinutes}';
@@ -183,6 +203,7 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
     bool? leaveWarning,
     bool? autoDuringGame,
   }) => setState(() {
+    _editSequence++;
     _dirty = true;
     _draft = ExecHangarReminders(
       enabled: _draft.enabled,
@@ -197,8 +218,11 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
       beforeCloseMinutes: _draft.beforeCloseMinutes,
     );
   });
+
   Future<bool> _save() async {
-    if (!_form.currentState!.validate()) return false;
+    if (_draftConflict || !_form.currentState!.validate()) {
+      return false;
+    }
     final desired = ExecHangarReminders(
       enabled: _snapshot!.reminders.enabled,
       autoDuringGame: _draft.autoDuringGame,
@@ -211,29 +235,30 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
       beforeClose: _draft.beforeClose,
       beforeCloseMinutes: int.parse(_beforeClose.text),
     );
-    if (await _controller!.save(desired, expectedRevision: _draftRevision) &&
-        mounted) {
-      setState(_resetDraft);
-      return true;
-    }
-    return false;
+    _submittedEditSequence = _editSequence;
+    return _controller!.save(desired, expectedRevision: _draftRevision);
   }
 
   Future<void> _monitor(ExecHangarAction action, int minutes, bool onlyNext) =>
       runStarBridgeActivation<void>(
         captureStarBridgeActivationSource()(),
         () async {
-          if (action != ExecHangarAction.stop && _dirty && !await _save()) {
+          // Only an explicit Save may retry an unresolved submission.
+          if (action != ExecHangarAction.stop &&
+              _controller!.value.saveFailure ==
+                  ExecHangarSaveFailure.unconfirmed) {
             return;
           }
-          final success = await _controller!.monitor(
+          if (action != ExecHangarAction.stop &&
+              _dirty &&
+              (!await _save() || !mounted)) {
+            return;
+          }
+          await _controller!.monitor(
             action,
             durationMinutes: minutes,
             onlyNext: onlyNext,
           );
-          if (success && mounted && action == ExecHangarAction.stop && _dirty) {
-            setState(() => _draftRevision = _snapshot!.revision);
-          }
         },
       );
 
@@ -241,28 +266,18 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
     if (!_dirty) return true;
     return await showStarBridgeDialog<bool>(
           context,
-          builder: (context) => AlertDialog(
-            title: Text(t('unsaved')),
-            content: Text(t('unsavedBody')),
+          builder: (context) => StarBridgeAlertDialog(
+            title: t('unsaved'),
+            message: t('unsavedBody'),
             actions: [
-              ExecHangarMotionButton(
-                TextButton(
-                  onPressed: () => dismissStarBridgeDialog<bool>(
-                    context,
-                    source: captureStarBridgeActivationSource()(),
-                    result: false,
-                  ),
-                  child: Text(t('stay')),
-                ),
-              ),
-              ExecHangarMotionButton(
-                TextButton(
-                  onPressed: () => dismissStarBridgeDialog<bool>(
-                    context,
-                    source: captureStarBridgeActivationSource()(),
-                    result: true,
-                  ),
-                  child: Text(t('discard')),
+              StarBridgeDialogAction.close(label: t('stay'), result: false),
+              StarBridgeDialogAction(
+                label: t('discard'),
+                kind: StarBridgeActionKind.danger,
+                onActivate: (source) => dismissStarBridgeDialog<bool>(
+                  context,
+                  source: source,
+                  result: true,
                 ),
               ),
             ],
@@ -292,7 +307,8 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
         : snapshot!.phases
               .where((p) => !now.isBefore(p.start) && now.isBefore(p.end))
               .firstOrNull;
-    final colors = context.tokens.colors;
+    final tokens = context.tokens;
+    final colors = tokens.colors;
     final busy = view.busy;
     final reliable =
         snapshot?.reliable == true &&
@@ -330,16 +346,25 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
                       if (widget.onBack != null)
                         Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: ExecHangarMotionButton(
-                            TextButton.icon(
-                              onPressed: widget.onBack,
-                              icon: const StandardIcon(
-                                StandardIconSemantic.arrowBack,
-                                size: 18,
-                              ),
-                              label: Text(
-                                AppStrings.of(context).text('tools.back'),
-                              ),
+                          child: StarBridgeActionButton(
+                            kind: StarBridgeActionKind.quiet,
+                            onActivate: (_) => widget.onBack!(),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                StarBridgeIcon(
+                                  StarBridgeIconSemantic.back,
+                                  size: tokens.icons.small,
+                                ),
+                                SizedBox(width: tokens.space.xs),
+                                Flexible(
+                                  child: Text(
+                                    AppStrings.of(context).text('tools.back'),
+                                    overflow: TextOverflow.fade,
+                                    softWrap: false,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -371,17 +396,28 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
                                 ExecHangarMenuWidgetButton(
                                   port: widget.menuPreferences!,
                                 ),
-                              ExecHangarMotionButton(
-                                OutlinedButton.icon(
-                                  key: const Key('exec-refresh'),
-                                  onPressed: busy || _controller == null
-                                      ? null
-                                      : () => _controller!.read(refresh: true),
-                                  icon: const StarBridgeIcon(
-                                    StarBridgeIconSemantic.refresh,
-                                    size: 18,
-                                  ),
-                                  label: Text(t('refresh')),
+                              StarBridgeActionButton(
+                                kind: StarBridgeActionKind.secondary,
+                                controlKey: const Key('exec-refresh'),
+                                onActivate: busy || _controller == null
+                                    ? null
+                                    : (_) => _controller!.read(refresh: true),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    StarBridgeIcon(
+                                      StarBridgeIconSemantic.refresh,
+                                      size: tokens.icons.small,
+                                    ),
+                                    SizedBox(width: tokens.space.xs),
+                                    Flexible(
+                                      child: Text(
+                                        t('refresh'),
+                                        overflow: TextOverflow.fade,
+                                        softWrap: false,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -394,7 +430,7 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
                       else if (snapshot == null && busy)
                         _waiting()
                       else ...[
-                        if (view.failed)
+                        if (view.readFailed)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: Text(
@@ -489,9 +525,13 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
           if (_dirty)
             ExecHangarSaveBar(
               busy: busy || snapshot == null,
-              conflict: snapshot?.revision != _draftRevision,
+              conflict: _draftConflict,
+              saveFailure: view.saveFailure,
               onSave: _save,
-              onReset: () => setState(_resetDraft),
+              onReset: () {
+                _controller!.clearSaveFeedback();
+                setState(_resetDraft);
+              },
             ),
         ],
       ),
@@ -504,7 +544,7 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
           ? (snapshot == null
                 ? LoadingContentStatus.waiting
                 : LoadingContentStatus.partial)
-          : view.failed
+          : view.readFailed
           ? (snapshot == null
                 ? LoadingContentStatus.failed
                 : LoadingContentStatus.partial)
@@ -538,7 +578,15 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
       snapshot: _snapshot,
       now: _snapshot?.now.add(_snapshotAge + _elapsed.elapsed),
       busy: busy,
+      commandError: switch (_controller?.value.monitorFailure) {
+        ExecHangarMonitorFailure.hostBusy => t('monitorHostBusy'),
+        ExecHangarMonitorFailure.unconfirmed => t('monitorCommandFailed'),
+        null => null,
+      },
       dirty: _dirty,
+      draftConflict: _draftConflict,
+      saveUnconfirmed:
+          _controller?.value.saveFailure == ExecHangarSaveFailure.unconfirmed,
       experience: widget.port is ExecHangarExperiencePort
           ? widget.port as ExecHangarExperiencePort
           : null,
@@ -556,7 +604,8 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
       ),
       canStart:
           _snapshot?.reliable == true &&
-          _snapshot!.revision == _draftRevision &&
+          _controller?.value.saveFailure != ExecHangarSaveFailure.unconfirmed &&
+          !_draftConflict &&
           (_draft.onOpen ||
               _draft.beforeOpen ||
               _draft.beforeClose ||
@@ -576,9 +625,13 @@ final class ExecHangarPageState extends State<ExecHangarPage> {
       showActions: !_dirty,
       busy: busy || _snapshot == null,
       dirty: _dirty,
-      conflict: _dirty && _snapshot?.revision != _draftRevision,
       onToggle: _toggle,
-      onEdited: () => setState(() => _dirty = true),
+      onEdited: () {
+        setState(() {
+          _editSequence++;
+          _dirty = true;
+        });
+      },
       onSave: _save,
       onReset: () => setState(_resetDraft),
       deliveryState: _snapshot?.deliveryState,

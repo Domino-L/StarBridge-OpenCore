@@ -19,6 +19,44 @@ final _skip = _path.isEmpty
     : false;
 
 void main() {
+  test('staged cached account reads update scopes in the same generation', () async {
+    final current = <String, Object?>{
+      'schemaVersion': 1,
+      'state': 'signedIn',
+      'authorizationUpgrade': {
+        'required': true,
+        'missing': ['profile.write'],
+      },
+    };
+    Map<String, Object?> reply(Map<String, Object?> payload) => {
+      'protocolVersion': 1,
+      'messageType': 'response',
+      'status': 'ok',
+      'accountContext': {
+        'environment': 'fixture',
+        'authority': 'fixture',
+        'subject': 'fixture',
+      },
+      'payload': payload,
+    };
+    final h = StagedProfileHost({
+      'current': reply(current),
+      'cached': reply({'schemaVersion': 1, 'source': 'unavailable'}),
+    });
+    addTearDown(h.close);
+
+    await h.module.initialize();
+    final generation = h.module.projection.value.generation;
+    expect(h.module.projection.value.isSignedIn, isTrue);
+    expect(h.module.projection.value.missingAuthorizationScopes, ['profile.write']);
+
+    current.remove('authorizationUpgrade');
+    await h.module.refresh();
+    expect(h.module.projection.value.generation, generation);
+    expect(h.module.projection.value.isSignedIn, isTrue);
+    expect(h.module.projection.value.needsAuthorizationUpgrade, isFalse);
+  });
+
   test('cached optional observation metadata cannot advance the real synchronization time', () async {
     final h = await StagedProfileHost.create();
     addTearDown(h.close);

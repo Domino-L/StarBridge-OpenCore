@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -111,6 +112,7 @@ final class KeyBindingsLower extends StatelessWidget {
             ].join('\n'),
             key: const Key('key-bindings-file'),
             style: secondary.copyWith(fontSize: 12),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ],
       ],
@@ -216,9 +218,10 @@ final class KeyBindingsLower extends StatelessWidget {
           onHeight: onToolbarHeight ?? (_) {},
           child: Row(
             children: [
-              TextButton(
-                key: const Key('key-bindings-help'),
-                onPressed: onHelp,
+              StarBridgeActionButton(
+                kind: StarBridgeActionKind.quiet,
+                controlKey: const Key('key-bindings-help'),
+                onActivate: (_) => onHelp(),
                 child: Text(t(helpOpen ? 'help.hide' : 'help.show')),
               ),
               const SizedBox(width: 8),
@@ -231,6 +234,7 @@ final class KeyBindingsLower extends StatelessWidget {
                     controller: search,
                     onChanged: (_) => onSearch(),
                     decoration: InputDecoration(labelText: t('search')),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 ),
               ),

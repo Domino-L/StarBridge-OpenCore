@@ -1,3 +1,4 @@
+using StarBridge.HostRuntime.Records;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,7 +8,10 @@ namespace StarBridge.HostRuntime.Presence;
 
 public record GameplayHistoryPreview(long Seconds, int Sessions, int IncompleteSessions, int SkippedFiles);
 public sealed record GameplayHistoryProgress(string Phase, int ProcessedFiles, int TotalFiles,
-    long ReadBytes, long TotalBytes);
+    long ReadBytes, long TotalBytes)
+{
+    internal int DetailedFilesSkipped { get; init; }
+}
 
 /// <summary>
 /// Read-only preview of top-level logbackups/*.log beside a local Game.log.
@@ -55,6 +59,13 @@ public static partial class GameplayHistoryScanner
         Action<GameplayHistoryProgress>? progress = null) =>
         ScanWithProgress(gameLogPath, verifiedHandle, cutoff, cancellation, TimeProvider.System, progress);
 
+    // Same verified first/last timestamps and cutoff as the cumulative preview.
+    // The archive name and exact times are transient inputs to the local recorder.
+    internal static void ScanIntervals(string path, string handle, DateTimeOffset cutoff, CancellationToken token,
+        Action<GameplayHistoryProgress> progress, Action<string, DateTimeOffset, DateTimeOffset> interval,
+        TimeZoneInfo? zone = null, Action<IReadOnlyList<GameplayRecordChange>>? detailed = null) =>
+        ScanWithProgress(path, handle, cutoff, token, TimeProvider.System, progress, interval, zone, detailed);
+
     // Instance clock seam keeps progress/cancellation tests deterministic without global state.
     private static GameplayHistoryPreview ScanCore(string gameLogPath, string verifiedHandle,
         DateTimeOffset cutoff, CancellationToken cancellation, TimeProvider clock) =>
@@ -62,7 +73,8 @@ public static partial class GameplayHistoryScanner
 
     private static GameplayHistoryPreview ScanWithProgress(string gameLogPath, string verifiedHandle,
         DateTimeOffset cutoff, CancellationToken cancellation, TimeProvider clock,
-        Action<GameplayHistoryProgress>? progress)
+        Action<GameplayHistoryProgress>? progress, Action<string, DateTimeOffset, DateTimeOffset>? observe = null,
+        TimeZoneInfo? zone = null, Action<IReadOnlyList<GameplayRecordChange>>? detailed = null)
     {
         var budget = new ScanBudget(clock, cancellation, progress);
         budget.Check();
@@ -101,8 +113,18 @@ public static partial class GameplayHistoryScanner
                     budget.FileFinished();
                     continue;
                 }
-                budget.FileFinished();
+                var sharingConflict = false;
+                if (interval is not null && zone is not null && detailed is not null)
+                {
+                    try { ReadDetailedArchive(file.Path, file.Length, handle, cutoff, now, zone, budget, block, ref line, detailed); }
+                    catch (WriteSharingConflict) { sharingConflict = true; }
+                    catch (Exception e) when (ReadError(e) || e is GameplayTimeException or RegexMatchTimeoutException or
+                        InvalidOperationException or ArgumentException) { /* W1 keeps its own interval. */ }
+                }
+                budget.FileFinished(sharingConflict);
+                if (sharingConflict) skipped++;
                 if (interval is null) { skipped++; continue; }
+                observe?.Invoke(file.Path, interval.Start, interval.End);
                 var key = (interval.Start, interval.End);
                 if (intervals.TryGetValue(key, out var previous))
                     interval = interval with { CleanExit = previous.CleanExit && interval.CleanExit };
@@ -153,32 +175,37 @@ public static partial class GameplayHistoryScanner
         using var fileHandle = OpenChecked(path, directory: false, readContent: true);
         using var stream = new FileStream(fileHandle, FileAccess.Read, block.Length);
         CheckTree(path, directory: false, budget);
+        ReadLines(stream, expectedLength, budget, block, ref line, consume, reportBytes: true);
+        CheckTree(path, directory: false, budget);
+    }
+
+    private static void ReadLines(FileStream stream, long expectedLength, ScanBudget budget, byte[] block, ref byte[] line,
+        Action<string>? consume, bool reportBytes, PositionedLine? positioned = null, bool finalLine = true)
+    {
         var length = stream.Length;
         if (length != expectedLength) throw new IOException();
 
         var used = 0;
-        var firstLine = true;
         var afterCr = false;
         var remaining = length;
+        long lineStart = 0;
         while (remaining > 0)
         {
             budget.Check();
             var read = stream.Read(block, 0, (int)Math.Min(remaining, block.Length));
             if (read == 0) throw new IOException(); // Truncated during the snapshot.
             remaining -= read;
-            budget.Read(read);
+            if (reportBytes) budget.Read(read);
             for (var i = 0; i < read; i++)
             {
                 var value = block[i];
-                if (afterCr && value == (byte)'\n') { afterCr = false; continue; }
-                afterCr = false;
-                if (value is (byte)'\r' or (byte)'\n')
+                if (GameplayLogLine.SkipLfAfterCr(value, ref afterCr)) { lineStart++; continue; }
+                if (GameplayLogLine.IsEnd(value))
                 {
                     budget.Check();
-                    ConsumeLine(consume, line.AsSpan(0, used), firstLine);
-                    firstLine = false;
+                    ConsumeLine(consume, line.AsSpan(0, used), positioned, lineStart);
+                    lineStart = length - remaining - read + i + 1;
                     used = 0;
-                    afterCr = value == (byte)'\r';
                 }
                 else
                 {
@@ -189,21 +216,23 @@ public static partial class GameplayHistoryScanner
                 }
             }
         }
-        if (used > 0)
+        if (used > 0 && finalLine)
         {
             budget.Check();
-            ConsumeLine(consume, line.AsSpan(0, used), firstLine);
+            ConsumeLine(consume, line.AsSpan(0, used), positioned, lineStart);
         }
         budget.Check();
         // Appends after the initial length are intentionally not followed.
         if (stream.Length < length) throw new IOException();
-        CheckTree(path, directory: false, budget);
     }
 
-    private static void ConsumeLine(Action<string> consume, ReadOnlySpan<byte> bytes, bool firstLine)
+    private delegate void PositionedLine(ReadOnlySpan<byte> bytes, long start);
+
+    private static void ConsumeLine(Action<string>? consume, ReadOnlySpan<byte> bytes, PositionedLine? positioned, long lineStart)
     {
-        if (firstLine && bytes.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
-        consume(Utf8.GetString(bytes));
+        var content = GameplayLogLine.Content(bytes, lineStart);
+        if (consume is not null) consume(Utf8.GetString(content));
+        positioned?.Invoke(bytes, lineStart);
     }
 
     private sealed class Session(string handle, DateTimeOffset cutoff, DateTimeOffset now)
@@ -332,8 +361,11 @@ public static partial class GameplayHistoryScanner
             progress?.Invoke(value);
         }
         internal void Read(int bytes) => Report(_value with { ReadBytes = _value.ReadBytes + bytes });
-        internal void FileFinished() => Report(_value with { ProcessedFiles = _value.ProcessedFiles + 1 }, force: true);
-        internal void Complete() => Report(_value with { Phase = "complete" }, force: true);
+        internal void FileFinished(bool detailedSkipped = false) => Report(detailedSkipped
+            ? _value with { DetailedFilesSkipped = _value.DetailedFilesSkipped + 1 }
+            : _value with { ProcessedFiles = _value.ProcessedFiles + 1 }, force: true);
+        internal void Complete() => Report(_value with
+            { Phase = _value.DetailedFilesSkipped == 0 ? "complete" : "partial" }, force: true);
     }
 
     private sealed record Interval(DateTimeOffset Start, DateTimeOffset End, bool CleanExit);

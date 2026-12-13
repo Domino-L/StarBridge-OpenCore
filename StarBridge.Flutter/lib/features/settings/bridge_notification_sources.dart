@@ -242,6 +242,12 @@ class BridgeNotificationSources implements OrganizationNotificationSourcesPort {
           NotificationSourceKind.directMessages,
           'directMessageMode',
         ),
+        // D389: SCM Core group invitations have their own mode.
+        if (body.containsKey('groupMode'))
+          ('groups', NotificationSourceKind.room, 'groupMode'),
+        // D413: SCM Core group and room chat messages (default on).
+        if (body.containsKey('spaceMessageMode'))
+          ('spaceMessages', NotificationSourceKind.room, 'spaceMessageMode'),
       ])
         NotificationSourceRule(
           sourceRef: entry.$1,

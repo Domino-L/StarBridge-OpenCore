@@ -18,7 +18,8 @@ internal sealed record ContractStageRule(string[] TravelTexts, ContractRequiredS
 }
 
 internal sealed class ContractRunTracker(ContractAchievementStore store, Func<string?, ContractStageRule?>? rules = null,
-    ContractRecordStore? records = null, LocalContractHistory? history = null)
+    ContractRecordStore? records = null, LocalContractHistory? history = null,
+    Action<ContractObservation>? liveCompletion = null)
 {
     private readonly Func<string?, ContractStageRule?> _rules = rules ?? ContractStageRule.For;
     private readonly Guid _readingPeriod = Guid.NewGuid();
@@ -54,6 +55,7 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
         using var lease = store.Open(owner);
         var state = lease.Read(); var runs = state.Runs.ToDictionary(r => r.MissionId);
         var broken = _broken.Contains(owner); var changed = false; var queued = false;
+        List<ContractObservation>? liveCompletions = null;
         if (broken)
             foreach (var (id, run) in runs.ToArray())
                 if (run.AcceptedAt is not null && run.Outcome is null && !run.Gap)
@@ -142,10 +144,19 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
                     IdentityGateJournal.Changed("contract-records", $"code=write exception={IdentityGateJournal.Type(error)}");
                 }
                 runs[data.MissionId] = next; changed = true; queued |= next.Pending is not null;
+                if (live && liveCompletion is not null && next.Pending is { } completion)
+                    (liveCompletions ??= []).Add(completion);
             }
         }
         if (changed) lease.Save(new(runs.Values.ToArray()), current);
         if (current()) _broken.Remove(owner);
+        if (liveCompletions is not null)
+            foreach (var completion in liveCompletions)
+            {
+                if (!current()) break;
+                if (runs[completion.MissionId].Pending == completion)
+                    liveCompletion?.Invoke(completion);
+            }
         return queued;
     }
 
@@ -168,6 +179,9 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
     }
     private Run Objective(Run run, ContractLogEvidence data, DateTimeOffset at)
     {
+        if (data.State == "COMPLETED" && data.Text is { } text &&
+            ContractAchievementPolicy.IsHyperionArrival(text) && run.HyperionArrival is null)
+            run = run with { HyperionArrival = at };
         if (data.ObjectiveId is null) return run;
         var goals = (run.Objectives ?? []).ToDictionary(o => o.Id);
         var goal = goals.GetValueOrDefault(data.ObjectiveId) ?? new(data.ObjectiveId, at, false, false, null);
@@ -193,9 +207,12 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
         var complete = run.ReadingPeriod == _readingPeriod && !run.Gap && goals.Any(o => o.Created) &&
             required.All(stage => goals.Any(o => o.Text is not null && stage.Texts.Contains(o.Text, StringComparer.OrdinalIgnoreCase) &&
                 o.Created && (!stage.RequireCompleted || o.CompletedAt is not null)));
+        // Gauntlet has no arrival milestone. Objective states do not gate the award.
+        var arrivedAt = ContractAchievementPolicy.GauntletAward(run.Contract) is not null ? null :
+            ContractAchievementPolicy.IsHyperion(run.Contract) ? run.HyperionArrival : run.ArrivedAt;
         var observation = new ContractObservation(1, run.HandleHash, run.MissionId,
             ContractObservation.IsValidContract(run.Contract) ? run.Contract! : "unknown", run.DefinitionId,
-            "completed", run.Owner, complete, run.Deaths, run.AcceptedAt!.Value, run.ArrivedAt, at);
+            "completed", run.Owner, complete, run.Deaths, run.AcceptedAt!.Value, arrivedAt, at);
         return observation.IsValid ? next with { Pending = observation } : next;
     }
 }

@@ -4,7 +4,9 @@ namespace StarBridge.HostRuntime.Chat;
 
 internal static class ChatHistoryArchive
 {
-    private static readonly LocalChatHistory Store = new();
+    // Resolve the data root per call: a store pinned at first use keeps a root that may later change
+    // (tests swap prepared roots). LocalChatHistory shares its gate statically, so this is cheap.
+    private static LocalChatHistory Store => new();
     internal static async Task<object> Read(string account, string key, string operation, bool neutralNames = false)
     {
         if (operation is not ("read" or "clear")) throw new InvalidDataException();

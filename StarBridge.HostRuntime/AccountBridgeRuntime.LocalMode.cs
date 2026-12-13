@@ -46,7 +46,9 @@ public sealed partial class AccountBridgeRuntime
     private Task RetireBusinessBackgroundForLocalMode()
     {
         if (_localBackgroundRetirement is not null) return _localBackgroundRetirement;
+        _localRecords?.Stop();
         _localBusinessRetired = true;
+        RecheckConnectedActivityPreferences();
         return _localBackgroundRetirement = DrainBackgroundConfigurationAsync();
     }
 

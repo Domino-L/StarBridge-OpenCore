@@ -1,9 +1,12 @@
+import 'marketplace_control_label.dart';
 import 'marketplace_listing_components.dart';
 import 'marketplace_numbers.dart';
 import 'marketplace_time.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import 'marketplace_listing_copy.dart';
+import 'marketplace_copy.dart' show marketText;
 import 'marketplace_listing_errors.dart';
+import 'marketplace_read_feedback.dart';
 import 'marketplace_recovery.dart';
 import 'marketplace_listing_editor.dart';
 import 'marketplace_listing_duplicate.dart';
@@ -13,9 +16,13 @@ export 'marketplace_listing_publish.dart' show ListingPublishDialog;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_change_text.dart';
 import 'marketplace_activity_rail.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_context_region.dart';
 import '../../design_system/interaction/starbridge_menu_anchor.dart';
+import 'marketplace_context_menus.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_native_icon_action.dart';
 
@@ -67,14 +74,18 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
   @override
   void initState() {
     super.initState();
-    c.refresh();
+    // Both reads can synchronously notify the hall that owns this controller.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(c.prepared ? c.loadRemaining() : c.refresh());
+    });
   }
 
   @override
   String name(MarketRow r) =>
       r['name'] as String? ?? listingText(context, '名称待更新');
   Future<void> publish([MarketRow? row]) async {
-    if (c.pending || c.writeUncertain || row != null && !listingCanCopy(row, c.fullOrders)) return;
+    if (c.pending || row != null && !listingCanCopy(row, c.fullOrders)) return;
     final generation = c.fullOrders?.port.generation;
     final draft = row == null ? ListingDraft() : await duplicateListing(row, c.fullOrders);
     if (!mounted || generation != c.fullOrders?.port.generation) return;
@@ -98,6 +109,13 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
       final list = c.rows
           .where((r) => side == 'all' || r['side'] == side)
           .toList();
+      final selectable = list.where((row) => row['pendingCreate'] != true);
+      final canShowCopy = !c.rows.any((r) => selected.contains(r['id']) && marketIsChecklist(r));
+      final failures = c.readFailures;
+      final showingListingReadFailure = c.showingListingReadFailure;
+      final listingsFailed = failures.containsKey(ListingReadSection.listings);
+      final loading = c.loading || !c.prepared && c.error == null &&
+          !listingsFailed;
       final sideFilter = ListingSegments<String>(
         selected: side,
         onSelected: (v) {
@@ -113,7 +131,7 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
       );
       final publishButton = FilledButton.icon(
         style: tradePrimaryStyle(context),
-        onPressed: (c.pending || c.writeUncertain) ? null : publish,
+        onPressed: (c.pending) ? null : publish,
         icon: const MarketplaceIcon(MarketplaceGlyph.add, size: 16),
         label: Text(listingText(context, '发布挂单')),
       );
@@ -182,13 +200,62 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
           ),
           const SizedBox(height: 12),
           ],
-          if (c.error != null) MarketNotice(listingErrorText(context, c.errorCode, c.error!), retry: c.refresh),
-          if (marketplaceNeedsLogin(c.errorCode)) MarketplaceAuthNotice(c.errorCode, login: c.login),
-          if (c.writeUncertain) Text(recoveryText(context, '请先刷新核对上次操作结果，再编辑或发布挂单')),
-          if (c.writeUncertain) marketTextAction(key: const Key('market-listings-confirm-readback'),
-            onPressed: c.loading ? null : c.inspectUncertainWrite,
-            child: Text(listingText(context, '已核对，继续操作'))),
-          if (c.loading) const LinearProgressIndicator(),
+          if (c.publishSyncNotice || c.hasSyncingListing)
+            Row(children: [
+              Flexible(child: Text(marketText(
+                context, c.publishSyncNotice ? 'listingPublishSync' : 'listingIdSync',
+              ))),
+              marketTextAction(
+                onPressed: c.refreshPublishedListings,
+                child: Text(recoveryText(context, '再查一次')),
+              ),
+            ]),
+          if (c.error != null)
+            MarketNotice(
+              showingListingReadFailure
+                  ? marketReadFailureText(context, 'listings', c.errorCode)
+                  : listingErrorText(context, c.errorCode, c.error!),
+              retry: showingListingReadFailure
+                  ? () => c.refresh(section: ListingReadSection.listings)
+                  : c.refresh,
+              retryLabel: showingListingReadFailure ? listingText(context, 'retryListings') : null,
+              retryEnabled: !c.loading && (!showingListingReadFailure || !c.loadingMore),
+            ),
+          for (final section in failures.keys.where(
+            (section) => section != ListingReadSection.listings || !showingListingReadFailure,
+          ))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(marketReadFailureText(context, section.name, failures[section])),
+                marketTextAction(
+                onPressed: c.loading || (section == ListingReadSection.listings && c.loadingMore)
+                    ? null : () => c.refresh(section: section),
+                child: Text(listingText(context, switch (section) {
+                  ListingReadSection.listings => 'retryListings',
+                  ListingReadSection.profile => 'retryTradeProfile',
+                  ListingReadSection.timeZones => 'retryTimeZones',
+                  ListingReadSection.items => 'retryListingItems',
+                  ListingReadSection.locations => 'retryListingLocations',
+                })),
+              ),
+              ]),
+            ),
+          if ([
+            c.errorCode,
+            ...failures.values,
+          ].where(marketplaceNeedsLogin).firstOrNull case final code?)
+            MarketplaceAuthNotice(code, login: c.login),
+          for (final write in c.uncertainWrites)
+            MarketplacePendingActions(
+              label: [
+                write.before?['name'] ?? write.target ?? write.input['itemId'],
+                write.input['quantity'], write.input['price'],
+              ].nonNulls.join(' · '),
+              onCheck: c.loading || c.pending || c.inspectingWrite ? null : () => c.inspectUncertainWrite(write),
+              onAbandon: c.pending ? null : () => c.abandonUncertainWrite(write),
+            ),
+          if (loading) const LinearProgressIndicator(),
           if (selected.isNotEmpty && !manifests)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -201,67 +268,89 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                   ),
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    StarBridgeCheckboxTile(
-                      controlKey: const Key('market-listings-select-all'),
-                      label: listingText(context, '全选'),
-                      rowBuilder: (control) => control,
-                      visualDensity: VisualDensity.compact,
-                      compactTarget: true,
-                      value: list.isNotEmpty && list.every((r) => selected.contains(r['id'])),
-                      mixed: list.any((r) => selected.contains(r['id'])) &&
-                          !list.every((r) => selected.contains(r['id'])),
-                      onChanged: (c.pending || c.writeUncertain || !c.allListingsLoaded)
-                          ? null
-                          : (_) => setState(() {
-                              if (list.every((r) => selected.contains(r['id']))) {
-                                selected.removeAll(list.map((r) => r['id']));
-                              } else {
-                                selected.addAll(list.map((r) => r['id']));
-                              }
-                            }),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      listingText(context, 'selectedCount', {
-                        'n': '${selected.length}',
-                      }),
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    const Spacer(),
-                    ListingBatchButton(
-                      listingText(context, '上架'),
-                      MarketplaceGlyph.visible,
-                      (c.pending || c.writeUncertain) ? null : () => batch(true),
-                    ),
-                    ListingBatchButton(
-                      listingText(context, '下架'),
-                      MarketplaceGlyph.hidden,
-                      (c.pending || c.writeUncertain) ? null : () => batch(false),
-                    ),
-                    if (!c.rows.any((r) => selected.contains(r['id']) && marketIsChecklist(r))) ListingBatchButton(
-                      listingText(context, '复制为新挂单'),
-                      MarketplaceGlyph.copy,
-                      (c.pending || c.writeUncertain) || selected.length != 1
-                          ? null
-                          : () => publish(
-                              c.rows.firstWhere(
-                                (r) => selected.contains(r['id']),
-                              ),
-                            ),
-                    ),
-                    marketTextAction(
-                      key: const Key('market-listings-clear-selection'),
-                      onPressed: (c.pending || c.writeUncertain)
-                          ? null
-                          : () => setState(selected.clear),
-                      child: Text(
-                        listingText(context, '取消选择'),
-                        style: TextStyle(
-                          color: context.tokens.colors.textSecondary,
+                    Row(
+                      children: [
+                        StarBridgeCheckboxTile(
+                          controlKey: const Key('market-listings-select-all'),
+                          label: listingText(context, '全选'),
+                          rowBuilder: (control) => control,
+                          visualDensity: VisualDensity.compact,
+                          compactTarget: true,
+                          value: selectable.isNotEmpty && selectable.every((r) => selected.contains(r['id'])),
+                          mixed: selectable.any((r) => selected.contains(r['id'])) &&
+                              !selectable.every((r) => selected.contains(r['id'])),
+                          onChanged: (c.pending || !c.allListingsLoaded)
+                              ? null
+                              : (_) => setState(() {
+                                  if (selectable.every((r) => selected.contains(r['id']))) {
+                                    selected.removeAll(selectable.map((r) => r['id']));
+                                  } else {
+                                    selected.addAll(selectable.map((r) => r['id']));
+                                  }
+                                }),
                         ),
-                      ),
+                        const SizedBox(width: 6),
+                        Text(
+                          listingText(context, 'selectedCount', {
+                            'n': '${selected.length}',
+                          }),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        // Keep explanations in the free space, preserving all control bounds.
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              MarketControlLabel(
+                                c.pending ? listingText(context, 'batchProcessing') : '',
+                                reserve: [listingText(context, 'batchProcessing')],
+                              ),
+                              if (canShowCopy)
+                                MarketControlLabel(
+                                  selected.length != 1 ? listingText(context, 'copyOneListing') : '',
+                                  reserve: [listingText(context, 'copyOneListing')],
+                                ),
+                            ],
+                          ),
+                        ),
+                        ListingBatchButton(
+                          listingText(context, '上架'),
+                          MarketplaceGlyph.visible,
+                          (c.pending) ? null : () => batch(true),
+                        ),
+                        ListingBatchButton(
+                          listingText(context, '下架'),
+                          MarketplaceGlyph.hidden,
+                          (c.pending) ? null : () => batch(false),
+                        ),
+                        if (canShowCopy) ListingBatchButton(
+                          listingText(context, '复制为新挂单'),
+                          MarketplaceGlyph.copy,
+                          (c.pending) || selected.length != 1
+                              ? null
+                              : () => publish(
+                                  c.rows.firstWhere(
+                                    (r) => selected.contains(r['id']),
+                                  ),
+                                ),
+                        ),
+                        marketTextAction(
+                          key: const Key('market-listings-clear-selection'),
+                          onPressed: (c.pending)
+                              ? null
+                              : () => setState(selected.clear),
+                          child: Text(
+                            listingText(context, '取消选择'),
+                            style: TextStyle(
+                              color: context.tokens.colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -270,7 +359,7 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
           Expanded(
             child: manifests
                 ? c.manifests.isEmpty
-                    ? Center(child: Text(listingText(context, c.loading ? '正在读取清单…' : '还没有清单，请先在 SCM 创建')))
+                    ? Center(child: Text(listingText(context, loading ? '正在读取清单…' : '还没有清单，请先在 SCM 创建')))
                     : GridView.builder(
                     gridDelegate:
                         const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -349,7 +438,7 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                       fontWeight: FontWeight.w600,
                                     ),
                               ),
-                              onPressed: (c.pending || c.writeUncertain) ? null : () {
+                              onPressed: (c.pending) ? null : () {
                                 // Made once: the route may rebuild its builder.
                                 final draft = ListingDraft(
                                   manifestId: r['id'],
@@ -372,11 +461,18 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                       );
                     },
                   )
-                : c.rows.isEmpty && !c.loading && c.error == null
+                : MarketMotionCollection<MarketRow>(
+                  rows: list,
+                  identity: (row) => row['id']!,
+                  replaces: (row) => row['replaces'],
+                  enterOnReplace: (row) => row['claimedPublish'] == true,
+          pending: (row) => row['pending'] == true,
+                  quiet: c.quietBatch,
+                  builder: (context, shown, motion) => shown.isEmpty && c.rows.isEmpty && !loading && c.error == null
                 ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Text(listingText(context, '还没有挂单，发布一条试试吧。')),
                     const SizedBox(height: 12),
-                    FilledButton(onPressed: (c.pending || c.writeUncertain) ? null : publish,
+                    FilledButton(onPressed: (c.pending) ? null : publish,
                       child: Text(listingText(context, '发布挂单'))),
                   ]))
                 : MarketSurface(
@@ -385,13 +481,17 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                       builder: (context, box) {
                         final narrow = box.maxWidth < 850;
                         return ListView.separated(
-                          itemCount: list.length + 2,
+                          itemCount: shown.length + 2,
+                          findItemIndexCallback: (key) {
+                            final index = motion.index(key, shown);
+                            return index == null ? null : index + 1;
+                          },
                           separatorBuilder: (_, _) =>
                               Divider(height: 1, color: marketLine(context)),
                           itemBuilder: (context, i) {
                             if (i == 0) return ListingListHeader(narrow: narrow);
                             i -= 1;
-                            if (i == list.length) {
+                            if (i == shown.length) {
                               return Padding(
                                 padding: const EdgeInsets.all(20),
                                 child: Text(
@@ -402,8 +502,8 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                 ),
                               );
                             }
-                            final r = list[i],
-                                on = selected.contains(list[i]['id']);
+                            final r = shown[i],
+                                on = selected.contains(shown[i]['id']);
                             final best = c.listingBestPrice(r),
                                 price = marketNumber(r['price']);
                             final optimal =
@@ -412,7 +512,26 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                 (r['side'] == 'buy'
                                     ? price >= best
                                     : price <= best);
-                            return Container(
+                            // Right-click: the same actions as "⋯" plus 编辑
+                            // (context menu step 4).
+                            return motion.wrap(r, StarBridgeContextMenu(
+      mergeSemantics: false,
+                              semanticLabel: marketText(context, 'menuListing'),
+                              entries: marketMyListingMenu(
+                                context,
+                                r,
+                                busy: c.pending,
+                                edit: () => editListing(context, c, r),
+                                copyAsNew: listingCanCopy(r, c.fullOrders)
+                                    ? () => publish(r)
+                                    : null,
+                                toggleVisible: () => c.write('visibility', {
+                                  'id': r['id'],
+                                  'visible': r['visible'] != true,
+                                }),
+                                delete: () => confirmDeleteListing(context, c, r),
+                              ),
+                              child: Container(
                               decoration: BoxDecoration(
                                 color: on
                                     ? context.tokens.colors.accent.withValues(
@@ -439,7 +558,7 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                     label: name(r),
                                     rowBuilder: (control) => control,
                                     value: on,
-                                    onChanged: (c.pending || c.writeUncertain)
+                                    onChanged: (c.pending)
                                         ? null
                                         : (v) => setState(() {
                                             v
@@ -533,7 +652,7 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                                   : narrow
                                                   ? null
                                                   : '${r['side'] == 'buy' ? listingText(context, '最高收购') : listingText(context, '最低卖价')} ${marketMoney(best)} · ',
-                                              onEdit: (c.pending || c.writeUncertain)
+                                              onEdit: (c.pending)
                                                   ? null
                                                   : () => editListing(
                                                       context,
@@ -547,8 +666,8 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                   ),
                                   SizedBox(
                                     width: 40,
-                                    child: Text(
-                                      '${r['quantity'] ?? listingText(context, '待更新')}',
+                                    child: MarketChangeText(
+                                      '${r['quantity'] ?? listingText(context, '待更新')}', numeric: true,
                                       textAlign: TextAlign.right,
                                     ),
                                   ),
@@ -584,7 +703,7 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                   StarBridgeNativeIconAction(
                                     controlKey: ValueKey(('market-listing-edit', r['id'])),
                                     label: listingText(context, '编辑'),
-                                    onActivate: (c.pending || c.writeUncertain)
+                                    onActivate: (c.pending)
                                         ? null
                                         : (_) => editListing(context, c, r),
                                     icon: const MarketplaceIcon(
@@ -595,10 +714,12 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                   Semantics(container: true, child: StarBridgeMenuAnchor(
                                     semanticLabel: listingText(context, '更多'),
                                     consumeOutsideTaps: true,
-                                    enabled: !(c.pending || c.writeUncertain),
+                                    enabled: !(c.pending),
                                     entries: [
-                                      for (final (id, label, run) in [
-                                        if (listingCanCopy(r, c.fullOrders)) ('copy', listingText(context, '复制为新挂单'), () => publish(r)),
+                                      // 删除 on every listing, shown or hidden (user 11-22 甲);
+                                      // greyed with its reason while a trade is in progress.
+                                      for (final (id, label, run, reason) in [
+                                        if (listingCanCopy(r, c.fullOrders)) ('copy', listingText(context, '复制为新挂单'), () => publish(r), null),
                                         (
                                           'visibility',
                                           r['visible'] == true
@@ -608,13 +729,22 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                             'id': r['id'],
                                             'visible': r['visible'] != true,
                                           }),
+                                          null,
+                                        ),
+                                        (
+                                          'delete',
+                                          listingText(context, '删除'),
+                                          () => confirmDeleteListing(context, c, r),
+                                          r['hasOngoingTransactions'] == true
+                                              ? listingText(context, '有进行中的交易')
+                                              : null,
                                         ),
                                       ])
                                         StarBridgeMenuEntry(
                                           id: ('market-listing-$id', r['id']),
                                           controlKey: ValueKey(('market-listing-$id', r['id'])),
-                                          label: label,
-                                          onActivate: (c.pending || c.writeUncertain) ? null : (source) => unawaited(
+                                          label: reason == null ? label : listingText(context, 'deleteOngoingLabel'),
+                                          onActivate: (c.pending || reason != null) ? null : (source) => unawaited(
                                             runStarBridgeActivation<void>(source, () async => run()),
                                           ),
                                           // Native PopupMenuItem: 112 x 48 with 12 inset.
@@ -623,8 +753,24 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                             height: 48,
                                             child: Align(
                                               alignment: Alignment.centerLeft,
-                                              child: Text(label,
-                                                style: Theme.of(context).textTheme.labelLarge),
+                                              child: reason == null
+                                                  ? Text(label,
+                                                      style: Theme.of(context).textTheme.labelLarge)
+                                                  : Column(
+                                                      mainAxisSize: MainAxisSize.min,
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        Text(label,
+                                                            style: Theme.of(context).textTheme.labelLarge),
+                                                        Text(reason,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 11,
+                                                              color: context.tokens.colors.textSecondary,
+                                                            )),
+                                                      ],
+                                                    ),
                                             ),
                                           ),
                                         ),
@@ -634,22 +780,21 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
                                           key: ValueKey(('market-listing-more', r['id'])),
                                           label: listingText(context, '更多'),
                                           focusNode: focus,
-                                          onActivate: (c.pending || c.writeUncertain) ? null : toggle,
+                                          onActivate: (c.pending) ? null : toggle,
                                           icon: MarketplaceIcon(MarketplaceGlyph.more),
                                         ),
                                   )),
                                 ],
                               ),
-                            );
+                            )));
                           },
                         );
                       },
                     ),
-                  ),
+                  )),
           ),
         ],
       );
     },
   );
 }
-

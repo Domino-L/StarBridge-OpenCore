@@ -6,31 +6,80 @@ import '../communities/bridge_communities_test.dart' show CommunityHarness;
 
 import 'package:starbridge_flutter/features/official_fleet/bridge_official_fleet_governance.dart';
 
-import 'package:starbridge_flutter/features/common/organization_communication_port.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
 import 'package:starbridge_flutter/features/communities/community_ships_panel.dart';
-import 'package:starbridge_flutter/features/communities/community_ships_port.dart';
-
-import '../communities/community_ships_test.dart' show shipRow;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+
+import '../../support/text_fit_assertions.dart';
+
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_overview_models.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_overview_module.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_overview_section.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
-import 'package:starbridge_flutter/app/composition/app_composition.dart';
-import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_members_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_overview_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_models.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_models.dart';
-import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_port.dart';
-import 'package:starbridge_flutter/features/official_fleet/official_fleet_overview_port.dart';
 import 'package:starbridge_flutter/features/official_fleet/unavailable_official_fleet_members_adapter.dart';
-import 'package:starbridge_flutter/features/official_fleet/unavailable_official_fleet_overview_adapter.dart';
-import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
+
+import 'official_fleet_page_test_support.dart';
 
 void main() {
+  for (final long in [true, false]) {
+    testWidgets('舰队概览公告正文 long=$long', (tester) async {
+      final body = long ? textFitVeryLongBody : textFitShortBody;
+      final module = createOfficialFleetOverviewModule(
+        InMemoryOfficialFleetOverviewAdapter(
+          snapshot: OfficialFleetOverviewSnapshot.available(
+            announcement: OfficialFleetOverviewAnnouncement(
+              id: 'text-fit',
+              title: '公告',
+              summary: body,
+              authorLabel: '协调组',
+              publishedAtUtc: DateTime.utc(2026),
+              unread: true,
+            ),
+            metrics: const OfficialFleetOverviewMetrics(
+              officialMemberCount: 2,
+              visibleOnlineCount: 1,
+              visibleInGameCount: 0,
+              sharedRequestableShipCount: 0,
+            ),
+            tasks: const [],
+            observedAtUtc: DateTime.utc(2026),
+          ),
+        ),
+      );
+      addTearDown(module.dispose);
+      await tester.pumpWidget(
+        textFitApp(
+          SingleChildScrollView(
+            child: SizedBox(
+              width: 600,
+              child: OfficialFleetOverviewSection(
+                sourceRef: 'text-fit',
+                module: module,
+                onOpenSection: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await expectTextFitBody(
+        tester,
+        body,
+        collapsedLines: 3,
+        long: long,
+        roomy: true,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final oldHost in [false, true]) {
     testWidgets(
@@ -45,7 +94,7 @@ void main() {
           },
         );
         addTearDown(host.close);
-        await _pumpFleetShell(
+        await pumpFleetShell(
           tester,
           configure: (composition) =>
               composition.officialFleet.communication.configureGovernance(
@@ -69,7 +118,7 @@ void main() {
         );
         if (!oldHost) {
           expect(
-            find.byKey(const Key('governance-root-provider')),
+            find.byKey(const Key('governance-group-management')),
             findsOneWidget,
           );
         }
@@ -95,7 +144,7 @@ void main() {
       final port = FixtureManagementPort()
         ..managementAvailable = false
         ..pending = hostWire('lost-ack-02-pending-response');
-      await _pumpFleetShell(
+      await pumpFleetShell(
         tester,
         fleet: InMemoryOfficialFleetAdapter(
           initial: OfficialFleetSnapshot.notMember(
@@ -127,7 +176,7 @@ void main() {
   testWidgets('signed-out fleet identifies the SCM account source', (
     tester,
   ) async {
-    await _pumpFleetShell(tester, signedIn: false);
+    await pumpFleetShell(tester, signedIn: false);
     await tester.tap(find.byKey(const ValueKey('/fleet')));
     await tester.pumpAndSettle();
 
@@ -160,7 +209,7 @@ void main() {
           starBridgeConnected: true,
         ),
       );
-      await _pumpFleetShell(
+      await pumpFleetShell(
         tester,
         members: InMemoryOfficialFleetMembersAdapter(members),
         size: const Size(1000, 1000),
@@ -178,7 +227,7 @@ void main() {
       await tester.tap(next);
       await tester.pumpAndSettle();
       expect(find.text('第 2 / 2 页'), findsOneWidget);
-      final scroll = _memberScroll(tester);
+      final scroll = memberScroll(tester);
       expect(scroll.maxScrollExtent, greaterThan(460));
       scroll.jumpTo(460);
       await tester.pumpAndSettle();
@@ -188,7 +237,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('official-fleet-details-close')));
       await tester.pumpAndSettle();
-      expect(_memberScroll(tester).pixels, closeTo(originalOffset, 1));
+      expect(memberScroll(tester).pixels, closeTo(originalOffset, 1));
       final ships = find.byKey(const Key('official-fleet-tab-ships'));
       await tester.ensureVisible(ships);
       await tester.tap(ships);
@@ -198,7 +247,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(search).controller?.text, '测试成员');
       expect(find.text('第 2 / 2 页'), findsOneWidget);
-      expect(_memberScroll(tester).pixels, closeTo(originalOffset, 1));
+      expect(memberScroll(tester).pixels, closeTo(originalOffset, 1));
       expect(tester.takeException(), isNull);
     },
   );
@@ -206,8 +255,8 @@ void main() {
   testWidgets('failed search stays editable and can be retried or cleared', (
     tester,
   ) async {
-    final port = _FailingSearchPort();
-    await _pumpFleetShell(tester, members: port);
+    final port = FailingSearchPort();
+    await pumpFleetShell(tester, members: port);
     await tester.tap(find.byKey(const ValueKey('/fleet')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('official-fleet-tab-members')));
@@ -225,9 +274,14 @@ void main() {
     port.fail = false;
     await tester.ensureVisible(find.text('重试'));
     await tester.pumpAndSettle();
+    final readsBeforeRetry = port.queries.length;
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
-    expect(port.queries.last.search, 'temporary');
+    // D487 B: after retrying the search, refresh the unfiltered summary.
+    expect(port.queries.skip(readsBeforeRetry).map((query) => query.search), [
+      'temporary',
+      '',
+    ]);
     expect(find.textContaining('已注册成员 · 0'), findsOneWidget);
     expect(find.textContaining('已注册成员 · 0 / 0'), findsNothing);
     expect(
@@ -247,8 +301,8 @@ void main() {
   testWidgets(
     'invalid search stays local and clearing it restores normal input',
     (tester) async {
-      final port = _FailingSearchPort()..fail = false;
-      await _pumpFleetShell(tester, members: port);
+      final port = FailingSearchPort()..fail = false;
+      await pumpFleetShell(tester, members: port);
       await tester.tap(find.byKey(const ValueKey('/fleet')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('official-fleet-tab-members')));
@@ -286,7 +340,7 @@ void main() {
   testWidgets(
     'partial source does not claim complete roster or known pagination',
     (tester) async {
-      await _pumpFleetShell(tester, members: _PartialMembersPort());
+      await pumpFleetShell(tester, members: PartialMembersPort());
       await tester.tap(find.byKey(const ValueKey('/fleet')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('official-fleet-tab-members')));
@@ -318,7 +372,7 @@ void main() {
   testWidgets(
     'member query survives tab return and member names never open row details',
     (tester) async {
-      await _pumpFleetShell(tester, size: const Size(1000, 1000));
+      await pumpFleetShell(tester, size: const Size(1000, 1000));
       await tester.tap(find.byKey(const ValueKey('/fleet')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('official-fleet-tab-members')));
@@ -369,7 +423,7 @@ void main() {
       location: OfficialFleetMemberField(OfficialFleetMemberFieldState.unknown),
       starBridgeConnected: null,
     );
-    await _pumpFleetShell(
+    await pumpFleetShell(
       tester,
       size: const Size(1920, 1080),
       members: const InMemoryOfficialFleetMembersAdapter([member]),
@@ -398,7 +452,7 @@ void main() {
   testWidgets(
     'renders RSI membership via SCM without inventing StarBridge data',
     (tester) async {
-      await _pumpFleetShell(tester);
+      await pumpFleetShell(tester);
       await tester.tap(find.byKey(const ValueKey('/fleet')));
       await tester.pumpAndSettle();
 
@@ -469,7 +523,7 @@ void main() {
   testWidgets(
     'shared organization header keeps members as the default work surface',
     (tester) async {
-      await _pumpFleetShell(
+      await pumpFleetShell(
         tester,
         overview: InMemoryOfficialFleetOverviewAdapter.forReview(),
       );
@@ -506,7 +560,9 @@ void main() {
       for (final id in ['channel', 'broadcasts']) {
         expect(
           tester
-              .widget<GestureDetector>(find.byKey(Key('official-fleet-tab-$id')))
+              .widget<GestureDetector>(
+                find.byKey(Key('official-fleet-tab-$id')),
+              )
               .onTap,
           isNull,
         );
@@ -522,7 +578,7 @@ void main() {
   testWidgets('shared header expands and collapses at minimum width', (
     tester,
   ) async {
-    await _pumpFleetShell(
+    await pumpFleetShell(
       tester,
       size: const Size(760, 720),
       overview: InMemoryOfficialFleetOverviewAdapter.forReview(),
@@ -546,7 +602,7 @@ void main() {
   });
 
   testWidgets('shows an explicit no-membership state', (tester) async {
-    await _pumpFleetShell(
+    await pumpFleetShell(
       tester,
       fleet: InMemoryOfficialFleetAdapter(
         initial: OfficialFleetSnapshot.notMember(
@@ -566,7 +622,7 @@ void main() {
   testWidgets('keeps unconnected profile fields explicit in production state', (
     tester,
   ) async {
-    await _pumpFleetShell(
+    await pumpFleetShell(
       tester,
       fleet: InMemoryOfficialFleetAdapter(
         initial: OfficialFleetSnapshot.available(
@@ -604,7 +660,7 @@ void main() {
   testWidgets('profile preserves readable order at the minimum content width', (
     tester,
   ) async {
-    await _pumpFleetShell(tester, size: const Size(760, 720));
+    await pumpFleetShell(tester, size: const Size(760, 720));
     await tester.tap(find.byKey(const ValueKey('/fleet')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(
@@ -622,7 +678,7 @@ void main() {
   testWidgets('production member state never substitutes sample roster data', (
     tester,
   ) async {
-    await _pumpFleetShell(
+    await pumpFleetShell(
       tester,
       members: UnavailableOfficialFleetMembersAdapter(),
     );
@@ -642,7 +698,7 @@ void main() {
   testWidgets('member banners retain every field at the minimum width', (
     tester,
   ) async {
-    await _pumpFleetShell(tester, size: const Size(760, 720));
+    await pumpFleetShell(tester, size: const Size(760, 720));
     await tester.tap(find.byKey(const ValueKey('/fleet')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(
@@ -667,8 +723,8 @@ void main() {
   testWidgets('the ships tile shows the shared total from one read', (
     tester,
   ) async {
-    final port = _SharedShips();
-    await _pumpFleetShell(tester, sharedShips: port);
+    final port = SharedShips();
+    await pumpFleetShell(tester, sharedShips: port);
     await tester.tap(find.byKey(const ValueKey('/fleet')));
     await tester.pumpAndSettle();
     expect(find.text('共享 3 艘'), findsOneWidget);
@@ -681,8 +737,8 @@ void main() {
     testWidgets(
       'official ships reuse community fields at $width with actual verified workspace address',
       (tester) async {
-        final port = _SharedShips();
-        await _pumpFleetShell(
+        final port = SharedShips();
+        await pumpFleetShell(
           tester,
           size: Size(width, 1000),
           sharedShips: port,
@@ -719,7 +775,7 @@ void main() {
   testWidgets(
     'production unavailable adapter never substitutes old example ships',
     (tester) async {
-      await _pumpFleetShell(tester);
+      await pumpFleetShell(tester);
       await tester.tap(find.byKey(const ValueKey('/fleet')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('official-fleet-tab-ships')));
@@ -734,10 +790,10 @@ void main() {
   testWidgets(
     'all ship scrolling stays within the bounded shared Panel inside the fleet frame',
     (tester) async {
-      await _pumpFleetShell(
+      await pumpFleetShell(
         tester,
         size: const Size(1280, 1000),
-        sharedShips: _SharedShips(),
+        sharedShips: SharedShips(),
       );
       await tester.tap(find.byKey(const ValueKey('/fleet')));
       await tester.pumpAndSettle();
@@ -775,154 +831,4 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-}
-
-ScrollPosition _memberScroll(WidgetTester tester) {
-  final rows = find.byKey(const Key('official-fleet-members-rows'));
-  final vertical = find.byWidgetPredicate(
-    (widget) =>
-        widget is Scrollable &&
-        axisDirectionToAxis(widget.axisDirection) == Axis.vertical,
-  );
-  expect(
-    find.descendant(of: rows, matching: vertical),
-    findsNothing,
-    reason: 'Member rows must not create a nested scrolling viewport',
-  );
-  final owner = find.ancestor(of: rows, matching: vertical);
-  expect(owner, findsOneWidget);
-  return tester.state<ScrollableState>(owner).position;
-}
-
-Future<void> _pumpFleetShell(
-  WidgetTester tester, {
-  InMemoryOfficialFleetAdapter? fleet,
-  OfficialFleetMembersPort? members,
-  OfficialFleetOverviewPort? overview,
-  CommunityShipsPort? sharedShips,
-  Size size = const Size(1280, 800),
-  bool signedIn = true,
-  void Function(AppComposition)? configure,
-}) async {
-  tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = size;
-  addTearDown(tester.view.resetDevicePixelRatio);
-  addTearDown(tester.view.resetPhysicalSize);
-  final composition = AppComposition.forTest(
-    windowChrome: InMemoryWindowChrome(),
-    accountPort: InMemoryAccountAdapter.forReview(
-      signedIn ? AccountReviewState.signedIn : AccountReviewState.signedOut,
-    ),
-    officialFleetPort:
-        fleet ?? InMemoryOfficialFleetAdapter.forReview(signedIn: signedIn),
-    officialFleetMembersPort:
-        members ?? InMemoryOfficialFleetMembersAdapter.forReview(),
-    officialFleetOverviewPort:
-        overview ?? UnavailableOfficialFleetOverviewAdapter(),
-    officialFleetSharedShipsPort: sharedShips,
-    officialFleetCommunicationFactory: sharedShips == null
-        ? null
-        : (_) => _WorkspaceContext(),
-  );
-  configure?.call(composition);
-  await tester.pumpWidget(StarBridgeApp(composition: composition));
-  await tester.pumpAndSettle();
-}
-
-class _PartialMembersPort implements OfficialFleetMembersPort {
-  @override
-  Stream<void> get invalidations => const Stream.empty();
-  @override
-  Future<OfficialFleetMemberDirectorySnapshot> read(
-    OfficialFleetMemberDirectoryQuery query,
-  ) async => OfficialFleetMemberDirectorySnapshot.available(
-    query: query,
-    members: const [],
-    totalCount: null,
-    onlineCount: null,
-    inGameCount: null,
-    totalPages: null,
-    coverage: OfficialFleetRosterCoverage.scmRegisteredMembers,
-  );
-  @override
-  Future<void> close() async {}
-}
-
-class _FailingSearchPort implements OfficialFleetMembersPort {
-  bool fail = true;
-  final queries = <OfficialFleetMemberDirectoryQuery>[];
-  final delegate = InMemoryOfficialFleetMembersAdapter.forReview();
-  @override
-  Stream<void> get invalidations => const Stream.empty();
-  @override
-  Future<OfficialFleetMemberDirectorySnapshot> read(
-    OfficialFleetMemberDirectoryQuery query,
-  ) async {
-    queries.add(query);
-    if (fail && query.search == 'temporary') {
-      throw StateError('Transient source failure');
-    }
-    return delegate.read(query);
-  }
-
-  @override
-  Future<void> close() async {}
-}
-
-// Synthetic authorized public projection only, through the real production
-// shared port and parser. Never used by default production composition.
-class _SharedShips implements CommunityShipsPort {
-  final targets = <String>[];
-  @override
-  Stream<void> get invalidations => const Stream.empty();
-  @override
-  bool get shipsAvailable => true;
-  @override
-  Future<CommunityShipsPage> readShips(
-    String targetRef, {
-    int offset = 0,
-    String? revision,
-    CommunityShipQuery? query,
-  }) async {
-    targets.add(targetRef);
-    return CommunityShipsPage.parse({
-      'schemaVersion': 1,
-      'queryVersion': 2,
-      'query': query!.toPayload(),
-      'targetRef': targetRef,
-      'revision': 'b' * 64,
-      'offset': offset,
-      'next': null,
-      'totalCount': 3,
-      'matchedCount': 3,
-      'ships': [
-        for (var i = 1; i <= 3; i++)
-          {
-            ...shipRow(),
-            'shipRef': i.toRadixString(16).padLeft(32, '0'),
-            'displayName': 'Synthetic shared ship $i',
-            'ownerCallsign': 'Synthetic holder $i',
-            'ownerHasAvatar': false,
-            'hasCustomImage': false,
-            'ownerOnline': false,
-            'ownerLiveStatus': 'Unknown',
-            'catalogPriceUsd': '175',
-          },
-      ],
-    });
-  }
-}
-
-class _WorkspaceContext extends Fake implements OrganizationCommunicationPort {
-  @override
-  Stream<void> get invalidations => const Stream.empty();
-  @override
-  bool get chatAvailable => false;
-  @override
-  bool get announcementsAvailable => false;
-  @override
-  Future<OrganizationCommunicationContext> open() async =>
-      OrganizationCommunicationContext('a' * 32, 'ASTER');
-  @override
-  Future<void> close() async {}
 }

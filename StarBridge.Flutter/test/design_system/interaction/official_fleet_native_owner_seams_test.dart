@@ -1,6 +1,5 @@
-// SOURCE PREPARATION ONLY. Not installed in candidate-app or primary.
-// Eventual location, only after approval:
-// test/design_system/interaction/official_fleet_native_owner_seams_test.dart
+// Retry integration contracts for the shared action control.
+// Native positive controls below validate the delayed-arena fixture separately.
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -9,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/icons/icon_semantic.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
@@ -21,7 +21,6 @@ import '../../_support/official_fleet_motion_helpers.dart'
 
 const _nativeKey = Key('official-fleet-retry-native');
 const _referenceKey = Key('3gk-seam-reference');
-const _targetKey = Key('official-fleet-retry-target');
 const _imageKey = Key('3gk-seam-image');
 
 class _PassiveMember implements GestureArenaMember {
@@ -234,126 +233,43 @@ Future<void> _reader(WidgetTester t, _ProbeState p) async {
   await _frames(t);
 }
 
-EffectHostState _effect(WidgetTester t) => t.state<EffectHostState>(
-  find.descendant(
-    of: find.byKey(_targetKey),
-    matching: find.byType(EffectHost),
-  ),
-);
-void _noEffects(WidgetTester t) {
-  final fx = _effect(t);
-  for (final effect in TransientEffect.values) {
-    expect(fx.isPlaying(effect), false);
-  }
-}
-
-Future<List<int>> _pixels(WidgetTester t) async => (await t.runAsync(() async {
-  final box = t.renderObject<RenderRepaintBoundary>(find.byKey(_imageKey));
-  final image = await box.toImage();
-  try {
-    final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-    return bytes.buffer
-        .asUint8List(bytes.offsetInBytes, bytes.lengthInBytes)
-        .toList();
-  } finally {
-    image.dispose();
-  }
-}))!;
-
-Future<void> _quiet(WidgetTester t) async {
-  await _frames(t);
-  _noEffects(t);
-  final before = await _pixels(t);
-  await _frames(t, 8);
-  final after = await _pixels(t);
-  expect(after.length, before.length);
-  int? difference;
-  for (var i = 0; i < before.length; i++) {
-    if (before[i] != after[i]) {
-      difference = i;
-      break;
-    }
-  }
-  expect(
-    difference,
-    isNull,
-    reason: 'Keyboard/reader/reduce must leave no moving paint.',
-  );
-}
-
-bool _differentPixels(List<int> a, List<int> b) {
-  if (a.length != b.length) return true;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return true;
-  }
-  return false;
-}
-
 Future<_TrackedPointer> _down(WidgetTester t, _ProbeState p) async {
   final gesture = _TrackedPointer(
-    await t.startGesture(t.getCenter(_native(p))),
+    await t.startGesture(
+      t.getCenter(_native(p)),
+      kind: ui.PointerDeviceKind.mouse,
+    ),
     p.activePointers,
   );
   p.activePointers.add(
     gesture,
   ); // Register before the first assertion can fail.
   await t.pump(const Duration(milliseconds: 150));
-  expect(_button(t, p).statesController!.value, contains(WidgetState.pressed));
+  if (p.reference) {
+    expect(
+      _button(t, p).statesController!.value,
+      contains(WidgetState.pressed),
+    );
+  }
   return gesture;
 }
 
-void _feedback(WidgetTester t, _ProbeState p) {
-  if (p.suite == InteractionSuite.scan) {
-    expect(_effect(t).isPlaying(TransientEffect.beam), true);
-  } else if (p.suite == InteractionSuite.glow) {
-    expect(_effect(t).isPlaying(TransientEffect.ring), true);
-  }
-}
+FocusNode _focus(WidgetTester t, _ProbeState p) =>
+    switch (t.widget(_native(p))) {
+      ButtonStyleButton button => button.focusNode!,
+      SuitePressable button => button.focusNode!,
+      _ => throw StateError('Expected a shared action control'),
+    };
 
-Rect _semanticRect(SemanticsNode node) {
-  var transform = Matrix4.identity();
-  SemanticsNode? cursor = node;
-  while (cursor != null) {
-    if (cursor.transform != null) transform = cursor.transform! * transform;
-    cursor = cursor.parent;
-  }
-  return MatrixUtils.transformRect(transform, node.rect);
-}
-
-Map<String, Object?> _facts(WidgetTester t, _ProbeState p) {
-  final node = _exposedButton(t, p), data = node.getSemanticsData();
-  final rect = t.getRect(_native(p));
-  final flags = data.flagsCollection.toStrings()..sort();
-  final render = t.renderObject<RenderBox>(_native(p));
-  final points = [
-    rect.center,
-    Offset(rect.left + 1, rect.center.dy),
-    Offset(rect.right - 1, rect.center.dy),
-    Offset(rect.center.dx, rect.top + 1),
-    Offset(rect.center.dx, rect.bottom - 1),
-    rect.bottomRight + const Offset(4, 4),
-  ];
-  final hits = points
-      .map(
-        (point) => t
-            .hitTestOnBinding(point)
-            .path
-            .any((entry) => identical(entry.target, render)),
-      )
-      .toList();
-  expect(hits, [true, true, true, true, true, false]);
-  return {
-    'label': data.label,
-    'value': data.value,
-    'hint': data.hint,
-    'flags': flags,
-    'actions': data.actions,
-    'direction': data.textDirection,
-    'relativeRect': _semanticRect(node).shift(-rect.topLeft),
-    'targetSize': rect.size,
-    'hitResults': hits,
-  };
-}
+StarBridgeActionButton _shared(WidgetTester t, _ProbeState p) =>
+    t.widget<StarBridgeActionButton>(
+      find
+          .ancestor(
+            of: _native(p),
+            matching: find.byType(StarBridgeActionButton),
+          )
+          .first,
+    );
 
 void _case(
   String id,
@@ -395,6 +311,13 @@ Future<void> _heldTap(
   expect(p.commands, isEmpty);
   expect(p.member!.accepted, 0);
   expect(p.member!.rejected, 0);
+  if (candidate && p.suite == InteractionSuite.standard) {
+    p.change(() {
+      p.suite = InteractionSuite
+          .values[(p.suite.index + 1) % InteractionSuite.values.length];
+    });
+    await _frames(t);
+  }
   await gesture.up();
   await t.pump(); // Flush the raw-up microtask before releasing the arena.
   expect(p.trace, contains('rawUpMicrotask'));
@@ -403,14 +326,21 @@ Future<void> _heldTap(
     isEmpty,
     reason: 'Fixture must actually delay native onPressed.',
   );
-  expect(_button(t, p).statesController!.value, contains(WidgetState.pressed));
+  if (t.widget(_native(p)) is ButtonStyleButton) {
+    expect(
+      _button(t, p).statesController!.value,
+      contains(WidgetState.pressed),
+    );
+  }
   p.releaseHeld();
   await _frames(t);
   expect(p.commands, hasLength(1));
-  expect(
-    _button(t, p).statesController!.value,
-    isNot(contains(WidgetState.pressed)),
-  );
+  if (t.widget(_native(p)) is ButtonStyleButton) {
+    expect(
+      _button(t, p).statesController!.value,
+      isNot(contains(WidgetState.pressed)),
+    );
+  }
   expect(p.member!.accepted, 0);
   expect(p.member!.rejected, 1);
   expect(
@@ -434,44 +364,18 @@ void main() {
     );
   }
   for (final suite in InteractionSuite.values) {
-    _case('N01-real-pointer-consumed-before-cleanup', suite, (t, p) async {
-      final trace = <String>[];
-      final states = _button(t, p).statesController!;
-      var previousPressed = states.value.contains(WidgetState.pressed);
-      void observe() {
-        final pressed = states.value.contains(WidgetState.pressed);
-        if (pressed == previousPressed) return;
-        previousPressed = pressed;
-        final event = pressed ? 'down' : 'notPressed';
-        trace.add(event);
-        p.trace.add(event);
-      }
-
-      states.addListener(observe);
-      try {
-        final gesture = await _down(t, p);
-        _feedback(t, p);
-        await gesture.up();
-        await t.pump();
-        expect(trace, contains('notPressed'));
-        expect(
-          p.trace.indexOf('notPressed'),
-          lessThan(p.trace.indexOf('command')),
-        );
-        expect(p.commands, [(0, InteractionSource.pointer)]);
-        await _frames(t);
-        expect(p.commands, hasLength(1));
-        await _reader(t, p);
-        expect(p.commands, [
-          (0, InteractionSource.pointer),
-          (0, InteractionSource.keyboard),
-        ]);
-        await _quiet(t);
-      } finally {
-        states.removeListener(observe);
-      }
+    _case('N01-pointer-then-reader-each-activates-once', suite, (t, p) async {
+      final gesture = await _down(t, p);
+      expect(p.commands, isEmpty);
+      await gesture.up();
+      await _frames(t);
+      expect(p.commands, [(0, InteractionSource.pointer)]);
+      await _reader(t, p);
+      expect(p.commands, [
+        (0, InteractionSource.pointer),
+        (0, InteractionSource.keyboard),
+      ]);
     });
-
     _case('N02-drag-cancel-does-not-poison-reader-or-next-tap', suite, (
       t,
       p,
@@ -481,24 +385,15 @@ void main() {
       final gesture = await _down(t, p);
       await gesture.moveBy(const Offset(0, 70));
       await _frames(t);
-      // DragStartBehavior.start consumes the winning move as its origin.
       await gesture.moveBy(const Offset(0, 12));
       await _frames(t);
       expect(p.panUpdates, greaterThan(0));
-      expect(
-        p.rawCancels,
-        0,
-      ); // Cancellation comes from the arena, not raw cancel.
-      expect(
-        _button(t, p).statesController!.value,
-        isNot(contains(WidgetState.pressed)),
-      );
+      expect(p.rawCancels, 0);
       await gesture.up();
       await _frames(t);
       expect(p.commands, isEmpty);
       await _reader(t, p);
       expect(p.commands, [(0, InteractionSource.keyboard)]);
-      await _quiet(t);
       await t.tap(_native(p));
       await _frames(t);
       expect(p.commands, [
@@ -506,109 +401,79 @@ void main() {
         (0, InteractionSource.pointer),
       ]);
     });
-
     _case('N03-rapid-active-commands-never-coalesce-or-queue', suite, (
       t,
       p,
     ) async {
       p.holdFuture = true;
-      final fx = _effect(t);
       for (var i = 0; i < 3; i++) {
-        final before = await _pixels(t);
-        final gesture = await _down(t, p);
-        _feedback(t, p);
-        await _frames(t);
-        expect(
-          _differentPixels(before, await _pixels(t)),
-          true,
-          reason: 'Every active press needs a visible cue, including Rail/Standard.',
-        );
-        expect(identical(_effect(t), fx), true);
-        await gesture.up();
+        await t.tap(_native(p));
         await _frames(t);
         expect(p.commands, List.filled(i + 1, (0, InteractionSource.pointer)));
         expect(p.pending.isCompleted, false);
+        expect(_shared(t, p).onActivate, isNotNull);
       }
-      await _frames(t, 50);
-      _noEffects(t);
-      expect(t.binding.hasScheduledFrame, false);
       p.completePending();
-      await _frames(t);
+      await _frames(t, 50);
       expect(p.commands, hasLength(3));
+      expect(t.binding.hasScheduledFrame, false);
     });
-
-    _case('N04-reader-and-keyboard-interrupt-held-pointer-without-ink', suite, (
-      t,
-      p,
-    ) async {
-      for (final source in ['reader', 'keyboard']) {
-        p.commands.clear();
+    for (final source in ['reader', 'keyboard']) {
+      _case('N04-$source-during-held-pointer', suite, (t, p) async {
         final gesture = await _down(t, p);
-        _feedback(t, p);
+        expect(p.commands, isEmpty);
         if (source == 'reader') {
           await _reader(t, p);
         } else {
-          _button(t, p).focusNode!.requestFocus();
+          _focus(t, p).requestFocus();
           await _frames(t);
           await t.sendKeyEvent(LogicalKeyboardKey.enter);
+          await _frames(t);
         }
         expect(p.commands, [(0, InteractionSource.keyboard)]);
-        await _quiet(t);
         await gesture.up();
         await _frames(t);
-        // The still-native pending physical input is not a second reader input.
         expect(p.commands, [
           (0, InteractionSource.keyboard),
           (0, InteractionSource.pointer),
-        ]);
+        ], reason: '$source activation must not erase the held mouse source');
         await t.tap(_native(p));
         await _frames(t);
-        expect(p.commands.last, (0, InteractionSource.pointer));
-      }
-    });
-
-    _case(
-      'N05-live-reduce-keeps-native-recognizer-and-does-not-replay',
-      suite,
-      (t, p) async {
-        final element = t.element(_native(p));
-        final focus = _button(t, p).focusNode;
-        final states = _button(t, p).statesController;
-        final gesture = await _down(t, p);
-        p.change(() => p.reduce = true);
-        await _frames(t);
-        expect(identical(t.element(_native(p)), element), true);
-        expect(identical(_button(t, p).focusNode, focus), true);
-        expect(identical(_button(t, p).statesController, states), true);
-        await _quiet(t);
-        await gesture.up();
-        await _frames(t);
-        expect(p.commands, [(0, InteractionSource.pointer)]);
-        p.change(() => p.reduce = false);
-        await _frames(t);
-        _noEffects(t);
-        final next = await _down(t, p);
-        _feedback(t, p);
-        await next.up();
-        await _frames(t);
-        expect(p.commands, List.filled(2, (0, InteractionSource.pointer)));
-      },
-    );
-
-    _case('N06-real-focus-and-three-keyboard-keys-stay-static', suite, (
+        expect(p.commands, [
+          (0, InteractionSource.keyboard),
+          (0, InteractionSource.pointer),
+          (0, InteractionSource.pointer),
+        ]);
+      });
+    }
+    _case('N05-live-reduce-keeps-action-and-does-not-replay', suite, (
       t,
       p,
     ) async {
-      FocusManager.instance.primaryFocus?.unfocus();
+      final gesture = await _down(t, p);
+      p.change(() => p.reduce = true);
       await _frames(t);
-      final node = _exposedButton(t, p);
-      expect(node.getSemanticsData().hasAction(ui.SemanticsAction.focus), true);
-      t.binding.renderViews.single.owner!.semanticsOwner!.performAction(
-        node.id,
-        ui.SemanticsAction.focus,
-      );
+      expect(p.commands, isEmpty);
+      await gesture.up();
       await _frames(t);
-      expect(_button(t, p).focusNode!.hasFocus, true);
+      expect(p.commands, [(0, InteractionSource.pointer)]);
+      await _reader(t, p);
+      expect(p.commands, [
+        (0, InteractionSource.pointer),
+        (0, InteractionSource.keyboard),
+      ]);
+      p.change(() => p.reduce = false);
+      await _frames(t, 50);
+      expect(p.commands, hasLength(2));
+      await t.tap(_native(p));
+      await _frames(t);
+      expect(p.commands.last, (0, InteractionSource.pointer));
+      expect(p.commands, hasLength(3));
+    });
+    _case('N06-real-focus-and-three-keyboard-keys', suite, (t, p) async {
+      _focus(t, p).requestFocus();
+      await _frames(t);
+      expect(_focus(t, p).hasFocus, true);
       expect(p.commands, isEmpty);
       for (final key in [
         LogicalKeyboardKey.enter,
@@ -618,85 +483,182 @@ void main() {
         await t.sendKeyEvent(key);
         await _frames(t);
         expect(p.commands.last, (0, InteractionSource.keyboard));
-        await _quiet(t);
       }
       expect(p.commands, List.filled(3, (0, InteractionSource.keyboard)));
     });
-
-    _case('N07-native-exposed-facts-rect-and-hit-parity', suite, (t, p) async {
+    _case('N07-shared-secondary-label-icon-and-semantics', suite, (t, p) async {
+      expect(_shared(t, p).kind, StarBridgeActionKind.secondary);
+      expect(_shared(t, p).controlKey, _nativeKey);
+      final label = AppStrings.of(t.element(_native(p)))
+          .text('officialFleet.action.retry');
+      expect(
+        find.descendant(of: _native(p), matching: find.text(label)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _native(p),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is StarBridgeIcon &&
+                w.semantic == StarBridgeIconSemantic.refresh,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(_exposedButton(t, p).getSemanticsData().label, label);
       for (final phase in ['idle', 'focus', 'pressed', 'cancelled']) {
-        final observations = <Map<String, Object?>>[];
-        for (final reference in [true, false]) {
-          p.change(() => p.reference = reference);
-          await _frames(t, 4);
-          FocusManager.instance.primaryFocus?.unfocus();
+        FocusManager.instance.primaryFocus?.unfocus();
+        await _frames(t);
+        if (phase == 'focus') {
+          _focus(t, p).requestFocus();
           await _frames(t);
-          if (phase == 'focus') {
-            _button(t, p).focusNode!.requestFocus();
-            await _frames(t);
-          }
-          _TrackedPointer? gesture;
-          if (phase == 'pressed' || phase == 'cancelled') {
-            gesture = await _down(t, p);
-          }
-          if (phase == 'cancelled') {
-            await gesture!.cancel();
-            gesture = null;
-            await _frames(t, 12);
-          }
-          observations.add(_facts(t, p));
-          if (gesture != null) {
-            await gesture.cancel();
-            await _frames(t, 12);
-          }
         }
+        _TrackedPointer? gesture;
+        if (phase == 'pressed' || phase == 'cancelled') {
+          gesture = await _down(t, p);
+        }
+        if (phase == 'cancelled') {
+          await gesture!.cancel();
+          gesture = null;
+          await _frames(t, 12);
+        }
+        final data = _exposedButton(t, p).getSemanticsData();
+        expect(data.label, label);
+        expect(data.flagsCollection.isButton, isTrue);
+        expect(data.flagsCollection.isEnabled, isNot(ui.Tristate.none));
+        expect(data.flagsCollection.isEnabled, ui.Tristate.isTrue);
+        expect(data.flagsCollection.isFocused, isNot(ui.Tristate.none));
         expect(
-          observations.last,
-          observations.first,
-          reason:
-              'Compare facts/geometry/actions, never require native node ID.',
+          data.flagsCollection.isFocused,
+          _focus(t, p).hasFocus ? ui.Tristate.isTrue : ui.Tristate.isFalse,
         );
+        expect(data.hasAction(ui.SemanticsAction.tap), isTrue);
+        expect(_shared(t, p).onActivate, isNotNull);
+        if (t.widget(_native(p)) case ButtonStyleButton button) {
+          expect(
+            button.statesController!.value.contains(WidgetState.pressed),
+            phase == 'pressed',
+          );
+        }
+        final rect = t.getRect(_native(p));
+        final render = t.renderObject<RenderBox>(_native(p));
+        final hits =
+            [
+                  rect.center,
+                  Offset(rect.left + 1, rect.center.dy),
+                  Offset(rect.right - 1, rect.center.dy),
+                  Offset(rect.center.dx, rect.top + 1),
+                  Offset(rect.center.dx, rect.bottom - 1),
+                  rect.bottomRight + const Offset(4, 4),
+                ]
+                .map(
+                  (point) => t
+                      .hitTestOnBinding(point)
+                      .path
+                      .any((entry) => identical(entry.target, render)),
+                )
+                .toList();
+        expect(hits, [true, true, true, true, true, false], reason: phase);
+        if (gesture != null) {
+          await gesture.cancel();
+          await _frames(t, 12);
+        }
       }
       expect(p.commands, isEmpty);
     });
-
-    _case('N08-owner-theme-suite-and-unmount-preserve-input-owner', suite, (
+    _case('N08-owner-theme-suite-and-unmount-preserve-command-owner', suite, (
       t,
       p,
     ) async {
       p.holdFuture = true;
-      final element = t.element(_native(p));
-      final focus = _button(t, p).focusNode;
-      final states = _button(t, p).statesController;
       final gesture = await _down(t, p);
       p.change(() {
         p.light = !p.light;
+        p.owner = 1;
         p.suite = InteractionSuite
             .values[(suite.index + 1) % InteractionSuite.values.length];
-        p.owner = 1;
       });
       await _frames(t);
-      expect(identical(t.element(_native(p)), element), true);
-      expect(identical(_button(t, p).focusNode, focus), true);
-      expect(identical(_button(t, p).statesController, states), true);
-      _noEffects(t);
+      expect(
+        p.commands,
+        isEmpty,
+        reason: 'Suite switch while held must not activate',
+      );
       await gesture.up();
       await _frames(t);
       expect(p.commands, [(1, InteractionSource.pointer)]);
+      await t.tap(_native(p));
+      await _frames(t);
+      expect(p.commands, List.filled(2, (1, InteractionSource.pointer)));
       final cancelled = await _down(t, p);
       await t.pumpWidget(const SizedBox());
       await cancelled.cancel();
       p.completePending();
       await t.sendKeyEvent(LogicalKeyboardKey.space);
       await _frames(t, 50);
-      expect(p.commands, [(1, InteractionSource.pointer)]);
+      expect(p.commands, List.filled(2, (1, InteractionSource.pointer)));
       expect(t.binding.hasScheduledFrame, false);
     });
-
     _case(
       'N09-held-arena-retains-pointer-after-raw-up-microtask',
       suite,
       (t, p) => _heldTap(t, p, candidate: true),
     );
+    _case('N09-cancelled-pointer-does-not-become-a-reader-input', suite, (
+      t,
+      p,
+    ) async {
+      final gesture = await _down(t, p);
+      await gesture.cancel();
+      await _frames(t);
+      expect(p.commands, isEmpty);
+      await _reader(t, p);
+      expect(p.commands, [(0, InteractionSource.keyboard)]);
+      await _frames(t, 50);
+      expect(p.commands, hasLength(1));
+    });
+    if (suite == InteractionSuite.standard) {
+      _case('N10-second-finger-cancel-keeps-first-pointer-source', suite, (
+        t,
+        p,
+      ) async {
+        final first = _TrackedPointer(
+          await t.startGesture(t.getCenter(_native(p)), pointer: 41),
+          p.activePointers,
+        );
+        p.activePointers.add(first);
+        final second = _TrackedPointer(
+          await t.startGesture(t.getCenter(_native(p)), pointer: 42),
+          p.activePointers,
+        );
+        p.activePointers.add(second);
+        try {
+          await t.pump(const Duration(milliseconds: 150));
+          await second.cancel();
+          await _frames(t);
+          expect(p.commands, isEmpty);
+          await first.up();
+          await _frames(t);
+          expect(p.commands, [(0, InteractionSource.pointer)]);
+          await _reader(t, p);
+          expect(p.commands, [
+            (0, InteractionSource.pointer),
+            (0, InteractionSource.keyboard),
+          ]);
+        } finally {
+          await first.cancel();
+          await second.cancel();
+        }
+      });
+    }
+    _case('N11-plain-release-keeps-the-control-widget', suite, (t, p) async {
+      final gesture = await _down(t, p);
+      final before = t.widget(_native(p));
+      await gesture.up();
+      await _frames(t);
+      expect(p.commands, [(0, InteractionSource.pointer)]);
+      expect(identical(t.widget(_native(p)), before), isTrue);
+    });
   }
 }

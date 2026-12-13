@@ -29,9 +29,12 @@ class GameplayTimePanel extends StatefulWidget {
   const GameplayTimePanel({
     required this.controller,
     this.onConfirmIdentity,
+    this.localRecordsBuilder,
     super.key,
   });
   final GameplayTimeController controller;
+
+  final Widget Function(bool? gameplayEnabled)? localRecordsBuilder;
 
   /// Opens the existing installed game identity review (Usage mode). Without
   /// it the identity error would only ask the user to wait.
@@ -178,6 +181,8 @@ class _GameplayTimePanelState extends State<GameplayTimePanel> {
           ? 'unsupported'
           : error == 'visibilityUnconfirmed'
           ? 'visibilityError'
+          : error == 'gameplay.ownerPending'
+          ? 'ownerPending'
           : state.connectionUnavailable
           ? state.pauseReason!
           : error == 'identityUnconfirmed'
@@ -272,6 +277,12 @@ class _GameplayTimePanelState extends State<GameplayTimePanel> {
                     }
                   : null,
             ),
+            if (widget.localRecordsBuilder case final buildRecords?)
+              buildRecords(switch (state.consent) {
+                'allowed' => true,
+                'declined' => false,
+                _ => null,
+              }),
             // No separate "show on my profile" switch (user 11-08): the
             // profile's own visibility and layout govern the playtime there.
             if (state.busy && state.operation != 'resetConfirmation') ...[

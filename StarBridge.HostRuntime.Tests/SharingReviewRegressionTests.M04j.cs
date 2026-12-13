@@ -45,7 +45,7 @@ internal static partial class SharingReviewRegressionTests
             var session = new ScmOAuthSession("fixture-scm", "fixture-subject", "Fixture", "synthetic-only",
                 DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: "Fixture",
                 GameIdentityStatus: ScmGameIdentityStatus.Verified);
-            Host = new(new OAuthPkceClient(new ScmHttpClient(_identity), new NoM04gVault(), ScmOAuthOptions.CreateDefault()),
+            Host = new(new OAuthPkceClient(new ScmHttpClient(_identity), new NoM04gVault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
             Store = new(root);
             if (enabled is { } value)

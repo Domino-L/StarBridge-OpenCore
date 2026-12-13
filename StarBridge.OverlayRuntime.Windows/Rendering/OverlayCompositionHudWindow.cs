@@ -59,50 +59,19 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
     private const int MaNoActivate = 3;
     private const double EventSlideMs = 260;
     private const double EventFlowFrameMs = 1000.0 / 30.0;
-    private const double EventFlowCycleMs = 1600.0;
-    private const double EventSteadyFlowMs = 420.0;
-    private const double NightShadowAmbientFlowBaseCycleMs = 16000.0;
     private const double ContentRevealMs = 360;
     private const double ContentRevealMaxDelayMs = 150;
     private const float ContentRevealOffsetY = 10.0f;
-    private const float FleetNoticeAnchorAppearEnd = 0.22f;
-    private const float FleetNoticeAnchorTravelStart = 0.16f;
-    private const float FleetNoticeAnchorTravelEnd = 0.72f;
-    private const float FleetNoticeBannerRevealStart = 0.20f;
-    private const float FleetNoticeBannerRevealEnd = 0.82f;
-    private const float FleetNoticeContentRevealStart = 0.42f;
-    private const float FleetNoticeContentRevealEnd = 0.94f;
-    private const float FleetNoticeAnchorStartRadius = 36.0f;
-    private const float FleetNoticeAnchorRestRadius = 27.0f;
-    private const float FleetNoticeBladeTipFlatHalf = 2.0f;
-    private const double FleetNoticeExitDurationMs = 480.0;
-    private const double FleetNoticeAnchorTrailCycleMs = 3200.0;
-    private const int FleetNoticeAnchorTrailSamples = 15;
-    private const float FleetNoticeAnchorTrailLength = 22.0f;
-    private const float FleetNoticeAnchorTrailWaveAmplitude = 2.7f;
-    private const double NightShadowStartupDurationMs = 0;
-    private const double NightShadowModuleRevealMs = 360;
-    private const double NightShadowSourceChargeMs = 420;
-    private const double NightShadowRouteLeadMs = 650;
-    private const double NightShadowSilentStartupDurationMs = 2700;
-    private const double NightShadowSilentModuleRevealMs = 520;
-    private const double NightShadowBlackCurtainStartupDurationMs = 3400;
-    private const double NightShadowBlackCurtainModuleRevealMs = 620;
-    private const double NightShadowBladeCurtainStartupDurationMs = 3000;
-    private const double NightShadowBladeCurtainModuleRevealMs = 600;
     private const float PanelFrameInset = 0.0f;
     private const float PanelChromeInset = 11.0f;
     private const float PanelCornerDiagonalOpacity = 0.82f;
     private const float PanelCornerDiagonalStrokeWidth = 1.32f;
     private const float PanelCornerLineOpacity = 0.66f;
     private const float PanelCornerLineStrokeWidth = 1.0f;
-    private const float NightShadowSlashLength = 38.0f;
-    private const float NightShadowBottomSlashLength = 32.0f;
     private const int SlowOperationThresholdMs = 80;
     // Local diagnostics have observed otherwise-successful DirectComposition
     // cold starts taking just over three seconds under GPU contention.
     internal const int StartupReadyTimeoutMilliseconds = 5000;
-    private static readonly string[] NightShadowJoinableModuleKeys = ["Squads", "Members", "Chat"];
     private readonly Dispatcher _ownerDispatcher;
     private readonly ManualResetEventSlim _started = new(false);
     private readonly object _disposeLock = new();
@@ -124,12 +93,23 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
     private Thread? _thread;
     private Dispatcher? _renderDispatcher;
     private Exception? _startupException;
-    private bool _disposed;
+    private volatile bool _disposed;
     private bool _renderThreadDisposed;
-    private bool _isVisible;
+    private volatile bool _isVisible;
+    private int _visibilityHideCalls;
+    internal int VisibilityHideCalls => Volatile.Read(ref _visibilityHideCalls);
+
+    private void HideNativeWindow(IntPtr handle)
+    {
+        ShowWindow(handle, SwHide);
+        Interlocked.Increment(ref _visibilityHideCalls);
+    }
     private int _firstFrameCommitted;
-    private OverlayCompositionStartupTransitionWindow? _compositionStartupTransition;
-    private DispatcherTimer? _initialRevealTimer;
+    // how many frames were asked to draw (counts only; tests read it to see a refresh reach the draw)
+    private int _drawFrameCalls;
+    private int _committedFrameCount;
+    private OverlayModulePresentation? _projectedModules;
+    private bool _coalescingChatColorRefresh;
     private DispatcherTimer? _delayedEventRevealTimer;
     private DispatcherTimer? _hitTraceTimer;
     private DispatcherTimer? _topmostGuardTimer;
@@ -140,8 +120,6 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
     private IDXGIDevice? _dxgiDevice;
     private ID2D1Device? _d2dDevice;
     private ID2D1DeviceContext? _d2dDeviceContext;
-    private ID2D1Effect? _outerGlowEffect;
-    private ID2D1Effect? _innerGlowEffect;
     private IDCompositionDevice? _compositionDevice;
     private IDCompositionTarget? _target;
     private IDCompositionVisual? _rootVisual;
@@ -176,8 +154,6 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
     private DateTimeOffset _eventSlideStartedAtUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastEventFlowFrameAtUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _contentRevealStartedAtUtc = DateTimeOffset.MinValue;
-    private DateTimeOffset _fleetNoticeExitStartedAtUtc = DateTimeOffset.MinValue;
-    private OverlayCompositionFrameState? _fleetNoticeExitState;
     private int _lastEventPulse;
     private bool _deferEventNotificationsUntilContentRevealCompletes;
     private int _left;
@@ -204,9 +180,11 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         OverlayStartupTransitionContext startupTransitionContext,
         OverlaySceneContext sceneContext,
         double? targetDpiScale = null,
-        OverlayModulePresentation? modules = null)
+        OverlayModulePresentation? modules = null,
+        StarBridge.HostRuntime.Notifications.GlobalQuietRuntime? quiet = null)
     {
         _ownerDispatcher = Dispatcher.CurrentDispatcher;
+        _projectedModules = modules;
         _layout = layout;
         _settings = settings;
         _language = language;
@@ -225,7 +203,8 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
             localShard,
             sceneContext,
             chatMessages,
-            modules);
+            modules,
+            quiet);
         _viewModel.PropertyChanged += OverlayViewModel_PropertyChanged;
         UpdateExtendedAppearanceScope(settings.Skin, sceneContext, modules);
         if (settings.ShowEventNotifications)
@@ -239,21 +218,18 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
 
     public bool IsVisible => _isVisible;
     private readonly OverlayMenuZOrder _menuZOrder = new();
-    internal IntPtr NativeHandle => _source?.Handle ?? IntPtr.Zero;
+    internal IntPtr NativeHandle => _nativeWindowDispatcher is null
+        ? _source?.Handle ?? IntPtr.Zero
+        : Volatile.Read(ref _nativeHandle);
     internal bool FirstFrameCommitted => Volatile.Read(ref _firstFrameCommitted) == 1;
     internal bool NativeWindowIsVisible => NativeHandle is var handle && handle != IntPtr.Zero && IsWindowVisible(handle);
     internal bool StartupTransitionEnabled => _settings.EnableStartupTransition;
-    internal void StopStartupCover()
-    {
-        _compositionStartupTransition?.Dispose();
-        _compositionStartupTransition = null;
-    }
     internal void SetMenuAbove(IntPtr menu)
     {
         _menuZOrder.Set(menu);
-        var dispatcher = _renderDispatcher;
+        var dispatcher = _nativeWindowDispatcher ?? _renderDispatcher;
         if (dispatcher is { HasShutdownStarted: false, HasShutdownFinished: false })
-            dispatcher.BeginInvoke(() => _menuZOrder.Apply(_source?.Handle ?? IntPtr.Zero), DispatcherPriority.Send);
+            dispatcher.BeginInvoke(() => _menuZOrder.Apply(NativeHandle), DispatcherPriority.Send);
     }
 
     public void Show()
@@ -277,27 +253,9 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
                 PublishStateToRenderer(forceEventPulse: false);
                 ScheduleEventRevealAfter(startupDurationMs + 90);
             }
-            else if (TryStartStartupTransition())
-            {
-                _viewModel.HoldEventNotificationsForStartupReveal(
-                    OverlayCompositionStartupTransitionWindow.ProgressCompleteFadeStartMs +
-                    ContentRevealMs +
-                    ContentRevealMaxDelayMs +
-                    1000);
-                _initialRevealTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(OverlayCompositionStartupTransitionWindow.ProgressCompleteFadeStartMs) };
-                _initialRevealTimer.Tick += (_, _) =>
-                {
-                    _initialRevealTimer?.Stop();
-                    _initialRevealTimer = null;
-                    if (!_disposed)
-                    {
-                        BeginContentReveal(delayEventReveal: true);
-                    }
-                };
-                _initialRevealTimer.Start();
-            }
             else
             {
+                // D101: the old composition startup reveal never plays; without an own opening the content shows at once
                 PublishStateToRenderer(forceEventPulse: true);
             }
         }
@@ -305,27 +263,6 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         {
             LogPerformance("dcomp-hud-show", stopwatch);
         }
-    }
-
-    public void BeginStartupTransition(int settleDelayMs = 0)
-    {
-        BeginExtendedStartupTransition(settleDelayMs);
-    }
-
-    private void BeginContentReveal(bool delayEventReveal)
-    {
-        _contentRevealStartedAtUtc = DateTimeOffset.UtcNow;
-        _deferEventNotificationsUntilContentRevealCompletes = delayEventReveal;
-        PublishStateToRenderer(forceEventPulse: false);
-        if (delayEventReveal)
-        {
-            ScheduleEventRevealAfterContentReveal();
-        }
-    }
-
-    private void ScheduleEventRevealAfterContentReveal()
-    {
-        ScheduleEventRevealAfter(ContentRevealMs + ContentRevealMaxDelayMs + 90);
     }
 
     private void ScheduleEventRevealAfter(double delayMs)
@@ -354,6 +291,7 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
 
     public void Close()
     {
+        InvalidateVisorMusic(closing: true);
         // the visor closes with its own animation first, then disposes (TryBeginVisorClose)
         if (TryBeginVisorClose()) return;
         Dispose();
@@ -361,6 +299,9 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
 
     public void SetVisible(bool visible)
     {
+        var independentWindow = _nativeWindowDispatcher is not null;
+        var requestedAt = !visible && independentWindow ? VisorNow : double.NaN;
+        int version;
         lock (_disposeLock)
         {
             if (_disposed || _isVisible == visible)
@@ -369,15 +310,10 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
             }
 
             _isVisible = visible;
+            version = independentWindow ? ++_visibilityVersion : 0;
+            if (!visible) InvalidateVisorMusic();
         }
-
-        if (!visible)
-        {
-            // The optional startup cover owns a separate HWND; hiding only
-            // the HUD must not leave that cover above the menu.
-            _compositionStartupTransition?.Dispose();
-            _compositionStartupTransition = null;
-        }
+        if (independentWindow) UpdateNativeVisibilityDeadline(version, visible, requestedAt);
 
         var dispatcher = _renderDispatcher;
         if (dispatcher is null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
@@ -387,8 +323,26 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
 
         dispatcher.BeginInvoke(() =>
         {
-            if (_disposed || _isVisible != visible) return;
-            if (_source?.Handle is not { } handle || handle == IntPtr.Zero)
+            if (_disposed || (independentWindow ? Volatile.Read(ref _visibilityVersion) != version : _isVisible != visible)) return;
+            if (!visible)
+            {
+                StopVisorMusic();
+                if (independentWindow)
+                {
+                    if (_completedVisorHideVersion == version) return;
+                    if (_nativeHideCompletion?.Version == version)
+                        CompleteVisorHide(version, requestedAt);
+                    else if (!TryBeginVisorHide(version, requestedAt))
+                        RequestNativeHide(version, requestedAt, NativeHideReason.Immediate);
+                    return;
+                }
+                PrepareVisorHide(VisorNow);
+                ScheduleVisorRefresh(null);
+                // an appearance's motion under way (the band's blink) asks for no frames while hidden
+                _visorRenderer?.PauseAppearanceMotion();
+            }
+            var handle = NativeHandle;
+            if (handle == IntPtr.Zero)
             {
                 return;
             }
@@ -396,15 +350,41 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
             ObserveCalmVisibility(visible);
             if (visible)
             {
+                BeginVisorRestore();
                 // Owner publishes refreshed authorized state at Render priority
                 // before this reveal. Draw it while hidden, then show the HWND.
                 DrawFrame();
+                RunOnNativeWindowThread(() =>
+                {
+                    if (_nativeWindowDispatcher is not null)
+                    {
+                        lock (_disposeLock)
+                        {
+                            if (_disposed || _visibilityVersion != version) return;
+                            ShowWindow(handle, SwShowna);
+                            _hitTraceTimer?.Start();
+                            _topmostGuardTimer?.Start();
+                        }
+                        // The reveal frame was committed with the HWND hidden.
+                        dispatcher.BeginInvoke(() =>
+                        {
+                            if (!_disposed && _isVisible && _announcementOnScreen is not null) DrawFrame();
+                        }, DispatcherPriority.Render);
+                    }
+                    else ShowWindow(handle, SwShowna);
+                    OverlayHwndDiagnostics.EnsureTopmost(handle, "experimental-hud-show", force: true);
+                });
             }
-            ShowWindow(handle, visible ? SwShowna : SwHide);
-            if (!visible) ResetExtendedAppearanceLifecycle();
-            if (visible)
+            else
             {
-                OverlayHwndDiagnostics.EnsureTopmost(handle, "experimental-hud-show", force: true);
+                HideNativeWindow(handle);
+                if (_visorRestorePending)
+                {
+                    _visorVisibilityHidden = true;
+                    _visorLastScene = null;
+                    _frameScheduler?.Stop();
+                }
+                ResetExtendedAppearanceLifecycle();
             }
         }, visible ? DispatcherPriority.Render : DispatcherPriority.Send);
     }
@@ -445,8 +425,10 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
     internal bool TryShowLiveCommunicationEvent(Guid id, string title, string detail, int minimumSeconds = 0)
     {
         if (_disposed || !_settings.ShowNotice || !_viewModel.TryShowLiveCommunicationEvent(id, title, detail, minimumSeconds)) return false;
-        PublishStateToRenderer(forceEventPulse: false);
-        return true;
+        if (PublishStateToRenderer(forceEventPulse: false)) return true;
+        // Not handed to the render thread: not shown, so the app shows its own card (12-03 review P1).
+        _viewModel.ClearLiveCommunicationEvent(id);
+        return false;
     }
 
     internal void ClearLiveCommunicationEvent(Guid id)
@@ -469,21 +451,36 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
             _disposed = true;
             notifyClosed = _isVisible;
             _isVisible = false;
+            if (_nativeWindowDispatcher is not null) ++_visibilityVersion;
+            InvalidateVisorMusic(closing: true);
         }
+        if (_nativeWindowDispatcher is not null)
+            RunOnNativeWindowThread(() =>
+            {
+                CancelVisorHideDeadline();
+                var handle = NativeHandle;
+                if (!notifyClosed && handle != IntPtr.Zero && IsWindowVisible(handle))
+                {
+                    HideNativeWindow(handle);
+                    PauseNativeWindowTimers();
+                }
+            });
 
         // the visor's closing timers live on the owner thread. A window that was never constructed (a test's uninitialized
         // shell exercising Dispose alone) has no owner dispatcher and no timers (m86b)
         if (_ownerDispatcher is not { } owner) { }
         else if (owner.CheckAccess()) StopVisorCloseTimers();
         else if (!owner.HasShutdownStarted) owner.BeginInvoke(StopVisorCloseTimers);
+        // the rally's minute clock holds the window until it ticks: stop it on its own dispatcher, as the closing timers (todo 85)
+        if (_rallyClock?.Dispatcher is { } rallyDispatcher)
+        {
+            if (rallyDispatcher.CheckAccess()) StopRallyClock();
+            else if (!rallyDispatcher.HasShutdownStarted) rallyDispatcher.BeginInvoke(StopRallyClock);
+        }
         _viewModel.PropertyChanged -= OverlayViewModel_PropertyChanged;
         _viewModel.ClearAuthorizedContent();
-        _initialRevealTimer?.Stop();
-        _initialRevealTimer = null;
         _delayedEventRevealTimer?.Stop();
         _delayedEventRevealTimer = null;
-        _compositionStartupTransition?.Dispose();
-        _compositionStartupTransition = null;
         var dispatcher = _renderDispatcher;
         if (dispatcher is null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
         {
@@ -540,33 +537,49 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
             return;
         }
 
+        lock (_visorMusicGate)
+        {
+            var previousAppearance = SettingsVisorAppearance;
+            _settings = settings;
+            if (previousAppearance == OverlayVisorAppearance.Alternate3 &&
+                SettingsVisorAppearance != OverlayVisorAppearance.Alternate3)
+                InvalidateVisorMusic();
+        }
         UpdateExtendedAppearanceScope(settings.Skin, sceneContext, modules);
         _layout = layout.ToArray();
-        _settings = settings;
         _language = language;
         _surfaceBounds = NormalizeSurfaceBounds(surfaceBounds);
         _targetDpiScale = targetDpiScale;
         _startupTransitionContext = startupTransitionContext;
         ResolveDpiScale();
-        _viewModel.Refresh(
-            roster,
-            settings,
-            rosterSelectionSettings,
-            language,
-            hasFleet,
-            commandState,
-            localPresence,
-            localShard,
-            sceneContext,
-            chatMessages,
-            modules);
-        ApplyLayoutDependentViewModelState();
+        _coalescingChatColorRefresh = modules?.OnlyChatSourceColorsChanged(_projectedModules) == true;
+        try
+        {
+            _viewModel.Refresh(
+                roster,
+                settings,
+                rosterSelectionSettings,
+                language,
+                hasFleet,
+                commandState,
+                localPresence,
+                localShard,
+                sceneContext,
+                chatMessages,
+                modules);
+            ApplyLayoutDependentViewModelState();
+            _projectedModules = modules;
+        }
+        finally
+        {
+            _coalescingChatColorRefresh = false;
+        }
         PublishStateToRenderer(forceEventPulse: false);
     }
 
     private void OverlayViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!_isVisible || _disposed)
+        if (!_isVisible || _disposed || _coalescingChatColorRefresh)
         {
             return;
         }
@@ -578,8 +591,11 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         }, DispatcherPriority.Render);
     }
 
-    internal void ClearAuthorizedContent(bool preserveDeviceLocalEvents = false, bool preserveAnnouncementReceipt = false) =>
+    internal void ClearAuthorizedContent(bool preserveDeviceLocalEvents = false, bool preserveAnnouncementReceipt = false)
+    {
+        _projectedModules = null;
         _viewModel.ClearAuthorizedContent(preserveDeviceLocalEvents, preserveAnnouncementReceipt);
+    }
 
     internal OverlayModuleWindowObservation ObserveModules() => new(_viewModel.FleetNotice,
         _viewModel.SquadsTitle, _viewModel.MembersTitle, _viewModel.Members.Select(row => row.DisplayName).ToArray(),
@@ -606,7 +622,18 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
                 Name = "StarBridge Overlay DirectComposition HUD"
             };
             _thread.SetApartmentState(ApartmentState.STA);
-            _thread.Start();
+            if (VisorSelected && (VisorFoldBeforeHideOverride ?? VisorFoldBeforeHide) && OverlayVisorRenderer.SupportsVisibilityMotion(
+                SettingsVisorAppearance, moduleMotion: true))
+            {
+                var windowThread = new Thread(NativeWindowThreadMain)
+                {
+                    IsBackground = true,
+                    Name = "StarBridge Overlay HWND"
+                };
+                windowThread.SetApartmentState(ApartmentState.STA);
+                windowThread.Start();
+            }
+            else _thread.Start();
 
             if (!_started.Wait(TimeSpan.FromMilliseconds(StartupReadyTimeoutMilliseconds)))
             {
@@ -624,73 +651,4 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         }
     }
 
-    private bool TryStartStartupTransition()
-    {
-        if (IsNightShadowStyle(_settings))
-        {
-            return false;
-        }
-
-        var stopwatch = Stopwatch.StartNew();
-        try
-        {
-            return OverlayCompositionStartupTransitionWindow.TryStart(
-                _surfaceBounds,
-                _dpiScaleX,
-                _dpiScaleY,
-                _settings,
-                _language,
-                _startupTransitionContext,
-                BuildStartupRevealTargets(),
-                out _compositionStartupTransition);
-        }
-        finally
-        {
-            LogPerformance("dcomp-hud-startup-transition", stopwatch);
-        }
-    }
-
-    private bool ShouldPlayNightShadowStartup()
-    {
-        return _settings.EnableStartupTransition &&
-               IsNightShadowStyle(_settings);
-    }
-
-    private bool ShouldPlayVerdictStartup()
-    {
-        return _settings.EnableStartupTransition &&
-               UiMotion.IsEnabled &&
-               _settings.Skin == OverlaySkin.Verdict &&
-               _settings.StartupTransitionStyle == OverlayStartupTransitionStyle.VerdictProtocol;
-    }
-
-    private IReadOnlyList<WpfRect> BuildStartupRevealTargets()
-    {
-        var width = Math.Max(1, _surfaceBounds.Width);
-        var height = Math.Max(1, _surfaceBounds.Height);
-        var resolvedItems = OverlaySurfaceLayout.ResolveItems(_layout, width, height);
-        return new[]
-            {
-                ResolveVisibleItemRect("Notice", _viewModel.NotificationVisibility, resolvedItems),
-                ResolveVisibleItemRect("Squads", _viewModel.SquadsVisibility, resolvedItems),
-                ResolveVisibleItemRect("Members", _viewModel.MembersVisibility, resolvedItems)
-            }
-            .Where(rect => rect.Width > 1 && rect.Height > 1)
-            .Select(rect => new WpfRect(
-                rect.X * _dpiScaleX,
-                rect.Y * _dpiScaleY,
-                rect.Width * _dpiScaleX,
-                rect.Height * _dpiScaleY))
-            .ToArray();
-    }
-
-    private static WpfRect ResolveVisibleItemRect(
-        string key,
-        WpfVisibility visibility,
-        IReadOnlyDictionary<string, WpfRect> resolvedItems)
-    {
-        return visibility == WpfVisibility.Visible
-            ? ResolveItemRect(key, resolvedItems)
-            : new WpfRect(0, 0, 0, 0);
-    }
 }

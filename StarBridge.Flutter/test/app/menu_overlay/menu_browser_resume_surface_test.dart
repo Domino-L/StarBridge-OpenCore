@@ -132,7 +132,11 @@ void main() {
       expect(store.writes, ['https://example.invalid/a']);
       expect(sent.every((call) => call.method == 'browserResume'), true);
       final update = sent[1].arguments as Map;
-      expect(jsonDecode(update['payload']), {'revision': 0, 'enabled': true});
+      expect(jsonDecode(update['payload']), {
+        'revision': 0,
+        'scope': '',
+        'enabled': true,
+      });
       expect(update.keys.toSet(), {'opening', 'action', 'payload'});
       await expectLater(
         incoming('browserResume', {'opening': 6, 'action': 'get'}),

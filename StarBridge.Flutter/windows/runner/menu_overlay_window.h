@@ -32,15 +32,27 @@ class MenuOverlayWindow {
   void SetLocalModal(bool active);
   bool local_modal() const { return local_modal_; }
   HWND handle() const { return window_; }
+  bool has_surface() const {
+    return window_ && child_ && IsWindow(window_) && IsChild(window_, child_);
+  }
   const MenuOverlaySession& session() const { return session_; }
   std::function<void()> on_hidden;
   std::function<void()> on_visible;
   MessageHandler on_message;
+  // The menu's own default-browser small window (another process). Activating
+  // it does not close the menu, and closing the menu from it still returns
+  // focus to the game. Not a local modal: SetLocalModal is unchanged.
+  std::function<bool(HWND)> is_companion;
+  // Deactivation exemption: the window taking activation is the companion.
+  // Without a destination handle, the new foreground window decides.
+  static bool CompanionKeepsMenu(HWND destination, HWND foreground,
+      const std::function<bool(HWND)>& is_companion);
 
  private:
   static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
   bool Fit(HMONITOR monitor);
   bool Owns(HWND window) const;
+  bool IsCompanion(HWND window) const { return window && is_companion && is_companion(window); }
   bool ReturnTargetValid() const;
   bool ConfigureComposition();
   bool TakeForegroundInput();

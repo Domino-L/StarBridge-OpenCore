@@ -34,14 +34,9 @@
         'StarBridge.Flutter/windows/runner/menu_local_tools.cpp'
         'StarBridge.Desktop/InGameMenuToolSupport.cs'
     )
-    RegisterHotKeyCopyFiles = @(
-        'StarBridge.Flutter/lib/app/localization/overlay_workspace_en_strings.dart'
-        'StarBridge.Flutter/lib/app/localization/overlay_workspace_zh_cn_strings.dart'
-        'StarBridge.Flutter/lib/app/localization/overlay_workspace_zh_tw_strings.dart'
-    )
+    RegisterHotKeyCopyFiles = @()
+    # Only the legacy WPF window uses this API. That window is no longer maintained.
     RegisterHotKeyFiles = @(
-        'StarBridge.Desktop/NativeInformationOverlayRuntime.cs'
-        'StarBridge.Desktop/NativeInformationOverlayRuntime.SafeHotkeys.cs'
         'StarBridge.Desktop/MainWindow.OverlayRuntime.cs'
     )
     # Exact source/destination pairs in open-core-manifest.json. Both names share
@@ -49,10 +44,106 @@
     ExportedFiles = @{
         'StarBridge.OverlayRuntime.Windows/Rendering/GameCompatibleHotkeyListener.cs' = 'StarBridge.Desktop/GameCompatibleHotkeyListener.cs'
         'StarBridge.OverlayRuntime.Windows/Rendering/StarCitizenProcessProbe.cs' = 'StarBridge.Desktop/StarCitizenProcessProbe.cs'
-        'StarBridge.OverlayRuntime.Windows/Rendering/NativeInformationOverlayRuntime.cs' = 'StarBridge.Desktop/NativeInformationOverlayRuntime.cs'
-        'StarBridge.OverlayRuntime.Windows/Rendering/NativeInformationOverlayRuntime.SafeHotkeys.cs' = 'StarBridge.Desktop/NativeInformationOverlayRuntime.SafeHotkeys.cs'
     }
     Entries = @(
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_window_icon_mirror.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(owner_, WM_GETICON, kind, dpi)'
+            Reason = 'Application-owned friends/chat/notice window icon mirror (WM_GETICON on our own main window); no input.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/native_holiday_calendar_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(popup, WM_GETICON, ICON_SMALL, 0)'
+            Reason = 'Test-only icon messages on windows the test creates itself.'
+            Count = 3
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_loading_icons.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(next))'
+            Reason = 'Application-owned loading-window icon (holiday variant); sets only our own HICON.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_window_icon_mirror.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window_, WM_SETICON, ICON_SMALL, 0)'
+            Reason = 'Application-owned friends/chat/notice window icon mirror (WM_SETICON/WM_GETICON, own variant message); no input.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_window_icon_mirror.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window_, WM_SETICON, ICON_BIG, 0)'
+            Reason = 'Application-owned friends/chat/notice window icon mirror (WM_SETICON/WM_GETICON, own variant message); no input.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_window_icon_mirror.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(owner_, WM_GETICON, kind, dpi))'
+            Reason = 'Application-owned friends/chat/notice window icon mirror (WM_SETICON/WM_GETICON, own variant message); no input.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_window_icon_mirror.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window_, WM_SETICON, kind, reinterpret_cast<LPARAM>(next))'
+            Reason = 'Application-owned friends/chat/notice window icon mirror (WM_SETICON/WM_GETICON, own variant message); no input.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_window_icon_mirror.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(self->window_, SmallIconVariantChangedMessage(), 0, 0)'
+            Reason = 'Application-owned friends/chat/notice window icon mirror (WM_SETICON/WM_GETICON, own variant message); no input.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/native_holiday_calendar_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(owner, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(first))'
+            Reason = 'Test-only icon messages on windows the test creates itself.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/native_holiday_calendar_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(owner, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(second))'
+            Reason = 'Test-only icon messages on windows the test creates itself.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/native_holiday_calendar_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(owner, SmallIconVariantChangedMessage(), 0, 0)'
+            Reason = 'Test-only icon messages on windows the test creates itself.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/native_holiday_calendar_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(popup, WM_GETICON, ICON_SMALL, 0) != before, "owner forwards variant to existing popup")'
+            Reason = 'Test-only icon messages on windows the test creates itself.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/native_holiday_calendar_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(popup, WM_GETICON, ICON_SMALL, 0), "reset clears borrowed window slot")'
+            Reason = 'Test-only icon messages on windows the test creates itself.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/menu_external_browser.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(window, WM_CLOSE, 0, 0)'
+            Reason = 'Closes only the one default-browser --app window the menu started and identified (D346 A), on menu detach or when it is replaced; WM_CLOSE, never input.'
+            Count = 1
+        }
         @{
             File = 'StarBridge.OverlayRuntime.Windows/WindowsCommunityLogoPicker.cs'
             Symbol = 'PostMessage'
@@ -243,6 +334,55 @@
             Count = 1
         }
         @{
+            File = 'StarBridge.Flutter/windows/runner/friends_window_bridge.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(window_, kReclaim, static_cast<WPARAM>(epoch), 0)'
+            Reason = 'D634 idle reclaim: posts a private message to the bridge''s own window so the engine is destroyed outside its method-response callback; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/native_holiday_alarm.h'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(self->window_, self->message_, 0, 0)'
+            Reason = 'Holiday boundary timer wakes its own owner window once with a private WM_APP+3 message; no input to any other window or process.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_ERASEBKGND, reinterpret_cast<WPARAM>(erase_dc), 0)'
+            Reason = 'D622 owned fixture window maximize, background erase and resize-state regression checks.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_ERASEBKGND, reinterpret_cast<WPARAM>(paint_dc), 0)'
+            Reason = 'D622 owned fixture window maximize, background erase and resize-state regression checks.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_SYSCOMMAND, SC_MAXIMIZE, 0)'
+            Reason = 'D622 owned fixture window maximize, background erase and resize-state regression checks.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_NCLBUTTONDBLCLK, HTCAPTION, 0)'
+            Reason = 'D622 owned fixture window maximize, background erase and resize-state regression checks.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_SIZE, SIZE_RESTORED, size)'
+            Reason = 'D622 owned fixture window maximize, background erase and resize-state regression checks.'
+            Count = 2
+        }
+        @{
             File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
             Symbol = 'SendMessageW'
             Reference = 'SendMessageW(window, WM_NCACTIVATE, TRUE, 0)'
@@ -254,6 +394,20 @@
             Symbol = 'SendMessageW'
             Reference = 'SendMessageW(window, WM_CLOSE, 0, 0)'
             Reason = 'Owned test window activation, hit-test, sizing and close assertions; no key/button delivery.'
+            Count = 8
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_TIMER, 0x5347, 0)'
+            Reason = 'D634 retired lease regression: fires only the owned fixture window one-shot idle timer; verifies reclaim and cancellation, with no key/button delivery.'
+            Count = 2
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_TIMER, 0x5346, 0)'
+            Reason = 'D611 empty-frame test: fires the owned test window ready timeout (kReadyTimeout); no key/button delivery.'
             Count = 2
         }
         @{
@@ -261,6 +415,13 @@
             Symbol = 'SendMessageW'
             Reference = 'SendMessageW(window, WM_NCHITTEST, 0, point(80, 18))'
             Reason = 'Owned test window activation, hit-test, sizing and close assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_SETCURSOR, reinterpret_cast<WPARAM>(window), MAKELPARAM(HTCAPTION, WM_MOUSEMOVE))'
+            Reason = 'Owned test window caption cursor assertion (feedback 14); no key/button delivery.'
             Count = 1
         }
         @{
@@ -289,6 +450,13 @@
             Symbol = 'SendMessageW'
             Reference = 'SendMessageW(window, WM_NCHITTEST, 0, point(80, 100))'
             Reason = 'Owned test window activation, hit-test, sizing and close assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_NCHITTEST, 0, at)'
+            Reason = 'Owned test window caption button-boundary hit-test (friends/notifications 88, messages 132 DIP); query only, no key/button delivery.'
             Count = 1
         }
         @{
@@ -425,6 +593,20 @@
             Count = 1
         }
         @{
+            File = 'StarBridge.Flutter/windows/runner/tests/menu_overlay_window_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(created, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(companion))'
+            Reason = 'Owned test windows: deactivation toward the companion small window (D346 A) keeps the menu, toward another window closes it.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/menu_overlay_window_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(created, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(other))'
+            Reason = 'Owned test windows: deactivation toward the companion small window (D346 A) keeps the menu, toward another window closes it.'
+            Count = 1
+        }
+        @{
             File = 'StarBridge.Flutter/windows/runner/tests/small_icon_dpi_test.cpp'
             Symbol = 'SendMessageW'
             Reference = 'SendMessageW(window, WM_GETICON, kind, dpi)'
@@ -447,6 +629,13 @@
         }
         @{
             File = 'StarBridge.Flutter/windows/runner/tests/tray_surface_runtime_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(panel, WM_CLOSE, 0, 0)'
+            Reason = 'Owned fixture closes its own tray panel window (0.7.4 tray B step 2B FIX1 replaced the second-click close).'
+            Count = 3
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/tray_surface_runtime_test.cpp'
             Symbol = 'PostMessageW'
             Reference = 'PostMessageW(panel, WM_TIMER, 0x5343, 0)'
             Reason = 'Owned fixture activation and private tray lifecycle/timeout notifications.'
@@ -463,8 +652,8 @@
             File = 'StarBridge.Flutter/windows/runner/application_lifecycle_bridge.cpp'
             Symbol = 'PostMessageW'
             Reference = 'PostMessageW(window_, WM_CLOSE, 0, 0)'
-            Reason = 'Close the application-owned window after an explicit exit request.'
-            Count = 2
+            Reason = 'Close the application-owned window after every draft engine confirms persistence or the user explicitly chooses Quit anyway for this exit epoch.'
+            Count = 1
         }
         @{
             File = 'StarBridge.Flutter/windows/runner/flutter_window.cpp'
@@ -530,10 +719,136 @@
             Count = 1
         }
         @{
+            File = 'StarBridge.Flutter/windows/runner/application_lifecycle_bridge.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(window_, WM_SYSCOMMAND, SC_MAXIMIZE, 0)'
+            Reason = 'Own main window restores its remembered maximize after the first activation (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/flutter_window.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(window, kRequestLoadingFrame, 0, 0)'
+            Reason = 'Own main window asks itself for a frame before the loading-window handoff (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/flutter_window.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(hwnd, kLoadingFrameReady, 0, 0)'
+            Reason = 'Own main window marks its next raster frame ready for the handoff (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/loading_window.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(dialog_, TDM_CLICK_BUTTON, IDOK, 0)'
+            Reason = 'Loading window closes its own diagnostics TaskDialog before handoff or exit (0.7.4 loading window).'
+            Count = 3
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/loading_window.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon))'
+            Reason = 'Loading window sets its own small icon (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/loading_window.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(target, kHandoffReady, handoff_presentation_, 0)'
+            Reason = 'Loading window tells the own main window that handoff can proceed (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/loading_window.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(window, kRebuildTarget, 0, 0)'
+            Reason = 'Loading window rebuilds its own Direct2D target after a failed paint or resize (0.7.4 loading window).'
+            Count = 2
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/loading_window.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(window, kDispatchActions, 0, 0)'
+            Reason = 'Cross-thread action queue wakes the own loading window thread (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/loading_window.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(target, message, 0, 0)'
+            Reason = 'Loading window notifies the own main window of its private lifecycle messages (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/loading_window.cpp'
+            Symbol = 'PostMessageW'
+            Reference = 'PostMessageW(window_, kRebuildTarget, 0, 0)'
+            Reason = 'Loading window rebuilds its own Direct2D target after restoring its fixed size (0.7.4 splash hardening).'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/loading_window_splash_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(impl.handle(), WM_TIMER, kAnimationTimer, 0)'
+            Reason = 'Owned hidden loading-window fixture: maximize/size/paint/timer assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/loading_window_splash_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0)'
+            Reason = 'Owned hidden loading-window fixture: maximize/size/paint/timer assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/loading_window_splash_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(hwnd, WM_SIZE, SIZE_MAXIMIZED, MAKELPARAM(2560, 1392))'
+            Reason = 'Owned hidden loading-window fixture: maximize/size/paint/timer assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/loading_window_splash_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(hwnd, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&limits))'
+            Reason = 'Owned hidden loading-window fixture: maximize/size/paint/timer assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/loading_window_splash_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(hwnd, WM_SIZE, SIZE_MINIMIZED, 0)'
+            Reason = 'Owned hidden loading-window fixture: maximize/size/paint/timer assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/loading_window_splash_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(size.cx, size.cy))'
+            Reason = 'Owned hidden loading-window fixture: maximize/size/paint/timer assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/loading_window_splash_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(impl.handle(), WM_PAINT, 0, 0)'
+            Reason = 'Owned hidden loading-window fixture: maximize/size/paint/timer assertions; no key/button delivery.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/main.cpp'
+            Symbol = 'SendMessageTimeoutW'
+            Reference = 'SendMessageTimeoutW(splash, activate, 0, 0, SMTO_ABORTIFHUNG, 50, &handled)'
+            Reason = 'Second launch activates the running instance through its own loading window class and private WM_APP+3 message (0.7.4 loading window).'
+            Count = 1
+        }
+        @{
             File = 'StarBridge.Flutter/windows/runner/main.cpp'
             Symbol = 'PostMessageW'
-            Reference = 'PostMessageW(existing, RegisterWindowMessageW(kActivateInstanceMessage), 0, 0)'
-            Reason = 'Activate a matching StarBridge instance with its registered private notification; no input message.'
+            Reference = 'PostMessageW(main, activate, 0, 0)'
+            Reason = 'Second launch activates the running instance main window by its own class and private WM_APP+3 message (replaces the earlier existing-window form).'
             Count = 1
         }
         @{

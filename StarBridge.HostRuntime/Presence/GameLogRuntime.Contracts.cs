@@ -25,18 +25,23 @@ public sealed partial class GameLogRuntime
             foreach (var (e, _) in _contractEvents)
                 if (e.Contract is { } data) _contractUncertain.Add((owner, data.MissionId));
         }
+        _session.ContractCollaboration?.MarkSampleGap();
         QuarantineContractLine(line);
         _contractReadFaulted = true;
         BreakContractReading();
     }
     private void QuarantineContractLine(string line)
     {
-        if (_owner.Context is not { } owner) return;
         // Parsing may have failed before emitting an event. Quarantine GUIDs on
         // the bounded failed/skipped lines without logging any contents.
         for (var i = 0; i + 36 <= line.Length; i++)
             if (Guid.TryParseExact(line.AsSpan(i, 36), "D", out var id))
-            { _contractUncertain.Add((owner, id.ToString("D"))); i += 35; }
+            {
+                var mission = id.ToString("D");
+                _session.ContractCollaboration?.Quarantine(mission);
+                if (_owner.Context is { } owner) _contractUncertain.Add((owner, mission));
+                i += 35;
+            }
     }
     private LocalContractHistory? _contractHistory;
     private LocalMissionRecords? _missionRecords;
@@ -64,12 +69,20 @@ public sealed partial class GameLogRuntime
     internal event Action? ContractQueued;
 
     internal void ConfigureContracts(ContractAchievementStore store, ContractRecordStore? records = null,
-        LocalContractHistory? history = null)
+        LocalContractHistory? history = null, Func<ContractObservation, string?>? missingPrerequisite = null)
     {
         lock (_sync) {
             SubscribeContractEvidence();
             _contractHistory = history;
-            _contractTracker = new(store, records: records, history: history); _contractSampleAt = null; _contractEvents.Clear();
+            _contractTracker = new(store, records: records, history: history, liveCompletion: observation =>
+            {
+                var owner = _owner;
+                if (_session.ContractCollaboration is { } notifier &&
+                    missingPrerequisite?.Invoke(observation) is { } required)
+                    _ = notifier.PresentGauntletPrerequisiteAsync(required,
+                        () => !_disposed && _recordingAllowed() && !AccountSlotBlocked && _current() == owner);
+            });
+            _contractSampleAt = null; _contractEvents.Clear();
         }
     }
     private void ContractHeartbeat()
@@ -78,7 +91,11 @@ public sealed partial class GameLogRuntime
         // This is a reader heartbeat, never a Game.log silence timeout. Game restarts and
         // quiet logs are permitted while the Host's existing 500 ms sampler keeps running.
         if (_contractSampleAt is { } before && (now < before || now - before > TimeSpan.FromSeconds(10)))
+        {
+            // A late heartbeat loses no consumed lines: only elapsed times become unreliable (R1 P2-4).
+            _session.ContractCollaboration?.InvalidateTiming();
             BreakContractReading();
+        }
         _contractSampleAt = now;
     }
     private void BreakContractReading()
@@ -107,7 +124,10 @@ public sealed partial class GameLogRuntime
             _contractUncertain.Contains((owner, data.MissionId)))));
     }
     private void CompleteContractSource(string? handle, bool complete, bool ownershipCovered)
-        => ContractStep(() => PersistContractSource(handle, complete, ownershipCovered, continuationOnly: true));
+    {
+        if (!_checkingUnknownProcess)
+            ContractStep(() => PersistContractSource(handle, complete, ownershipCovered, continuationOnly: true));
+    }
 
     private void PersistContractSource(string? handle, bool complete, bool ownershipCovered, bool continuationOnly)
     {

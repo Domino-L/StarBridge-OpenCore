@@ -20,7 +20,7 @@ internal static partial class SharingReviewRegressionTests
         Check(provider is { IsPrivate: true, IsInitOnly: true }, "raw snapshot delegate must remain private and readonly");
         foreach (var (file, from, to) in new[] {
             ("Privacy/PrivacyPublication.Visibility.cs", "var snapshot = ReadVisibility(input);", "var snapshot = _visibilitySnapshot();"),
-            ("Privacy/PrivacyPublication.cs", "var visibility = ReadVisibility(input);", "_ = ReadVisibility(input);"),
+            ("Privacy/PrivacyPublication.cs", "var choiceVisibility = ReadVisibility(input);", "_ = ReadVisibility(input);"),
             ("Privacy/PrivacyPublication.cs", "out var failureVisibility", "out _"),
             ("Privacy/PrivacyPublication.cs", "var snapshot = _visibilitySnapshot();", "_ = _visibilitySnapshot();"),
             ("Privacy/PrivacyPublication.cs", "ObserveVisibility(snapshot);", "// discarded snapshot"),
@@ -32,6 +32,8 @@ internal static partial class SharingReviewRegressionTests
             ("Settings/PresenceVisibilityBridge.cs", "var observed = realtimeStatus?.Invoke();", "var observed = realtimeStatus?.Invoke(); _ = realtimeStatus.Invoke();"),
             ("Account/ScmAccountBridgeHost.Privacy.cs", "var snapshot = ReadObservedPublicationVisibility();", "var snapshot = ReadObservedPublicationVisibility(); _ = RealtimePresenceStatus;"),
             ("AccountBridgeRuntime.cs", "var snapshot = _presenceVisibility?.ReadPublicationSnapshot();", "var snapshot = _presenceVisibility?.ReadPublicationSnapshot(); _ = appScm.RealtimePresenceStatus;"),
+            ("Account/ScmAccountBridgeHost.Realtime.cs", "notifyInvisible = record(owner, generation, WriteObservation);", "WriteObservation();"),
+            ("Privacy/PrivacyPublicationPair.cs", "writeObservation();", "// discarded observation"),
         }) {
             Check(sources[file].Contains(from), "mutation anchor must exist: " + from);
             var mutated = new Dictionary<string, string>(sources) { [file] = sources[file].Replace(from, to) };
@@ -98,18 +100,31 @@ internal static partial class SharingReviewRegressionTests
             ],
             ["Account/ScmAccountBridgeHost.Realtime.cs"] = [
                 "private int? RealtimePresenceStatus",
-                "=> _publicationVisibility = create(() => RealtimePresenceStatus);",
+                "return _publicationVisibility = create(() => RealtimePresenceStatus);",
                 "internal PublicationVisibilitySnapshot? ReadObservedPublicationVisibility(bool wakePublication = true)",
                 "=> _publicationVisibility?.ReadPublicationSnapshot(wakePublication: wakePublication);",
-                "changed = ReadObservedPublicationVisibility(wakePublication: false)?.Observation != status;",
-                "_ = ReadObservedPublicationVisibility(wakePublication: false);"
+                // CONSENT-STATE #6: the raw read only deduplicates the transport event.
+                "changed = RealtimePresenceStatus != status;",
+                "else _ = ReadObservedPublicationVisibility(wakePublication: false);"
+            ],
+            // D487 item 2 (11-30): rally online reporting stops when invisible/offline.
+            // Read-only (no wake, no capture); covered by OverlayFleetReaderTests.RunRallyPrivacy,
+            // RunRallyConsentRevoked, RunRallyVisibilityBeforeSend, RunRallyVisibilityDuringRead and RunRallyOnlineResumes.
+            ["Account/ScmAccountBridgeHost.OfficialFleetRally.cs"] = [
+                "if (_publicationVisibility?.ReadPublicationSnapshot(wakePublication: false, captureForPublication: false) is not"
+            ],
+            // CONSENT-STATE general rule 5 (12-04): the one send-time consent check reads
+            // visibility read-only (no wake, no capture) to refuse widening while invisible.
+            // Covered by the CONSENT-STATE #26/#35-#40/#43 invisible cases.
+            ["Account/ScmAccountBridgeHost.SharedPublication.cs"] = [
+                "if (RealtimePresenceStatus == 3 ||",
+                "_publicationVisibility?.ReadPublicationSnapshot(wakePublication: false, captureForPublication: false) is"
             ],
             ["Account/ScmAccountBridgeHost.RoomAvatarTargets.cs"] = [
                 "return member with { PresenceText = ReadObservedPublicationVisibility()?.Observation switch {"
             ],
             ["Privacy/PrivacyPublication.cs"] = [
                 "var choiceVisibility = ReadVisibility(input);",
-                // The B3 admission regressions cover this first-default commit read.
                 "var visibility = ReadVisibility(input);",
                 "var visibility = ReadVisibility(observed);",
                 "snapshot ??= ReadVisibility(input);",
@@ -119,27 +134,80 @@ internal static partial class SharingReviewRegressionTests
                 "var snapshot = _visibilitySnapshot();",
                 "private bool CanRetainHeartbeat(PrivacyPublicationInput input, long revision, PlayerPresenceVisibilityMode visibility,",
                 "snapshot = ReadVisibility(input);",
+                // Idle-wakeup regression: fresh policy AFTER observing visibility at admission.
+                "var current = _current(); var policy = _store.ReadPublicationSnapshot(input.Owner); var saved = policy.Snapshot;",
                 "var snapshot = ReadVisibility(input);"
             ],
+            // These read local policy/consent, not server presence mode. They are
+            // still inventoried; IdleWakeupTests verifies scope and admission freshness.
+            ["Privacy/LocalPrivacyStore.cs"] = [
+                "internal PublicationReadSnapshot ReadPublicationSnapshot(BridgeAccountContext owner)"
+            ],
+            ["Privacy/PublicationReadRound.cs"] = [
+                "_snapshots[owner] = snapshot = store.ReadPublicationSnapshot(owner);"
+            ],
+            // CX-074 friend sharing (11-27): invisible/offline (or an unreadable mode)
+            // withdraws at once. Covered by "FriendSharing privacy withdraws immediately
+            // and restarts when visible".
+            ["Privacy/FriendSharingRuntime.cs"] = [
+                "_lastRead != default, ReadVisibility());",
+                "private PlayerPresenceVisibilityMode ReadVisibility()",
+                "private bool RequiresOffline() => FriendSharingPublicationSnapshot.RequiresOffline(ReadVisibility());"
+            ],
             ["Privacy/PrivacyPublication.Visibility.cs"] = [
-                "var snapshot = ReadVisibility(input);",
+                "var snapshot = visibility ?? ReadVisibility(input);",
+                "policy ??= _store.ReadPublicationSnapshot(input.Owner);",
                 "var snapshot = ReadVisibility(input);"
+            ],
+            ["Account/ScmAccountBridgeHost.Presence.cs"] = [
+                // An accepted PUT receipt is latched under the realtime observation gate.
+                "_ = _publicationVisibility?.ReadPublicationSnapshot(wakePublication: false, captureForPublication: false);"
             ],
             ["Settings/PresenceVisibilityBridge.cs"] = [
                 "var snapshot = ReadPublicationSnapshot(wakePublication: false, captureForPublication: false);",
+                // M04f bridgeOverlay verifies that this device-local hide decision retains
+                // definite invisible evidence for publication even without a settings read.
+                "var (observed, hidden) = ReadRealtimeObservation(scope);",
+                "private (int? Status, bool Hidden) ReadRealtimeObservation((BridgeAccountContext? Owner, long Generation) scope)",
+                "var observed = realtimeStatus?.Invoke();",
                 "public PlayerPresenceVisibilityMode PublicationMode => ReadPublicationSnapshot().Mode;",
                 "internal PublicationVisibilitySnapshot ReadPublicationSnapshot(bool wakePublication = true, bool captureForPublication = true)",
-                "var observed = realtimeStatus?.Invoke();",
+                "var (observed, _) = ReadRealtimeObservation(scope);",
                 "var snapshot = ReadPublicationSnapshot();"
             ]
         };
-        const string readPattern = @"\b(ReadVisibility|ReadPublicationSnapshot|CanRetainHeartbeat|ReadObservedPublicationVisibility|HasObservedAppPresence)\s*\(|_visibilitySnapshot\s*(\??\.Invoke)?\s*\(|realtimeStatus\s*(\??\.Invoke)?\s*\(|\bRealtimePresenceStatus\b";
+        const string readPattern = @"\b(ReadVisibility|ReadPublicationSnapshot|ReadRealtimeObservation|CanRetainHeartbeat|ReadObservedPublicationVisibility|HasObservedAppPresence)\s*\(|_visibilitySnapshot\s*(\??\.Invoke)?\s*\(|realtimeStatus\s*(\??\.Invoke)?\s*\(|\bRealtimePresenceStatus\b";
         foreach (var (file, text) in sources) {
             var reads = text.Split('\n').Select(l => l.Trim()).Where(l => Regex.IsMatch(l, readPattern)).ToArray();
             if (reads.Length == 0 && !expected.ContainsKey(file)) continue;
             Check(expected.TryGetValue(file, out var approved) && reads.SequenceEqual(approved!),
                 "unreviewed/discarded visibility read in " + file);
         }
+        // CX-074: the hangar defaults read through the shared observed publication gate.
+        // SharingDefaultsTests.HangarConsentReceiptAndNotice exercises pause before writes.
+        Check(sources["AccountBridgeRuntime.HangarSharingDefaults.cs"].Contains(
+                  "host.ConfigureHangarSharingDefaults(defaults, privacy, publication.IsPositivePublicationAllowed,") &&
+              sources["Account/ScmAccountBridgeHost.HangarSharingDefaults.cs"].Contains(
+                  "defaults.PublicationAllowed(owner, generation);") &&
+              sources["Account/ScmAccountBridgeHost.HangarSharingDefaults.cs"].Contains("community: null,"),
+            "default hangar writes must honor the shared publication gate");
+        // D487 B: the overlay reads the existing privacy-projected page and checks its
+        // deadline before each publication. Covered by RunExpiredEarlierPage,
+        // RunCrossPagePresenceRevoked, RunRosterDeadlineTolerance,
+        // RunExpiredViewerPageClearsSameServerProof and RunRosterExpiresDuringChatMerge.
+        // BUILD128: directory self presentation consumes only the verified viewer and observed member identities.
+        var fleetRuntime = sources["Account/ScmAccountBridgeHost.OfficialFleetRuntimeMembers.cs"];
+        Check(fleetRuntime.Contains("FindOfficialFleetViewerAsync(context, generation, use, token)") &&
+            fleetRuntime.Contains("SelectOfficialFleetSelf(identities, viewer)") &&
+            fleetRuntime.Contains("identities, self))"), "runtime self identity requires the approved viewer read");
+        var fleetOverlay = sources["Account/ScmAccountBridgeHost.OverlayFleet.cs"];
+        Check(fleetOverlay.Contains("ReadOfficialFleetRuntimeMembersCoreAsync(") &&
+            fleetOverlay.Contains("OfficialFleetServerClock.IsExpired(until, now)") &&
+            fleetOverlay.Contains("if (Expired(row.Deadline)) return ClearOverlayFleetRealtime(row.Member);") &&
+            fleetOverlay.Contains("row.Member.IsSelf && row.Deadline is not null && !Expired(row.Deadline)") &&
+            fleetOverlay.Contains("var roster = CurrentRoster();") &&
+            fleetOverlay.Contains("ProjectOverlayFleetCommunication(CurrentRoster(),"),
+            "fleet overlay publication must use current projected fields");
         var publication = sources["Privacy/PrivacyPublication.cs"];
         Check(Regex.IsMatch(publication, @"var snapshot = _visibilitySnapshot\(\);\s*ObserveVisibility\(snapshot\);"),
             "raw publication snapshot must immediately enter the observer");
@@ -150,6 +218,12 @@ internal static partial class SharingReviewRegressionTests
             "all bridge results must notify before projecting mode/observation");
         Check(sources["AccountBridgeRuntime.cs"].Contains("observeVisibility: _privacyPublication.ObserveVisibility"),
             "production bridge must wire the durable visibility observer");
+        Check(sources["AccountBridgeRuntime.cs"].Contains("ConfigurePublicationVisibility(CreateVisibility, _privacyPublication.RecordRealtimeInvisible)") &&
+              Regex.IsMatch(sources["Account/ScmAccountBridgeHost.Realtime.cs"],
+                  @"if \(status == 3 && _recordRealtimeInvisible is \{ \} record\)\s*notifyInvisible = record\(owner, generation, WriteObservation\);") &&
+              Regex.IsMatch(sources["Privacy/PrivacyPublicationPair.cs"],
+                  @"lock \(_store\.PublicationObservationGate\)\s*\{\s*writeObservation\(\);\s*_ordinary\.ObserveVisibility\(snapshot\);\s*_official\.ObserveVisibility\(snapshot\);\s*\}\s*return \(\) => NotifyVisibilityObserved\(snapshot\);"),
+            "realtime invisibility must record the raw observation and both pauses before notifying");
         var writers = sources.Where(p => Path.GetFileName(p.Key).StartsWith("PrivacyRelayWriter", StringComparison.Ordinal))
             .Select(p => p.Value).ToArray();
         Check(writers.Sum(t => Regex.Matches(t, @"SendAdmittedAsync\(").Count) == 5,

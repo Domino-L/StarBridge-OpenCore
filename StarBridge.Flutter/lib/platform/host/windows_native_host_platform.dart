@@ -8,14 +8,36 @@ import '../bridge/bridge_connection.dart';
 import '../bridge/bridge_envelope.dart';
 import 'native_host_connector.dart';
 
+abstract interface class WindowsNativeHostConnection
+    implements BridgeConnection {
+  Future<void> connect(String pipeName, Duration timeout);
+
+  Future<NativeHostTermination> get terminated;
+}
+
 final class WindowsNativeHostPlatformPort implements NativeHostPlatformPort {
   WindowsNativeHostPlatformPort({
     String? executablePath,
-    this.connectTimeout = const Duration(seconds: 10),
-  }) : executablePath = executablePath ?? resolvePackagedExecutable();
+    this.connectTimeout = const Duration(seconds: 45),
+    Future<Process> Function(String, List<String>)? processStarter,
+    WindowsNativeHostConnection Function()? connectionFactory,
+  }) : executablePath = executablePath ?? resolvePackagedExecutable(),
+       _processStarter = processStarter ?? _startProcess,
+       _connectionFactory =
+           connectionFactory ?? _MethodChannelBridgeConnection.new;
 
   final String executablePath;
   final Duration connectTimeout;
+  final Future<Process> Function(String, List<String>) _processStarter;
+  final WindowsNativeHostConnection Function() _connectionFactory;
+
+  static Future<Process> _startProcess(String path, List<String> arguments) =>
+      Process.start(
+        path,
+        arguments,
+        mode: ProcessStartMode.normal,
+        runInShell: false,
+      );
 
   static String resolvePackagedExecutable() {
     final separator = Platform.pathSeparator;
@@ -30,30 +52,30 @@ final class WindowsNativeHostPlatformPort implements NativeHostPlatformPort {
     }
     final executable = File(executablePath);
     if (!await executable.exists()) {
-      throw NativeHostConnectionException(
-        'host.executable_missing',
-        executablePath,
-      );
+      throw const NativeHostConnectionException('host.executable_missing');
     }
 
     final Process process;
     try {
-      process = await Process.start(
-        executable.path,
-        ['--pipe-name=$pipeName', '--parent-pid=$pid'],
-        mode: ProcessStartMode.normal,
-        runInShell: false,
-      );
-    } on Object catch (error) {
-      throw NativeHostConnectionException('host.start_failed', '$error');
+      process = await _processStarter(executable.path, [
+        '--pipe-name=$pipeName',
+        '--parent-pid=$pid',
+      ]);
+    } on Object {
+      throw const NativeHostConnectionException('host.start_failed');
     }
     unawaited(process.stdout.drain<void>());
     unawaited(process.stderr.drain<void>());
 
-    final connection = _MethodChannelBridgeConnection();
+    final connection = _connectionFactory();
+    final int? exitCode;
     try {
-      await connection.connect(pipeName, connectTimeout);
-      return _WindowsNativeHostPlatformLease(process, connection);
+      // Future.any keeps an error handler on the losing connect future, including
+      // the late failure caused by closing a pending native connect.
+      exitCode = await Future.any<int?>([
+        connection.connect(pipeName, connectTimeout).then<int?>((_) => null),
+        process.exitCode,
+      ]);
     } on Object {
       await connection.close();
       process.kill();
@@ -64,6 +86,11 @@ final class WindowsNativeHostPlatformPort implements NativeHostPlatformPort {
       }
       rethrow;
     }
+    if (exitCode != null) {
+      await connection.close();
+      throw NativeHostConnectionException('host.process_exited', '$exitCode');
+    }
+    return _WindowsNativeHostPlatformLease(process, connection);
   }
 }
 
@@ -79,7 +106,7 @@ final class _WindowsNativeHostPlatformLease implements NativeHostPlatformLease {
   final Process _process;
 
   @override
-  final _MethodChannelBridgeConnection connection;
+  final WindowsNativeHostConnection connection;
   late final Future<NativeHostTermination> _processExit;
   late final Future<NativeHostTermination> _terminated;
   bool _closed = false;
@@ -104,7 +131,8 @@ final class _WindowsNativeHostPlatformLease implements NativeHostPlatformLease {
   }
 }
 
-final class _MethodChannelBridgeConnection implements BridgeConnection {
+final class _MethodChannelBridgeConnection
+    implements WindowsNativeHostConnection {
   static const MethodChannel _channel = MethodChannel('starbridge/native-host');
 
   final StreamController<BridgeEnvelope> _incoming =
@@ -116,8 +144,10 @@ final class _MethodChannelBridgeConnection implements BridgeConnection {
   @override
   Stream<BridgeEnvelope> get incoming => _incoming.stream;
 
+  @override
   Future<NativeHostTermination> get terminated => _termination.future;
 
+  @override
   Future<void> connect(String pipeName, Duration timeout) async {
     _channel.setMethodCallHandler(_handleNativeMethod);
     try {
@@ -136,7 +166,7 @@ final class _MethodChannelBridgeConnection implements BridgeConnection {
         NativeHostTermination(code: error.code),
         notifyNative: false,
       );
-      throw NativeHostConnectionException(error.code, error.message);
+      throw NativeHostConnectionException(error.code);
     } on MissingPluginException {
       await _finish(
         const NativeHostTermination(code: 'host.pipe.adapter_missing'),

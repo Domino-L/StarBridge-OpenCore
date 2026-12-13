@@ -41,6 +41,7 @@ internal static class StorageMigrationDestinationTests
 
     internal static Task ValidateWithoutMutation()
     {
+        StorageMigrationReviewTests.LiteralPaths();
         var root = Path.Combine(Path.GetTempPath(), "starbridge-migration-preflight-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try

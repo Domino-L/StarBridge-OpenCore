@@ -374,7 +374,9 @@ final class _DefaultPersonalProfileModule
     if (_disposed ||
         !_projection.value.canEdit ||
         edit.callSign.trim().isEmpty ||
-        !PersonalProfileWallpaperCatalog.contains(edit.wallpaperId)) {
+        (!PersonalProfileWallpaperCatalog.contains(edit.wallpaperId) &&
+            !RegExp(r'^w[0-9]{1,79}$').hasMatch(edit.wallpaperId) &&
+            edit.wallpaperId != _projection.value.wallpaperId)) {
       return const PersonalProfileActionResult(
         PersonalProfileActionOutcome.rejected,
       );

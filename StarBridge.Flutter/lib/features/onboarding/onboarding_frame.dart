@@ -26,6 +26,7 @@ class OnboardingFrame extends StatelessWidget {
     this.showWelcomeIntro = true,
     this.verifyStatus,
     this.nextLabelKey,
+    this.setupStep,
     super.key,
   });
   final OnboardingView view;
@@ -42,6 +43,7 @@ class OnboardingFrame extends StatelessWidget {
 
   /// Copy key overriding the primary button on the current step.
   final String? nextLabelKey;
+  final int? setupStep;
 
   Widget _content(BuildContext context) {
     final t = context.tokens;
@@ -61,6 +63,8 @@ class OnboardingFrame extends StatelessWidget {
                 child: Text(
                   view.completed
                       ? copy.text('done.title')
+                      : setupStep == 2
+                      ? copy.text('setupSignInTitle')
                       : copy.title(view.step),
                   style: Theme.of(context).textTheme.displaySmall,
                 ),
@@ -69,10 +73,16 @@ class OnboardingFrame extends StatelessWidget {
               Text(
                 view.completed
                     ? copy.text(
-                        view.mode == OnboardingMode.online
+                        setupStep != null
+                            ? 'setupDone'
+                            : view.mode == OnboardingMode.online
                             ? 'done.lead.online'
                             : 'done.lead.local',
                       )
+                    : setupStep == 2
+                    ? copy.text('setupSignInBody')
+                    : setupStep == 1
+                    ? copy.text('setupLogBody')
                     : copy.description(view.step),
                 style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: t.colors.textSecondary),
@@ -82,18 +92,17 @@ class OnboardingFrame extends StatelessWidget {
                 Semantics(
                   liveRegion: true,
                   child: Text(
-                    copy.text(
-                      view.busy
-                          ? 'busy'
-                          : view.error
-                          ? switch (view.errorCode) {
-                              'firstUse.source_invalid' => 'sourceInvalid',
-                              'firstUse.storage_unavailable' =>
-                                'storageUnavailable',
-                              _ => 'error',
-                            }
-                          : 'unavailable',
-                    ),
+                    view.busy
+                        ? copy.text('busy')
+                        : view.error
+                        ? copy.failure(
+                            view.errorCode ??
+                                (setupStep == null
+                                    ? null
+                                    : 'firstUse.unavailable'),
+                            alwaysShowCode: setupStep != null,
+                          )
+                        : copy.text('unavailable'),
                     style: TextStyle(
                       color: view.error
                           ? t.colors.warning
@@ -115,7 +124,7 @@ class OnboardingFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final steps = view.steps
+    final steps = view.visibleSteps
         .where((step) => showWelcomeIntro || step != OnboardingStep.welcome)
         .toList();
     return Scaffold(
@@ -124,13 +133,16 @@ class OnboardingFrame extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, box) {
             final kind = onboardingProgressKind(box.maxWidth);
-            final progress = OnboardingProgress(
-              kind: kind,
-              view: view,
-              copy: copy,
-              steps: steps,
-              verifyStatus: verifyStatus,
-            );
+            final step = setupStep;
+            final progress = step == null
+                ? OnboardingProgress(
+                    kind: kind,
+                    view: view,
+                    copy: copy,
+                    steps: steps,
+                    verifyStatus: verifyStatus,
+                  )
+                : Text(copy.text('setupStep').replaceAll('{step}', '$step'));
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

@@ -6,13 +6,21 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using StarBridge.Core.PartyRooms;
 using StarBridge.HostRuntime.Account;
 
 internal sealed record RoomInvitationView(string InvitationId, string RoomId, string RoomTitle,
     string InviterCallsign, string InviterGameId, string RecipientCallsign, string RecipientGameId,
     DateTimeOffset ExpiresAt)
-{ public DateTimeOffset? CreatedAt { get; init; } }
+{
+    public DateTimeOffset? CreatedAt { get; init; }
+    [JsonIgnore]
+    public string? InviterAccountId { get; init; }
+    [JsonPropertyName("inviterRef")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InviterRef { get; init; }
+}
 internal sealed record RoomInviteTargetView(string TargetRef, string Callsign, string GameId, bool AlreadyInvited);
 
 internal sealed partial class PartyRoomReader
@@ -30,6 +38,8 @@ internal sealed partial class PartyRoomReader
             Text(item, "inviterCallsign"), Text(item, "inviterGameId"),
             Text(item, "recipientCallsign"), Text(item, "recipientGameId"),
             item.GetProperty("expiresAt").GetDateTimeOffset()) {
+                InviterAccountId = item.TryGetProperty("inviterAccountId", out var inviter) && inviter.ValueKind == JsonValueKind.String
+                    ? Text(item, "inviterAccountId") : null,
                 CreatedAt = item.TryGetProperty("createdAt", out var created) && created.ValueKind == JsonValueKind.String && created.TryGetDateTimeOffset(out var instant) ? instant : null
             }).ToArray();
         if (items.Select(item => item.InvitationId).Distinct(StringComparer.Ordinal).Count() != items.Length) throw Invalid();

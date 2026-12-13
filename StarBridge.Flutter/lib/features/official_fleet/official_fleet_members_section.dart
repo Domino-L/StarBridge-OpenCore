@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../app/localization/app_strings.dart';
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
+import '../common/user_interaction.dart';
 import '../common/organization_member_board.dart';
 import '../common/organization_governance_port.dart';
 import '../communities/community_workspace_copy.dart' show workspaceText;
@@ -15,6 +16,7 @@ import 'official_fleet_member_role_action.dart';
 import 'official_fleet_members_controls.dart';
 import 'official_fleet_members_models.dart';
 import 'official_fleet_members_module.dart';
+import '../common/revocable_user_interaction_port.dart';
 
 class OfficialFleetMembersSection extends StatefulWidget {
   const OfficialFleetMembersSection({
@@ -67,7 +69,11 @@ class _OfficialFleetMembersSectionState
     _rows.clear();
   }
 
+  // [context] is the builder's, below the revocable interaction scope, so
+  // the row menu's 查看资料 uses the same revocable channel as the avatar
+  // menu; the channel is part of the cache key (R1 P1-1, TODO 83).
   OrganizationMemberEntry _entry(
+    BuildContext context,
     OfficialFleetMember member,
     String? sourceRef,
     bool allowProfile,
@@ -75,7 +81,17 @@ class _OfficialFleetMembersSectionState
   ) {
     final roles = _roleActions;
     final offered = !retained && (roles?.offeredFor(member) ?? false);
-    final key = (member, sourceRef, allowProfile, offered);
+    final key = (
+      member,
+      sourceRef,
+      allowProfile,
+      offered,
+      UserInteractionScope.maybeOf(context)?.port,
+      // The entry reads the theme and strings through this builder context
+      // now, so they key the cache too (R2 P2-1).
+      Theme.of(context),
+      AppStrings.of(context).locale,
+    );
     final cached = _entries[member.memberRef];
     if (cached?.$1 == key) return cached!.$2;
     final entry = officialFleetMemberEntry(
@@ -86,6 +102,9 @@ class _OfficialFleetMembersSectionState
       actions: offered
           ? officialFleetMemberRoleMenu(context, member, roles!)
           : null,
+      contextMenu: [
+        if (offered) officialFleetMemberRoleEntry(context, member, roles!),
+      ],
     );
     _entries[member.memberRef] = (key, entry);
     return entry;
@@ -149,155 +168,159 @@ class _OfficialFleetMembersSectionState
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => ValueListenableBuilder<OfficialFleetMemberDirectoryProjection>(
-    valueListenable: widget.module.projection,
-    builder: (context, projection, _) {
-      final available =
-          projection.availability ==
-          OfficialFleetMemberDirectoryAvailability.available;
-      final loading =
-          projection.availability ==
-              OfficialFleetMemberDirectoryAvailability.idle ||
-          projection.availability ==
-              OfficialFleetMemberDirectoryAvailability.loading;
-      final allowProfile =
-          available &&
-          !widget.retained &&
-          !projection.isRefreshing &&
-          !projection.refreshFailed;
-      final query = projection.query;
-      final refs = projection.members.map((m) => m.memberRef).toSet();
-      _entries.removeWhere((ref, _) => !refs.contains(ref));
-      _rows.removeWhere((ref, _) => !refs.contains(ref));
-      final strings = AppStrings.of(context);
-      final total = projection.totalCount;
-      // The directory contract exposes the count for this query, not an
-      // independent unfiltered count. With no filter the two are equal;
-      // otherwise show only the count actually supplied by the source.
-      final unfiltered =
-          query != null &&
-          query.search.isEmpty &&
-          query.filter == OfficialFleetMemberFilter.all;
-      // Only SCM-registered members are listed (PR #13 closed, 2026-10-23):
-      // name the count for what it is and put the RSI total beside it.
-      final registered =
-          projection.coverage ==
-          OfficialFleetRosterCoverage.scmRegisteredMembers;
-      final summary = strings.text(
-        registered
-            ? 'officialFleet.members.summary.registered'
-            : 'officialFleet.members.summary.title',
-      );
-      final official = widget.officialMemberCount;
-      return LoadingContentProbe(
-        route: '/fleet',
-        status: loading
-            ? LoadingContentStatus.waiting
-            : !available
-            ? LoadingContentStatus.unavailable
-            : projection.refreshFailed || widget.retained
-            ? LoadingContentStatus.partial
-            : projection.members.isEmpty
-            ? LoadingContentStatus.empty
-            : LoadingContentStatus.data,
-        items: projection.members.length,
-        child: Column(
-          key: const Key('official-fleet-members'),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _searchController,
-              builder: (context, value, _) => OrganizationMemberBoard(
-                key: ValueKey(
-                  'fleet-members:${widget.sourceRef}:${query?.search}:'
-                  '${query?.filter.name}:${query?.pageSize}:${query?.pageNumber}',
-                ),
-                namespace: 'official-fleet-members',
-                rows: [
-                  for (final member in projection.members)
-                    _entry(
-                      member,
-                      query?.sourceRef,
-                      allowProfile,
-                      !available || widget.retained,
-                    ),
-                ],
-                rowBuilder: _row,
-                roleLabel: memberBoardText(context, 'rank'),
-                columns: officialFleetMemberColumns(
-                  projection.runtimeCapabilities,
-                ),
-                searchController: _searchController,
-                onSearch: (text) => unawaited(widget.module.search(text)),
-                searchHint: strings.text(
-                  projection.coverage ==
-                          OfficialFleetRosterCoverage.scmRegisteredMembers
-                      ? 'officialFleet.members.search.scm'
-                      : 'officialFleet.members.search',
-                ),
-                searchButtonLabel: workspaceText(context, 'searchButton'),
-                searchError:
-                    OfficialFleetMemberDirectoryQuery.isValidSearch(
-                      value.text.trim(),
-                    )
-                    ? null
-                    : strings.text('officialFleet.members.search.invalid'),
-                filters: officialFleetMemberFilters(projection),
-                filter: OrganizationMemberFilter.values.byName(
-                  (query?.filter ?? OfficialFleetMemberFilter.all).name,
-                ),
-                onFilter: (filter) => unawaited(
-                  widget.module.setFilter(
-                    OfficialFleetMemberFilter.values.byName(filter.name),
+  Widget build(BuildContext context) => RevocableUserInteractionScope(
+    // 0.7.4 TODO 83: profile pages opened from these rows withdraw their
+    // content when the directory loses its member data.
+    revocations: widget.module.linkedDataRevocations,
+    child: ValueListenableBuilder<OfficialFleetMemberDirectoryProjection>(
+      valueListenable: widget.module.projection,
+      builder: (context, projection, _) {
+        final available =
+            projection.availability ==
+            OfficialFleetMemberDirectoryAvailability.available;
+        final loading =
+            projection.availability ==
+                OfficialFleetMemberDirectoryAvailability.idle ||
+            projection.availability ==
+                OfficialFleetMemberDirectoryAvailability.loading;
+        final allowProfile =
+            available &&
+            !widget.retained &&
+            !projection.isRefreshing &&
+            !projection.refreshFailed;
+        final query = projection.query;
+        final refs = projection.members.map((m) => m.memberRef).toSet();
+        _entries.removeWhere((ref, _) => !refs.contains(ref));
+        _rows.removeWhere((ref, _) => !refs.contains(ref));
+        final strings = AppStrings.of(context);
+        final total = projection.totalCount;
+        // The directory contract exposes the count for this query, not an
+        // independent unfiltered count. With no filter the two are equal;
+        // otherwise show only the count actually supplied by the source.
+        final unfiltered =
+            query != null &&
+            query.search.isEmpty &&
+            query.filter == OfficialFleetMemberFilter.all;
+        // Only SCM-registered members are listed (PR #13 closed, 2026-10-23):
+        // name the count for what it is and put the RSI total beside it.
+        final registered =
+            projection.coverage ==
+            OfficialFleetRosterCoverage.scmRegisteredMembers;
+        final summary = strings.text(
+          registered
+              ? 'officialFleet.members.summary.registered'
+              : 'officialFleet.members.summary.title',
+        );
+        final official = widget.officialMemberCount;
+        return LoadingContentProbe(
+          route: '/fleet',
+          status: loading
+              ? LoadingContentStatus.waiting
+              : !available
+              ? LoadingContentStatus.unavailable
+              : projection.refreshFailed || widget.retained
+              ? LoadingContentStatus.partial
+              : projection.members.isEmpty
+              ? LoadingContentStatus.empty
+              : LoadingContentStatus.data,
+          items: projection.members.length,
+          child: Column(
+            key: const Key('official-fleet-members'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _searchController,
+                builder: (context, value, _) => OrganizationMemberBoard(
+                  key: ValueKey(
+                    'fleet-members:${widget.sourceRef}:${query?.search}:'
+                    '${query?.filter.name}:${query?.pageSize}:${query?.pageNumber}',
                   ),
-                ),
-                pagination: officialFleetMemberPagination(
-                  projection,
-                  widget.module,
-                ),
-                totalCount: projection.totalCount,
-                summaryText: registered
-                    ? [
-                        total == null ? summary : '$summary · $total',
-                        if (official != null)
-                          strings
-                              .text('officialFleet.members.summary.official')
-                              .replaceAll('{n}', '$official'),
-                      ].join(' / ')
-                    : total == null
-                    ? summary
-                    : '$summary · $total${unfiltered ? ' / $total' : ''}',
-                updatedText: projection.lastReadAtUtc == null
-                    ? null
-                    : '${workspaceText(context, 'updated')} · '
-                          '${roomDate(context, projection.lastReadAtUtc!)}',
-                onlineCount: projection.runtimeCapabilities.onlineCount
-                    ? projection.onlineCount
-                    : null,
-                inGameCount: projection.runtimeCapabilities.inGameCount
-                    ? projection.inGameCount
-                    : null,
-                fetchedAt: projection.lastReadAtUtc,
-                footerNote: available
-                    ? strings.text(
-                        'officialFleet.members.coverage.${projection.coverage.name}',
+                  namespace: 'official-fleet-members',
+                  rows: [
+                    for (final member in projection.members)
+                      _entry(
+                        context,
+                        member,
+                        query?.sourceRef,
+                        allowProfile,
+                        !available || widget.retained,
+                      ),
+                  ],
+                  rowBuilder: _row,
+                  roleLabel: memberBoardText(context, 'rank'),
+                  columns: officialFleetMemberColumns(
+                    projection.runtimeCapabilities,
+                  ),
+                  searchController: _searchController,
+                  onSearch: (text) => unawaited(widget.module.search(text)),
+                  searchHint: strings.text(
+                    projection.coverage ==
+                            OfficialFleetRosterCoverage.scmRegisteredMembers
+                        ? 'officialFleet.members.search.scm'
+                        : 'officialFleet.members.search',
+                  ),
+                  searchButtonLabel: workspaceText(context, 'searchButton'),
+                  searchError:
+                      OfficialFleetMemberDirectoryQuery.isValidSearch(
+                        value.text.trim(),
                       )
-                    : null,
-                loading: loading,
-                refreshing: projection.isRefreshing,
-                error: projection.failureKey == null
-                    ? null
-                    : strings.text(projection.failureKey!),
-                onRetry: () => unawaited(widget.module.refresh()),
-                initialScrollOffset: widget.module.scrollOffset,
-                onScroll: widget.module.rememberScrollOffset,
+                      ? null
+                      : strings.text('officialFleet.members.search.invalid'),
+                  filters: officialFleetMemberFilters(projection),
+                  filter: OrganizationMemberFilter.values.byName(
+                    (query?.filter ?? OfficialFleetMemberFilter.all).name,
+                  ),
+                  onFilter: (filter) => unawaited(
+                    widget.module.setFilter(
+                      OfficialFleetMemberFilter.values.byName(filter.name),
+                    ),
+                  ),
+                  pagination: officialFleetMemberPagination(
+                    projection,
+                    widget.module,
+                  ),
+                  totalCount: projection.totalCount,
+                  summaryText: registered
+                      ? [
+                          total == null ? summary : '$summary · $total',
+                          if (official != null)
+                            strings
+                                .text('officialFleet.members.summary.official')
+                                .replaceAll('{n}', '$official'),
+                        ].join(' / ')
+                      : total == null
+                      ? summary
+                      : '$summary · $total${unfiltered ? ' / $total' : ''}',
+                  updatedText: projection.lastReadAtUtc == null
+                      ? null
+                      : '${workspaceText(context, 'updated')} · '
+                            '${roomDate(context, projection.lastReadAtUtc!)}',
+                  onlineCount: projection.runtimeCapabilities.onlineCount
+                      ? projection.onlineCount
+                      : null,
+                  inGameCount: projection.runtimeCapabilities.inGameCount
+                      ? projection.inGameCount
+                      : null,
+                  fetchedAt: projection.lastReadAtUtc,
+                  footerNote: available
+                      ? strings.text(
+                          'officialFleet.members.coverage.${projection.coverage.name}',
+                        )
+                      : null,
+                  loading: loading,
+                  refreshing: projection.isRefreshing,
+                  error: projection.failureKey == null
+                      ? null
+                      : strings.text(projection.failureKey!),
+                  onRetry: () => unawaited(widget.module.refresh()),
+                  initialScrollOffset: widget.module.scrollOffset,
+                  onScroll: widget.module.rememberScrollOffset,
+                ),
               ),
-            ),
-          ],
-        ),
-      );
-    },
+            ],
+          ),
+        );
+      },
+    ),
   );
 }

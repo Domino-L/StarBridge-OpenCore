@@ -25,7 +25,9 @@ internal static class OverlayArchivedAppearanceMigrationTests
             Check(parsed.Serialize() == expected.Serialize(), "Workspace JSON preserves all other fields: " + field);
 
             // A persisted v2 document uses the same parser and must remain a ready preset.
+            // The document never stores the retired source field or the contract types (those live in the visor sidecar).
             wire.Remove("scenePreference");
+            wire.Remove("contractEventTypes");
             var payload = JsonSerializer.Serialize(new
             {
                 schemaVersion = 2, recoveredDefaults = false, settings = wire,

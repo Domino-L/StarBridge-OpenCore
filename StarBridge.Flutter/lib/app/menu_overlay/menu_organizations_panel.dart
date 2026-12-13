@@ -28,6 +28,7 @@ import 'menu_feature_view.dart';
 import 'menu_friends_view.dart' show menuPresenceColor;
 import 'menu_organization_view.dart';
 import 'menu_announcement_details_control.dart';
+import 'menu_avatar_actions.dart';
 import 'menu_comms_panel.dart' show MenuInlineAvatar;
 import 'menu_organization_directory.dart';
 import 'menu_organization_header.dart';
@@ -525,6 +526,40 @@ class _MenuOrganizationsPanelState extends State<MenuOrganizationsPanel> {
       );
     }
     if (tab == 'ships') {
+      final profileKey = data.profileKey;
+      final canProfile =
+          widget.onProfile != null &&
+          profileKey != null &&
+          RegExp(r'^om[1-9][0-9]{0,13}$').hasMatch(profileKey);
+      final ownerTooltip = canProfile
+          ? data.owner
+          : AppStrings.of(context)
+                .text('menu.overlay.organizations.ownerNoProfile');
+      final owner = Row(
+        children: [
+          MenuInlineAvatar(source: data.avatar, name: data.owner),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                StarBridgeTooltip(
+                  message: ownerTooltip,
+                  child: Text(
+                    data.owner,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: canProfile
+                        ? null
+                        : TextStyle(color: context.tokens.colors.textDisabled),
+                  ),
+                ),
+                status(),
+              ],
+            ),
+          ),
+        ],
+      );
       return Padding(
         padding: const EdgeInsets.only(top: 12),
         child: CommunityShipRowSurface(
@@ -571,28 +606,14 @@ class _MenuOrganizationsPanelState extends State<MenuOrganizationsPanel> {
               data.price,
               style: TextStyle(color: context.tokens.colors.info),
             ),
-            owner: Row(
-              children: [
-                MenuInlineAvatar(source: data.avatar, name: data.owner),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      StarBridgeTooltip(
-                        message: data.owner,
-                        child: Text(
-                          data.owner,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      status(),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+            owner: canProfile
+                ? MenuAvatarActions(
+                    identity: (widget.view.scope, profileKey),
+                    name: data.owner,
+                    onProfile: () => widget.onProfile!(profileKey),
+                    child: owner,
+                  )
+                : owner,
             importedAt: const SizedBox.shrink(),
             action: const SizedBox.shrink(),
           ),

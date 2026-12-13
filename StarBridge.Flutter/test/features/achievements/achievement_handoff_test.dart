@@ -61,13 +61,16 @@ class _Port
   }
 }
 
-class _Mode extends ChangeNotifier implements ConnectionModeControl {
+class _Mode extends ChangeNotifier
+    implements ConnectionModeControl, ConnectionModeDisplayContinuitySource {
   @override
   ConnectionModeSnapshot snapshot = const ConnectionModeSnapshot(
     scope: 0,
     revision: 4,
     state: ConnectionModeState.online,
   );
+  @override
+  OnlineModeDisplayContinuity? displayContinuity;
   @override
   bool get failed => false;
   @override
@@ -78,7 +81,21 @@ class _Mode extends ChangeNotifier implements ConnectionModeControl {
   bool get canEnterOffline => false;
   @override
   Future<bool> enterOffline() async => false;
+  void reconcile() {
+    displayContinuity = const OnlineModeDisplayContinuity(
+      sourceGeneration: 0,
+      generation: 1,
+      revision: 4,
+    );
+    snapshot = const ConnectionModeSnapshot(
+      scope: 1,
+      state: ConnectionModeState.unavailable,
+    );
+    notifyListeners();
+  }
+
   void advance(int scope) {
+    displayContinuity = null;
     snapshot = ConnectionModeSnapshot(
       scope: scope,
       revision: 4,
@@ -115,7 +132,6 @@ void main() {
           );
           await loaded;
           final viewEpoch = session.viewEpoch;
-          session.rememberScroll(300, expectedEpoch: viewEpoch);
           account.value = _account(proof: _proof);
           account.value = _account(
             generation: 1,
@@ -138,11 +154,9 @@ void main() {
           expect(controller.value.isEarned('fresh-award'), isTrue);
           account.value = _account(generation: 1, signedIn: true);
           expect(controller.value.isEarned('fresh-award'), isTrue);
-          expect(session.scrollOffset, 300);
           expect(session.viewEpoch, viewEpoch);
           mode.advance(9);
           expect(controller.value.isEarned('fresh-award'), isFalse);
-          expect(session.scrollOffset, 0);
         } finally {
           session.dispose();
           account.dispose();
@@ -301,10 +315,8 @@ void main() {
     );
     await loaded;
     final epoch = session.viewEpoch;
-    session.rememberScroll(300, expectedEpoch: epoch);
     account.value = _account(proof: _proof);
     account.value = _account(generation: 1, proof: _proof);
-    expect(session.scrollOffset, 300);
     expect(session.viewEpoch, epoch);
   });
 
@@ -404,5 +416,162 @@ void main() {
     account.value = _account(generation: 1, signedIn: true);
     expect(controller.value.isEarned('fresh-award'), isTrue);
     expect(port.requests, hasLength(2));
+  });
+
+  test(
+    'a handoff that never finishes stops syncing with a reason (12-03)',
+    () async {
+      final account = ValueNotifier(_account(reading: true));
+      final port = _Port();
+      final controller = AchievementCollectionController(
+        account: account,
+        port: port,
+        handoffTimeout: const Duration(milliseconds: 40),
+      );
+      addTearDown(controller.dispose);
+      addTearDown(account.dispose);
+      port.requests.single.result.complete(
+        AchievementCollection(
+          generation: 0,
+          status: AchievementCollectionStatus.ready,
+          cachedAtUtc: DateTime.utc(2026, 10, 1),
+          earnedAt: {'stored-award': DateTime.utc(2026, 9, 1)},
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      account.value = _account(proof: _proof);
+      expect(controller.value.isRefreshing, isTrue);
+      expect(controller.handoffTimedOut, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(controller.value.isRefreshing, isFalse);
+      expect(controller.value.refreshFailed, isTrue);
+      expect(controller.value.isEarned('stored-award'), isTrue);
+      expect(controller.handoffTimedOut, isTrue);
+      // Background refreshes keep the timed-out state (no endless syncing).
+      unawaited(controller.refresh());
+      expect(controller.value.isRefreshing, isFalse);
+      expect(controller.handoffTimedOut, isTrue);
+      // Retry while the account is still restoring waits again, then says so.
+      unawaited(controller.refresh(user: true));
+      expect(controller.value.isRefreshing, isTrue);
+      expect(controller.handoffTimedOut, isFalse);
+      // The account finishes: a real read starts and the reason goes away.
+      account.value = _account(signedIn: true, proof: _proof);
+      expect(port.requests, hasLength(2));
+      expect(controller.handoffTimedOut, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(controller.handoffTimedOut, isFalse);
+    },
+  );
+
+  for (final signsIn in [false, true]) {
+    testWidgets(
+      signsIn
+          ? 'sign-in starts a real read after the handoff timed out'
+          : 'mode and account updates preserve the same handoff timeout',
+      (tester) async {
+        const timeout = Duration(seconds: 20);
+        final account = ValueNotifier(_account(reading: true));
+        final mode = _Mode();
+        final port = _Port();
+        final controller = AchievementCollectionController(
+          account: account,
+          port: port,
+          mode: mode,
+          handoffTimeout: timeout,
+        );
+        addTearDown(port.hard.close);
+        addTearDown(mode.dispose);
+        addTearDown(account.dispose);
+        addTearDown(controller.dispose);
+        port.requests.single.result.complete(
+          AchievementCollection(
+            generation: 0,
+            status: AchievementCollectionStatus.ready,
+            cachedAtUtc: DateTime.utc(2026, 10, 1),
+            earnedAt: {'stored-award': DateTime.utc(2026, 9, 1)},
+          ),
+        );
+        await tester.pump();
+        account.value = _account(proof: _proof);
+        mode.reconcile();
+        expect(controller.value.isRefreshing, isTrue);
+        await tester.pump(timeout);
+        expect(controller.handoffTimedOut, isTrue);
+        expect(controller.value.isRefreshing, isFalse);
+
+        if (signsIn) {
+          account.value = _account(
+            generation: 1,
+            signedIn: true,
+            proof: _proof,
+          );
+          expect(controller.handoffTimedOut, isTrue);
+          expect(port.requests, hasLength(1));
+          mode.advance(1);
+          expect(controller.handoffTimedOut, isFalse);
+          expect(controller.value.isRefreshing, isTrue);
+          expect(controller.value.generation, 1);
+          expect(port.requests, hasLength(2));
+          expect(port.requests.last.generation, 1);
+          port.requests.last.result.complete(
+            AchievementCollection(
+              generation: 1,
+              status: AchievementCollectionStatus.ready,
+              earnedAt: {'fresh-award': DateTime.utc(2026, 10, 2)},
+            ),
+          );
+          await tester.pump();
+          expect(controller.value.isEarned('fresh-award'), isTrue);
+          expect(controller.handoffTimedOut, isFalse);
+        } else {
+          mode.advance(1);
+          expect(controller.canRefresh, isFalse);
+          expect(controller.handoffTimedOut, isTrue);
+          expect(controller.value.isRefreshing, isFalse);
+          account.value = _account(generation: 1, proof: _proof);
+          expect(controller.handoffTimedOut, isTrue);
+          expect(controller.value.isRefreshing, isFalse);
+          expect(controller.value.generation, 1);
+          expect(controller.value.refreshFailed, isTrue);
+          expect(controller.value.isEarned('stored-award'), isTrue);
+          final timedOut = controller.value;
+          await tester.pump(timeout);
+          expect(controller.value, same(timedOut));
+          expect(controller.handoffTimedOut, isTrue);
+          expect(controller.value.isRefreshing, isFalse);
+          expect(port.requests, hasLength(1));
+        }
+      },
+    );
+  }
+
+  test('background refreshes keep the handoff deadline (R2 P2)', () async {
+    final account = ValueNotifier(_account(reading: true));
+    final port = _Port();
+    final controller = AchievementCollectionController(
+      account: account,
+      port: port,
+      handoffTimeout: const Duration(milliseconds: 60),
+    );
+    addTearDown(controller.dispose);
+    addTearDown(account.dispose);
+    port.requests.single.result.complete(
+      AchievementCollection(
+        generation: 0,
+        status: AchievementCollectionStatus.ready,
+        cachedAtUtc: DateTime.utc(2026, 10, 1),
+        earnedAt: {'stored-award': DateTime.utc(2026, 9, 1)},
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    account.value = _account(proof: _proof);
+    for (var i = 0; i < 4; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      unawaited(controller.refresh());
+    }
+    expect(controller.handoffTimedOut, isTrue);
+    expect(controller.value.isRefreshing, isFalse);
+    expect(controller.value.isEarned('stored-award'), isTrue);
   });
 }

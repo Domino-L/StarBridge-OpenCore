@@ -43,6 +43,33 @@ internal static class RemoteImageCacheBridgeTests
         await f.Call(reopened, "close", new { cacheToken = token });
         Console.WriteLine("PASS chunked full-body persistence and actual wire codec");
     }
+
+    internal static async Task PrivateAccountIsolation()
+    {
+        await using var f = new Fixture();
+        var bridge = f.Create();
+        const string source = "private-image";
+        var writer = await f.Open(bridge, source);
+        await f.Upload(bridge, writer, [1, 2, 3]);
+        await f.Call(bridge, "commit", new { cacheToken = writer });
+        async Task<BridgeEnvelope> Open() =>
+            await f.Call(bridge, "open", new { key = Key(source), kind = "ship" });
+        var a = await Open();
+        Require(a.Payload.GetProperty("status").GetString() == "ready", "private image is readable by owner A");
+        var aTransfer = a.Payload.GetProperty("cacheToken").GetString();
+
+        f.Alive = false;
+        f.Generation++;
+        Require((await Open()).Status == BridgeResponseStatuses.Error, "signed-out visitor cannot open A's private image");
+
+        f.Owner = new("synthetic", "synthetic-authority", "synthetic-second-pilot");
+        f.Store.Observe(f.Owner, "Synthetic Second Pilot", () => true);
+        f.Generation++;
+        f.Alive = true;
+        Require((await Open()).Payload.GetProperty("status").GetString() == "miss", "B cannot open A's private image");
+        Require((await f.Call(bridge, "read", new { cacheToken = aTransfer, offset = 0 })).Status == BridgeResponseStatuses.Error,
+            "B cannot reuse A's private transfer");
+    }
     private static async Task PublicationAndScope()
     {
         await using var f = new Fixture();
@@ -136,7 +163,7 @@ internal static class RemoteImageCacheBridgeTests
     private sealed class Fixture : IAsyncDisposable
     {
         internal readonly string Root = Path.Combine(Path.GetTempPath(), "StarBridge-image-wire-" + Guid.NewGuid().ToString("N"));
-        internal readonly BridgeAccountContext Owner = new("synthetic", "synthetic-authority", "synthetic-wire-pilot");
+        internal BridgeAccountContext Owner = new("synthetic", "synthetic-authority", "synthetic-wire-pilot");
         internal readonly Clock Clock = new();
         internal readonly OfflineAccountStore Store;
         internal bool Alive = true;
@@ -149,9 +176,9 @@ internal static class RemoteImageCacheBridgeTests
         {
             var bridge = new RemoteImageCacheBridge(new(Root), () =>
             {
-                var generation = Generation; var revision = OfflineRevision;
-                return Alive ? new(revision is null ? Owner : null, revision, generation,
-                    () => Alive && Generation == generation && OfflineRevision == revision) : null;
+                var generation = Generation; var revision = OfflineRevision; var selected = Owner;
+                return Alive ? new(revision is null ? selected : null, revision, generation,
+                    () => Alive && Generation == generation && OfflineRevision == revision && Owner == selected) : null;
             }, Clock);
             _clients.Add(bridge);
             return bridge;

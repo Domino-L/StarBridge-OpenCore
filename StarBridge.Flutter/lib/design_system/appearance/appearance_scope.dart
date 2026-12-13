@@ -26,6 +26,19 @@ class AppearanceScope extends InheritedWidget {
       oldWidget.layers != layers;
 }
 
+/// 仅解析外框的静止底色；选中、悬停、账号按钮等控件底色继续用原令牌。
+extension FrameSurfaceFill on BuildContext {
+  Color frameSurfaceFill(SurfaceRole role) {
+    assert(role == SurfaceRole.chrome || role == SurfaceRole.navigation);
+    if (AppearanceScope.of(this).frameBackdrop != null) {
+      return Colors.transparent;
+    }
+    return role == SurfaceRole.chrome
+        ? tokens.surfaces.chrome.fill
+        : tokens.surfaces.navigation.fill;
+  }
+}
+
 /// 节日生效时，把"平时的那套主题"传给 [HolidayColorExempt] 用；平时 [data] 是 null。
 class HolidayExemptThemeScope extends InheritedWidget {
   const HolidayExemptThemeScope({

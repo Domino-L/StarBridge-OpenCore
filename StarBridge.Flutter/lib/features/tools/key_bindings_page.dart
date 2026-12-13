@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/icons/standard_icon.dart';
-import '../../design_system/interaction/starbridge_compact_select.dart';
+import '../../design_system/icons/icon_semantic.dart';
+import '../../design_system/icons/starbridge_icon.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
@@ -14,7 +15,9 @@ import 'key_bindings_keyboard.dart';
 import 'key_bindings_list.dart';
 import 'key_bindings_layouts.dart';
 import 'key_bindings_names.dart';
+import 'key_bindings_page_parts.dart';
 import 'key_bindings_port.dart';
+import 'key_bindings_shortcuts.dart';
 import 'key_bindings_split.dart';
 
 const keyBindingsRoute = '/tools/key-bindings';
@@ -23,18 +26,27 @@ const keyBindingsRoute = '/tools/key-bindings';
 /// The files are read when the page opens or the player asks again; nothing here
 /// polls or animates, so it costs nothing while it sits open.
 final class KeyBindingsPage extends StatefulWidget {
-  const KeyBindingsPage({super.key, this.port, this.shortcuts, this.onBack});
+  const KeyBindingsPage({
+    super.key,
+    this.port,
+    this.shortcuts,
+    this.onBack,
+    this.shortcutsChanged,
+  });
   final KeyBindingsPort? port;
 
-  /// StarBridge's own shortcuts, for the line saying two programs share a key.
+  /// StarBridge's own shortcuts, for the line saying two programs share a key; read
+  /// again when [shortcutsChanged] fires.
   final Future<Set<String>> Function()? shortcuts;
+  final Listenable? shortcutsChanged;
   final VoidCallback? onBack;
 
   @override
   State<KeyBindingsPage> createState() => _KeyBindingsPageState();
 }
 
-final class _KeyBindingsPageState extends State<KeyBindingsPage> {
+final class _KeyBindingsPageState extends State<KeyBindingsPage>
+    with KeyBindingsShortcuts {
   final _search = TextEditingController();
   final _anchor = LayerLink();
   final _panel = OverlayPortalController();
@@ -47,7 +59,6 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
   int _stick = 1;
   KeyBindingsSnapshot? _snapshot;
   KeyBindingsIndex? _index;
-  Set<String> _shortcuts = const {};
   bool _busy = false, _failed = false, _onlyChanged = false;
   int _request = 0;
   String? _language;
@@ -72,7 +83,7 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_readShortcuts());
+    watchShortcuts(widget.shortcuts, widget.shortcutsChanged);
   }
 
   @override
@@ -91,15 +102,6 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
   void dispose() {
     _search.dispose();
     super.dispose();
-  }
-
-  Future<void> _readShortcuts() async {
-    try {
-      final shortcuts = await widget.shortcuts?.call();
-      if (mounted && shortcuts != null) setState(() => _shortcuts = shortcuts);
-    } on Object {
-      // The line is a convenience; the keys do not depend on it.
-    }
   }
 
   Future<void> _read() async {
@@ -294,7 +296,7 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
             query: query,
             allLayers: index != null && !index.hasDefaults,
             selected: _selected,
-            shortcuts: _shortcuts,
+            shortcuts: shortcuts,
             quiet: blocking != null,
             onlyChanged: _onlyChanged,
           );
@@ -460,7 +462,7 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
                             keyToken: _selected,
                             layer: _layer,
                             scene: _scene,
-                            shortcuts: _shortcuts,
+                            shortcuts: shortcuts,
                             onClose: () => setState(_close),
                           ),
                         ),
@@ -480,6 +482,8 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
     KeyBindingsSnapshot? snapshot,
     TextStyle secondary,
   ) {
+    final tokens = context.tokens;
+    final onBack = widget.onBack;
     final small = secondary.copyWith(fontSize: 12);
     final names = switch (snapshot?.namesState) {
       'ok' => t('notice.playerNames'),
@@ -491,16 +495,29 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.onBack != null)
+        if (onBack != null)
           Align(
             alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              onPressed: widget.onBack,
-              icon: const StandardIcon(
-                StandardIconSemantic.arrowBack,
-                size: 18,
+            child: StarBridgeActionButton(
+              kind: StarBridgeActionKind.quiet,
+              onActivate: (_) => onBack(),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  StarBridgeIcon(
+                    StarBridgeIconSemantic.back,
+                    size: tokens.icons.small,
+                  ),
+                  SizedBox(width: tokens.space.xs),
+                  Flexible(
+                    child: Text(
+                      strings.text('tools.back'),
+                      overflow: TextOverflow.fade,
+                      softWrap: false,
+                    ),
+                  ),
+                ],
               ),
-              label: Text(strings.text('tools.back')),
             ),
           ),
         Row(
@@ -530,9 +547,10 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
               _switchChannel,
             ),
             const SizedBox(width: 12),
-            OutlinedButton(
-              key: const Key('key-bindings-reload'),
-              onPressed: _busy || widget.port == null ? null : _read,
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              controlKey: const Key('key-bindings-reload'),
+              onActivate: _busy || widget.port == null ? null : (_) => _read(),
               child: Text(t(_busy ? 'reading' : 'reload')),
             ),
           ],
@@ -543,7 +561,18 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
                 _localization != null ||
                 snapshot.localizationFallback)) ...[
           const SizedBox(height: 8),
-          _namesLanguage(snapshot, small),
+          buildKeyBindingsNamesLanguage(
+            context,
+            snapshot: snapshot,
+            style: small,
+            localization: _localization,
+            t: t,
+            onSelected: (value) {
+              setState(() => _localization = value.isEmpty ? null : value);
+              unawaited(_remember('localization'));
+              unawaited(_read());
+            },
+          ),
         ],
         const SizedBox(height: 8),
         Text(
@@ -561,50 +590,6 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage> {
           key: const Key('key-bindings-notice'),
           style: small,
         ),
-      ],
-    );
-  }
-
-  Widget _namesLanguage(KeyBindingsSnapshot snapshot, TextStyle small) {
-    final follow = t('localization.follow');
-    final options = [
-      StarBridgeSelectOption<String>(value: '', label: follow),
-      for (final folder in snapshot.localizations)
-        StarBridgeSelectOption<String>(
-          value: folder,
-          label: keyBindingLocalizationName(folder),
-        ),
-    ];
-    return Wrap(
-      spacing: 10,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(t('localization.label'), style: small),
-        SizedBox(
-          width: 220,
-          child: StarBridgeCompactSelect<String>(
-            identity: 'key-bindings-localization',
-            controlKey: const Key('key-bindings-localization'),
-            semanticLabel: t('localization.label'),
-            isDense: true,
-            options: options,
-            value: snapshot.localizationFallback ? '' : _localization ?? '',
-            onSelected: (value, _) {
-              setState(() => _localization = value.isEmpty ? null : value);
-              unawaited(_remember('localization'));
-              unawaited(_read());
-            },
-          ),
-        ),
-        if (snapshot.localizationFallback && _localization != null)
-          Text(
-            t(
-              'localization.missing',
-            ).replaceFirst('{0}', keyBindingLocalizationName(_localization!)),
-            key: const Key('key-bindings-localization-missing'),
-            style: small.copyWith(color: context.tokens.colors.warning),
-          ),
       ],
     );
   }

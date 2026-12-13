@@ -6,6 +6,8 @@ internal sealed partial class ScmAccountBridgeHost
     private bool _participantLoopEnabled;
     private CancellationTokenSource? _participantLoopCancellation;
     private TimeSpan _participantLoopInterval = TimeSpan.FromMinutes(1);
+    // Multiples of the loop interval: 30 s, 1 min, 2 min, then 5 min at the default 1 min.
+    private static readonly double[] BackgroundOwnerBackoff = [0.5, 1, 2, 5];
     internal Task ParticipantLoopCompletion { get; private set; } = Task.CompletedTask;
     private Task _participantLoopStopCompletion = Task.CompletedTask;
     private TaskCompletionSource _participantLoopWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -69,12 +71,39 @@ internal sealed partial class ScmAccountBridgeHost
                 var token = cancellation.Token;
                 var firstRound = true;
                 var stoppedBy = "None";
+                var ownerFailures = 0;
+                var nextOwnerRead = ParticipantClock.GetUtcNow();
                 try {
                     while (!token.IsCancellationRequested && !_disposed && generation == Generation && ParticipantLoopOwner == owner) {
                         // Taken before enrolling, so a wake during this round is not lost.
                         Task wake;
                         lock (_participantLoopGate) wake = _participantLoopWake.Task;
-                        await EnsureLocalDataOwnerAsync(token, force: firstRound && _businessStartupDeferred).ConfigureAwait(false);
+                        ReportInstalledIdentityLoss();
+                        // An unanswered owner read is retried for as long as this loop runs:
+                        // 30 s, 1 min, 2 min, then every 5 min. No extra timer; the loop's
+                        // own wait shortens only while an owner read is due.
+                        if (ParticipantClock.GetUtcNow() >= nextOwnerRead)
+                        {
+                            if (await EnsureLocalDataOwnerAsync(token, force: firstRound && _businessStartupDeferred,
+                                retryFailures: false, paced: true).ConfigureAwait(false))
+                            {
+                                ownerFailures = 0;
+                                nextOwnerRead = ParticipantClock.GetUtcNow();
+                            }
+                            else if (CurrentContext is { } current && LocalOwnerUsable(current))
+                            {
+                                // The owner is still usable (grace binding): keep the ordinary pace.
+                                ownerFailures = 0;
+                                nextOwnerRead = ParticipantClock.GetUtcNow();
+                            }
+                            else
+                            {
+                                var backoff = _participantLoopInterval * BackgroundOwnerBackoff[Math.Min(ownerFailures++, BackgroundOwnerBackoff.Length - 1)];
+                                nextOwnerRead = ParticipantClock.GetUtcNow() + backoff;
+                                Support.IdentityGateJournal.Event("owner-ensure",
+                                    $"code=background-retry after={(int)backoff.TotalSeconds}s");
+                            }
+                        }
                         firstRound = false;
                         try { await EnsureParticipantEnrollmentAsync(token, waitForMutation: true).ConfigureAwait(false); }
                         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -83,7 +112,10 @@ internal sealed partial class ScmAccountBridgeHost
                             Support.IdentityGateJournal.Event("participant-loop",
                                 $"code=enrollment-unavailable exception={Support.IdentityGateJournal.Type(error)}");
                         }
-                        await Task.WhenAny(Task.Delay(_participantLoopInterval, ParticipantClock, token), wake).ConfigureAwait(false);
+                        var wait = _participantLoopInterval;
+                        if (ownerFailures > 0 && nextOwnerRead - ParticipantClock.GetUtcNow() is var due && due < wait)
+                            wait = due > TimeSpan.Zero ? due : TimeSpan.Zero;
+                        await Task.WhenAny(Task.Delay(wait, ParticipantClock, token), wake).ConfigureAwait(false);
                         token.ThrowIfCancellationRequested();
                     }
                 }

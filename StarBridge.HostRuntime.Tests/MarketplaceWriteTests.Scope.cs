@@ -27,7 +27,8 @@ internal static partial class MarketplaceWriteTests
             };
             var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic",
                 DateTimeOffset.UtcNow.AddHours(-1),
-                new[] { "trade.read", "trade.write", "profile.read", "profile.write" }.Where(s => s != missing).ToArray());
+                // Package B chat grants keep this fixture exercising its original behavior.
+                new[] { "trade.read", "trade.write", "social.chat.read", "social.chat.write", "profile.read", "profile.write" }.Where(s => s != missing).ToArray());
             var denied = false;
             try
             {
@@ -66,7 +67,8 @@ internal static partial class MarketplaceWriteTests
             using var handler = new RevokedGrant(options);
             var client = new OAuthPkceClient(new ScmHttpClient(handler), new RefreshVault(), options);
             var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic", DateTimeOffset.UtcNow.AddHours(-1),
-                ["profile.read", "profile.write", "trade.read", "trade.write", "blocklist.write"]);
+                // Package B chat grants keep this fixture exercising its original behavior.
+                ["profile.read", "profile.write", "trade.read", "trade.write", "social.chat.read", "social.chat.write", "blocklist.write"]);
             var input = BridgePayload.From(new { operation = area == "records" ? "unblock" : area == "notices" ? "readAll" : area == "chat" ? "send" : "create" });
             var denied = false;
             try
@@ -161,14 +163,15 @@ internal static partial class MarketplaceWriteTests
     private static async Task<int> VerifyTicketRefresh()
     {
         var passed = 0;
-        foreach (var mode in new[] { "success", "second401", "revokeRead", "revokeWrite" })
+        foreach (var mode in new[] { "success", "second401", "revokeRead", "revokeWrite", "revokeSocialRead", "revokeSocialWrite" })
         {
             var uri = new Uri("https://fixture.invalid/");
             var options = new ScmOAuthOptions("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback");
             using var handler = new TicketRefresh(options, mode);
             var client = new OAuthPkceClient(new ScmHttpClient(handler), new RefreshVault(), options);
             var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic",
-                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write"]);
+                // Package B chat grants keep this fixture exercising its original behavior.
+                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write", "social.chat.read", "social.chat.write"]);
             string? error = null;
             try
             {
@@ -215,8 +218,10 @@ internal static partial class MarketplaceWriteTests
             else
             {
                 Check(request.Method == HttpMethod.Get && ++UserReads == 1, "one refresh identity read only");
-                var scopes = new[] { "trade.read", "trade.write" }.Where(scope =>
-                    scope != (mode == "revokeRead" ? "trade.read" : mode == "revokeWrite" ? "trade.write" : ""));
+                // Package B chat grants keep this fixture exercising its original behavior.
+                var scopes = new[] { "trade.read", "trade.write", "social.chat.read", "social.chat.write" }.Where(scope =>
+                    scope != (mode == "revokeRead" ? "trade.read" : mode == "revokeWrite" ? "trade.write" :
+                        mode == "revokeSocialRead" ? "social.chat.read" : mode == "revokeSocialWrite" ? "social.chat.write" : ""));
                 body = JsonSerializer.Serialize(new { subject = "opaque", displayName = "Fixture", capabilities = scopes });
             }
             return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
@@ -234,7 +239,8 @@ internal static partial class MarketplaceWriteTests
             var client = new OAuthPkceClient(new ScmHttpClient(handler), vault,
                 new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
             var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic",
-                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write"]);
+                // Package B chat grants keep this fixture exercising its original behavior.
+                DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write", "social.chat.read", "social.chat.write"]);
             var expected = mode switch
             {
                 "http401" or "business401" or "httpBusiness401" => "marketplace.sign_in_required",

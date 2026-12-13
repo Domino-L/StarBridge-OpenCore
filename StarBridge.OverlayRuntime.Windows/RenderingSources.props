@@ -29,6 +29,7 @@
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/Models/PartyLobbyMemberPreview.cs" Link="Rendering/Models/PartyLobbyMemberPreview.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/Models/PlayerRow.cs" Link="Rendering/Models/PlayerRow.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeDesktopNotificationRuntime.cs" Link="Rendering/NativeDesktopNotificationRuntime.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/DesktopNotificationPresentation.cs" Link="Rendering/DesktopNotificationPresentation.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.Community.cs" Link="Rendering/NativeInformationOverlayRuntime.Community.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.Modules.cs" Link="Rendering/NativeInformationOverlayRuntime.Modules.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.Standby.cs" Link="Rendering/NativeInformationOverlayRuntime.Standby.cs" />
@@ -36,6 +37,8 @@
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.ContinuousPlay.cs" Link="Rendering/NativeInformationOverlayRuntime.ContinuousPlay.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.LocalGameEvents.cs" Link="Rendering/NativeInformationOverlayRuntime.LocalGameEvents.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.cs" Link="Rendering/NativeInformationOverlayRuntime.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.SourceFrame.cs" Link="Rendering/NativeInformationOverlayRuntime.SourceFrame.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.GraphicsSupport.cs" Link="Rendering/NativeInformationOverlayRuntime.GraphicsSupport.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.MenuHotkey.cs" Link="Rendering/NativeInformationOverlayRuntime.MenuHotkey.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.Language.cs" Link="Rendering/NativeInformationOverlayRuntime.Language.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/NativeInformationOverlayRuntime.LocalSelf.cs" Link="Rendering/NativeInformationOverlayRuntime.LocalSelf.cs" />
@@ -61,13 +64,19 @@
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayBarrageTextMeasurementCache.cs" Link="Rendering/OverlayBarrageTextMeasurementCache.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.AppearanceRuntime.cs" Link="Rendering/OverlayCompositionHudWindow.AppearanceRuntime.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.Visor.cs" Link="Rendering/OverlayCompositionHudWindow.Visor.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.VisorLifecycle.cs" Link="Rendering/OverlayCompositionHudWindow.VisorLifecycle.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.VisorMusic.cs" Link="Rendering/OverlayCompositionHudWindow.VisorMusic.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.EditorPreview.cs" Link="Rendering/OverlayCompositionHudWindow.EditorPreview.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorScene.cs" Link="Rendering/OverlayVisorScene.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorMusic.cs" Link="Rendering/OverlayVisorMusic.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorPainter.cs" Link="Rendering/OverlayVisorPainter.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorDraw.cs" Link="Rendering/OverlayVisorDraw.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorDraw.MusicPart.cs" Link="Rendering/OverlayVisorDraw.MusicPart.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorRenderer.cs" Link="Rendering/OverlayVisorRenderer.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorRenderer.MusicSplit.cs" Link="Rendering/OverlayVisorRenderer.MusicSplit.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayVisorSelfRingWatch.cs" Link="Rendering/OverlayVisorSelfRingWatch.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.cs" Link="Rendering/OverlayCompositionHudWindow.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.NativeVisibility.cs" Link="Rendering/OverlayCompositionHudWindow.NativeVisibility.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.RenderThread.cs" Link="Rendering/OverlayCompositionHudWindow.RenderThread.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.FrameState.cs" Link="Rendering/OverlayCompositionHudWindow.FrameState.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.FrameDraw.cs" Link="Rendering/OverlayCompositionHudWindow.FrameDraw.cs" />
@@ -86,7 +95,6 @@
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.SourceLabels.cs" Link="Rendering/OverlayCompositionHudWindow.SourceLabels.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionHudWindow.RenderSupport.cs" Link="Rendering/OverlayCompositionHudWindow.RenderSupport.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionViewport.cs" Link="Rendering/OverlayCompositionViewport.cs" />
-    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCompositionStartupTransitionWindow.cs" Link="Rendering/OverlayCompositionStartupTransitionWindow.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayEntitlementPolicy.cs" Link="Rendering/OverlayEntitlementPolicy.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayEventShipPresentation.cs" Link="Rendering/OverlayEventShipPresentation.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayPlaceholderText.cs" Link="Rendering/OverlayPlaceholderText.cs" />
@@ -98,18 +106,22 @@
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayModels.cs" Link="Rendering/OverlayModels.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayOverviewLocationLayout.cs" Link="Rendering/OverlayOverviewLocationLayout.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayOverviewProjection.cs" Link="Rendering/OverlayOverviewProjection.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OfficialFleetOverlayRealtime.cs" Link="Rendering/OfficialFleetOverlayRealtime.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayRosterSelection.cs" Link="Rendering/OverlayRosterSelection.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayMemberPaging.cs" Link="Rendering/OverlayMemberPaging.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayCalmModules.cs" Link="Rendering/OverlayCalmModules.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayScene.cs" Link="Rendering/OverlayScene.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayModuleSourceStatus.cs" Link="Rendering/OverlayModuleSourceStatus.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayAppearanceOwnership.cs" Link="Rendering/OverlayAppearanceOwnership.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/PointsOverlayAppearanceOwnershipSource.cs" Link="Rendering/PointsOverlayAppearanceOwnershipSource.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayAppearanceUnlockPolicy.cs" Link="Rendering/OverlayAppearanceUnlockPolicy.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlaySkinCatalog.cs" Link="Rendering/OverlaySkinCatalog.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlaySquadStatusRowLayout.cs" Link="Rendering/OverlaySquadStatusRowLayout.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayStartupBoundary.cs" Link="Rendering/OverlayStartupBoundary.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayStartupFocusPolicy.cs" Link="Rendering/OverlayStartupFocusPolicy.cs" />
-    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayStartupTransitionLayer.cs" Link="Rendering/OverlayStartupTransitionLayer.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlaySurfaceLayout.cs" Link="Rendering/OverlaySurfaceLayout.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.cs" Link="Rendering/OverlayViewModel.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/PendingOverlayChatMessage.cs" Link="Rendering/PendingOverlayChatMessage.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.MemberPaging.cs" Link="Rendering/OverlayViewModel.MemberPaging.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.NoticeSlot.cs" Link="Rendering/OverlayViewModel.NoticeSlot.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.DirectMessages.cs" Link="Rendering/OverlayViewModel.DirectMessages.cs" />

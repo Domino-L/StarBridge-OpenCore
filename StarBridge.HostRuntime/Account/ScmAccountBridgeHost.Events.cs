@@ -6,9 +6,15 @@ namespace StarBridge.HostRuntime.Account;
 
 internal interface IEventSharingRemote
 {
+    Task<string> ProbeEventWideningAsync(BridgeAccountContext owner, long generation, CancellationToken token) => Task.FromResult("unknown");
     Task<EventSharingRemoteSnapshot> ReadEventsAsync(BridgeAccountContext owner, long generation, CancellationToken token);
     Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext owner, long generation, long expectedRevision,
-        string operationId, bool publicationEnabled, SharedEventPreferences settings, CancellationToken token);
+        string operationId, bool publicationEnabled, SharedEventPreferences settings, CancellationToken token,
+        Func<bool>? canDefault = null);
+    Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext owner, long generation, long expectedRevision,
+        string operationId, bool publicationEnabled, SharedEventPreferences settings, CancellationToken token,
+        Func<bool>? canDefault, long? basisRevision) =>
+        SaveEventsAsync(owner, generation, expectedRevision, operationId, publicationEnabled, settings, token, canDefault);
 }
 
 internal interface IEventFeedRemote
@@ -19,6 +25,29 @@ internal interface IEventFeedRemote
 
 internal sealed partial class ScmAccountBridgeHost : IEventSharingRemote, IEventFeedRemote, ISharedActivityReader
 {
+    public async Task<string> ProbeEventWideningAsync(BridgeAccountContext owner, long generation, CancellationToken token)
+    {
+        // Use the current session directly: a capability probe must never refresh or retry.
+        if (_disposed || Generation != generation || GameplayTimeContext != owner) return "unknown";
+        try
+        {
+            PrivacyRelayWriter? writer;
+            string bearer;
+            // Hold the account gate only to snapshot the session; the POST runs outside it
+            // so a slow probe never queues settings reads or narrowing saves.
+            await using (await _mutationGate.EnterSharedAsync(token).ConfigureAwait(false))
+            {
+                if (_disposed || Generation != generation || GameplayTimeContext != owner) return "unknown";
+                writer = _privacyWriter;
+                if (writer is null) return "unknown";
+                bearer = RequireRelaySession(owner).AccessToken;
+            }
+            var result = await writer.ProbeEventWideningAsync(bearer, token).ConfigureAwait(false);
+            return !_disposed && Generation == generation && GameplayTimeContext == owner ? result : "unknown";
+        }
+        catch (Exception error) when (error is AccountBridgeHostException or OperationCanceledException or ObjectDisposedException)
+        { return "unknown"; }
+    }
     private CancellationTokenSource? _eventPrivacyRead;
     private readonly SemaphoreSlim _eventWriteLane = new(1, 1);
     private readonly SemaphoreSlim _friendWriteLane = new(1, 1);
@@ -27,21 +56,39 @@ internal sealed partial class ScmAccountBridgeHost : IEventSharingRemote, IEvent
     public Task<EventFeedReceipt> WriteEventFeedAsync(BridgeAccountContext owner, long generation, string action,
         long revision, string? session, long sequence, SharedActivityEvent[] events, CancellationToken token) =>
         WithEventSessionAsync(owner, generation, action != "stop",
-            (writer, bearer, current, ct) => writer.WriteEventFeedAsync(bearer, action, revision, session, sequence, events, current, ct), token,
-            positivePublication: action != "stop");
+            (writer, bearer, current, ct) => writer.WriteEventFeedAsync(bearer, action, revision, session, sequence, events, current, ct,
+                action == "stop" ? null : (send, sendToken) => SendWithSharingConsentAsync(owner, generation, current, send, sendToken)),
+            token);
     public Task<EventSharingRemoteSnapshot> ReadEventsAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
         WithEventSessionAsync(owner, generation, false,
             (writer, bearer, _, ct) => writer.ReadEventsAsync(bearer, ct), token, yieldableRead: true);
 
     public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext owner, long generation, long expectedRevision,
-        string operationId, bool publicationEnabled, SharedEventPreferences settings, CancellationToken token) =>
-        WithEventSessionAsync(owner, generation, publicationEnabled,
+        string operationId, bool publicationEnabled, SharedEventPreferences settings, CancellationToken token,
+        Func<bool>? canDefault = null) =>
+        SaveEventsAsync(owner, generation, expectedRevision, operationId, publicationEnabled, settings, token, canDefault, null);
+
+    public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext owner, long generation, long expectedRevision,
+        string operationId, bool publicationEnabled, SharedEventPreferences settings, CancellationToken token,
+        Func<bool>? canDefault, long? basisRevision) =>
+        WithEventSessionAsync(owner, generation, false,
             (writer, bearer, current, ct) => writer.SaveEventsAsync(bearer, expectedRevision, operationId,
-                publicationEnabled, settings, current, ct), token);
+                publicationEnabled, settings, current, ct, verifyMemberships =>
+                    (send, sendToken) => SendWithSharingConsentAsync(owner, generation, current, send, sendToken,
+                        verifyBeforeSend: async verifyToken =>
+                        {
+                            if (!ReadCurrentGameIdentityPolicy(owner).SensitiveWritesAllowed)
+                                throw new AccountBridgeHostException("events.identity_required");
+                            await verifyMemberships(verifyToken);
+                        }, verifyAtSend: () =>
+                        {
+                            if (canDefault?.Invoke() == false)
+                                throw new AccountBridgeHostException("events.publication_changed");
+                        }), basisRevision), token);
 
     private async Task<T> WithEventSessionAsync<T>(BridgeAccountContext owner, long generation,
         bool publishing, Func<PrivacyRelayWriter, string, Action, CancellationToken, Task<T>> send,
-        CancellationToken token, bool yieldableRead = false, bool friendLane = false, bool positivePublication = false)
+        CancellationToken token, bool yieldableRead = false, bool friendLane = false)
     {
         var lane = friendLane ? _friendWriteLane : _eventWriteLane;
         if (!yieldableRead) await lane.WaitAsync(token).ConfigureAwait(false);
@@ -62,7 +109,6 @@ internal sealed partial class ScmAccountBridgeHost : IEventSharingRemote, IEvent
             {
                 if (_disposed || Generation != generation || GameplayTimeContext != owner)
                     throw new AccountBridgeHostException("events.account_changed");
-                if (positivePublication) RequireSharedPublication(owner, generation);
             }
             EnsureCurrent();
             token.ThrowIfCancellationRequested();
@@ -71,14 +117,12 @@ internal sealed partial class ScmAccountBridgeHost : IEventSharingRemote, IEvent
             if (publishing && !(await GetGameIdentityPolicyAsync(owner, token)).SensitiveWritesAllowed)
                 throw new AccountBridgeHostException("events.identity_required");
             EnsureCurrent();
-            var result = await SendRelayRequestAsync(session, async (active, ct) =>
+            var result = await SendRelayRequestAsync(session, (active, ct) =>
             {
-                using var positiveLease = positivePublication && _sharedPublicationAdmission is { } positiveAdmission
-                    ? await positiveAdmission.EnterAsync(ct).ConfigureAwait(false) : null;
                 EnsureCurrent();
                 // Priority cancellation applies only to the read request, not
                 // the surrounding OAuth refresh/credential rotation.
-                return await send(writer, active.AccessToken, EnsureCurrent, readCancellation?.Token ?? ct).ConfigureAwait(false);
+                return send(writer, active.AccessToken, EnsureCurrent, readCancellation?.Token ?? ct);
             }, callerToken).ConfigureAwait(false);
             EnsureCurrent();
             RequireSameRelaySession(RequireRelaySession(owner), result.ActiveSession);

@@ -18,30 +18,35 @@ internal sealed class VerifiedInstallerDownload(string path, FlutterInstallerUpd
 public sealed partial class FlutterInstallerUpdateSource
 {
     internal Task<VerifiedInstallerDownload> DownloadAsync(string ownedRoot, string expectedVersion,
-        Action<FlutterUpdateProgress>? progress = null, CancellationToken cancellation = default) =>
-        DownloadAsync(ownedRoot, expectedVersion, FlutterInstallerPublisherVerifier.VerifyAsync, progress, cancellation);
+        Action<FlutterUpdateProgress>? progress = null, CancellationToken cancellation = default,
+        FlutterUpdatePreparationDiagnostics? diagnostics = null) =>
+        DownloadAsync(ownedRoot, expectedVersion, FlutterInstallerPublisherVerifier.VerifyAsync, progress, cancellation, diagnostics);
 
     // Internal until installed-product ownership and helper handoff are complete.
     // No Bridge caller can provide paths, URLs, public keys or publisher decisions.
     internal async Task<VerifiedInstallerDownload> DownloadAsync(string ownedRoot, string expectedVersion,
         Func<string, string, CancellationToken, Task> verifyPublisher,
-        Action<FlutterUpdateProgress>? progress = null, CancellationToken cancellation = default)
+        Action<FlutterUpdateProgress>? progress = null, CancellationToken cancellation = default,
+        FlutterUpdatePreparationDiagnostics? diagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(verifyPublisher);
+        if (diagnostics is not null) diagnostics.Step = "download";
         if (!await _operation.WaitAsync(0, cancellation)) throw new InvalidOperationException("Update operation is in progress.");
         try
         {
             var manifest = _available ?? throw new InvalidOperationException("Check for updates first.");
+            if (diagnostics is not null) diagnostics.Step = "integrity";
             var version = _availableV2?.Verify(_platform, _keys) ?? Verify(manifest);
             if (manifest.Version != expectedVersion || version <= _current)
                 throw new InvalidOperationException("The confirmed update changed.");
             var mirrors = _availableV2 is null ? new[] { new FlutterUpdateMirror("jp", manifest.DownloadUrl) } :
                 FlutterUpdateMirror.Order(_availableV2.DownloadUrls, _domestic);
+            Exception? lastMirrorFailure = null;
             for (var i = 0; i < mirrors.Length; i++)
             {
                 try
                 {
-                    var result = await DownloadOneAsync(ownedRoot, manifest, mirrors[i].Url, verifyPublisher, progress, cancellation);
+                    var result = await DownloadOneAsync(ownedRoot, manifest, mirrors[i].Url, verifyPublisher, progress, cancellation, diagnostics);
                     if (_availableV2 is not null) Observe("download", i + 1, "verified");
                     return result;
                 }
@@ -50,6 +55,7 @@ public sealed partial class FlutterInstallerUpdateSource
                 catch (Exception error) when (_availableV2 is not null && !cancellation.IsCancellationRequested &&
                     error is HttpRequestException or InvalidDataException or IOException or OperationCanceledException or CryptographicException)
                 {
+                    lastMirrorFailure = error;
                     Observe("download", i + 1, error switch {
                         OperationCanceledException => "download-timeout", HttpRequestException => "download-failed",
                         InvalidDataException when error.Message is "download-size-mismatch" or "download-hash-mismatch" or "publisher-verification-failed" => error.Message,
@@ -57,6 +63,7 @@ public sealed partial class FlutterInstallerUpdateSource
                 }
             }
             cancellation.ThrowIfCancellationRequested();
+            if (diagnostics is not null) diagnostics.LastMirrorFailure = lastMirrorFailure;
             throw new InvalidDataException("download-mirrors-exhausted");
         }
         finally { _operation.Release(); }
@@ -64,23 +71,28 @@ public sealed partial class FlutterInstallerUpdateSource
 
     private async Task<VerifiedInstallerDownload> DownloadOneAsync(string ownedRoot, Manifest manifest, string url,
         Func<string, string, CancellationToken, Task> verifyPublisher, Action<FlutterUpdateProgress>? progress,
-        CancellationToken cancellation)
+        CancellationToken cancellation, FlutterUpdatePreparationDiagnostics? diagnostics)
     {
         string? file = null;
         var created = false;
         FileStream? lease = null;
         try
         {
+            if (diagnostics is not null) diagnostics.Step = "download";
             RequirePlainDirectory(ownedRoot);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromMinutes(10));
             var token = timeout.Token;
             using var response = await _http.GetAsync(new Uri(url), HttpCompletionOption.ResponseHeadersRead, token);
-            if (response.StatusCode != HttpStatusCode.OK) throw new HttpRequestException("Installer download did not succeed directly.");
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw new HttpRequestException("Installer download did not succeed directly.", null, response.StatusCode);
             var total = response.Content.Headers.ContentLength;
             const long maximumBytes = FlutterUpdateManifestVerifier.MaximumPackageBytes;
             if (total is <= 0 or > maximumBytes || _availableV2 is not null && total is not null && total != _availableV2.DownloadBytes)
+            {
+                if (diagnostics is not null) diagnostics.Step = "integrity";
                 throw new InvalidDataException("download-size-mismatch");
+            }
             var expectedBytes = _availableV2?.DownloadBytes ?? total;
             RequirePlainDirectory(ownedRoot);
             file = System.IO.Path.Combine(ownedRoot, "installer-" + Guid.NewGuid().ToString("N") + ".exe");
@@ -97,11 +109,16 @@ public sealed partial class FlutterInstallerUpdateSource
                 while ((read = await input.ReadAsync(buffer, token)) > 0)
                 {
                     received += read;
-                    if (received > maximumBytes || (expectedBytes is not null && received > expectedBytes)) throw new InvalidDataException("download-size-mismatch");
+                    if (received > maximumBytes || (expectedBytes is not null && received > expectedBytes))
+                    {
+                        if (diagnostics is not null) diagnostics.Step = "integrity";
+                        throw new InvalidDataException("download-size-mismatch");
+                    }
                     await output.WriteAsync(buffer.AsMemory(0, read), token);
                     hash.AppendData(buffer, 0, read);
                     progress?.Invoke(new("downloading", received, total));
                 }
+                if (diagnostics is not null) diagnostics.Step = "integrity";
                 if (received == 0 || (expectedBytes is not null && received != expectedBytes))
                     throw new InvalidDataException("download-size-mismatch");
                 if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(manifest.DownloadSha256)))
@@ -118,6 +135,7 @@ public sealed partial class FlutterInstallerUpdateSource
                 await SHA256.HashDataAsync(lease, token), Convert.FromHexString(manifest.DownloadSha256)))
                 throw new InvalidDataException("Installer changed after download.");
             progress?.Invoke(new("verifying", received, total));
+            if (diagnostics is not null) diagnostics.Step = "publisher";
             try { await verifyPublisher(file, manifest.Version, token); }
             catch (Exception e) when (_availableV2 is not null && e is InvalidDataException or IOException or CryptographicException)
             { throw new InvalidDataException("publisher-verification-failed", e); }

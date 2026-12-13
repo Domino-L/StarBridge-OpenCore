@@ -6,13 +6,16 @@ using StarBridge.HostRuntime.Auth;
 
 internal static partial class FirstUseBusinessOwnerTests
 {
+    private const string RetainedRotatedRefreshToken = "synthetic-retained-rotation";
+
     internal static async Task RunRetainedOnline()
     {
         await Case("retained resume requires new identity review and installs a unique online graph", RetainedOnlineInstallation);
         await Case("retained candidate dispatch cannot invoke browser login or logout", RetainedClosedDispatcher);
         await Case("cancelled retained candidate preserves credentials and local sources", RetainedCancel);
-        await Case("cancel waits for an actual retained refresh that ignores cancellation", RetainedHeldRefresh);
-        await Case("total close drains held retained refresh without clearing credentials", RetainedCloseRefresh);
+        await Case("mode cancellation drains held retained refresh and saves the rotation", RetainedHeldRefresh);
+        await Case("mode cancellation stops waiting at the retained rotation deadline", RetainedHeldRefreshDeadline);
+        await Case("total close drains held retained refresh and saves the rotation", RetainedCloseRefresh);
         await Case("failed retained online commit reconstructs offline without revocation", RetainedCommitFailure);
         await Case("cancelling an installed retained candidate restores real local and Native sources", RetainedInstalledCancel);
         await Case("observer cancellation cannot abandon retained installed recovery", () => RetainedInstalledHeldCancel(false));
@@ -46,6 +49,10 @@ internal static partial class FirstUseBusinessOwnerTests
     private static async Task RetainedBeforeLocalIdentity(bool cold, bool mismatching = false, bool completedCold = false, bool expire = false, bool boundExpire = false, bool completedBeforeResume = false)
     {
         using var f = new Fixture(); f.Original.Clock.AllowTimers = true;
+        // Token expiry follows a frozen session clock, not wall time: under full-suite load the
+        // setup alone could outlive a 10 s real token and fail installation before the renewal check.
+        var sessionTime = expire || boundExpire ? new FirstUseOnlineReturnTests.FrozenSessionTime() : null;
+        if (sessionTime is not null) f.Original.SessionTime = sessionTime;
         await f.Original.PrepareOrdinary();
         var local = new LocalFirstUseStore(f.Original.Local.Root);
         var saved = local.Read();
@@ -144,7 +151,7 @@ internal static partial class FirstUseBusinessOwnerTests
         Check(mode.HasInstalledOnlineAccount && mode.AllowsLocalIdentitySetup && !mode.HasInstalledOnlineForCompletion,
             "Confirming a local Handle keeps the account live but does not silently bind it.");
         var requests = f.Original.Transport.TokenRequests;
-        if (expire) { await Task.Delay(10200); f.Original.Transport.TokenLifetimeSeconds = 3600; }
+        if (expire) { sessionTime!.Now = sessionTime.Now.AddSeconds(10.2); f.Original.Transport.TokenLifetimeSeconds = 3600; }
         var identity = await mode.ReadOnlineIdentityAsync(mode.Current.Revision);
         if (expire) Check(f.Original.Transport.TokenRequests > requests, "Installed expired session must refresh its original credential.");
         Check(identity.State == "installedReviewRequired" && identity.ConfirmationKey is not null, "Installed account must support fresh game identity review: " + identity.State);
@@ -157,7 +164,7 @@ internal static partial class FirstUseBusinessOwnerTests
         if (boundExpire)
         {
             var tokenRequests = f.Original.Transport.TokenRequests;
-            await Task.Delay(10200);
+            sessionTime!.Now = sessionTime.Now.AddSeconds(10.2);
             f.Original.Transport.TokenLifetimeSeconds = 3600;
             f.Original.Transport.AllowProfileRead = true;
             await f.Original.Host!.GetProfileAsync(f.Original.Host.CurrentContext!, default);
@@ -200,19 +207,19 @@ internal static partial class FirstUseBusinessOwnerTests
         Check((await Finish(mode.CommitOnlineAsync(3, Id(), installed))).State == "online", "Actual online installation required.");
         var generation = native.Generation;
         using var bridge = native.CreateModeDispatcher()!;
-        var batch = await bridge.DispatchAsync(BridgeEnvelope.Request(FirstUseModeBridgeDispatcher.OfflineRequest,
-            Id(), generation, new { schemaVersion = 1, revision = 4 })).AsTask().WaitAsync(FirstUseTestWait.Bound);
-        Check(batch.Response.Status == "ok" && batch.Response.Payload.GetProperty("state").GetString() == "offline",
-            "Actual installed offline success must be returned to the original transport, not context_changed.");
+        var offline = await Finish(mode.ApplyOfflineAsync(4, Id(), generation));
+        Check(offline.State == "offline", "The internal transition still retires the installed account.");
         Check(mode.ControlGeneration >= generation && native.Generation == mode.ControlGeneration,
             "Restoring device ownership must not rewind the transport generation.");
         var read = await bridge.DispatchAsync(BridgeEnvelope.Request(FirstUseModeBridgeDispatcher.ReadRequest,
             Id(), generation, new { schemaVersion = 1 }));
         Check(read.Response.Status == "ok" && read.Response.Payload.GetProperty("state").GetString() == "offline",
             "The same client must be able to observe the real restored mode.");
+        Check(native.DeviceOverlayScope == (null, generation),
+            "Restored local overlay uses the current bridge generation without account authority.");
         foreach (var deviceEvent in new[] { native.DeviceNotificationActivation(generation, new { schemaVersion = 1 }),
             native.DeviceUpdateProgress(generation, new { schemaVersion = 1 }),
-            native.DeviceMenuHotkeyIntent(f.Original.Local.Runtime.CurrentOverlaySourceScope.Generation, new { schemaVersion = 1 }) })
+            native.DeviceMenuHotkeyIntent(native.DeviceOverlayScope.Generation, new { schemaVersion = 1 }) })
             Check(deviceEvent.SessionGeneration == generation && deviceEvent.AccountContext is null,
                 "Explicit device events retain the current transport, never the retired account identity.");
         try { native.SocialNotification(generation, new { schemaVersion = 1 }); throw new Exception("Expected old account fence."); }
@@ -342,13 +349,64 @@ internal static partial class FirstUseBusinessOwnerTests
         using var f = new Fixture(); f.Original.Clock.AllowTimers = true; await f.Start();
         await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime); await EnterOffline(f, native);
         f.Original.Mode.RequestResume(6, Id()); f.Original.Transport.HoldToken = true;
-        var bytes = File.ReadAllBytes(f.Original.VaultPath); var resume = f.Original.Mode.ResumeOnlineCandidateAsync(7);
+        f.Original.Transport.ReturnedRefreshToken = RetainedRotatedRefreshToken;
+        var account = f.Original.Vault.LoadActiveAccountKey() ?? throw new InvalidOperationException("Expected a retained account.");
+        var resume = f.Original.Mode.ResumeOnlineCandidateAsync(7);
         await WaitRefresh(f); var cancel = f.Original.Cancel();
-        Check(!cancel.IsCompleted && !resume.IsCompleted, "Mode cancellation must own the actual held transport exit.");
-        f.Original.Transport.ReleaseToken.TrySetResult();
+        try { Check(!cancel.IsCompleted && !resume.IsCompleted, "Mode cancellation and resume must both await the held refresh."); }
+        finally { f.Original.Transport.ReleaseToken.TrySetResult(); }
         Check(await Finish(resume) == "contextChanged" && (await Finish(cancel)).State == "offline" &&
-            bytes.SequenceEqual(File.ReadAllBytes(f.Original.VaultPath)) && f.Original.Transport.Revokes == 0,
-            "Late cancelled refresh cannot rotate, publish or clear retained credentials.");
+            f.Original.Host!.CurrentContext is null && f.Original.Transport.Revokes == 0 &&
+            f.Original.Vault.LoadActiveAccountKey() == account &&
+            f.Original.Vault.LoadRefreshToken(account) == RetainedRotatedRefreshToken,
+            "Mode cancellation returns offline with the same account's rotated refresh token, zero revokes and no session.");
+    }
+
+    private static async Task RetainedHeldRefreshDeadline()
+    {
+        using var f = new Fixture();
+        var clock = new CelebrationTestClock();
+        var detached = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Original.RestoreFlightTime = clock;
+        f.Original.RestoreIoDetached = save => detached.TrySetResult(save);
+        f.Original.Clock.AllowTimers = true;
+        await f.Start();
+        await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
+        await EnterOffline(f, native);
+        f.Original.Mode.RequestResume(6, Id());
+        f.Original.Transport.HoldToken = true;
+        f.Original.Transport.ReturnedRefreshToken = RetainedRotatedRefreshToken;
+        var account = f.Original.Vault.LoadActiveAccountKey() ?? throw new InvalidOperationException("Expected a retained account.");
+        var original = f.Original.Vault.LoadRefreshToken(account);
+        var identityRequests = f.Original.Transport.IdentityRequests;
+        var resume = f.Original.Mode.ResumeOnlineCandidateAsync(7);
+        Task? save = null;
+        try
+        {
+            await WaitRefresh(f);
+            clock.Advance(TimeSpan.FromSeconds(30));
+            var cancel = f.Original.Cancel();
+            Check(!cancel.IsCompleted && !resume.IsCompleted, "Mode exit still waits before the rotation deadline.");
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Check((await Finish(cancel)).State == "offline" && await Finish(resume) == "contextChanged",
+                "Mode exit completes at the rotation deadline measured from request dispatch.");
+            save = await Finish(detached.Task);
+            Check(!save.IsCompleted && f.Original.Vault.LoadRefreshToken(account) == original,
+                "Mode exit completes while the transport and fenced save are still pending.");
+
+            f.Original.Transport.ReleaseToken.TrySetResult();
+            await Finish(save);
+            Check(f.Original.Vault.LoadActiveAccountKey() == account &&
+                f.Original.Vault.LoadRefreshToken(account) == RetainedRotatedRefreshToken &&
+                f.Original.Host!.CurrentContext is null &&
+                f.Original.Transport.IdentityRequests == identityRequests && f.Original.Transport.Revokes == 0,
+                "Late HTTP success only saves the rotated refresh token for the same account.");
+        }
+        finally
+        {
+            f.Original.Transport.ReleaseToken.TrySetResult();
+            if (save is not null) await Finish(save);
+        }
     }
 
     private static async Task RetainedCloseRefresh()
@@ -356,13 +414,18 @@ internal static partial class FirstUseBusinessOwnerTests
         using var f = new Fixture(); f.Original.Clock.AllowTimers = true; await f.Start();
         await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime); await EnterOffline(f, native);
         f.Original.Mode.RequestResume(6, Id()); f.Original.Transport.HoldToken = true;
-        var bytes = File.ReadAllBytes(f.Original.VaultPath); var resume = f.Original.Mode.ResumeOnlineCandidateAsync(7);
+        f.Original.Transport.ReturnedRefreshToken = RetainedRotatedRefreshToken;
+        var account = f.Original.Vault.LoadActiveAccountKey() ?? throw new InvalidOperationException("Expected a retained account.");
+        var resume = f.Original.Mode.ResumeOnlineCandidateAsync(7);
         await WaitRefresh(f); var close = native.DisposeAsync().AsTask();
-        Check(!close.IsCompleted, "Total Native close must await retained auth physical exit.");
-        f.Original.Transport.ReleaseToken.TrySetResult(); await Finish(close);
+        try { Check(!close.IsCompleted && !resume.IsCompleted, "Total Native close and resume must both await the held refresh."); }
+        finally { f.Original.Transport.ReleaseToken.TrySetResult(); }
+        await Finish(close);
         Check(await Finish(resume) == "contextChanged" && f.Original.Candidate!.HasPreservedFirstUseSessionExit &&
-            bytes.SequenceEqual(File.ReadAllBytes(f.Original.VaultPath)) && f.Original.Transport.Revokes == 0,
-            "Closing pending retained auth cannot choose strict fresh sign-out.");
+            f.Original.Host!.CurrentContext is null && f.Original.Transport.Revokes == 0 &&
+            f.Original.Vault.LoadActiveAccountKey() == account &&
+            f.Original.Vault.LoadRefreshToken(account) == RetainedRotatedRefreshToken,
+            "Native close preserves the same account's rotated refresh token with zero revokes and no session.");
     }
 
     private static async Task RetainedCommitFailure()

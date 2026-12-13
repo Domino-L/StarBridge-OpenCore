@@ -74,6 +74,7 @@ class _OverlayPresetSettingsDialogState
                     labelText: copy('overlay.workspace.presetName'),
                   ),
                   onChanged: (_) => setState(() => _failed = false),
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
               SizedBox(height: context.tokens.space.md),

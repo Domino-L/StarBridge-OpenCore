@@ -6,9 +6,12 @@ public sealed record InformationOverlayReminder(Guid Id, int Invitations, int Ap
 {
     public Notifications.DirectMessageNotificationContent? DirectMessage { get; init; }
     public InformationOverlayRallyContent? Rally { get; init; }
+    /// D389: SCM Core group invitations, apart from room invitations.
+    public int GroupInvitations { get; init; }
 }
 
-public sealed record InformationOverlayRallyContent(string Text, DateTimeOffset ExpiresAt, bool Sample = false);
+public sealed record InformationOverlayRallyContent(string Text, DateTimeOffset ExpiresAt, bool Sample = false,
+    string AcceptBinding = TemporaryHotkeyDefaults.Accept, string DeclineBinding = TemporaryHotkeyDefaults.Decline);
 
 public interface IInformationOverlayReminderSink
 {
@@ -20,7 +23,10 @@ public interface IInformationOverlayReminderSink
 
 // Unread direct messages as a quiet mark, never a notice. Callsign is empty when the
 // preview hides details or more than one conversation is unread.
-public sealed record InformationOverlayDirectUnread(int Conversations, string Callsign);
+public sealed record InformationOverlayDirectUnread(int Conversations, string Callsign)
+{
+    public Func<bool>? CanShow { get; init; }
+}
 
 public interface IInformationOverlayDirectUnreadSink
 {

@@ -36,7 +36,9 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
 
     public IReadOnlyList<string> GetLiveAppearancePreviewIds() => _disposed ? [] :
         // 0.7.3 overlay v2: a hidden appearance offers no live preview (it stays listed and qualified)
-        OverlaySkinCatalog.Listed.Where(p => p.IsPreviewAvailable && !OverlaySkinCatalog.IsHiddenUntilV2(p.Id)).Select(p => p.Id.ToString()).Take(8).ToArray();
+        // 0.7.4: a visor appearance has no live preview yet (its card plays its motion)
+        OverlaySkinCatalog.Listed.Where(p => p.IsPreviewAvailable && !OverlaySkinCatalog.IsHiddenUntilV2(p.Id) &&
+            !OverlaySkinCatalog.VisorAppearances.ContainsKey(p.Id)).Select(p => p.Id.ToString()).Take(8).ToArray();
 
     public async ValueTask<string?> OpenLiveAppearancePreviewAsync(InformationOverlayLivePreviewDraft draft,
         InformationOverlayLivePreviewScope scope, CancellationToken cancellationToken = default)
@@ -47,7 +49,7 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!scope.IsCurrent() || !GetLiveAppearancePreviewIds().Contains(draft.AppearanceId, StringComparer.Ordinal)) return null;
+            if (_graphicsUnsupported || !scope.IsCurrent() || !GetLiveAppearancePreviewIds().Contains(draft.AppearanceId, StringComparer.Ordinal)) return null;
             // Validate everything before closing an accepted preview/normal HUD.
             var frame = LiveFrame(0, draft);
             var bounds = ResolveTargetSurfaceBounds(out var dpi);
@@ -71,9 +73,23 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
                 _livePreviewSession = Guid.NewGuid().ToString("N");
                 RenewLivePreviewDeadline();
                 _livePreviewWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-                _livePreviewWatch.Tick += (_, _) => ValidateLivePreviewScope();
+                _livePreviewWatch.Tick += (_, _) =>
+                {
+                    try { ValidateLivePreviewScope(); }
+                    catch (Exception exception)
+                    {
+                        RememberGraphicsUnsupported(exception);
+                        DesktopRuntimeDiagnostics.WriteDiagnosticLog($"native-overlay-live-preview-watch-failed | {exception}");
+                    }
+                };
                 _livePreviewWatch.Start();
                 return _livePreviewSession;
+            }
+            catch (Exception exception) when (FindGraphicsUnsupported(exception) is not null)
+            {
+                RememberGraphicsUnsupported(exception);
+                CloseLivePreviewCore(restore: false);
+                return null;
             }
             catch { CloseLivePreviewCore(restore: true); throw; }
         }, DispatcherPriority.Send, cancellationToken).Task.ConfigureAwait(false);

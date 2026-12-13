@@ -25,6 +25,7 @@ internal sealed partial class ScmAccountBridgeHost
 
     private void ClearFleetNavigation()
     {
+        RetireActivities();
         lock (_fleetNavigationGate) {
             _fleetNavigation = null; _fleetNavigationEpoch++;
             _fleetMembershipKnown = false; _fleetObservedSource = null;
@@ -36,9 +37,17 @@ internal sealed partial class ScmAccountBridgeHost
         lock (_fleetNavigationGate)
         {
             // An old request must never invalidate a replacement account's entry.
-            if (CurrentContext != owner || Generation != generation ||
-                !ReferenceEquals(_fleetNavigation, read.Entry) || _fleetNavigationEpoch != read.Epoch) return;
+            // An equivalent refresh (same account, fleet ID, SID and session) must
+            // not shield an explicit authority failure, but a request holding an
+            // older address must never clear a different one, even if a refresh
+            // path kept the epoch (0.7.4 #68 R2/R3).
+            if (CurrentContext != owner || Generation != generation || _fleetNavigationEpoch != read.Epoch) return;
+            if (_fleetNavigation is { } current && !ReferenceEquals(current, read.Entry) &&
+                (read.Entry is not { } held || current.Owner != held.Owner || current.Generation != held.Generation ||
+                    current.SourceRef != held.SourceRef || current.Sid != held.Sid || current.SessionVersion != held.SessionVersion))
+                return;
             _fleetNavigation = null; _fleetNavigationEpoch++;
+            ClearOfficialFleetProfileTargets(owner, generation);
         }
     }
 
@@ -52,7 +61,10 @@ internal sealed partial class ScmAccountBridgeHost
             if (source is null || (_fleetMembershipKnown && _fleetObservedSource != source) ||
                 (_fleetNavigation is { } known && (known.Owner != owner ||
                     known.Generation != generation || known.SourceRef != source)))
-            { _fleetNavigation = null; _fleetNavigationEpoch++; }
+            {
+                _fleetNavigation = null; _fleetNavigationEpoch++;
+                ClearOfficialFleetProfileTargets(owner, generation);
+            }
             _fleetMembershipKnown = true; _fleetObservedSource = source;
         }
     }
@@ -66,7 +78,15 @@ internal sealed partial class ScmAccountBridgeHost
             RequireFleetNavigationCurrent(owner, generation, use);
             return result;
         }
-        catch { ClearFleetNavigation(owner, generation, use); throw; }
+        catch (AccountBridgeHostException error) when (
+            error.Code is AccountBridgeStableErrors.OfficialFleetReadForbidden or AccountBridgeStableErrors.ReauthorizationRequired ||
+            use.Entry is { } entry && _oauth.IsResourceSessionRejected(entry.SessionVersion))
+        {
+            // OAuth may still be able to recover the account even after rejecting
+            // the access session that supplied this navigation.
+            ClearFleetNavigation(owner, generation, use);
+            throw;
+        }
     }
 
     private FleetNavigation? ReuseFleetNavigation(BridgeAccountContext owner, long generation, string source, ScmOAuthSession session)
@@ -83,7 +103,7 @@ internal sealed partial class ScmAccountBridgeHost
             // TTL expiry is a metadata refresh, not a revocation of readers
             // already using this address. Keep it until the replacement arrives.
             if (known is not null && (known.Owner != owner || known.Generation != generation ||
-                known.SourceRef != source || known.SessionVersion != session.CredentialVersion ||
+                known.SessionVersion != session.CredentialVersion ||
                 !_oauth.CanReuseResourceSession(session)))
             { _fleetNavigation = null; _fleetNavigationEpoch++; }
             return null;
@@ -101,13 +121,21 @@ internal sealed partial class ScmAccountBridgeHost
 
     private void RequireFleetNavigationCurrent(BridgeAccountContext owner, long generation, FleetNavigationRead use)
     {
-        RequireFleetReadOwner(owner, generation);
         // Follow the read's revocation, not the cache entry reference/TTL. An
         // equivalent refresh may replace the entry without revoking this round.
         // Session lifecycle publication already revokes via ClearFleetNavigation;
         // resource authentication may still perform its normal same-owner refresh.
+        if (use.Entry is null) throw OfficialFleetReadModel.Invalid();
+        RequireFleetNavigationCurrent(owner, generation, use.Entry.SourceRef, use.Epoch, OfficialFleetReadModel.Invalid);
+    }
+
+    private void RequireFleetNavigationCurrent(BridgeAccountContext owner, long generation, string source, long epoch,
+        Func<AccountBridgeHostException> revoked)
+    {
+        RequireFleetReadOwner(owner, generation);
         lock (_fleetNavigationGate)
-            if (use.Entry is null || use.Epoch != _fleetNavigationEpoch) throw OfficialFleetReadModel.Invalid();
+            if (epoch != _fleetNavigationEpoch || _fleetMembershipKnown && _fleetObservedSource != source)
+                throw revoked();
     }
 
     private async Task<FleetNavigation> ReadFleetNavigationAsync(BridgeAccountContext owner, long generation,
@@ -154,7 +182,8 @@ internal sealed partial class ScmAccountBridgeHost
                 // Even a newer same-source observation wins publication order.
                 // The current read may finish, but this response cannot fill cache.
                 _fleetNavigation = superseded ? null : known;
-                use.Entry = known; use.Epoch = _fleetNavigationEpoch;
+                use.Entry = known?.SourceRef == source ? known : null;
+                use.Epoch = _fleetNavigationEpoch;
                 // Commit and publish as one ordered observation. A newer real
                 // observation must never be followed by this older bootstrap.
                 // Publish fresh absence/change even for a request for the old source.
@@ -162,7 +191,7 @@ internal sealed partial class ScmAccountBridgeHost
             }
             AccountReadTiming.Checkpoint(MemberReadCheckpoint.Bootstrap);
             if (known is null || known.SourceRef != source)
-            { ClearFleetNavigation(owner, generation, use); throw OfficialFleetReadModel.Invalid(); }
+                throw new AccountBridgeHostException(AccountBridgeStableErrors.OfficialFleetReadForbidden);
             return known;
         }
         finally { _fleetNavigationRead.Release(); }

@@ -114,10 +114,16 @@ internal sealed partial class LegacyPasswordLoginClient : IDisposable
         { return new(new(1, "unavailable")); }
     }
 
-    internal LegacyPasswordLoginResult SaveVerified(LegacyPasswordLoginAttempt attempt)
+    internal LegacyPasswordLoginResult SaveVerified(LegacyPasswordLoginAttempt attempt, Action? credentialStored = null)
     {
         if (attempt.Credential is null) return attempt.Result;
-        try { _store.Save(attempt.Credential); _sessionStore?.Save(attempt.Credential); return attempt.Result; }
+        try
+        {
+            _store.Save(attempt.Credential);
+            credentialStored?.Invoke();
+            _sessionStore?.Save(attempt.Credential);
+            return attempt.Result;
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
         { return new(1, "storageUnavailable"); }
     }

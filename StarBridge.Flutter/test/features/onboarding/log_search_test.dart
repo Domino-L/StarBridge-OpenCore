@@ -30,6 +30,8 @@ class SearchPort extends FakeOnboardingPort
   int? selected;
   bool blocked = false;
   Object? selectFailure;
+  final candidateFailures = <Object>[];
+  final selectionAttempts = <int>[];
   Completer<OnboardingReply>? held;
   static OnboardingFacts observation({
     List<OnboardingLogCandidate>? found,
@@ -70,6 +72,8 @@ class SearchPort extends FakeOnboardingPort
     OnboardingCheckpoint checkpoint,
   ) async {
     expect(checkpoint.step, OnboardingStep.log);
+    selectionAttempts.add(index);
+    if (candidateFailures.isNotEmpty) throw candidateFailures.removeAt(0);
     selected = index;
     actions.add(OnboardingAction.selectLog);
     this.facts = observation(selected: true);
@@ -192,12 +196,258 @@ void main() {
       await tester.ensureVisible(use);
       await tester.tap(use);
       await tester.pumpAndSettle();
-      expect(f.requests[before].payload['action'], 'selectLog');
-      expect(f.requests[before].payload['candidateIndex'], 0);
-      expect(f.requests.last.payload['action'], 'refresh');
+      expect(f.requests[before].name, 'onboarding.read');
+      expect(f.requests[before + 1].payload['action'], 'selectLog');
+      expect(f.requests[before + 1].payload['candidateIndex'], 0);
+      expect(f.requests.length, before + 2);
       expect(tester.takeException(), isNull);
     },
   );
+  for (final disappear in [false, true]) {
+    testWidgets(
+      'first-use selection matches the refreshed path (gone=$disappear)',
+      (tester) async {
+        final port = SearchPort(candidates);
+        await pumpSetup(
+          tester,
+          step: OnboardingStep.log,
+          mode: OnboardingMode.local,
+          port: port,
+        );
+        port.facts = SearchPort.observation(
+          found: disappear ? [candidates[1]] : candidates.reversed.toList(),
+        );
+        final use = find.byKey(const Key('game-log-candidate-0'));
+        await tester.ensureVisible(use);
+        await tester.tap(use);
+        await tester.pumpAndSettle();
+        expect(
+          port.selectionAttempts,
+          disappear ? isEmpty : orderedEquals([1]),
+        );
+        expect(
+          find.text('列表已更新，请重新选择'),
+          disappear ? findsOneWidget : findsNothing,
+        );
+      },
+    );
+  }
+
+  for (final allowOnlineSetup in [false, true]) {
+    const failures = {
+      'firstUse.log_unreadable': '游戏日志被其他程序占用，或者没有读取权限。请关闭占用它的程序后重试。',
+      'firstUse.log_filesystem_unsupported': '游戏所在磁盘的文件系统暂不支持读取游戏日志（需要 NTFS）。',
+      'firstUse.evidence_changed': '游戏正在写入日志，请先关闭游戏再选择。',
+      'firstUse.evidence_limit': '游戏日志太大或读取太慢。请启动一次游戏进入主菜单后退出，再重新选择。',
+      'firstUse.unavailable': 'firstUse.unavailable',
+      'bridge.timeout': '本机日志检查超时，请重新查找后再试。',
+    };
+    for (final scenario in [
+      'reordered',
+      'gone',
+      'retry',
+      'twice',
+      ...failures.keys,
+    ]) {
+      testWidgets(
+        'settings selects by path ($scenario, online=$allowOnlineSetup)',
+        (tester) async {
+          final f = bridge.Fixture();
+          addTearDown(f.close);
+          var click = false;
+          var reads = 0;
+          final indices = <int>[];
+          final stateKeys = <String>[];
+          f.onRequest = (request) {
+            final action = request.payload['action'];
+            if (click && request.name == 'onboarding.read') reads++;
+            if (action == 'selectLog') {
+              indices.add(request.payload['candidateIndex']! as int);
+              stateKeys.add(request.payload['expectedStateKey']! as String);
+              if (scenario == 'twice' ||
+                  scenario == 'retry' && indices.length == 1) {
+                return f.respond(
+                  request,
+                  errorCode: 'firstUse.context_changed',
+                );
+              }
+              if (failures.containsKey(scenario)) {
+                return f.respond(request, errorCode: scenario);
+              }
+            }
+            final raw = bridge.wire();
+            raw['stateKey'] = 'fresh-observation-$reads';
+            final list = !click
+                ? candidates
+                : scenario == 'gone'
+                ? [candidates[1]]
+                : scenario == 'retry' && reads == 2
+                ? candidates
+                : candidates.reversed;
+            (raw['facts']! as Map<String, Object?>).addAll({
+              'onlineSetupPending': allowOnlineSetup,
+              'logCandidates': [
+                for (final candidate in list)
+                  {'path': candidate.path, 'version': candidate.version},
+              ],
+            });
+            return f.respond(request, payload: raw);
+          };
+          await tester.pumpWidget(
+            app(
+              LocalGameLogSetupPanel(
+                session: f.session,
+                allowOnlineSetup: allowOnlineSetup,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          click = true;
+          final use = find.byKey(const Key('game-log-candidate-0'));
+          await tester.ensureVisible(use);
+          await tester.tap(use);
+          await tester.pumpAndSettle();
+          expect(indices, switch (scenario) {
+            'gone' => <int>[],
+            'retry' => [1, 0],
+            'twice' => [1, 1],
+            _ => [1],
+          });
+          expect(reads, scenario == 'retry' || scenario == 'twice' ? 2 : 1);
+          expect(stateKeys, [
+            for (var attempt = 1; attempt <= indices.length; attempt++)
+              'fresh-observation-$attempt',
+          ]);
+          const copy = OnboardingCopy(Locale('zh', 'CN'));
+          expect(
+            find.text('列表已更新，请重新选择（代码：logSearch.changed）'),
+            scenario == 'gone' ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.text('游戏日志选择已变化，请重新查找后再试。（代码：firstUse.context_changed）'),
+            scenario == 'twice' ? findsOneWidget : findsNothing,
+          );
+          if (failures[scenario] case final message?) {
+            expect(
+              find.text(
+                '${message == scenario ? copy.text('error') : message}（代码：$scenario）',
+              ),
+              findsOneWidget,
+            );
+          }
+        },
+      );
+    }
+  }
+
+  for (final (failure, expected, attempts) in <(Object, String?, int)>[
+    (
+      const BridgeClientException('firstUse.log_unreadable'),
+      '游戏日志被其他程序占用，或者没有读取权限。请关闭占用它的程序后重试。',
+      1,
+    ),
+    (
+      const BridgeClientException('firstUse.log_filesystem_unsupported'),
+      '游戏所在磁盘的文件系统暂不支持读取游戏日志（需要 NTFS）。',
+      1,
+    ),
+    (
+      const BridgeClientException('firstUse.evidence_changed'),
+      '游戏正在写入日志，请先关闭游戏再选择。',
+      1,
+    ),
+    (
+      const BridgeClientException('firstUse.evidence_limit'),
+      '游戏日志太大或读取太慢。请启动一次游戏进入主菜单后退出，再重新选择。',
+      1,
+    ),
+    (
+      const BridgeClientException('firstUse.unavailable'),
+      'firstUse.unavailable',
+      1,
+    ),
+    (
+      const BridgeClientException('firstUse.context_changed'),
+      'firstUse.context_changed',
+      2,
+    ),
+    (OnboardingObservationChanged('stale'), null, 2),
+  ]) {
+    testWidgets('first-use selection reports or retries $failure', (
+      tester,
+    ) async {
+      final port = SearchPort([candidates[0]])
+        ..candidateFailures.addAll(List.filled(attempts, failure));
+      await pumpSetup(
+        tester,
+        step: OnboardingStep.log,
+        mode: OnboardingMode.local,
+        port: port,
+      );
+      final use = find.byKey(const Key('game-log-use-candidate'));
+      await tester.ensureVisible(use);
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      expect(port.selectionAttempts, List.filled(attempts, 0));
+      final generic = const OnboardingCopy(Locale('zh', 'CN')).text('error');
+      final message = expected == null
+          ? generic
+          : expected.startsWith('firstUse.')
+          ? '$generic（代码：$expected）'
+          : expected;
+      expect(find.text(message), findsOneWidget);
+    });
+  }
+
+  testWidgets('settings confirms reset after invalid state, then searches', (
+    tester,
+  ) async {
+    final f = bridge.Fixture();
+    addTearDown(f.close);
+    final actions = <String>[];
+    f.onRequest = (request) {
+      final action = request.payload['action'];
+      if (action is String) actions.add(action);
+      if (action == 'selectLog') {
+        return f.respond(request, errorCode: 'firstUse.invalid_state');
+      }
+      final raw = bridge.wire();
+      if (action == 'resetLogSources') {
+        raw['resetStatisticsChoiceCleared'] = true;
+      }
+      return f.respond(request, payload: raw);
+    };
+    await tester.pumpWidget(app(LocalGameLogSetupPanel(session: f.session)));
+    await tester.pumpAndSettle();
+    final reset = find.byKey(const Key('reset-log-sources'));
+    expect(reset, findsNothing);
+    await tester.tap(find.byKey(const Key('local-settings-select-log')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('本机首次使用记录无法更新（代码：firstUse.invalid_state）'),
+      findsOneWidget,
+    );
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(find.text('只清除已选的游戏日志和检查进度，本机身份档案和本地记录保留。原记录会备份。'), findsOneWidget);
+    expect(actions, ['locateLogs', 'selectLog']);
+    await tester.tap(find.byKey(const Key('starbridge-danger-confirm-cancel')));
+    await tester.pumpAndSettle();
+    expect(actions, ['locateLogs', 'selectLog']);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('starbridge-danger-confirm-action')));
+    await tester.pumpAndSettle();
+    expect(actions, [
+      'locateLogs',
+      'selectLog',
+      'resetLogSources',
+      'locateLogs',
+    ]);
+    expect(reset, findsNothing);
+    expect(find.text('待确认的统计选项已清除。'), findsOneWidget);
+  });
+
   testWidgets('returning to log searches once for the new visit', (
     tester,
   ) async {

@@ -189,7 +189,7 @@ internal static class ScmSpecHostTests
                 try
                 {
                     if (method == "ExchangeCodeAsync") await Invoke(client, method, null, "fixture", "fixture", Endpoint, "fixture", CancellationToken.None, true);
-                    else await Invoke(client, method, null, "fixture", "fixture", CancellationToken.None);
+                    else await Invoke(client, method, null, "fixture", "fixture", CancellationToken.None, null);
                     throw new Exception("token failure accepted");
                 }
                 catch (Exception e) when (e is InvalidOperationException or HttpRequestException)
@@ -203,7 +203,7 @@ internal static class ScmSpecHostTests
             foreach (var jsonContent in new[] { false, true })
             {
                 var client = Client(new Handler(JsonSerializer.Serialize(new { error = "invalid_grant", error_description = marker }), HttpStatusCode.BadRequest, jsonContent));
-                try { await Invoke(client, "RefreshTokenAsync", null, "fixture", "fixture", CancellationToken.None); throw new Exception("invalid_grant accepted"); }
+                try { await Invoke(client, "RefreshTokenAsync", null, "fixture", "fixture", CancellationToken.None, null); throw new Exception("invalid_grant accepted"); }
                 catch (Exception e) when (e.GetType().Name == "ScmRefreshTokenRejectedException") { }
             }
             var log = File.ReadAllText(Path.Combine(root, "scm-auth-diagnostics.log"));

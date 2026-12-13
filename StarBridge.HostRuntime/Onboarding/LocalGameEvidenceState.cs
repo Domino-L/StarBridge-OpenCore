@@ -56,8 +56,11 @@ internal static class LocalGameEvidenceValidation
         return Path.GetFullPath(path);
     }
 
+    private static bool BaselineTime(LocalGameEvidenceBaseline value, DateTimeOffset savedAt) =>
+        value.CapturedAt.Offset == TimeSpan.Zero && value.CapturedAt >= DateTimeOffset.UnixEpoch && value.CapturedAt <= savedAt;
+
     internal static bool Baseline(LocalGameEvidenceBaseline value, DateTimeOffset savedAt) =>
-        value.CapturedAt.Offset == TimeSpan.Zero && value.CapturedAt >= DateTimeOffset.UnixEpoch && value.CapturedAt <= savedAt &&
+        BaselineTime(value, savedAt) &&
         value.Cursor is >= 0 and <= MaximumFileBytes &&
         (value.FileIdentity is null ? value.Cursor == 0 && value.PrefixHash is null :
             Hex(value.FileIdentity, 48) && Hex(value.PrefixHash, 64)) &&
@@ -67,25 +70,37 @@ internal static class LocalGameEvidenceValidation
 
     internal static void Sources(LocalFirstUseSnapshot value, IReadOnlySet<string> profiles)
     {
-        if (value.Sources is null || value.Sources.Count > 32) throw new LocalFirstUseException("firstUse.invalid_state");
+        if (value.Sources is null || value.Sources.Count > 32) throw LocalFirstUseValidation.Invalid("sources");
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in value.Sources)
         {
-            if (source is null || !LocalFirstUseValidation.Token(source.SourceKey) || !keys.Add(source.SourceKey) ||
-                !paths.Add(source.LogPath) || SelectionPath(source.LogPath, source.Version) != source.LogPath ||
-                source.Baseline is { } baseline && (!source.NeedsFreshGameEvidence ||
-                    value.SavedAt is null || !Baseline(baseline, value.SavedAt.Value)) ||
-                source.NeedsFreshGameEvidence && source.ConfirmedProfileId is not null ||
-                source.ConfirmedProfileId is null && (source.ConfirmedObservedAt is not null || source.ConfirmedOrigin is not null) ||
-                source.ConfirmedProfileId is not null && (!profiles.Contains(source.ConfirmedProfileId) ||
-                    source.ConfirmedObservedAt is not { } observed || observed.Offset != TimeSpan.Zero ||
-                    observed < DateTimeOffset.UnixEpoch || observed > value.SavedAt ||
-                    source.ConfirmedOrigin is not ("current" or "history" or "freshSession")))
-                throw new LocalFirstUseException("firstUse.invalid_state");
+            if (source is null || !LocalFirstUseValidation.Token(source.SourceKey) || !keys.Add(source.SourceKey))
+                throw LocalFirstUseValidation.Invalid("source_key");
+            if (!paths.Add(source.LogPath) || SelectionPath(source.LogPath, source.Version) != source.LogPath)
+                throw LocalFirstUseValidation.Invalid("selection_path");
+            if (source.Baseline is { } baseline)
+            {
+                if (!source.NeedsFreshGameEvidence) throw LocalFirstUseValidation.Invalid("baseline");
+                if (value.SavedAt is not { } savedAt || !BaselineTime(baseline, savedAt))
+                    throw LocalFirstUseValidation.Invalid("baseline_time");
+                if (!Baseline(baseline, savedAt)) throw LocalFirstUseValidation.Invalid("baseline");
+            }
+            if (source.NeedsFreshGameEvidence && source.ConfirmedProfileId is not null ||
+                source.ConfirmedProfileId is null && (source.ConfirmedObservedAt is not null || source.ConfirmedOrigin is not null))
+                throw LocalFirstUseValidation.Invalid("source_confirmation");
+            if (source.ConfirmedProfileId is { } profileId)
+            {
+                if (!profiles.Contains(profileId)) throw LocalFirstUseValidation.Invalid("source_confirmation");
+                if (source.ConfirmedObservedAt is not { } observed || observed.Offset != TimeSpan.Zero ||
+                    observed < DateTimeOffset.UnixEpoch || observed > value.SavedAt)
+                    throw LocalFirstUseValidation.Invalid("source_confirmed_time");
+                if (source.ConfirmedOrigin is not ("current" or "history" or "freshSession"))
+                    throw LocalFirstUseValidation.Invalid("source_confirmation");
+            }
         }
         if (value.SelectedSourceKey is not null && !keys.Contains(value.SelectedSourceKey))
-            throw new LocalFirstUseException("firstUse.invalid_state");
+            throw LocalFirstUseValidation.Invalid("selected_source");
         if (value.Sources.Count != 0)
         {
             var selected = value.Sources.SingleOrDefault(s => s.SourceKey == value.SelectedSourceKey);
@@ -93,7 +108,7 @@ internal static class LocalGameEvidenceValidation
                 value.ActiveProfileId is not null || value.Progress?.SourceKey is not null :
                 value.ActiveProfileId is not null && value.ActiveProfileId != selected.ConfirmedProfileId ||
                 value.Progress?.SourceKey is { } progressSource && progressSource != selected.SourceKey)
-                throw new LocalFirstUseException("firstUse.invalid_state");
+                throw LocalFirstUseValidation.Invalid("source_consistency");
         }
     }
 }

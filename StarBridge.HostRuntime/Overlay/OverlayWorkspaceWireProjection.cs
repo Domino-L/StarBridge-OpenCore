@@ -36,7 +36,7 @@ internal static class OverlayWorkspaceWireProjection
 
     internal static OverlayDisplaySettings ParseSettings(JsonElement value)
     {
-        RequireExactFields(value, SettingFields);
+        RequireExactFields(value, SettingFields, "contractEventTypes");
         try
         {
             // 归档外观的旧值迁移：在枚举反序列化之前替换，保留其余工作区字段。
@@ -136,6 +136,10 @@ internal static class OverlayWorkspaceWireProjection
         {
             return (int)eventTypes;
         }
+        if (value is OverlayContractEventTypes contractTypes)
+        {
+            return (int)contractTypes;
+        }
         if (type.IsEnum)
         {
             return value.ToString();
@@ -153,7 +157,7 @@ internal static class OverlayWorkspaceWireProjection
     private static string ToCamelCase(string value) =>
         value.Length == 0 ? value : char.ToLowerInvariant(value[0]) + value[1..];
 
-    private static void RequireExactFields(JsonElement value, IReadOnlySet<string> expected)
+    private static void RequireExactFields(JsonElement value, IReadOnlySet<string> expected, string? optional = null)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
@@ -164,6 +168,7 @@ internal static class OverlayWorkspaceWireProjection
         foreach (var property in value.EnumerateObject())
             if (!actual.Add(property.Name))
                 throw new OverlaySettingsException("overlay.workspace_invalid_value");
+        if (optional is not null) actual.Add(optional);
         if (!actual.SetEquals(expected))
         {
             throw new OverlaySettingsException("overlay.workspace_invalid_value");

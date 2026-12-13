@@ -136,6 +136,11 @@ internal sealed record TradeNotificationEvent(string Key, bool Chat, string? Ref
             SafeText(TextField(message, "content")));
     }
 
+    internal static string InboxStationTitle(string text) =>
+        text is "新的购买申请" or "新的出售申请" or "新的物品交换申请" or "订单已同意" or "订单已发货"
+            or "订单已取消" or "交易已完成" or "您收到了新的订单评价" or "订单超时已取消"
+            or "订单超时未发货已取消" or "订单超时自动取消" or "收货提醒" ? text : "";
+
     // AppMessageRespVO.transactionId is a transactionNumber string, never a numeric database id.
     // Validate each candidate before falling back; missing/null/non-string fields are absent.
     internal static string StationTransactionNumber(JsonElement row, JsonElement order, string templateNumber)
@@ -153,17 +158,7 @@ internal sealed record TradeNotificationEvent(string Key, bool Chat, string? Ref
     {
         var body = TextField(row, "content");
         if (body.Length > 4096) return ("", "", "");
-        var pattern = reminder ? @"^您的订单(?<item>.{1,200}?)已发货超过1小时，" : subType switch {
-            1 => @"^用户 (?<peer>.{1,100}?) 申请(?:购买您的|向您出售)(?<item>.{1,200}?)，数量：",
-            2 => @"^收购者 (?<peer>.{1,100}?) 已同意您的交易申请(?<item>.{1,200}?)，数量：",
-            3 or 10 => @"^订单(?<item>.{1,200}?)已被取消，数量：",
-            4 => @"^卖家 (?<peer>.{1,100}?) 已发货(?<item>.{1,200}?)，数量：",
-            5 or 9 => @"^(?:买家 (?<peer>.{1,100}?) 已确认收货|您已确认收货)(?<item>.{1,200}?)，数量：",
-            6 => @"^用户 (?<peer>.{1,100}?) 对您的订单(?<item>.{1,200})$",
-            7 => @"^订单(?<item>.{1,200}?)因(?:买家|卖家) (?<peer>.{1,100}?) 超时未(?:收货|发货)已被系统自动取消，数量：",
-            8 => @"^用户 (?<peer>.{1,100}?) 申请与您交换物品：(?<item>.{1,200}?)，交易编号：",
-            _ => "(?!)",
-        };
+        var pattern = JavaStationPattern(subType, reminder);
         try {
             var match = Regex.Match(body, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
             if (!match.Success) return ("", "", "");
@@ -176,6 +171,19 @@ internal sealed record TradeNotificationEvent(string Key, bool Chat, string? Ref
         }
         catch (RegexMatchTimeoutException) { return ("", "", ""); }
     }
+
+    private static string JavaStationPattern(int subType, bool reminder) =>
+        reminder ? @"^您的订单(?<item>.{1,200}?)已发货超过1小时，" : subType switch {
+            1 => @"^用户 (?<peer>.{1,100}?) 申请(?:购买您的|向您出售)(?<item>.{1,200}?)，数量：",
+            2 => @"^收购者 (?<peer>.{1,100}?) 已同意您的交易申请(?<item>.{1,200}?)，数量：",
+            3 or 10 => @"^订单(?<item>.{1,200}?)已被取消，数量：",
+            4 => @"^卖家 (?<peer>.{1,100}?) 已发货(?<item>.{1,200}?)，数量：",
+            5 or 9 => @"^(?:买家 (?<peer>.{1,100}?) 已确认收货|您已确认收货)(?<item>.{1,200}?)，数量：",
+            6 => @"^用户 (?<peer>.{1,100}?) 对您的订单(?<item>.{1,200})$",
+            7 => @"^订单(?<item>.{1,200}?)因(?:买家|卖家) (?<peer>.{1,100}?) 超时未(?:收货|发货)已被系统自动取消，数量：",
+            8 => @"^用户 (?<peer>.{1,100}?) 申请与您交换物品：(?<item>.{1,200}?)，交易编号：",
+            _ => "(?!)",
+        };
 
     // Closed set for the native card; unknown subtypes stay a generic update.
     internal string Kind => Chat ? "message" : ReceiptReminder ? "receipt" : SubType switch {
@@ -201,6 +209,23 @@ internal sealed record TradeNotificationEvent(string Key, bool Chat, string? Ref
         7 => @"\A订单[^，]{1,200}?因(?:买家|卖家) [^，]{1,100}? 超时未(?:收货|发货)已被系统自动取消，数量：" + QuantityPattern + @"，库存已恢复。\z",
         _ => null,
     };
+
+    internal string InboxTitle() => Chat && Title.Length == 0 ? "交易私信" : LocalTitle(false);
+
+    internal string InboxBody() => Chat ? "有新的交易私信，打开交易消息查看。"
+        : ReceiptReminder ? "有交易待确认收货，打开交易单查看。"
+        : SubType switch
+        {
+            1 => "有新的交易申请，打开交易单查看。",
+            2 => "交易申请已被同意，打开交易单查看。",
+            3 or 10 => "交易已取消，打开交易单查看。",
+            4 => "对方已发货，打开交易单确认收货。",
+            5 or 9 => "交易已完成，打开交易单查看。",
+            6 => "有新的交易评价，打开交易单查看。",
+            7 => "交易已超时取消，打开交易单查看。",
+            8 => "有新的物品交换申请，打开交易单查看。",
+            _ => "交易有新动态，打开交易单查看详情。",
+        };
 
     internal static (int Quantity, string Amount) StationFigures(JsonElement row, int subType, bool reminder,
         IEnumerable<string> knownIdentifiers)

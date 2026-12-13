@@ -213,7 +213,7 @@ void main() {
       ) async {
         final rig = await _mount(t, suite);
         expect(t.takeException(), isNull, reason: 'no overflow at 1.5× text');
-        expect(find.byKey(const Key('guide-tip-rooms')), findsOneWidget);
+        expect(find.byKey(const Key('guide-marker-rooms')), findsOneWidget);
         _expectSuiteFaces(t, suite);
         await _save(t, '${suite.name}-page');
 
@@ -232,6 +232,8 @@ void main() {
         );
 
         // Keyboard: focus "知道了" and activate it without a pointer.
+        await t.tap(find.byKey(const Key('guide-marker-rooms')));
+        await t.pumpAndSettle();
         final dismiss = find.byKey(const Key('guide-tip-rooms-dismiss'));
         // The nearest focus node above the label is the button's own.
         Focus.of(
@@ -241,7 +243,7 @@ void main() {
         await t.sendKeyEvent(LogicalKeyboardKey.enter);
         await t.pumpAndSettle();
         expect(rig.controller.seen('tip.rooms'), isTrue);
-        expect(find.byKey(const Key('guide-tip-rooms')), findsNothing);
+        expect(find.byKey(const Key('guide-marker-rooms')), findsNothing);
       });
 
       testWidgets('reduce motion: hover settles within two frames', (t) async {

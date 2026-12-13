@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
@@ -9,27 +10,53 @@ import 'package:starbridge_flutter/features/notifications/notification_inbox_con
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
+import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
+import 'package:starbridge_flutter/app/shell/chrome/in_memory_shell_chrome.dart';
 
 void main() {
-  testWidgets('global bell destination is a unified inbox, not room activity', (
-    tester,
-  ) async {
-    final requests = ValueNotifier<OpenDestinationIntent?>(null);
-    final composition = AppComposition.forShellReview(
-      windowChrome: InMemoryWindowChrome(),
-    );
-    await tester.pumpWidget(
-      StarBridgeApp(composition: composition, navigationRequests: requests),
-    );
-    await tester.pumpAndSettle();
-    requests.value = const OpenDestinationIntent('/notifications');
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationInboxPage), findsOneWidget);
-    expect(find.text('通知中心'), findsOneWidget);
-    expect(find.text('未读'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    requests.dispose();
-  });
+  testWidgets(
+    'global bell opens the notifications window without a main page',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      final requests = ValueNotifier<OpenDestinationIntent?>(null);
+      const channel = MethodChannel('starbridge/notifications-primary');
+      final shows = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'show') shows.add(call);
+        return call.method == 'show';
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final composition = AppComposition.forTest(
+        windowChrome: InMemoryWindowChrome(),
+        accountPort: InMemoryAccountAdapter.forReview(
+          AccountReviewState.signedIn,
+        ),
+        shellChrome: InMemoryShellChrome(
+          initial: InMemoryShellChrome.connectedProjection.copyWith(
+            accountSignedIn: true,
+          ),
+        ),
+      );
+      // StarBridgeApp owns and disposes this composition when unmounted.
+      await tester.pumpWidget(
+        StarBridgeApp(composition: composition, navigationRequests: requests),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('top-action-notifications')));
+      await tester.pumpAndSettle();
+      expect(shows, hasLength(1));
+      expect(find.byType(NotificationInboxPage), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      requests.dispose();
+    },
+  );
   test('read categories and counts; opening does not write; failed mark does not clear unread', () async {
     final pair = InMemoryBridgeConnection.createPair();
     final session = BridgeClientSession(

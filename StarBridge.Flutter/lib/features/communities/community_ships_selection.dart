@@ -42,6 +42,24 @@ final class CommunityShipsSelection {
     page = null;
   }
 
+  /// When [pages] are a complete list (the last has no `next`), the ship
+  /// shown must be on one of them: a filter or search that hides it clears
+  /// the right column (build113). A partial list keeps [afterPages]' rule.
+  void keepOnlyIn(List<CommunityShipsPage> pages) {
+    final selected = model().selectedShipRef;
+    if (pages.isEmpty || pages.last.next != null || selected == null) {
+      return afterPages(pages);
+    }
+    final holding = pages
+        .where((p) => p.ships.any((s) => s.shipRef == selected))
+        .firstOrNull;
+    if (holding == null) {
+      clear();
+    } else {
+      page = holding;
+    }
+  }
+
   /// The pages now held may replace the one shown, or say the ship has gone.
   /// All of them answer together: the ship may have moved to another loaded
   /// page (review R1).

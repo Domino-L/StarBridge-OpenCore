@@ -3,6 +3,8 @@ import 'menu_overlay_locale.dart';
 import 'package:flutter/material.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../features/common/last_online_days.dart';
+import '../localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import 'menu_chat_widgets.dart';
 import 'menu_comms_view.dart';
@@ -71,7 +73,10 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
   Widget action(String key, String title) => StarBridgeActionButton(
     controlKey: ValueKey('menu-comms-$key'),
     semanticLabel: title,
-    onActivate: widget.view.busy ? null : (_) => widget.onAction(key, ''),
+    onActivate:
+        widget.view.busy || (widget.view.reason == 'expired' && key != 'back')
+        ? null
+        : (_) => widget.onAction(key, ''),
     child: Text(title),
   );
   Widget portrait() => MenuAvatarActions(
@@ -85,6 +90,10 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
   @override
   Widget build(BuildContext context) {
     final view = widget.view;
+    final expired = view.reason == 'expired';
+    Widget historyBubble(Widget child) => expired
+        ? IgnorePointer(child: Opacity(opacity: 0.55, child: child))
+        : child;
     if (view.name == null) {
       return Center(
         child: Text(menuText(context, 'menu.overlay.comms.select')),
@@ -99,8 +108,12 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
         context,
         'menu.overlay.comms.outgoingRequest',
       ),
-      'friend' => menuText(context, 'menu.tools.friends'),
-      'accepted' => menuText(context, 'menu.overlay.comms.accepted'),
+      'friend' => _friendStatus(context, view),
+      'accepted' =>
+        '${menuText(context, 'menu.overlay.comms.temporary')} · '
+            '${menuText(context, 'menu.overlay.comms.accepted')}',
+      'trade' => menuText(context, 'menu.overlay.comms.trade'),
+      'none' => menuText(context, 'menu.overlay.comms.temporary'),
       _ => view.request ? menuText(context, 'menu.overlay.comms.request') : '',
     };
     return Column(
@@ -142,7 +155,7 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
                   input: null,
                   limit: 128,
                 ),
-                enabled: !view.busy,
+                enabled: !view.busy && !expired,
                 onAction: widget.onAction,
               ),
           ],
@@ -171,7 +184,7 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
         Divider(color: context.tokens.surfaces.panel.border),
         Expanded(
           child: MenuVisibleReceipts(
-            active: widget.active && view.notice.isEmpty,
+            active: widget.active && view.notice.isEmpty && view.reason.isEmpty,
             tokens: view.receipts,
             onRead: (key) => widget.onAction('read', key),
             builder: (anchors) => view.messages.isEmpty
@@ -192,70 +205,77 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
                         String pad(int n) => n.toString().padLeft(2, '0');
                         return KeyedSubtree(
                           key: anchors[index],
-                          child: MenuChatMessage(
-                            incoming: message.incoming,
-                            sender: message.incoming
-                                ? view.name!
-                                : menuText(context, 'menu.overlay.comms.me'),
-                            time:
-                                '${time.year}/${time.month}/${time.day} ${pad(time.hour)}:${pad(time.minute)}',
-                            portrait: message.incoming
-                                ? portrait()
-                                : MenuAvatarActions(
-                                    identity: ('self', view.pageKey),
-                                    name: menuText(
-                                      context,
-                                      'menu.overlay.comms.me',
-                                    ),
-                                    onProfile: widget.onProfile == null
-                                        ? null
-                                        : () => widget.onProfile!('self'),
-                                    child: MenuInlineAvatar(
+                          child: historyBubble(
+                            MenuChatMessage(
+                              incoming: message.incoming,
+                              bubbleItem: message.incoming
+                                  ? null
+                                  : view.bubbleItem,
+                              sender: message.incoming
+                                  ? view.name!
+                                  : menuText(context, 'menu.overlay.comms.me'),
+                              time:
+                                  '${time.year}/${time.month}/${time.day} ${pad(time.hour)}:${pad(time.minute)}',
+                              portrait: message.incoming
+                                  ? portrait()
+                                  : MenuAvatarActions(
+                                      identity: ('self', view.pageKey),
                                       name: menuText(
                                         context,
                                         'menu.overlay.comms.me',
                                       ),
-                                      source: view.ownAvatar,
+                                      onProfile: widget.onProfile == null
+                                          ? null
+                                          : () => widget.onProfile!('self'),
+                                      child: MenuInlineAvatar(
+                                        name: menuText(
+                                          context,
+                                          'menu.overlay.comms.me',
+                                        ),
+                                        source: view.ownAvatar,
+                                      ),
                                     ),
-                                  ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (message.text.isNotEmpty)
-                                  SelectableText(message.text),
-                                if ((view.attachments[index] ?? '')
-                                    .isNotEmpty) ...[
-                                  const SizedBox(height: 8),
-                                  Text(view.attachments[index]!),
-                                ],
-                                if (view.attachmentKeys[index] case final key?)
-                                  StarBridgeActionButton(
-                                    semanticLabel: menuText(
-                                      context,
-                                      'menu.overlay.comms.viewInvite',
-                                    ),
-                                    onActivate:
-                                        view.busy || view.notice.isNotEmpty
-                                        ? null
-                                        : (_) => widget.onAction(
-                                            'attachment',
-                                            key,
-                                          ),
-                                    child: Text(
-                                      menuText(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (message.text.isNotEmpty)
+                                    SelectableText(message.text),
+                                  if ((view.attachments[index] ?? '')
+                                      .isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Text(view.attachments[index]!),
+                                  ],
+                                  if (view.attachmentKeys[index]
+                                      case final key?)
+                                    StarBridgeActionButton(
+                                      semanticLabel: menuText(
                                         context,
                                         'menu.overlay.comms.viewInvite',
                                       ),
+                                      onActivate:
+                                          view.busy || view.notice.isNotEmpty
+                                          ? null
+                                          : (_) => widget.onAction(
+                                              'attachment',
+                                              key,
+                                            ),
+                                      child: Text(
+                                        menuText(
+                                          context,
+                                          'menu.overlay.comms.viewInvite',
+                                        ),
+                                      ),
+                                    )
+                                  else if (message.attachment &&
+                                      (view.attachments[index] ?? '').isEmpty)
+                                    Text(
+                                      menuText(
+                                        context,
+                                        'menu.overlay.comms.unsupportedAttachment',
+                                      ),
                                     ),
-                                  )
-                                else if (message.attachment)
-                                  Text(
-                                    menuText(
-                                      context,
-                                      'menu.overlay.comms.unsupportedAttachment',
-                                    ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         );
@@ -296,4 +316,27 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
       ],
     );
   }
+}
+
+/// "好友 · 游戏中" / "好友 · 离线 · 3 天前" (11-27), as on the main direct
+/// messages page; without a status only "好友".
+String _friendStatus(BuildContext context, MenuCommsView view) {
+  final friends = menuText(context, 'menu.tools.friends');
+  final locale =
+      (Localizations.of<AppStrings>(context, AppStrings) ??
+              AppStrings.resolve(const Locale('zh', 'CN')))
+          .locale;
+  final days = view.lastOnlineDays;
+  final status = switch (view.presence) {
+    'inGame' => menuText(context, 'presence.inGame'),
+    'online' => menuText(context, 'presence.online'),
+    'away' => menuText(context, 'presence.away'),
+    'offline' => offlineWithLastOnline(
+      menuText(context, 'presence.offline'),
+      days,
+      locale,
+    ),
+    _ => days == null ? null : lastOnlineDaysText(days, locale, prefix: true),
+  };
+  return status == null ? friends : '$friends · $status';
 }

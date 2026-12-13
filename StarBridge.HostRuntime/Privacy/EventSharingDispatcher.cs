@@ -6,11 +6,14 @@ using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Privacy;
 
-internal sealed class EventSharingDispatcher(EventSharingRuntime runtime, Func<(BridgeAccountContext? Context, long Generation)> current)
+internal sealed class EventSharingDispatcher(EventSharingRuntime runtime,
+    Func<(BridgeAccountContext? Context, long Generation)> current,
+    Func<BridgeAccountContext, long, PrivacyPublicationStatus?>? readPublication = null)
 {
     private sealed record Save([property: JsonRequired] int SchemaVersion, [property: JsonRequired] long ExpectedRevision,
         [property: JsonRequired] string OperationId, [property: JsonRequired] bool PublicationEnabled,
-        [property: JsonRequired] SharedEventPreferences Settings);
+        [property: JsonRequired] SharedEventPreferences Settings,
+        long? ExpectedPublicationRevision = null, long? BasisRevision = null);
     internal async Task<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken token)
     {
         try
@@ -33,13 +36,19 @@ internal sealed class EventSharingDispatcher(EventSharingRuntime runtime, Func<(
             {
                 var input = request.Payload.Deserialize<Save>(LocalPrivacyStore.Json) ?? throw new JsonException();
                 if (input.SchemaVersion != 1 || input.ExpectedRevision < 0 || input.ExpectedRevision == long.MaxValue ||
-                    !Guid.TryParseExact(input.OperationId, "N", out _) || input.Settings is null) throw new JsonException();
+                    !Guid.TryParseExact(input.OperationId, "N", out _) || input.Settings is null ||
+                    input.ExpectedPublicationRevision is <= 0) throw new JsonException();
+                Func<bool>? canDefault = input.ExpectedPublicationRevision is { } revision
+                    ? () => current() == owner &&
+                        readPublication?.Invoke(owner.Context, owner.Generation) is
+                            { State: "applied", ErrorCode: null, AppliedRevision: var applied } && applied == revision
+                    : null;
                 result = await runtime.SaveAsync(owner.Context, owner.Generation, input.ExpectedRevision,
-                    input.OperationId, input.PublicationEnabled, input.Settings.ValidatedCopy(), token);
+                    input.OperationId, input.PublicationEnabled, input.Settings.ValidatedCopy(), token, canDefault, input.BasisRevision);
             }
             else throw new JsonException();
             if (owner != current()) throw new AccountBridgeHostException("events.account_changed");
-            return new(BridgeEnvelope.Response(request, new { snapshot = result, state = runtime.State }), []);
+            return new(BridgeEnvelope.Response(request, new { snapshot = result, state = runtime.State, widening = runtime.Widening }), []);
         }
         catch (AccountBridgeHostException e) { return Error(e.Code); }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }

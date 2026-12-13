@@ -542,6 +542,7 @@ class _Windows {
       preferences: owner,
       create: (publish) => MenuFriendsSession(friends.Port(), publish),
       openChat: (_, _) async {},
+      onOpeningFailed: () {},
       openMessages: (_) async {},
       openProfile: (_) async {},
     );
@@ -641,7 +642,9 @@ class InteractionHostPreferencesFixture {
 
   static bool get available => _skip == false;
 
-  static Future<InteractionHostPreferencesFixture> start({String? root}) async =>
+  static Future<InteractionHostPreferencesFixture> start({
+    String? root,
+  }) async =>
       InteractionHostPreferencesFixture._(await _Harness.start(root: root));
 
   AppPreferencesModule get owner => _harness.owner;

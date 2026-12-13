@@ -67,7 +67,6 @@ void main() {
       expect(p.progressText, '$target / $target');
       expect(p.fraction, 1);
       expect(p.earned, isFalse);
-      expect(p.complete, isFalse);
       expect(p.status, '尚未收藏');
     }
   });
@@ -79,7 +78,6 @@ void main() {
     ]) {
       final bare = present(id, [id]);
       expect(bare.earned, isTrue);
-      expect(bare.complete, isTrue);
       expect(bare.status, '已收藏');
       expect(bare.peak, isNull, reason: 'no marker, no invented count');
       expect(bare.progressText, isNull);
@@ -151,11 +149,11 @@ void main() {
       ('hangar-collection', 3),
       ('hangar-paths', 2),
     ]) {
-      final unread = present(id, const []);
+      final unread = present('$id-1', const []);
       expect(unread.peak, isNull);
       expect(unread.fraction, isNull);
       expect(unread.progressText, '读取机库后显示进度');
-      final read = present(id, const [], progress: {id: 0});
+      final read = present('$id-1', const [], progress: {id: 0});
       expect(read.peak, 0);
       expect(read.fraction, 0);
       expect(read.progressText, contains('0 / $first'));
@@ -167,8 +165,8 @@ void main() {
     for (final id in journeyCollectionMarkers.keys) {
       final p = present(id, ['$id-1', '$id-5']);
       expect(p.earned, isFalse);
-      expect(p.complete, isFalse);
-      expect(p.peak, isNull);
+      // Rank-like IDs are not station markers: progress stays at 0 / N.
+      expect(p.peak, 0);
     }
   });
 
@@ -196,11 +194,11 @@ void main() {
     for (final id in ['journey-levski', 'journey-grimhex']) {
       final locked = present(id, []);
       expect(locked.earned, isFalse);
-      expect(locked.nextTarget, isNull);
+      expect(locked.definition.target, isNull);
       expect(locked.progressText, isNull);
       final earned = present(id, [id]);
       expect(earned.earned, isTrue);
-      expect(earned.nextTarget, isNull);
+      expect(earned.definition.target, isNull);
       expect(earned.progressText, isNull);
     }
   });

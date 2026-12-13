@@ -99,7 +99,7 @@ void main() {
                     child: TickerMode(
                       enabled: ticker,
                       child: NativeAppearancePlayer(
-                        asset: 'assets/overlay-appearances/Default-event-cycle.webp',
+                        asset: 'fixtures/preview-event-cycle.webp',
                         repeat: true,
                         decoder: decode,
                         assetBundle: fixtureBundle,
@@ -173,7 +173,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: NativeAppearancePlayer(
-            asset: 'assets/overlay-appearances/Default-event-cycle.webp',
+            asset: 'fixtures/preview-event-cycle.webp',
             repeat: true,
             decoder: (_, {int? targetWidth}) async => codec,
             assetBundle: fixtureBundle,
@@ -231,8 +231,8 @@ void main() {
                 update = s;
                 return NativeAppearancePlayer(
                   asset: swapped && action == 'swap'
-                      ? 'assets/overlay-appearances/Default-transition.webp'
-                      : 'assets/overlay-appearances/Default-event-cycle.webp',
+                      ? 'fixtures/preview-transition.webp'
+                      : 'fixtures/preview-event-cycle.webp',
                   repeat: true,
                   coveredInterval: (
                     const Duration(milliseconds: 40),
@@ -300,7 +300,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: NativeAppearancePlayer(
-            asset: 'assets/overlay-appearances/Default-event-cycle.webp',
+            asset: 'fixtures/preview-event-cycle.webp',
             repeat: true,
             coveredInterval: (
               const Duration(milliseconds: 40),
@@ -351,7 +351,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: NativeAppearancePlayer(
-            asset: 'assets/overlay-appearances/Default-event-cycle.webp',
+            asset: 'fixtures/preview-event-cycle.webp',
             repeat: true,
             decoder: (_, {int? targetWidth}) async =>
                 calls++ == 0 ? first : second,

@@ -16,8 +16,10 @@ internal static class AchievementRarityRecordTests
     private static ContractAchievementRecord Facts => new("需要战术打击群", Start, Start.AddMinutes(61), Start.AddMinutes(81), 38, true, 0);
     private static ContractObservation Observation => new(1, FirstEntryObservation.HashHandle("Synthetic"), Mission,
         ContractAchievementPolicy.Tsg, null, "completed", true, true, 0, Facts.AcceptedAt, Facts.ArrivedAt, Facts.CompletedAt);
-    private static AchievementSnapshot Snapshot => new(1, ContractAchievementPolicy.AwardIds.ToDictionary(id => id, _ => Facts.CompletedAt));
-    private static ContractAchievementReceipt Receipt => new(1, Snapshot.EarnedAt, ContractAchievementPolicy.AwardIds.ToArray());
+    private static readonly string[] RecordedAwards =
+        ["contract-first", "contract-tsg-lead", "contract-tsg-complete", "contract-tsg-swift", "contract-tsg-deathless"];
+    private static AchievementSnapshot Snapshot => new(1, RecordedAwards.ToDictionary(id => id, _ => Facts.CompletedAt));
+    private static ContractAchievementReceipt Receipt => new(1, Snapshot.EarnedAt, RecordedAwards.ToArray());
     private static void Require(bool value, string message) { if (!value) throw new Exception(message); }
     private static void Invalid(Action action, string message)
     {
@@ -34,6 +36,7 @@ internal static class AchievementRarityRecordTests
             ("record storage, integrity and owner", () => { Storage(); return Task.CompletedTask; }),
             ("best swift run persists without regranting", () => { BestRun(); return Task.CompletedTask; }),
             ("new grants and celebration ordering", NewGrant),
+            ("veteran progress step from the server count", VeteranProgress),
             ("acceptance name and stage capture", () => { Capture(); return Task.CompletedTask; })
         };
         var failed = 0;
@@ -122,8 +125,9 @@ internal static class AchievementRarityRecordTests
         internal ContractAchievementReceipt Response = Receipt;
         internal Exception? Error;
         internal TaskCompletionSource<AchievementRarity?>? Held;
+        internal AchievementRarity? Rarity = Valid;
         public async Task<AchievementRarity?> ReadRarityAsync(BridgeAccountContext o, long g, CancellationToken t)
-        { RarityReads++; if (Error is not null) throw Error; return Held is null ? Valid : await Held.Task.WaitAsync(t); }
+        { RarityReads++; if (Error is not null) throw Error; return Held is null ? Rarity : await Held.Task.WaitAsync(t); }
         public Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext o, long g, CancellationToken t) => Task.FromResult(new AchievementSnapshot(1, []));
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext o, long g, FirstEntryObservation e, CancellationToken t) => throw new NotSupportedException();
         public Task<ContractAchievementReceipt> ObserveContractAsync(BridgeAccountContext o, long g, ContractObservation e, CancellationToken t) => Task.FromResult(Response);
@@ -134,15 +138,43 @@ internal static class AchievementRarityRecordTests
         var root = Root(); var time = new Clock(); var remote = new Remote();
         (BridgeAccountContext? Context, long Generation) current = (Owner, 1);
         using var runtime = new AchievementRuntime(new(root), remote, () => current, () => null, _ => { }, time, false);
-        await runtime.RefreshRarityAsync(current); Require(runtime.ReadRarity(current)?.Percentages.Count == 1, "publication");
+        async Task<JsonElement> ReadPayload()
+        {
+            var response = await runtime.DispatchAsync(BridgeEnvelope.Request(
+                "achievements.read", "r", current.Generation, new { schemaVersion = 1 }, current.Context), default);
+            Require(response.Response.Status == BridgeResponseStatuses.Ok, "rarity leaves collection available");
+            return response.Response.Payload;
+        }
+        remote.Held = new();
+        var initialRead = runtime.RefreshRarityAsync(current);
+        var payload = await ReadPayload();
+        Require(payload.GetProperty("rarityState").GetString() == "pending", "initial pending state");
+        remote.Held.SetResult(Valid);
+        await initialRead;
+        remote.Held = null;
+        payload = await ReadPayload();
+        Require(payload.GetProperty("rarityState").GetString() == "ready" &&
+            payload.GetProperty("rarity").GetProperty("percentages").EnumerateObject().Count() == 1, "publication");
         await runtime.RefreshRarityAsync(current); Require(remote.RarityReads == 1, "one attempt per hour");
+
+        time.Now = time.Now.AddHours(1);
+        remote.Rarity = Valid with { ActiveAccounts = 49, Percentages = [], Tiers = [] };
+        await runtime.RefreshRarityAsync(current);
+        payload = await ReadPayload();
+        Require(payload.GetProperty("rarityState").GetString() == "sampleTooSmall" &&
+            !payload.GetProperty("rarity").GetProperty("percentages").EnumerateObject().Any(), "small sample");
+
+        time.Now = time.Now.AddHours(1); remote.Rarity = Valid with { SchemaVersion = -1 };
+        await runtime.RefreshRarityAsync(current);
+        Require((await ReadPayload()).GetProperty("rarityState").GetString() == "unavailable", "validation failure");
+
         time.Now = time.Now.AddHours(1); remote.Error = new HttpRequestException("old backend", null, HttpStatusCode.NotFound);
         await runtime.RefreshRarityAsync(current); Require(runtime.ReadRarity(current) is null, "404 hidden");
-        await runtime.TickAsync(true);
-        var response = await runtime.DispatchAsync(BridgeEnvelope.Request("achievements.read", "r", 1, new { schemaVersion = 1 }, Owner), default);
-        Require(response.Response.Status == BridgeResponseStatuses.Ok, "rarity failure leaves collection available");
+        Require((await ReadPayload()).GetProperty("rarityState").GetString() == "unavailable", "request failure");
+
         time.Now = time.Now.AddHours(1); remote.Error = new OperationCanceledException("timeout");
         await runtime.RefreshRarityAsync(current); Require(runtime.ReadRarity(current) is null, "timeout hidden");
+        Require((await ReadPayload()).GetProperty("rarityState").GetString() == "unavailable", "timeout failure");
         time.Now = time.Now.AddHours(1); remote.Error = null; remote.Held = new();
         var old = current; var reading = runtime.RefreshRarityAsync(old);
         current = (Owner with { Subject = "synthetic-other" }, 2); runtime.Invalidate(2);
@@ -158,7 +190,7 @@ internal static class AchievementRarityRecordTests
         Require(Facts.Lines("contract-tsg-deathless")!.ZhCN == "无死亡完成战术打击群：1 小时 21 分", "deathless");
         Require((Facts with { DisplayName = null }).Lines("contract-first")!.ZhCN == "11月3日", "name unavailable means date only");
         Require((Facts with { CompletedAt = Start.AddMinutes(30), ArrivedAt = Start.AddMinutes(5) }).Lines("contract-tsg-lead")!.ZhCN == "作为任务主完成战术打击群：30 分", "sub-hour");
-        foreach (var id in ContractAchievementPolicy.AwardIds)
+        foreach (var id in RecordedAwards)
         {
             var lines = Facts.Lines(id)!;
             Require(lines.ZhCN.Length > 0 && lines.ZhTW.Length > 0 && lines.En.Length > 0 && lines.For("en-US") == lines.En &&
@@ -200,7 +232,7 @@ internal static class AchievementRarityRecordTests
         Complete(19);
         Require(new ContractRecordStore(root).ReadLines(Owner, Snapshot)[swift].ZhCN ==
             "最佳：在到达后 19 分 内完成战术打击群", "faster confirmed run survives restart");
-        foreach (var id in ContractAchievementPolicy.AwardIds.Where(id => id != swift))
+        foreach (var id in RecordedAwards.Where(id => id != swift))
             Require(store.ReadLines(Owner, Snapshot)[id] == original[id], "other awards retain original run");
         using (var lease = store.Open(Owner))
             Require(lease.Read().Awards[swift].EarnedAt == Facts.CompletedAt, "award date remains original");
@@ -249,6 +281,46 @@ internal static class AchievementRarityRecordTests
         public void Submit(AchievementCelebration notice) => Notice = notice;
         public void Clear() => Notice = null;
     }
+    // D503: one x/5 step card per live run that raises the server count; never for the finishing run or a repeat.
+    private static async Task VeteranProgress()
+    {
+        var root = Root(); var contracts = new ContractAchievementStore(root);
+        void Queue(string mission, ContractObservation observation)
+        {
+            using var lease = contracts.Open(Owner);
+            lease.Save(new(lease.Read().Runs.Append(new(mission, observation.HandleHash, Guid.NewGuid(),
+                AcceptedAt: observation.AcceptedAt, Pending: observation with { MissionId = mission })).ToArray()), () => true);
+        }
+        var steps = new List<(string Id, AchievementProgress Progress)>();
+        var remote = new Remote { Response = Receipt with { ContractProgress = new() { ["contract-tsg-veteran"] = 2 } } };
+        using var runtime = new AchievementRuntime(new(root), remote, () => (Owner, 1), () => null, _ => { },
+            startTimer: false, contractStore: contracts, progressObserved: (_, id, _, progress) => steps.Add((id, progress)));
+        Queue(Mission, Observation);
+        await runtime.TickAsync(true);
+        Require(steps is [("contract-tsg-veteran", { Done: 2, Total: 5, Place: null })], "step card carries the server count");
+        Queue(Guid.NewGuid().ToString("D"), Observation);
+        await runtime.TickAsync(true);
+        Require(steps.Count == 1, "an unchanged count shows nothing");
+        Queue(Guid.NewGuid().ToString("D"), Observation with { CompleteRun = false });
+        remote.Response = Receipt with { ContractProgress = new() { ["contract-tsg-veteran"] = 3 } };
+        await runtime.TickAsync(true);
+        Require(steps.Count == 1, "an incomplete run is not a veteran step");
+        Queue(Guid.NewGuid().ToString("D"), Observation);
+        var earned = new Dictionary<string, DateTimeOffset>(Snapshot.EarnedAt) { ["contract-tsg-veteran"] = Facts.CompletedAt };
+        remote.Response = new(1, earned, ["contract-tsg-veteran"]) { ContractProgress = new() { ["contract-tsg-veteran"] = 4 } };
+        await runtime.TickAsync(true);
+        Require(steps.Count == 1, "the finishing run gets only the normal card");
+        // HK sends run counts in contractProgress (0.7.3.x rejects unknown progress keys); it merges on read.
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var wire = JsonSerializer.Deserialize<ContractAchievementReceipt>(
+            """{"schemaVersion":1,"earnedAt":{"contract-first":"2026-11-03T12:00:00Z"},"newlyEarned":[],"progress":{},"contractProgress":{"contract-tsg-veteran":3}}""", web)!;
+        wire.Validate();
+        Require(wire.Snapshot.Progress?["contract-tsg-veteran"] == 3, "contractProgress merges into the snapshot");
+        var read = JsonSerializer.Deserialize<AchievementSnapshot>(
+            """{"schemaVersion":1,"earnedAt":{},"progress":{"hangar-home":2},"contractProgress":{"contract-tsg-veteran":1}}""", web)!.WithContractProgress();
+        Require(read.Progress is { Count: 2 } && read.Progress["contract-tsg-veteran"] == 1, "read merges run counts");
+        Require(!JsonSerializer.Serialize(read, web).Contains("contractProgress"), "stores never write the new member");
+    }
     private static async Task NewGrant()
     {
         var root = Root(); var records = new ContractRecordStore(root); var contracts = new ContractAchievementStore(root);
@@ -256,7 +328,8 @@ internal static class AchievementRarityRecordTests
         using (var lease = contracts.Open(Owner))
             lease.Save(new([new(Mission, Observation.HandleHash, Guid.NewGuid(), AcceptedAt: Start, Pending: Observation)]), () => true);
         var delivered = 0;
-        using var delivery = new AchievementCelebrationDelivery(() => (Owner, 1)); var sink = new Sink(); delivery.Configure(sink);
+        using var delivery = new AchievementCelebrationDelivery(() => (Owner, 1), ownStore: new(root));
+        var sink = new Sink(); delivery.Configure(sink);
         var remote = new Remote();
         using var runtime = new AchievementRuntime(new(root), remote, () => (Owner, 1), () => null, _ => { },
             startTimer: false, contractStore: contracts, contractRecords: records,
@@ -264,7 +337,8 @@ internal static class AchievementRarityRecordTests
                 var lines = records.ReadLines(Owner, Snapshot).GetValueOrDefault(id);
                 Require(lines is not null, "record committed before celebration");
                 delivery.SeriesEarned(g, id, rank, at, lines); delivered++;
-                Require(sink.Notice?.ContractRecord == lines, "celebration receives record");
+                Require(sink.Notice is { } notice && notice.ContractRecord == lines && notice.Receipt == "own:" + id,
+                    "celebration receives record and a durable receipt");
             });
         await runtime.TickAsync(true); Require(delivered == 5, "five new awards");
         var response = await runtime.DispatchAsync(BridgeEnvelope.Request("achievements.read", "records", 1, new { schemaVersion = 1 }, Owner), default);

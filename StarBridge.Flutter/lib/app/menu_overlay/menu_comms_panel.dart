@@ -10,6 +10,7 @@ import 'menu_comms_history.dart';
 import 'menu_feature_view.dart';
 import 'menu_channel_panel.dart';
 import 'menu_loading.dart';
+import 'menu_comms_restricted.dart';
 export 'menu_inline_avatar.dart';
 
 /// Familiar client master/detail layout within a free-floating menu window.
@@ -132,23 +133,32 @@ class _MenuCommsPanelState extends State<MenuCommsPanel> {
               children: [
                 if (view.state == 'idle' || view.state == 'loading')
                   MenuLoading(feedback: view.readFeedback),
-                Text(switch (view.state) {
-                  'idle' ||
-                  'loading' => menuText(context, 'menu.overlay.comms.loading'),
-                  'restricted' => menuText(
-                    context,
-                    'menu.overlay.comms.restricted',
-                  ),
-                  _ => menuText(context, 'menu.overlay.comms.unavailable'),
-                }),
+                if (view.state == 'restricted' && view.reason.isNotEmpty)
+                  MenuCommsRestrictedReason(view.reason)
+                else
+                  Text(switch (view.state) {
+                    'idle' || 'loading' => menuText(
+                      context,
+                      'menu.overlay.comms.loading',
+                    ),
+                    'restricted' => menuText(
+                      context,
+                      'menu.overlay.comms.restricted',
+                    ),
+                    _ => menuText(context, 'menu.overlay.comms.unavailable'),
+                  }),
                 if (view.state != 'idle' && view.state != 'loading') ...[
-                  const SizedBox(height: 12),
-                  StarBridgeActionButton(
-                    controlKey: const ValueKey('menu-comms-retry'),
-                    semanticLabel: menuText(context, 'menu.display.reload'),
-                    onActivate: (_) => widget.onAction('retry', ''),
-                    child: Text(menuText(context, 'menu.display.reload')),
-                  ),
+                  // Only a recovering account is worth reading again here.
+                  if (!menuRestrictedFinal(view)) ...[
+                    const SizedBox(height: 12),
+                    StarBridgeActionButton(
+                      controlKey: const ValueKey('menu-comms-retry'),
+                      semanticLabel: menuText(context, 'menu.display.reload'),
+                      onActivate: (_) => widget.onAction('retry', ''),
+                      child: Text(menuText(context, 'menu.display.reload')),
+                    ),
+                  ],
+                  if (menuRestrictedFinal(view)) const SizedBox(height: 12),
                   StarBridgeActionButton(
                     kind: StarBridgeActionKind.quiet,
                     controlKey: const ValueKey('menu-comms-back'),
@@ -211,15 +221,27 @@ class _MenuCommsPanelState extends State<MenuCommsPanel> {
         content = Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Feedback 14 (12-03): the two columns meet at one full-height
+            // line; each keeps its own inset instead of a gap around both.
             SizedBox(
-              width: constraints.maxWidth >= 850 ? 270 : 230,
-              child: directory(),
+              width: constraints.maxWidth >= 850 ? 282 : 242,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: directory(),
+              ),
             ),
             VerticalDivider(
-              width: 20,
+              width: 1,
+              thickness: 1,
               color: context.tokens.surfaces.panel.border,
             ),
-            Expanded(child: detail),
+            Expanded(
+              child: Padding(
+                // The composer keeps its 12 px bottom margin (review P2).
+                padding: const EdgeInsets.all(12),
+                child: detail,
+              ),
+            ),
           ],
         );
       } else {
@@ -263,49 +285,62 @@ class _MenuCommsPanelState extends State<MenuCommsPanel> {
           ),
         );
       }
+      final flush = wide;
+      Widget inset(Widget child) => flush
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: child,
+            )
+          : child;
       return Padding(
-        padding: const EdgeInsets.all(12),
+        padding: flush ? EdgeInsets.zero : const EdgeInsets.all(12),
         child: Column(
           children: [
             if (!widget.embedded)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      menuText(context, 'menu.tools.comms'),
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
+              inset(
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        menuText(context, 'menu.tools.comms'),
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    semanticLabel: menuText(context, 'window.close'),
-                    onActivate: (_) => widget.onClose(),
-                    child: Text(menuText(context, 'window.close')),
-                  ),
-                ],
+                    StarBridgeActionButton(
+                      kind: StarBridgeActionKind.quiet,
+                      semanticLabel: menuText(context, 'window.close'),
+                      onActivate: (_) => widget.onClose(),
+                      child: Text(menuText(context, 'window.close')),
+                    ),
+                  ],
+                ),
               ),
             if (view.inviteAvailable &&
                 view.invitation == null &&
                 !widget.organizationSelected)
-              Align(
-                alignment: Alignment.centerRight,
-                child: StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
-                  semanticLabel: menuText(
-                    context,
-                    'menu.overlay.comms.inviteHistory',
-                  ),
-                  onActivate: view.busy
-                      ? null
-                      : (_) => widget.onAction('inviteRecords', ''),
-                  child: Text(
-                    menuText(context, 'menu.overlay.comms.inviteHistory'),
+              inset(
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: StarBridgeActionButton(
+                    kind: StarBridgeActionKind.quiet,
+                    semanticLabel: menuText(
+                      context,
+                      'menu.overlay.comms.inviteHistory',
+                    ),
+                    onActivate: view.busy
+                        ? null
+                        : (_) => widget.onAction('inviteRecords', ''),
+                    child: Text(
+                      menuText(context, 'menu.overlay.comms.inviteHistory'),
+                    ),
                   ),
                 ),
               ),
+            if (view.state == 'ready' && view.reason.isNotEmpty)
+              inset(MenuCommsRestrictedReason(view.reason)),
             Expanded(child: content),
           ],
         ),

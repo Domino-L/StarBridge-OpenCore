@@ -29,31 +29,54 @@ public sealed partial class LocalHangarStore
     };
 
     public LocalHangarStore(string root) => _directory = Path.Combine(Path.GetFullPath(root), "hangar-local-v1");
+    internal Func<BridgeAccountContext, Action<LocalHangarSnapshot?, LocalHangarSnapshot>?>? CaptureRecordsSaved { get; set; }
+    internal Action? BeforeReadExtensions { get; set; }
+
+    private Action<LocalHangarSnapshot?, LocalHangarSnapshot>? CaptureRecords(BridgeAccountContext owner)
+    {
+        try { return CaptureRecordsSaved?.Invoke(owner); }
+        catch { return null; }
+    }
 
     /// <summary>The data root this store lives under; siblings such as hangar-cloud-v1 use it.</summary>
     internal string Root => Path.GetDirectoryName(_directory)!;
 
-    private LocalHangarSnapshot ReadCore(BridgeAccountContext owner) => ReadFile(owner)?.Snapshot ?? new(0, null, null, Array.Empty<LocalHangarShip>());
+    private LocalHangarSnapshot ReadCore(BridgeAccountContext owner, bool lockHeld = false, Func<bool>? canCommit = null) => ReadFile(owner, lockHeld, canCommit)?.Snapshot ?? new(0, null, null, Array.Empty<LocalHangarShip>());
 
-    private SavedFile? ReadFile(BridgeAccountContext owner)
+    private SavedFile? ReadFile(BridgeAccountContext owner, bool lockHeld = false, Func<bool>? canCommit = null)
     {
         var ownerHash = OwnerHash(owner);
         try
         {
-            if (!CheckDirectory() || !CheckFile(GetPath(owner))) return null;
-            using var stream = new FileStream(GetPath(owner), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length is <= 0 or > MaximumBytes) throw new InvalidDataException("Invalid file size.");
-            var bytes = new byte[(int)stream.Length];
-            stream.ReadExactly(bytes);
-            if (stream.ReadByte() != -1) throw new InvalidDataException("File length changed.");
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
-            RejectDuplicateProperties(document.RootElement);
-            var envelope = JsonSerializer.Deserialize<Envelope>(bytes, Json);
-            if (envelope is null || envelope.SchemaVersion != 1 || envelope.OwnerHash != ownerHash ||
-                envelope.Data is null || envelope.Integrity != Integrity(ownerHash, envelope.Data))
-                throw new InvalidDataException("Invalid schema, ownership or integrity.");
-            ValidateFile(envelope.Data);
-            return envelope.Data;
+            var path = GetPath(owner);
+            if (!CheckDirectory() || !CheckFile(path)) return null;
+            var bytes = ReadStorageBytes(path, MaximumBytes);
+            const int maximumPairRetries = 3;
+            for (var retry = 0; ; retry++)
+            {
+                var file = ReadPair(bytes, out var mismatched);
+                if (lockHeld || !mismatched || retry == maximumPairRetries) return file;
+                var latest = ReadStorageBytes(path, MaximumBytes);
+                if (bytes.AsSpan().SequenceEqual(latest)) return file;
+                bytes = latest;
+            }
+
+            SavedFile ReadPair(byte[] mainBytes, out bool mismatched)
+            {
+                mismatched = false;
+                using var document = JsonDocument.Parse(mainBytes, new JsonDocumentOptions { MaxDepth = 16 });
+                RejectDuplicateProperties(document.RootElement);
+                var envelope = JsonSerializer.Deserialize<Envelope>(mainBytes, Json);
+                if (envelope is null || envelope.SchemaVersion != 1 || envelope.OwnerHash != ownerHash ||
+                    envelope.Data is null || envelope.Integrity != Integrity(ownerHash, envelope.Data))
+                    throw new InvalidDataException("Invalid schema, ownership or integrity.");
+                ValidateFile(envelope.Data);
+                if (HasInlineExtensions(document.RootElement.GetProperty(nameof(Envelope.Data))))
+                    return MigrateInlineExtensions(owner, path, envelope.Data, lockHeld, canCommit);
+                if (!lockHeld) BeforeReadExtensions?.Invoke();
+                return ReadExtensions(path, ownerHash, envelope.Integrity, envelope.Data, lockHeld, canCommit, out mismatched);
+            }
+
         }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
         {
@@ -68,13 +91,14 @@ public sealed partial class LocalHangarStore
     }
 
     private LocalHangarSnapshot SaveCore(BridgeAccountContext owner, long expectedRevision, string operationId,
-        IReadOnlyList<CollectedHangarShip> observations, bool partial, bool confirmEmpty, Func<bool>? canCommit = null,
-        IReadOnlyList<string>? removedShipIds = null)
+        IReadOnlyList<CollectedHangarShip> observations, bool partial, bool confirmEmpty, Func<bool>? canCommit,
+        IReadOnlyList<string>? removedShipIds, Action<LocalHangarSnapshot?, LocalHangarSnapshot>? recordSaved)
     {
         _ = OwnerHash(owner);
         if (expectedRevision < 0 || expectedRevision == long.MaxValue || !ValidText(operationId, 256) || observations is null ||
             observations.Count > MaximumShips || observations.Any(s => s is null || !ValidText(s.PledgeKey) ||
-                !ValidText(s.Title) || !ValidOptionalText(s.Liner) || !ValidOptionalText(s.AcquiredText)))
+                !ValidText(s.Title) || !ValidOptionalText(s.Liner) || !ValidOptionalText(s.AcquiredText) ||
+                !HangarScanSession.IsValidOfficialName(s.OfficialName)))
             throw new LocalHangarStoreException("hangar.invalid_request", "Invalid or oversized local hangar save request.");
         observations = observations.ToArray();
         var removals = (removedShipIds ?? []).ToArray();
@@ -82,7 +106,9 @@ public sealed partial class LocalHangarStore
             removals.Distinct(StringComparer.Ordinal).Count() != removals.Length)
             throw new LocalHangarStoreException("hangar.invalid_removal_selection", "Invalid local instance selection.");
         var inventoryHash = Hash(JsonSerializer.SerializeToUtf8Bytes(new { partial, confirmEmpty,
-            observations = observations.Select(s => JsonSerializer.Serialize(new { s.PledgeKey, s.Title, s.Liner, s.AcquiredText }))
+            observations = observations.Select(s => !partial && s.OfficialName is not null
+                ? JsonSerializer.Serialize(new { s.PledgeKey, s.Title, s.Liner, s.AcquiredText, s.OfficialName })
+                : JsonSerializer.Serialize(new { s.PledgeKey, s.Title, s.Liner, s.AcquiredText }))
                 .OrderBy(s => s, StringComparer.Ordinal).ToArray() }));
         // Preserve historical fingerprints when no choice was needed. Choices
         // are a set, independent of UI order, and are part of operation identity.
@@ -90,7 +116,7 @@ public sealed partial class LocalHangarStore
             inventoryHash, removedShipIds = removals.OrderBy(id => id, StringComparer.Ordinal).ToArray() }));
         // Preflight errors must not even create a new storage directory. Repeat under
         // the OS file lock: another process may have committed since this read.
-        _ = Prepare(ReadFile(owner), expectedRevision, operationId, observations, partial, confirmEmpty, requestHash, removals);
+        _ = Prepare(ReadFile(owner, canCommit: canCommit), expectedRevision, operationId, observations, partial, confirmEmpty, requestHash, removals);
         try
         {
             CheckDirectory();
@@ -99,16 +125,15 @@ public sealed partial class LocalHangarStore
             CheckFile(path + ".lock");
             // Keep this file permanently: unlinking a lock can create two lock owners.
             using var writeLock = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            var current = ReadFile(owner);
+            var current = ReadFile(owner, lockHeld: true, canCommit);
             var next = Prepare(current, expectedRevision, operationId, observations, partial, confirmEmpty, requestHash, removals);
             if (ReferenceEquals(next, current))
             {
                 CheckCanCommit(canCommit);
                 return next.Snapshot;
             }
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, OwnerHash(owner), next, Integrity(OwnerHash(owner), next)), Json);
-            if (bytes.Length > MaximumBytes) throw new InvalidDataException("The saved hangar exceeds the storage limit.");
-            Commit(path, bytes, current is not null, canCommit);
+            WriteFile(path, OwnerHash(owner), next, current, canCommit);
+            try { if (recordSaved is not null && canCommit?.Invoke() != false) recordSaved(current?.Snapshot, next.Snapshot); } catch { }
             return next.Snapshot;
         }
         catch (Exception error) when (IsStorageError(error))
@@ -132,7 +157,7 @@ public sealed partial class LocalHangarStore
             throw new LocalHangarStoreException("hangar.empty_confirmation_required", "A complete empty hangar requires explicit confirmation.");
         var now = DateTimeOffset.UtcNow;
         if (current.SavedAt > now) now = current.SavedAt.Value;
-        var groups = RemovalGroups(current, observations, partial);
+        var groups = RemovalGroups(current, observations, partial, out _);
         var selected = removals.ToHashSet(StringComparer.Ordinal);
         var candidates = groups.SelectMany(g => g.ShipIds).ToHashSet(StringComparer.Ordinal);
         if (!selected.IsSubsetOf(candidates))
@@ -153,10 +178,20 @@ public sealed partial class LocalHangarStore
         // Counts establish a local multiset, NOT verified RSI child identities.
         // Keep per-instance metadata attached to its ID; add only excess rows.
         // ItemIndex is intentionally absent from matching and request fingerprints.
-        var ships = observations.Select(ship => known.TryGetValue(MatchKey(ship.PledgeKey, ship.Title, ship.Liner), out var group) && group.Count > 0
-            ? duplicateGroups.Contains(MatchKey(ship.PledgeKey, ship.Title, ship.Liner)) ? group.Dequeue()
-                : group.Dequeue() with { Title = ship.Title, Liner = ship.Liner, AcquiredText = ship.AcquiredText, RemovedAt = null }
-            : new LocalHangarShip(Guid.NewGuid().ToString("N"), ship.PledgeKey, ship.Title, ship.Liner, ship.AcquiredText, now)).ToArray();
+        var ships = observations.Select(ship =>
+        {
+            var key = MatchKey(ship.PledgeKey, ship.Title, ship.Liner);
+            if (!known.TryGetValue(key, out var group) || group.Count == 0)
+                return new LocalHangarShip(Guid.NewGuid().ToString("N"), ship.PledgeKey, ship.Title, ship.Liner,
+                    ship.AcquiredText, now, OfficialName: partial ? null : ship.OfficialName);
+
+            var savedShip = group.Dequeue();
+            if (!duplicateGroups.Contains(key))
+                savedShip = savedShip with { Title = ship.Title, Liner = ship.Liner, AcquiredText = ship.AcquiredText, RemovedAt = null };
+            // A name the page left out for its payload budget is unknown, not removed: keep the saved one.
+            return partial ? savedShip : savedShip with {
+                OfficialName = ship.OfficialNameOmitted ? savedShip.OfficialName : ship.OfficialName };
+        }).ToArray();
         if (partial)
         {
             var observedIds = ships.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
@@ -169,7 +204,12 @@ public sealed partial class LocalHangarStore
             .Concat(current.Ships.Where(s => !retained.Contains(s.Id)).Select(s => s with { RemovedAt = now })).ToArray();
         var saved = new LocalHangarSnapshot(current.Revision + 1, now, operationId, Array.AsReadOnly(ships), partial,
             former.Length == 0 ? null : Array.AsReadOnly(former), InventorySavedAt: now);
-        var data = new SavedFile(saved, expectedRevision, requestHash);
+        var pending = file?.PendingImageScopeDeletes;
+        if (file is not null && !CatalogImageIds(current).ToHashSet(StringComparer.Ordinal).SetEquals(CatalogImageIds(saved)))
+            pending ??= [];
+        var data = new SavedFile(saved, expectedRevision, requestHash, pending, file?.ImageScopeIntents, file?.ImageScopeRelayRevision,
+            file?.ImageScopeKeys) { ImageScopeIntentKeys = file?.ImageScopeIntentKeys,
+                ImageScopeReviewIds = file?.ImageScopeReviewIds };
         if (ships.Length > MaximumShips || former.Length > MaximumShips)
             throw new LocalHangarStoreException("hangar.storage_write_failed", "The merged hangar exceeds the storage limit.");
         return data;
@@ -230,7 +270,12 @@ public sealed partial class LocalHangarStore
             snapshot.InventorySavedAt is { } inventoryTime && (inventoryTime < DateTimeOffset.UnixEpoch ||
                 inventoryTime > snapshot.SavedAt || inventoryTime.Offset != TimeSpan.Zero) ||
             snapshot.Ships is null || snapshot.Ships.Count > MaximumShips ||
-            snapshot.FormerShips?.Count > MaximumShips || snapshot.Partial && snapshot.Ships.Count == 0)
+            snapshot.FormerShips?.Count > MaximumShips || snapshot.Partial && snapshot.Ships.Count == 0 ||
+            file.ImageScopeRelayRevision < 0 ||
+            file.ImageScopeKeys is { } keys && (keys.Count > 2 * MaximumShips ||
+                keys.Any(pair => !ValidText(pair.Key, 128) || !ValidText(pair.Value, 128))) ||
+            file.ImageScopeIntents is { } intents && (intents.Count > 2 * MaximumShips ||
+                intents.Any(intent => !ValidText(intent.Key, 128) || intent.Value is not ("own" or LocalHangarShip.CatalogImageScope))))
             throw new InvalidDataException("Invalid saved snapshot.");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var ship in snapshot.Ships.Concat(snapshot.FormerShips ?? []))
@@ -238,7 +283,8 @@ public sealed partial class LocalHangarStore
             if (ship is null || !Guid.TryParseExact(ship.Id, "N", out var id) || ship.Id != id.ToString("N") ||
                 !ids.Add(ship.Id) || !ValidText(ship.PledgeKey) || !ValidText(ship.Title) ||
                 !ValidOptionalText(ship.Liner) || !ValidOptionalText(ship.AcquiredText) ||
-                !ValidPersonalData(ship.Nickname, ship.Notes) ||
+                ship.ImageScope is not (null or LocalHangarShip.CatalogImageScope) ||
+                !ValidPersonalData(ship.Nickname, ship.Notes) || !HangarScanSession.IsValidOfficialName(ship.OfficialName) ||
                 ship.CustomImagePath is not null && !ValidText(ship.CustomImagePath, 2048) || !ValidCrop(ship.CustomImageCrop) ||
                 ship.RemovedAt is { } removed && (removed < ship.AddedAt || removed > snapshot.SavedAt || removed.Offset != TimeSpan.Zero) ||
                 ship.AddedAt < DateTimeOffset.UnixEpoch || ship.AddedAt > snapshot.SavedAt || ship.AddedAt.Offset != TimeSpan.Zero)
@@ -319,7 +365,20 @@ public sealed partial class LocalHangarStore
     private sealed record Envelope([property: JsonRequired] int SchemaVersion, [property: JsonRequired] string OwnerHash,
         [property: JsonRequired] SavedFile Data, [property: JsonRequired] string Integrity);
     private sealed record SavedFile([property: JsonRequired] LocalHangarSnapshot Snapshot,
-        [property: JsonRequired] long ExpectedRevision, [property: JsonRequired] string RequestHash);
+        [property: JsonRequired] long ExpectedRevision, [property: JsonRequired] string RequestHash,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PendingImageScopeDeletes = null,
+        // Choices made here and not yet confirmed merged into the account's relay list: instance -> "catalog" | "own".
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? ImageScopeIntents = null,
+        // The relay list revision this computer last merged with in stable-key space (see ImageScopeKeyedWork).
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ImageScopeRelayRevision = null,
+        // Catalog-only ships: the stable key each was last merged under. A ship whose key changed since (a new secret,
+        // a pledge that gained or lost ships) is offered again under the new key instead of losing its setting.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? ImageScopeKeys = null)
+    {
+        internal bool InlineExtensions { get; init; }
+        internal Dictionary<string, string>? ImageScopeIntentKeys { get; init; }
+        internal string[]? ImageScopeReviewIds { get; init; }
+    }
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     private static string OwnerHash(BridgeAccountContext owner)
     {

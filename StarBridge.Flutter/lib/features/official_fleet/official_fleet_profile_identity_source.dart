@@ -35,9 +35,8 @@ class OfficialFleetProfileIdentitySource extends StatelessWidget {
             title: strings.text('officialFleet.profile.myIdentity'),
             color: tokens.domainColors.command.foreground,
             lines: [
-              rankValue == null
-                  ? strings.text('officialFleet.rank.unavailable')
-                  : '$rankName · $rankValue★',
+              // No verified star count: the official title alone.
+              rankValue == null ? rankName : '$rankName · $rankValue★',
               if (fleet.profile?.starBridgeRoleName case final role?)
                 '${strings.text('officialFleet.profile.starBridgeRole')} · $role',
             ],

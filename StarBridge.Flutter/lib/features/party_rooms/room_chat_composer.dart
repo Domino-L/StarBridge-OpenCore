@@ -17,6 +17,7 @@ class RoomChatComposer extends StatelessWidget {
     this.enabled = true,
     this.readOnly = false,
     this.sending = false,
+    this.maxLength = 300,
     this.leadingAction,
     this.attachment,
     this.inputKey,
@@ -26,6 +27,7 @@ class RoomChatComposer extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback? onSend;
   final bool enabled, readOnly, sending;
+  final int maxLength;
   final Widget? leadingAction, attachment;
   final Key? inputKey, sendKey;
 
@@ -44,7 +46,7 @@ class RoomChatComposer extends StatelessWidget {
             focusNode: focus,
             key: inputKey,
             controller: controller,
-            maxLength: 300,
+            maxLength: maxLength,
             minLines: 1,
             maxLines: 3,
             enabled: enabled,
@@ -54,6 +56,7 @@ class RoomChatComposer extends StatelessWidget {
               labelText: roomActionText(context, 'chatDraft'),
               helperText: AppStrings.of(context).text('direct.send.shortcut'),
             ),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
       ),

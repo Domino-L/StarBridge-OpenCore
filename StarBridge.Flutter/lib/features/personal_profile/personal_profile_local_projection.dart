@@ -1,6 +1,7 @@
 import '../hangar/local_hangar_manufacturers.dart';
 import '../hangar/local_hangar_port.dart';
 import '../../shared/ships/ship_catalog_display.dart';
+import '../ships/ship_info_view.dart';
 import 'personal_profile_main_role.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_showcases.dart';
@@ -137,23 +138,27 @@ PersonalProfileSnapshot projectLocalProfile(
   }
   final needsCreation = content == null && !remoteAvailable;
   final available = hangar != null && hangar.revision > 0;
+  final includeMine = available && !hangar.fromLegacyProfile;
   final retainedChoices = [
     if (available)
       for (final ship in hangar.formerInstances)
-        projectProfileShip(ship).withFormerOwnership(true),
+        if (!ship.fromLog)
+          projectProfileShip(
+            ship,
+            includeMine: includeMine,
+            formerlyOwned: true,
+          ),
   ];
   final choices = [
     if (available)
-      for (final ship in hangar.ships) projectProfileShip(ship),
+      for (final ship in hangar.ships)
+        projectProfileShip(ship, includeMine: includeMine),
     ...retainedChoices,
   ];
   final ids = needsCreation
       ? const <String>[]
       : (content?['favoriteShipIds'] as List?)?.cast<String>();
-  final byId = {
-    for (final ship in [...retainedChoices, ...choices])
-      ship.identity.runtimeId: ship,
-  };
+  final byId = {for (final ship in choices) ship.identity.runtimeId: ship};
   var favoriteIds = ids;
   if (preferLocal('favorites')) {
     favoriteIds = localFavoriteIds;
@@ -291,6 +296,9 @@ PersonalProfileSnapshot projectLocalProfile(
         : ProfileCollaboration.windows(schedule['windows']),
     timeZoneLabel: schedule?['timeZoneId'] as String? ?? remote.timeZoneLabel,
     gameplayMinutes: remote.gameplayMinutes,
+    hasActivityRhythm: schedule == null
+        ? remote.hasActivityRhythm
+        : schedule.containsKey('rhythm'),
     activityRhythm: schedule == null
         ? remote.activityRhythm
         : PersonalProfileActivityRhythm.values.byName(
@@ -367,6 +375,9 @@ PersonalProfileSnapshot projectLocalProfile(
       favoriteShipIds: ids == null ? null : List.unmodifiable(ids),
       hangarAvailable: available,
       remoteAvailable: remoteAvailable,
+      confirmedModuleLayout: remoteAvailable
+          ? List.unmodifiable(remote.moduleLayout)
+          : const [],
       accountCallSign: accountCallSign,
       autoImportPending: autoImportPending,
       showLocalFavoriteShips:
@@ -418,8 +429,10 @@ List<PersonalProfileShipSummary> _projectRemoteFavorites(
 }
 
 PersonalProfileShipSummary projectProfileShip(
-  LocalHangarShip ship,
-) => PersonalProfileShipSummary(
+  LocalHangarShip ship, {
+  bool includeMine = false,
+  bool formerlyOwned = false,
+}) => PersonalProfileShipSummary(
   identity: PersonalProfileShipIdentity(
     runtimeId: ship.id,
     nickname: ship.nickname,
@@ -440,6 +453,9 @@ PersonalProfileShipSummary projectProfileShip(
   roleKey:
       'profile.local.category.${ShipCatalogDisplay.category(ship.display?.role ?? ship.category)}',
   catalogIconKey: ship.display?.iconKey,
+  deliveryStatus: ship.deliveryStatus,
+  formerlyOwned: formerlyOwned,
+  mine: includeMine ? _projectShipHistory(ship, formerlyOwned) : null,
   crewLabel: '—',
   sizeKey: ship.display != null
       ? 'profile.local.size.${ship.display!.spec}'
@@ -452,6 +468,31 @@ PersonalProfileShipSummary projectProfileShip(
   },
   valueLabelKey: 'profile.local.catalogPrice',
 );
+
+ShipInfoMine _projectShipHistory(LocalHangarShip ship, bool formerlyOwned) {
+  final log = ship.logFacts;
+  final removal = log?.removal;
+  final chain = log?.upgradeChain;
+  final last = chain?.lastOrNull;
+  // The log ends a former ship's chain with its outgoing upgrade.
+  final outgoing =
+      formerlyOwned &&
+      last != null &&
+      removal?.reason == 'upgradedTo' &&
+      last.on == removal?.on &&
+      last.toTitle == removal?.upgradedTo;
+  final arrival = outgoing
+      ? (chain!.length > 1 ? chain[chain.length - 2] : null)
+      : last;
+  return ShipInfoMine(
+    acquiredOn: ship.acquiredOn ?? ship.addedAt?.toLocal(),
+    origin: log?.origin,
+    fromModel: arrival == null
+        ? null
+        : (title: arrival.fromTitle, cn: arrival.fromCn, tw: arrival.fromTw),
+    removedOn: formerlyOwned ? removal?.on ?? ship.removedAt?.toLocal() : null,
+  );
+}
 
 PersonalProfileTagCategory profileShipCategory(String role) => switch (role) {
   'ground-combat' => PersonalProfileTagCategory.groundCombat,

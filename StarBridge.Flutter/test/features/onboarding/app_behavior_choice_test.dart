@@ -41,6 +41,10 @@ final class _FlakyPreferences implements AppPreferencesPort {
       _inner.setHolidayAppearance(enabled);
 
   @override
+  Future<bool> setTrayLeftClick(TrayLeftClick target) =>
+      _inner.setTrayLeftClick(target);
+
+  @override
   Future<bool> setReadOwnHealth(bool enabled) =>
       _inner.setReadOwnHealth(enabled);
   @override
@@ -49,6 +53,10 @@ final class _FlakyPreferences implements AppPreferencesPort {
   @override
   Future<bool> setPerformanceMode(bool enabled) =>
       _inner.setPerformanceMode(enabled);
+
+  @override
+  Future<bool> setShowOrganizationPresence(bool enabled) =>
+      _inner.setShowOrganizationPresence(enabled);
   @override
   Future<bool> setMotionPreference(MotionPreference preference) =>
       _inner.setMotionPreference(preference);
@@ -137,9 +145,10 @@ void main() {
       mode: OnboardingMode.local,
       facts: facts(confirmed: true, signedIn: false, matched: false),
     );
-    SummaryEntry row(AppBehaviorChoiceView v) =>
-        buildOnboardingSummary(view: view, appBehavior: v)
-            .singleWhere((e) => e.item == SummaryItem.appBehavior);
+    SummaryEntry row(AppBehaviorChoiceView v) => buildOnboardingSummary(
+      view: view,
+      appBehavior: v,
+    ).singleWhere((e) => e.item == SummaryItem.appBehavior);
     var e = row(const AppBehaviorChoiceView(available: true));
     expect(e.status, SummaryStatus.incomplete);
     e = row(
@@ -184,7 +193,10 @@ void main() {
     expect(find.text('启动与关闭方式'), findsOneWidget);
     expect(find.textContaining('请分别选择两项'), findsOneWidget);
     expect(next().onPressed, isNull);
-    for (final key in ['app-behavior-startup-auto', 'app-behavior-close-tray']) {
+    for (final key in [
+      'app-behavior-startup-auto',
+      'app-behavior-close-tray',
+    ]) {
       await tester.ensureVisible(find.byKey(Key(key)));
       await tester.tap(find.byKey(Key(key)));
       await tester.pump();

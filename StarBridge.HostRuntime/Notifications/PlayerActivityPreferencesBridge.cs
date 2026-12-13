@@ -13,6 +13,10 @@ internal sealed class PlayerActivityPreferencesBridge(
     private bool _disposed;
     public static IReadOnlyList<string> Capabilities { get; } =
         ["playerActivity.read", "playerActivity.save"];
+    // Advertised only: a client that knows the separate main fleet key. Not a request name.
+    public const string OfficialFleetCapability = "playerActivity.officialFleet";
+    private const string OfficialFleetField = "notifyOfficialFleetActivity";
+    private const string OfficialFleetReadField = "includeOfficialFleetActivity";
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
 
     public ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken cancellationToken = default)
@@ -28,10 +32,16 @@ internal sealed class PlayerActivityPreferencesBridge(
                     !Capabilities.Contains(request.Name)) return Error(request, "invalid_request");
                 var save = request.Name == "playerActivity.save";
                 var body = request.Payload;
-                RequireFields(body, save
+                // Older clients send exactly the original fields and get exactly the original reply.
+                var fleetField = body.ValueKind == JsonValueKind.Object &&
+                    body.TryGetProperty(save ? OfficialFleetField : OfficialFleetReadField, out _);
+                string[] fields = save
                     ? ["schemaVersion", "expectedRevision", "enabled", "scope", "position", "online", "offline", "startedGame", "stoppedGame", "backgroundOnly", "reduceInGame"]
-                    : ["schemaVersion"]);
+                    : ["schemaVersion"];
+                RequireFields(body, fleetField ? [.. fields, save ? OfficialFleetField : OfficialFleetReadField] : fields);
                 if (body.GetProperty("schemaVersion").GetInt32() != 1) return Error(request, "invalid_request");
+                if (fleetField && !save && body.GetProperty(OfficialFleetReadField).ValueKind != JsonValueKind.True)
+                    return Error(request, "invalid_request");
                 PlayerActivityPreferencesSnapshot snapshot;
                 if (save)
                 {
@@ -45,20 +55,26 @@ internal sealed class PlayerActivityPreferencesBridge(
                         body.GetProperty("position").GetInt32(), body.GetProperty("online").GetBoolean(),
                         body.GetProperty("offline").GetBoolean(), body.GetProperty("startedGame").GetBoolean(),
                         body.GetProperty("stoppedGame").GetBoolean(), body.GetProperty("backgroundOnly").GetBoolean(),
-                        body.GetProperty("reduceInGame").GetBoolean());
+                        body.GetProperty("reduceInGame").GetBoolean(),
+                        fleetField && body.GetProperty(OfficialFleetField).GetBoolean());
                     if (value.Scope is < 0 or > 7 || value.Position is < 0 or > 3) return Error(request, "invalid_request");
                     snapshot = store.Save(value, revision, () => {
                         EnsureCurrent(request, cancellationToken);
                         if (!canWrite()) throw new NotReadyException();
-                    });
+                    }, writeOfficialFleet: fleetField);
                 }
                 else snapshot = store.Read();
                 EnsureCurrent(request, cancellationToken);
                 var v = snapshot.Value;
-                return ValueTask.FromResult(new BridgeDispatchBatch(BridgeEnvelope.Response(request,
-                    new { schemaVersion = 1, snapshot.Revision, writable = canWrite(),
+                object reply = fleetField
+                    ? new { schemaVersion = 1, snapshot.Revision, writable = canWrite(),
                         v.Enabled, v.Scope, v.Position, v.Online, v.Offline, v.StartedGame,
-                        v.StoppedGame, v.BackgroundOnly, v.ReduceInGame }, preserveRequestAccountContext: false), []));
+                        v.StoppedGame, v.BackgroundOnly, v.ReduceInGame, notifyOfficialFleetActivity = v.OfficialFleet }
+                    : new { schemaVersion = 1, snapshot.Revision, writable = canWrite(),
+                        v.Enabled, v.Scope, v.Position, v.Online, v.Offline, v.StartedGame,
+                        v.StoppedGame, v.BackgroundOnly, v.ReduceInGame };
+                return ValueTask.FromResult(new BridgeDispatchBatch(BridgeEnvelope.Response(request,
+                    reply, preserveRequestAccountContext: false), []));
             }
             catch (PlayerActivityPreferencesConflictException) { return Error(request, "conflict"); }
             catch (NotReadyException) { return Error(request, "not_ready"); }

@@ -197,7 +197,8 @@ const _modifierWords = {
 
 /// Shortcuts the Host listens for without a setting; the menu key can be changed
 /// in settings, and this line compares with its default.
-const fixedStarBridgeShortcuts = {'Alt+M', 'Ctrl+Alt+Y', 'Ctrl+Alt+N'};
+// The rally keys are settings now (D74, default Alt+8 / Alt+0); the app passes the saved pair alongside these.
+const fixedStarBridgeShortcuts = {'Alt+M'};
 
 /// The shortcut listener takes either side of a modifier, so "lalt+o" and "Alt+O" match.
 String shortcutChord(String input) {

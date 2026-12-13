@@ -212,6 +212,8 @@ class ProfileBigNumber extends StatelessWidget {
     required this.label,
     this.size = 25,
     this.color,
+    this.alignment = CrossAxisAlignment.start,
+    this.shrinkToFit = false,
     super.key,
   });
 
@@ -220,24 +222,45 @@ class ProfileBigNumber extends StatelessWidget {
   final double size;
   final Color? color;
 
+  /// Where value and caption sit in the cell (header stats: first start,
+  /// middle centre, last end; user 11-29).
+  final CrossAxisAlignment alignment;
+
+  /// A value wider than the cell scales down instead of wrapping or
+  /// spilling into its neighbours (user 11-29, "4.5 年").
+  final bool shrinkToFit;
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final number = Text(
+      value,
+      maxLines: 1,
+      softWrap: false,
+      style: TextStyle(
+        fontSize: size,
+        height: 1.1,
+        fontWeight: FontWeight.w600,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        color: color ?? tokens.colors.textPrimary,
+      ),
+    );
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: alignment,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          value,
-          maxLines: 1,
-          style: TextStyle(
-            fontSize: size,
-            height: 1.1,
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
-            color: color ?? tokens.colors.textPrimary,
-          ),
-        ),
+        if (shrinkToFit)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: switch (alignment) {
+              CrossAxisAlignment.center => Alignment.center,
+              CrossAxisAlignment.end => AlignmentDirectional.centerEnd,
+              _ => AlignmentDirectional.centerStart,
+            },
+            child: number,
+          )
+        else
+          number,
         Text(
           label,
           maxLines: 1,

@@ -301,6 +301,24 @@ final class CommunityShipsPage {
       throw const FormatException('Invalid official image projection.');
     }
   }
+
+  /// One page of the client view over the complete inventory (build113
+  /// filter fix): same shape as a server page, built from ships already read.
+  CommunityShipsPage.client({
+    required CommunityShipsPage source,
+    required this.query,
+    required this.offset,
+    required this.matchedCount,
+    required List<CommunitySharedShip> ships,
+  }) : targetRef = source.targetRef,
+       imageFeatures = source.imageFeatures,
+       revision = source.revision,
+       totalCount = source.totalCount,
+       next = offset + ships.length < matchedCount
+           ? offset + ships.length
+           : null,
+       ships = List.unmodifiable(ships);
+
   final OrganizationShipImageFeatures? imageFeatures;
   final String targetRef, revision;
   final int offset, totalCount, matchedCount;

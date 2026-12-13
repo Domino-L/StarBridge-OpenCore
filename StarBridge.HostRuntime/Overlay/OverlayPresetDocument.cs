@@ -23,8 +23,11 @@ internal sealed record OverlayPresetDocument(
     internal static readonly IReadOnlySet<string> VisorFields = new HashSet<string>(
         ["visorSize", "visorHolidayGold", "visorBadgeX", "visorBadgeY", "visorTilt", "visorChatPlate",
          "visorMembersAutoWidth", "visorMembersAutoHeight", "visorMembersWidth", "visorMembersHeight",
-         "visorEventsAutoWidth", "visorChatAutoWidth", "visorEventsWidth", "visorChatWidth", "visorViewingDistance", "visorEventsX"],
+         "visorEventsAutoWidth", "visorChatAutoWidth", "visorEventsWidth", "visorChatWidth", "visorViewingDistance", "visorEventsX",
+         "visorModuleAtmosphere"],
         StringComparer.Ordinal);
+
+    private const string ContractEventTypesField = "contractEventTypes";
 
     /// <summary>True when a matching visor sidecar was read: 0.7.3 or later wrote this preset.</summary>
     internal bool WrittenWithVisor { get; init; }
@@ -33,6 +36,7 @@ internal sealed record OverlayPresetDocument(
     {
         var settings = new Dictionary<string, object?>(OverlayWorkspaceWireProjection.Settings(Settings));
         settings.Remove("scenePreference");
+        settings.Remove(ContractEventTypesField);
         foreach (var field in VisorFields) settings.Remove(field);
         if (Settings.Skin == OverlaySkin.Visor) settings["skin"] = nameof(OverlaySkin.Default);
         if (Settings.RequestedSkin == OverlaySkin.Visor) settings["requestedSkin"] = nameof(OverlaySkin.Default);
@@ -68,7 +72,9 @@ internal sealed record OverlayPresetDocument(
         visorEventsWidth = OverlayDisplaySettings.NormalizeVisorMembersWidth(Settings.VisorEventsWidth),
         visorChatWidth = OverlayDisplaySettings.NormalizeVisorMembersWidth(Settings.VisorChatWidth),
         visorViewingDistance = OverlayDisplaySettings.NormalizeVisorViewingDistance(Settings.VisorViewingDistance),
-        visorEventsX = OverlayDisplaySettings.NormalizeVisorBadge(Settings.VisorEventsX)
+        visorEventsX = OverlayDisplaySettings.NormalizeVisorBadge(Settings.VisorEventsX),
+        visorModuleAtmosphere = Settings.VisorModuleAtmosphere,
+        contractEventTypes = (int)(Settings.ContractEventTypes & OverlayContractEventTypes.All)
     });
 
     internal static OverlayPresetDocument Parse(string payload, string? visor = null)
@@ -83,7 +89,7 @@ internal sealed record OverlayPresetDocument(
             Exact(root, ["schemaVersion", "recoveredDefaults", "settings", "layout", "sources"]);
             if (root.GetProperty("schemaVersion").GetInt32() != 2) throw new FormatException();
             var fields = OverlayWorkspaceWireProjection.Settings(OverlayDisplaySettings.Default).Keys
-                .Where(key => key != "scenePreference").ToArray();
+                .Where(key => key != "scenePreference" && key != ContractEventTypesField).ToArray();
             var settingsNode = root.GetProperty("settings");
             Exact(settingsNode, fields, allowMissing: true);
             var settings = OverlayWorkspaceWireProjection.Settings(OverlayDisplaySettings.Default)
@@ -154,7 +160,12 @@ internal sealed record OverlayPresetDocument(
                     OptionalNumber(root, "visorViewingDistance", OverlayDisplaySettings.DefaultVisorViewingDistance)),
                 // added 11-12: an older sidecar keeps the events at the screen edge
                 VisorEventsX = OverlayDisplaySettings.NormalizeVisorBadge(
-                    OptionalNumber(root, "visorEventsX", OverlayDisplaySettings.UnsetVisorBadge))
+                    OptionalNumber(root, "visorEventsX", OverlayDisplaySettings.UnsetVisorBadge)),
+                // Added in 0.7.4. An older sidecar defaults the atmosphere to on.
+                VisorModuleAtmosphere = OptionalBool(root, "visorModuleAtmosphere", true),
+                ContractEventTypes = root.TryGetProperty(ContractEventTypesField, out var types) &&
+                    types.ValueKind == JsonValueKind.Number && types.TryGetInt32(out var mask)
+                    ? (OverlayContractEventTypes)mask & OverlayContractEventTypes.All : OverlayContractEventTypes.Default
             };
             if (!Enum.IsDefined(settings.Skin) || !Enum.IsDefined(settings.RequestedSkin) || !Enum.IsDefined(settings.VisorSize))
                 return parsed;

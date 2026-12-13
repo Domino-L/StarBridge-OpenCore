@@ -4,7 +4,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+
 import 'community_chat_read_schedule.dart';
+
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -14,9 +16,12 @@ import '../../design_system/interaction/starbridge_activation_origin.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/window/native_viewport_visibility.dart';
+import '../../shared/visible_surface.dart';
 import '../common/organization_holo.dart';
 import '../common/social_read_activity.dart';
 import 'community_chat_composer.dart';
+import 'community_chat_reply_support.dart';
+import 'community_workspace_port.dart';
 import 'community_chat_controller.dart';
 import 'community_activity_port.dart';
 import 'community_chat_media_cache.dart';
@@ -25,9 +30,8 @@ import 'community_chat_copy.dart';
 import 'community_chat_holo_effects.dart';
 import 'community_chat_holo_parts.dart';
 import 'community_chat_panel_parts.dart';
+import 'community_chat_list_item.dart';
 import 'community_chat_message_tile.dart';
-import 'community_local_message_tile.dart';
-import 'community_own_avatar.dart';
 import 'community_chat_port.dart';
 import 'community_chat_author_viewport.dart';
 import 'community_preset_port.dart';
@@ -42,8 +46,13 @@ class CommunityChatPanel extends StatefulWidget {
     this.avatars,
     this.controller,
     this.onBackSource,
+    this.mentionMembers,
     super.key,
   });
+
+  /// Todo 60: the organization's member list for @ candidates (none for the
+  /// main fleet, which has replies only).
+  final List<CommunityWorkspaceMember> Function()? mentionMembers;
   final CommunityChatPort port;
   final String targetRef, name;
   final VoidCallback onBack;
@@ -56,8 +65,8 @@ class CommunityChatPanel extends StatefulWidget {
 
 class CommunityChatPanelState extends State<CommunityChatPanel>
     with
-        WidgetsBindingObserver,
         TickerProviderStateMixin,
+        VisibleSurface<CommunityChatPanel>,
         CommunityChatHoloEffects<CommunityChatPanel> {
   late CommunityChatController model;
   late CommunityChatMediaCache media;
@@ -66,6 +75,7 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
   final _text = TextEditingController(), _scroll = ScrollController();
   final _keys = <String, GlobalKey>{};
   bool _readScheduled = false, _followLatest = true, _dialogOpen = false;
+  bool _shown = false;
   // Older history loads by itself when the reader scrolls up (as in WeChat);
   // a failed load waits for the button instead of retrying in a loop.
   bool _olderFailed = false, _userScrollingUp = false;
@@ -77,10 +87,18 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
   late final CommunityChatReadDriver _reads;
   StreamSubscription<void>? _activity;
   String t(String key) => communityChatText(context, key);
+  late final _replies = CommunityChatReplySupport(
+    () => model,
+    _text,
+    _keys,
+    _scroll,
+    () =>
+        (widget.port, widget.avatars, widget.targetRef, widget.mentionMembers),
+    () => mounted ? setState(() {}) : null,
+  );
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_scrollChanged);
     _start();
     _reads = CommunityChatReadDriver(
@@ -133,6 +151,7 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
     }
     holoReset(model);
     _olderFailed = false;
+    unawaited(model.compose.refreshFeatures(widget.port));
     unawaited(model.enter());
   }
 
@@ -171,12 +190,28 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
   bool _syncContext() {
     final visible =
         mounted &&
+        surfaceVisible &&
         !_dialogOpen &&
         TickerMode.valuesOf(context).enabled &&
         NativeViewportScope.isActive(context) &&
         (ModalRoute.of(context)?.isCurrent ?? true);
+    // Kept-alive panels: each hidden-to-shown asks for the features again.
+    if (visible && !_shown) {
+      unawaited(model.compose.refreshFeatures(widget.port));
+    }
+    _shown = visible;
     _reads.syncContext(model, visible: visible);
     return visible && _reads.inFront;
+  }
+
+  @override
+  void surfaceVisibilityChanged(bool visible, bool initial) {
+    _reads.setVisible(visible);
+    setState(_syncContext);
+    if (visible) {
+      _scheduleRead();
+      WidgetsBinding.instance.scheduleFrame();
+    }
   }
 
   @override
@@ -185,16 +220,6 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
     model.retireAuthors();
     _syncContext();
     _scheduleRead();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Names go at once, even with nothing else about to redraw.
-    setState(_syncContext);
-    if (state == AppLifecycleState.resumed) {
-      _scheduleRead();
-      WidgetsBinding.instance.scheduleFrame();
-    }
   }
 
   void _changed() {
@@ -369,11 +394,21 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
       }
       final visible = visibleCommunityChatMessages(model.messages, _keys);
       model.observeAuthors(visible);
-      final through = visible.lastOrNull;
-      model.renewLapsedReceipt().then((ok) => ok ? _scheduleRead(retry: true) : 0);
-      if (through != null) {
-        unawaited(model.acknowledgeVisible(through.messageRef, retry: retry));
-      }
+      final through = visible.lastOrNull, current = model;
+      final read = through == null
+          ? Future<void>.value()
+          : current.acknowledgeVisible(through.messageRef, retry: retry);
+      // A lapsed reference: reread once and retry before showing a notice.
+      unawaited(
+        read.then((_) async {
+          final shown = current.receiptNoticeDue;
+          if (await current.renewLapsedReceipt()) {
+            _scheduleRead(retry: true);
+          } else if (mounted && current.receiptNoticeDue != shown) {
+            setState(() {});
+          }
+        }),
+      );
     });
   }
 
@@ -485,12 +520,12 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
     _positionGeneration++;
     _reads.dispose();
     unawaited(_activity?.cancel());
-    WidgetsBinding.instance.removeObserver(this);
     model.removeListener(_changed);
     _readActivity.dispose();
     _sendActivity.dispose();
     model.setReadingContext(visible: false, foreground: false);
     if (widget.controller == null) model.dispose();
+    _replies.dispose();
     _scroll.dispose();
     _text.dispose();
     super.dispose();
@@ -545,10 +580,12 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
             else
               const SizedBox(height: 2),
             if (model.error != null) CommunityChatNotice(model.error!),
-            if (model.receiptError != null)
+            if (model.receiptNoticeDue)
               CommunityChatNotice(
                 communityChatReceiptCopyKey(model.receiptError),
+                quiet: true,
                 retry: () {
+                  model.forgetReceiptLapse();
                   _scheduleRead(retry: true);
                   WidgetsBinding.instance.scheduleFrame();
                 },
@@ -624,63 +661,46 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
                           if (index >= model.messages.length) {
                             final local = model
                                 .localMessages[index - model.messages.length];
-                            final localTile = CommunityLocalMessageTile(
-                              key: ObjectKey(local),
-                              message: local,
-                              source: _sendActivity.source,
-                              composerOccupied:
-                                  model.draft.isNotEmpty ||
-                                  model.draftAttachment != null,
-                              avatar: widget.port is CommunityOwnAvatarSource
-                                  ? (widget.port as CommunityOwnAvatarSource)
-                                        .ownAvatarImageData
-                                  : null,
-                              onRetry: model.canRetry(local)
-                                  ? () => model.submit(retry: local)
-                                  : null,
-                              onRestore: model.canRestore(local)
-                                  ? () => model.restoreLocalDraft(local)
-                                  : null,
-                              onCheck: model.loading
-                                  ? null
-                                  : () => model.refresh(silent: true),
-                            );
                             return holoTile(
                               local,
-                              local.state == 'sending'
-                                  ? CommunityChatHoloSending(child: localTile)
-                                  : localTile,
+                              communityChatLocalItem(
+                                model: model,
+                                newest: holoNewestGoing(model),
+                                local: local,
+                                port: widget.port,
+                                source: _sendActivity.source,
+                              ),
                             );
                           }
                           final message = model.messages[index];
-                          final tile = CommunityChatMessageTile(
-                            key: _keys.putIfAbsent(message.messageRef, GlobalKey.new),
-                            port: widget.port,
-                            mediaCache: media,
-                            targetRef: widget.targetRef,
-                            message: model.presentAuthor(message),
-                            authorIsCurrent: model.authorIsCurrent,
-                            seenAuthors: model.seenAuthors,
-                          );
-                          final shown = holoTile(message.messageRef, tile);
-                          final day =
-                              holo &&
-                              communityChatNewDay(
-                                index == 0
-                                    ? null
-                                    : model.messages[index - 1].createdAt,
-                                message.createdAt,
-                              );
-                          final unread =
-                              holo && message.messageRef == holoUnreadRef;
-                          if (!day && !unread) return shown;
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (day) CommunityChatDayBreak(message.createdAt),
-                              if (unread) const CommunityChatUnreadBreak(),
-                              shown,
-                            ],
+                          final presented = model.presentAuthor(message);
+                          return communityChatListItem(
+                            holo: holo,
+                            before: index == 0
+                                ? null
+                                : model.messages[index - 1],
+                            message: message,
+                            unread: message.messageRef == holoUnreadRef,
+                            tile: (continued) => holoTile(
+                              message.messageRef,
+                              CommunityChatMessageTile(
+                                key: _keys.putIfAbsent(
+                                  message.messageRef,
+                                  GlobalKey.new,
+                                ),
+                                port: widget.port,
+                                mediaCache: media,
+                                targetRef: widget.targetRef,
+                                message: presented,
+                                continued: continued,
+                                authorIsCurrent: model.authorIsCurrent,
+                                seenAuthors: model.seenAuthors,
+                                actions: _replies.actionsFor(
+                                  context,
+                                  presented,
+                                ),
+                              ),
+                            ),
                           );
                         },
                       ),
@@ -743,39 +763,12 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
                 'localLimit',
                 retry: () => model.refresh(silent: true),
               ),
-            if (model.draftAttachment case final attachment?)
-              ListTile(
-                dense: true,
-                title: Text(attachment['title'] as String? ?? t('preset')),
-                subtitle: Text(t('preset')),
-                trailing: StarBridgeIconAction(
-                  onActivate: model.sending
-                      ? null
-                      : (_) => model.setDraftAttachment(null),
-                  label: t('removeAttachment'),
-                  icon: const StandardIcon(StandardIconSemantic.close),
-                ),
-              ),
-            if (widget.port is CommunityPresetPort &&
-                (widget.port as CommunityPresetPort).communityPresetsAvailable)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
-                  onActivate: model.canSubmit ? _sharePreset : null,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const StandardIcon(
-                        StandardIconSemantic.attachFile,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(t('sharePreset')),
-                    ],
-                  ),
-                ),
-              ),
+            CommunityChatDraftAttachmentBar(
+              model: model,
+              port: widget.port,
+              onShare: _sharePreset,
+            ),
+            CommunityChatComposeExtras(model: model, support: _replies),
             CommunityChatComposer(
               inputKey: const ValueKey('community-chat-input'),
               controller: _text,

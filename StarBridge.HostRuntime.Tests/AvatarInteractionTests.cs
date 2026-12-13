@@ -54,6 +54,40 @@ internal static class AvatarInteractionTests
             "verified nonfriend can request friendship or open server-guarded conversation");
         Check(reader.ResolveAvatarTarget("conversation", social.Results.Single().ChatTargetRef!, "token", "scope") == "peer-id", "new chat target binds exact account");
         Check(handler.Writes == 0, "opening an avatar never performs a write");
+        // Board 12-03: an SCM-only player found by the friends search (Java) but unknown to the Relay
+        // search must get the same relationship and actions on their profile.
+        var scmId = "scm-v1:" + new string('a', 64);
+        handler.DirectoryId = "different-account";
+        handler.SearchId = "relay-only";
+        var scmSearches = 0;
+        Task<FriendsView> ScmSearch(string query, CancellationToken _) {
+            scmSearches++;
+            return Task.FromResult(new FriendsView(query, null, [], [], [], [],
+                [new FriendView("Scm Peer", "scmpeer", "none", null, DateTimeOffset.UtcNow) { AccountId = scmId }]));
+        }
+        social = await reader.ReadAvatarSocialAsync("token", scmId, "scmpeer", "scope", () => {}, default);
+        Check(social.Results.Length == 0, "relay search alone cannot see an SCM-only player");
+        social = await reader.ReadAvatarSocialAsync("token", scmId, "scmpeer", "scope", () => {}, default, ScmSearch);
+        Check(scmSearches == 1 && social.Results.Single().Actions.Contains("send"),
+            "profile uses the friends list's SCM search, so a searchable player can be added there too");
+        // Review P2-2: a Relay-only player (rooms, communities) is still found when SCM search misses.
+        handler.SearchId = "peer-id";
+        Task<FriendsView> EmptyScm(string query, CancellationToken _) =>
+            Task.FromResult(new FriendsView(query, null, [], [], [], [], []));
+        social = await reader.ReadAvatarSocialAsync("token", "peer-id", "Peer", "scope", () => {}, default, EmptyScm);
+        Check(social.Results.Single().Actions.Contains("send"), "relay-only player keeps the Relay search fallback");
+        // Review P2-3: a Handle longer than SCM search accepts searches by its first 64 characters.
+        var longHandle = new string('h', 100);
+        string? scmQuery = null;
+        Task<FriendsView> LongScm(string query, CancellationToken _) {
+            scmQuery = query;
+            if (query.Length > 64) throw new AccountBridgeHostException("friends.invalid_request");
+            return Task.FromResult(new FriendsView(query, null, [], [], [], [],
+                [new FriendView("Long Peer", longHandle, "none", null, DateTimeOffset.UtcNow) { AccountId = scmId }]));
+        }
+        social = await reader.ReadAvatarSocialAsync("token", scmId, longHandle, "scope", () => {}, default, LongScm);
+        Check(scmQuery?.Length == 64 && social.Results.Single().Actions.Contains("send"),
+            "a long Handle is searched within SCM's limit and still found");
     }
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     private sealed class Handler : HttpMessageHandler

@@ -13,12 +13,16 @@ class GeneralSettingsBehavior extends StatelessWidget {
     required this.value,
     required this.enabled,
     required this.onChanged,
+    this.trayLeftClick = TrayLeftClick.mainWindow,
+    this.onTrayLeftClickChanged,
     super.key,
   });
 
   final ApplicationBehaviorPreferences value;
   final bool enabled;
   final Future<bool> Function(ApplicationBehaviorPreferences value) onChanged;
+  final TrayLeftClick trayLeftClick;
+  final ValueChanged<TrayLeftClick>? onTrayLeftClickChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +117,29 @@ class GeneralSettingsBehavior extends StatelessWidget {
                 : null,
           ),
         ),
+        Divider(height: tokens.space.lg),
+        _BehaviorRow(
+          title: strings.text('settings.general.behavior.trayLeftClick.title'),
+          control: StarBridgeSegmentedControl<TrayLeftClick>(
+            controlKey: const Key('general-tray-left-click'),
+            segments: [
+              StarBridgeSegment(
+                value: TrayLeftClick.mainWindow,
+                label: strings.text(
+                  'settings.general.behavior.trayLeftClick.mainWindow',
+                ),
+              ),
+              StarBridgeSegment(
+                value: TrayLeftClick.quickCard,
+                label: strings.text(
+                  'settings.general.behavior.trayLeftClick.quickCard',
+                ),
+              ),
+            ],
+            value: trayLeftClick,
+            onChanged: enabled ? onTrayLeftClickChanged : null,
+          ),
+        ),
         SizedBox(height: tokens.space.sm),
         Align(
           alignment: AlignmentDirectional.centerEnd,
@@ -136,12 +163,12 @@ class GeneralSettingsBehavior extends StatelessWidget {
 class _BehaviorRow extends StatelessWidget {
   const _BehaviorRow({
     required this.title,
-    required this.description,
+    this.description,
     required this.control,
   });
 
   final String title;
-  final String description;
+  final String? description;
   final Widget control;
 
   @override
@@ -154,8 +181,10 @@ class _BehaviorRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title, style: Theme.of(context).textTheme.titleMedium),
-            SizedBox(height: tokens.space.xxs),
-            Text(description, style: Theme.of(context).textTheme.bodySmall),
+            if (description case final text?) ...[
+              SizedBox(height: tokens.space.xxs),
+              Text(text, style: Theme.of(context).textTheme.bodySmall),
+            ],
           ],
         );
         if (compact) {

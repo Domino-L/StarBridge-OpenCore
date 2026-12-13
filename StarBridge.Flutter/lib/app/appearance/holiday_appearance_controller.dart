@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'holiday_boundary_clock.dart';
+
 import '../../design_system/appearance/appearance_layers.dart';
 import '../../design_system/appearance/holiday_calendar.dart';
 import '../../design_system/appearance/holiday_theme.dart';
@@ -19,8 +21,14 @@ final class HolidayAppearanceController {
     required this._preferences,
     this._windowChrome,
     DateTime Function()? now,
-    this._schedule,
+    Timer Function(Duration, void Function())? schedule,
   }) : _now = now ?? DateTime.now {
+    _clock = HolidayBoundaryClock(
+      calendar: _calendar,
+      now: _now,
+      schedule: schedule,
+    );
+    _clock.addListener(_refresh);
     _preferences.addListener(_refresh);
     _refresh();
   }
@@ -29,13 +37,11 @@ final class HolidayAppearanceController {
   final ValueListenable<AppPreferencesProjection> _preferences;
   final WindowChromePort? _windowChrome;
   final DateTime Function() _now;
-  final void Function(Duration delay, void Function() wake)? _schedule;
+  late final HolidayBoundaryClock _clock;
   final _layers = ValueNotifier<AppearanceLayers>(AppearanceLayers.standard);
   UserBackgroundImage? _userBackground;
   HolidayTheme? _preview;
-  Timer? _timer;
-  Timer? _clockWatch;
-  DateTime? _lastSeenDate;
+
   // 运行时起来就是默认图标，所以第一次是默认时不用发。
   String _appliedIcon = defaultIconVariant;
   bool _disposed = false;
@@ -43,7 +49,7 @@ final class HolidayAppearanceController {
   ValueListenable<AppearanceLayers> get layers => _layers;
 
   /// 下一次自动重新判断的时间（本地）。测试用。
-  DateTime? nextCheck;
+  DateTime? get nextCheck => _clock.nextCheck;
 
   /// 用户设了或清掉了背景图。这一版没有设置界面，由以后的设置页调用。
   void setUserBackground(UserBackgroundImage? image) {
@@ -53,7 +59,7 @@ final class HolidayAppearanceController {
   }
 
   /// 时间可能变了（睡眠唤醒、改了系统时间），重新判断一次。
-  void wake() => _refresh();
+  void wake() => _clock.wake();
 
   /// 调试用（STARBRIDGE_HOLIDAY_PREVIEW）：预览某个节日，不看日期、也不看开关；
   /// 只在本次运行有效，不写设置。界面上没有入口。
@@ -79,10 +85,9 @@ final class HolidayAppearanceController {
       previewing: preview != null,
       userBackground: _userBackground,
     );
-    _lastSeenDate = DateTime(now.year, now.month, now.day);
+
     if (next != _layers.value) _layers.value = next;
     _applyIcon(next.iconVariant);
-    _arm(now);
   }
 
   void _applyIcon(String variant) {
@@ -92,33 +97,11 @@ final class HolidayAppearanceController {
     if (chrome != null) unawaited(chrome.setIconVariant(variant));
   }
 
-  void _arm(DateTime now) {
-    _timer?.cancel();
-    final boundary = _calendar.nextChangeAfter(now);
-    nextCheck = boundary;
-    // 多等一秒，免得定时器在零点前一瞬醒来又算成昨天。
-    var delay = boundary.difference(now) + const Duration(seconds: 1);
-    if (delay.isNegative) delay = const Duration(seconds: 1);
-    final schedule = _schedule;
-    if (schedule != null) {
-      schedule(delay, _refresh);
-    } else {
-      _timer = Timer(delay, _refresh);
-      // 改了系统日期或时区时定时器算的点就不对了，每分钟看一眼日期有没有变。
-      _clockWatch ??= Timer.periodic(const Duration(minutes: 1), (_) {
-        final today = _now();
-        if (DateTime(today.year, today.month, today.day) != _lastSeenDate) {
-          _refresh();
-        }
-      });
-    }
-  }
-
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _timer?.cancel();
-    _clockWatch?.cancel();
+    _clock.dispose();
+
     _preferences.removeListener(_refresh);
     _layers.dispose();
   }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/controls/semantic_action_style.dart';
 import 'package:starbridge_flutter/features/common/organization_governance_port.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_members_adapter.dart';
@@ -11,6 +12,7 @@ import 'package:starbridge_flutter/features/official_fleet/official_fleet_member
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_module.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_section.dart';
 
+import '../../design_system/interaction/snack_bar_test_support.dart';
 import '../friends/social_layout_test.dart' show app;
 import 'official_fleet_governance_management_test.dart' show ManagementFake;
 import 'official_fleet_governance_test.dart' show governanceWire;
@@ -158,6 +160,20 @@ void main() {
       containsAll(['readRoleTemplates', 'readMemberRoles']),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('role template read failure shows a four-second error readout', (
+    tester,
+  ) async {
+    final governance = _Governance(_context());
+    governance.fake.readError = StateError('fixture role read failed');
+    await _show(tester, governance);
+    await tester.tap(_menu(_other));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置角色'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂时无法完成，请稍后重试。'), findsOneWidget);
+    await expectTimedReadout(tester, tone: ActionTone.danger);
   });
 
   for (final (name, make) in <(String, _Governance Function())>[

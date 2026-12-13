@@ -7,6 +7,7 @@ import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_tooltip.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/menu_overlay/tools/menu_tools.dart';
 import 'overlay_settings_help.dart';
 import '../../platform/window/menu_toolbar_preferences.dart';
 import '../../design_system/icons/icon_semantic.dart';
@@ -20,11 +21,18 @@ class MenuToolbarEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.showTitle = true,
+    this.hangarWidgetShown,
+    this.onHangarWidget,
   });
   final MenuToolbarPreferences value;
   final bool showTitle;
   final bool enabled;
   final ValueChanged<MenuToolbarPreferences> onChanged;
+
+  /// D378: the widget bar (top left, under the clock). Null where the menu's
+  /// widgets are not reachable, such as the app settings page.
+  final bool? hangarWidgetShown;
+  final ValueChanged<bool>? onHangarWidget;
   @override
   Widget build(BuildContext context) {
     String text(String key) => AppStrings.of(context).text('menu.toolbar.$key');
@@ -48,6 +56,19 @@ class MenuToolbarEditor extends StatelessWidget {
               changed(v);
             },
     );
+    final knownOrder = value.order.where(menuToolsById.containsKey).toList();
+    void reorder(List<String> order) {
+      var index = 0;
+      onChanged(
+        value.copyWith(
+          order: [
+            for (final id in value.order)
+              if (menuToolsById.containsKey(id)) order[index++] else id,
+          ],
+        ),
+      );
+    }
+
     return Material(
       type: MaterialType.transparency,
       child: Column(
@@ -66,6 +87,11 @@ class MenuToolbarEditor extends StatelessWidget {
                 : (v) => onChanged(value.copyWith(showUnreadBadges: v)),
           ),
           const SizedBox(height: 12),
+          choice('position', value.position, const [
+            'bottom',
+            'top',
+          ], (v) => onChanged(value.copyWith(position: v))),
+          const SizedBox(height: 12),
           choice('density', value.density, const [
             'compact',
             'standard',
@@ -81,17 +107,18 @@ class MenuToolbarEditor extends StatelessWidget {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             buildDefaultDragHandles: false,
-            itemCount: value.order.length,
+            itemCount: knownOrder.length,
             onReorderItem: (from, to) {
               if (!enabled) return;
-              final order = [...value.order];
+              final order = [...knownOrder];
               final id = order.removeAt(from);
               order.insert(to, id);
-              onChanged(value.copyWith(order: order));
+              reorder(order);
             },
             itemBuilder: (context, index) {
-              final id = value.order[index];
-              final title = AppStrings.of(context).text('menu.tools.$id');
+              final id = knownOrder[index];
+              final title = AppStrings.of(context)
+                  .text(menuToolsById[id]!.titleKey);
               return ListTile(
                 key: ValueKey('menu-toolbar-item-$id'),
                 contentPadding: EdgeInsets.zero,
@@ -143,10 +170,10 @@ class MenuToolbarEditor extends StatelessWidget {
                       onActivate: !enabled || index == 0
                           ? null
                           : (_) {
-                              final order = [...value.order];
+                              final order = [...knownOrder];
                               order[index] = order[index - 1];
                               order[index - 1] = id;
-                              onChanged(value.copyWith(order: order));
+                              reorder(order);
                             },
                     ),
                     ReorderableDragStartListener(
@@ -172,9 +199,43 @@ class MenuToolbarEditor extends StatelessWidget {
             kind: StarBridgeActionKind.quiet,
             onActivate: !enabled
                 ? null
-                : (_) => onChanged(const MenuToolbarPreferences()),
+                : (_) {
+                    final reset = const MenuToolbarPreferences();
+                    var index = 0;
+                    onChanged(
+                      reset.copyWith(
+                        position: value.position,
+                        order: [
+                          for (final id in value.order)
+                            if (menuToolsById.containsKey(id))
+                              reset.order[index++]
+                            else
+                              id,
+                          ...reset.order.skip(index),
+                        ],
+                        hidden: value.hidden
+                            .where((id) => !menuToolsById.containsKey(id))
+                            .toList(),
+                      ),
+                    );
+                  },
             child: Text(text('reset')),
           ),
+          if (onHangarWidget != null && hangarWidgetShown != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              text('widgets'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            OverlaySettingsHelp(text('widgetsHint')),
+            StarBridgeSwitch.tile(
+              key: const ValueKey('menu-toolbar-widget-execHangar'),
+              label: AppStrings.of(context).text('execHangar.widgetSettings'),
+              value: hangarWidgetShown!,
+              onChanged: !enabled ? null : onHangarWidget,
+            ),
+          ],
         ],
       ),
     );

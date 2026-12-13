@@ -1,3 +1,5 @@
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
+
 import 'community_image_test_support.dart';
 
 import 'dart:convert';
@@ -9,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_alert_dialog.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -289,18 +292,14 @@ void main() {
       await enter(tester, 'description', 'Unsaved');
       await tester.tap(find.byKey(const Key('profile-close')));
       await settleCommunityImages(tester);
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(
-        find.widgetWithText(TextButton, text(tester, 'continue')),
-      );
+      expect(find.byType(StarBridgeAlertDialog), findsOneWidget);
+      await tester.tap(find.byKey(const Key('profile-leave-stay')));
       await settleCommunityImages(tester);
       expect(find.text('Unsaved'), findsOneWidget);
       expect(port.saves, isEmpty);
       await tester.tap(find.byKey(const Key('profile-close')));
       await settleCommunityImages(tester);
-      await tester.tap(
-        find.widgetWithText(TextButton, text(tester, 'discard')).last,
-      );
+      await tester.tap(find.byKey(const Key('profile-leave-discard')));
       await settleCommunityImages(tester);
       expect(find.byType(CommunityProfileDialog), findsNothing);
       expect(port.saves, isEmpty);
@@ -320,9 +319,13 @@ void main() {
       await tester.tap(publish);
       await settleCommunityImages(tester);
       expect(port.saves, isEmpty);
-      await tester.tap(
-        find.widgetWithText(TextButton, text(tester, 'continue')),
+      final confirm = find.byKey(const Key('profile-confirm-accept'));
+      final button = tester.widget<FilledButton>(confirm);
+      expect(
+        button.style?.backgroundColor?.resolve({}),
+        isNot(tester.element(confirm).tokens.colors.danger),
       );
+      await tester.tap(find.byKey(const Key('profile-confirm-cancel')));
       await settleCommunityImages(tester);
       expect(
         (port.profile['profile'] as Map)['publicShowExternalContacts'],
@@ -341,6 +344,7 @@ void main() {
       await settleCommunityImages(tester);
       port.changes.add(null);
       await settleCommunityImages(tester);
+      expect(find.byType(StarBridgeAlertDialog), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(CommunityProfileDialog), findsNothing);
     },
@@ -397,26 +401,57 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'organization email switch is hidden and saving keeps its stored value',
+    (tester) async {
+      final port = EditorPort();
+      port.profile['profile'] = <String, Object?>{
+        ...Map<String, Object?>.from(port.profile['profile'] as Map),
+        'emailNotificationsEnabled': true,
+      };
+      await open(tester, port);
+      await tab(tester, 'contacts');
+      // D121 甲: not shown anywhere in the editor.
+      expect(
+        find.text(text(tester, 'emailNotificationsEnabled')),
+        findsNothing,
+      );
+      await enter(tester, 'websiteUrl', 'https://example.invalid');
+      await save(tester);
+      expect(port.saves.single, {'websiteUrl': 'https://example.invalid'});
+      expect(
+        (port.profile['profile'] as Map)['emailNotificationsEnabled'],
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('Render real profile form without starting visible client', (
     tester,
   ) async {
     final port = EditorPort();
     await open(tester, port);
+    // Switch labels keep the CJK fallback (checked on a visible switch; the
+    // email switch is hidden, D121 甲).
+    await tab(tester, 'discovery');
+    final switchLabel = tester.widget<Text>(
+      find.text(text(tester, 'recruitingEnabled')),
+    );
+    expect(
+      switchLabel.style?.fontFamilyFallback,
+      contains('Source Han Sans CN'),
+    );
     await tab(tester, 'contacts');
     final boundary = tester.renderObject<RenderRepaintBoundary>(
       find.byKey(const ValueKey('profile-capture')),
     );
-    final notificationLabel = tester.widget<Text>(
-      find.text(text(tester, 'emailNotificationsEnabled')),
-    );
-    expect(
-      notificationLabel.style?.fontFamilyFallback,
-      contains('Source Han Sans CN'),
-    );
     await tester.runAsync(() async {
       final image = await boundary.toImage();
       final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-      final file = File('build/community-profile-ui-review.png');
+      final file = File(
+        "${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build'}/community-profile-ui-review.png",
+      );
       await file.parent.create(recursive: true);
       await file.writeAsBytes(bytes.buffer.asUint8List());
       image.dispose();

@@ -64,7 +64,7 @@ class AudioMotionPort implements NotificationAudioPort {
   }
 
   @override
-  Future<String> preview() async {
+  Future<String> preview([String cueId = 'notify.soft']) async {
     previews++;
     return 'played';
   }

@@ -16,6 +16,7 @@ import '../friends/social_layout_test.dart' show app, size, loadFonts;
 class AudioFake implements NotificationAudioPort {
   AudioPreferences value = const AudioPreferences(0, false, .65, true);
   int plays = 0, stops = 0, writes = 0;
+  final cues = <String>[];
   bool fail = false;
   Completer<AudioPreferences>? delayed;
   Completer<String>? delayedPreview;
@@ -41,8 +42,9 @@ class AudioFake implements NotificationAudioPort {
   }
 
   @override
-  Future<String> preview() async {
+  Future<String> preview([String cueId = 'notify.soft']) async {
     plays++;
+    cues.add(cueId);
     return delayedPreview == null ? 'played' : delayedPreview!.future;
   }
 
@@ -54,6 +56,42 @@ class AudioFake implements NotificationAudioPort {
 
 void main() {
   setUpAll(loadFonts);
+  // D396: invitations and messages have their own sounds, each previewed
+  // on its own; the ordinary preview stays notify.soft.
+  testWidgets('invite and message sounds preview separately', (tester) async {
+    size(tester, const Size(1200, 1100));
+    final port = AudioFake()
+      ..value = const AudioPreferences(0, true, .65, true);
+    final audio = NotificationAudioController(port);
+    final settings = createNotificationSettingsModule(
+      HostUnavailableNotificationSettingsAdapter(),
+    );
+    await settings.initialize();
+    await tester.pumpWidget(
+      app(NotificationSettingsPage(module: settings, audio: audio)),
+    );
+    await tester.pumpAndSettle();
+    for (final key in [
+      'audio-preview',
+      'audio-preview-invite',
+      'audio-preview-message',
+    ]) {
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+    expect(port.cues, [
+      notificationSoftCue,
+      notificationInviteCue,
+      notificationMessageCue,
+    ]);
+    expect(find.text('试听邀请音'), findsOneWidget);
+    expect(find.text('试听消息音'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    audio.dispose();
+  });
   test('a late preview reply cannot undo stopping on page exit', () async {
     final port = AudioFake();
     final audio = NotificationAudioController(port);
@@ -190,9 +228,12 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(NotificationAudioPanel), findsOneWidget);
+        // Outlined like the page's other "try it" buttons (D333).
         expect(
           tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, '试听普通通知'))
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, '试听普通通知'),
+              )
               .onPressed,
           isNull,
         );

@@ -10,18 +10,13 @@ FeatureDescriptor? tradeReminderDestination(
   String destination,
   DesktopNotificationTarget? target,
 ) {
-  if (destination != 'trade' &&
-      destination != 'tradeChat' &&
-      destination != 'myTrades') {
+  if (destination != 'trade' && destination != 'myTrades') {
     return null;
   }
-  final feature = features.byRoute(
-    destination == 'tradeChat' ? '/messages' : '/marketplace',
-  );
+  final feature = features.byRoute('/marketplace');
   final ref = target?.ref;
   feature.openSection?.call(switch (destination) {
-    'trade' || 'tradeChat' when ref != null => 'trade:$ref',
-    'tradeChat' => 'trade',
+    'trade' when ref != null => 'trade:$ref',
     _ => 'trades',
   });
   return feature;

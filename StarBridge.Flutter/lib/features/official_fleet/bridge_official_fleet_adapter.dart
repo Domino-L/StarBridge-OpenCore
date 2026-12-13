@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../communities/menu_directory_failure_policy.dart';
+
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import 'official_fleet_bridge_values.dart' as wire;
@@ -13,11 +15,14 @@ final class BridgeOfficialFleetAdapter
         OfficialFleetPort,
         OfficialFleetProfilePort,
         OfficialFleetWebsitePort {
-  BridgeOfficialFleetAdapter(this._session) {
+  BridgeOfficialFleetAdapter(this._session, {this.captureMenuReadScope}) {
     _subscription = _session.events.listen(_onEvent);
   }
 
   final BridgeClientSession _session;
+  final bool Function() Function()? captureMenuReadScope;
+  bool menuReadNeedsRetry = false;
+  BridgeClientSession get activitySession => _session;
   final StreamController<void> _invalidations =
       StreamController<void>.broadcast();
   late final StreamSubscription<BridgeEnvelope> _subscription;
@@ -99,7 +104,13 @@ final class BridgeOfficialFleetAdapter
   @override
   Future<OfficialFleetSnapshot> read() async {
     final epoch = _rootEpoch;
+    final current = captureMenuReadScope?.call();
+    var accountRead = true;
+    menuReadNeedsRetry = false;
     try {
+      if (current?.call() == false) {
+        throw const BridgeCancelledException('officialFleet.getIdentity');
+      }
       final account = await _ownedRequest(
         _rootOperations,
         'account.getCurrent',
@@ -112,8 +123,11 @@ final class BridgeOfficialFleetAdapter
         return const OfficialFleetSnapshot.signedOut();
       }
       if (accountState == 'credentialTemporarilyUnavailable') {
-        return const OfficialFleetSnapshot.unavailable(
+        menuReadNeedsRetry =
+            !_closed && epoch == _rootEpoch && current?.call() == true;
+        return OfficialFleetSnapshot.unavailable(
           failureKey: 'officialFleet.error.scmUnavailable',
+          transientFailure: menuReadNeedsRetry,
         );
       }
       if (accountState != 'signedIn' || account.accountContext == null) {
@@ -122,9 +136,10 @@ final class BridgeOfficialFleetAdapter
         );
       }
 
-      if (_closed || epoch != _rootEpoch) {
+      if (_closed || epoch != _rootEpoch || current?.call() == false) {
         throw const BridgeCancelledException('officialFleet.getIdentity');
       }
+      accountRead = false;
       final response = await _ownedRequest(
         _rootOperations,
         supportsDeferredProfile
@@ -133,14 +148,28 @@ final class BridgeOfficialFleetAdapter
         payload: const {'schemaVersion': 1},
         accountContext: account.accountContext,
       );
-      if (_closed || epoch != _rootEpoch) {
+      if (_closed || epoch != _rootEpoch || current?.call() == false) {
         throw const BridgeCancelledException('officialFleet.getIdentity');
       }
       return _parseSnapshot(response.payload);
     } on Object catch (error) {
+      // A read cut short only because the menu page was hidden must run
+      // again once it is shown; the retry helper keeps no timer while hidden.
+      final staleMenuScope =
+          current != null && !_closed && epoch == _rootEpoch && !current();
+      menuReadNeedsRetry =
+          staleMenuScope ||
+          !_closed &&
+              epoch == _rootEpoch &&
+              current?.call() == true &&
+              (MenuDirectoryFailurePolicy.retries(
+                    error,
+                    accountRead: accountRead,
+                  ) ||
+                  fleetReadIsTransient(error));
       return OfficialFleetSnapshot.unavailable(
         failureKey: fleetReadFailureKey(error),
-        transientFailure: fleetReadIsTransient(error),
+        transientFailure: fleetReadIsTransient(error) || menuReadNeedsRetry,
         discardContext: fleetReadLosesContext(error),
       );
     }

@@ -28,9 +28,17 @@ public sealed partial class NativeInformationOverlayRuntime : ILocalGameOverlayE
         bool visible, string language, OverlayLocalEventDeliveryGate delivery,
         Action<OverlayEventNotificationTypes, string, string, bool, bool, Func<bool>?, bool> queue)
     {
-        var category = ActivityNotificationType(notice.Type);
+        var category = ActivityNotificationType(notice.Type, deviceLocal: true);
         if (!visible || !notice.IsCurrent() || !settings.ShowEventNotifications || category == 0 ||
             !settings.EventNotificationTypes.HasFlag(category)) return false;
+        if (category == OverlayEventNotificationTypes.Contracts)
+        {
+            if (!settings.ContractEventTypes.HasFlag(ContractNotificationType(notice.Type)) ||
+                notice.Copy is null || !delivery.TryAcceptLocal(notice.Id)) return false;
+            var copy = notice.Copy(language);
+            queue(category, copy.Title, copy.Detail, false, false, notice.IsCurrent, true);
+            return true;
+        }
         var zh = language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         var traditional = language is "zh-TW" or "zh-Hant" or "zh-HK";
         var words = ActivityCopy(notice.Type);

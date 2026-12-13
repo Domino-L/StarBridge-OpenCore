@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/appearance/shell_frame_snow.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
 import 'package:starbridge_flutter/app/feature_registry.dart';
 import 'package:starbridge_flutter/design_system/appearance/appearance_scope.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
+import 'package:starbridge_flutter/design_system/appearance/shell_frame_backdrop.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
 import 'package:starbridge_flutter/design_system/brand/brand_lockup.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
@@ -54,11 +57,20 @@ final _chrome = find.byKey(const Key('surface-print-chrome'));
 final _ground = find.byKey(const Key('surface-print-ground'));
 
 void main() {
-  testWidgets('圣诞期间：三处印花、主色暖金、图标换成 xmas', (tester) async {
-    final (chrome, preferences) = await _pump(tester, DateTime(2026, 12, 25));
-    expect(_navigation, findsOneWidget);
-    expect(_chrome, findsOneWidget);
-    expect(_ground, findsOneWidget);
+  testWidgets('本地时间 12-31 23:59：三处印花、主色暖金、图标换成 xmas', (tester) async {
+    final (chrome, preferences) = await _pump(
+      tester,
+      DateTime(2026, 12, 31, 23, 59),
+    );
+    // 圣诞自 BG17 起：整幅雪花外框替代侧栏/顶栏印花。
+    expect(_navigation, findsNothing);
+    expect(_chrome, findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is ShellFrameSnowPainter,
+      ),
+      findsOneWidget,
+    );
     expect(chrome.commands, contains('setIconVariant:xmas'));
     final theme = Theme.of(tester.element(find.byType(Scaffold).first));
     expect(theme.colorScheme.primary, HolidayXmasPalette.accentDark);
@@ -66,9 +78,12 @@ void main() {
     // 关掉开关：立刻改回。
     await preferences.setHolidayAppearance(false);
     await tester.pumpAndSettle();
-    expect(_navigation, findsNothing);
-    expect(_chrome, findsNothing);
-    expect(_ground, findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is ShellFrameSnowPainter,
+      ),
+      findsNothing,
+    );
     expect(chrome.commands.last, 'setIconVariant:default');
     final plain = Theme.of(tester.element(find.byType(Scaffold).first));
     expect(plain.colorScheme.primary, isNot(HolidayXmasPalette.accentDark));
@@ -79,17 +94,19 @@ void main() {
 
   testWidgets('万圣节期间：左上角星标换了，交易页留在平时的主色', (tester) async {
     final (_, preferences) = await _pump(tester, DateTime(2026, 10, 31));
-    String mark() => (tester
-            .widget<Image>(
-              find
-                  .descendant(
-                    of: find.byType(BrandLockup),
-                    matching: find.byType(Image),
-                  )
-                  .first,
-            )
-            .image as AssetImage)
-        .assetName;
+    String mark() =>
+        (tester
+                    .widget<Image>(
+                      find
+                          .descendant(
+                            of: find.byType(BrandLockup),
+                            matching: find.byType(Image),
+                          )
+                          .first,
+                    )
+                    .image
+                as AssetImage)
+            .assetName;
     expect(mark(), halloweenHolidayTheme.mark.smallDarkSurface);
     final context = tester.element(find.byType(Scaffold).first);
     expect(context.tokens.colors.accent, HolidayHalloweenPalette.accentDark);
@@ -116,12 +133,40 @@ void main() {
   });
 
   testWidgets('不在节日里：没有印花，图标是默认', (tester) async {
-    // 11-02：万圣节（10-24 到 11-01）刚过，圣诞（12-18 起）还没到。
+    // 11-02：万圣节（10-24 到 11-01）刚过，圣诞（本地时间 12-11 起）还没到。
     final (chrome, _) = await _pump(tester, DateTime(2026, 11, 2));
     expect(_navigation, findsNothing);
     expect(_chrome, findsNothing);
     expect(_ground, findsNothing);
     expect(chrome.commands, isEmpty);
+    expect(find.byType(ShellFrameBackdropLayer), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final (label, instant, active) in [
+    ('01-01 00:00', DateTime(2027, 1, 1, 0), true),
+    ('01-03 23:59', DateTime(2027, 1, 3, 23, 59), true),
+    ('01-04 00:00', DateTime(2027, 1, 4, 0), false),
+  ]) {
+    testWidgets('本地时间 $label：元旦外观随日期生效', (tester) async {
+      final (chrome, _) = await _pump(tester, instant);
+      final expected = active ? findsOneWidget : findsNothing;
+      expect(_navigation, findsNothing);
+      expect(_chrome, findsNothing);
+      expect(find.byType(ShellFrameBackdropLayer), expected);
+      expect(_ground, expected);
+      expect(
+        chrome.commands,
+        active ? contains('setIconVariant:newyear') : isEmpty,
+      );
+      final theme = Theme.of(tester.element(find.byType(Scaffold).first));
+      expect(
+        theme.colorScheme.primary,
+        active
+            ? newyearHolidayTheme.dark.accent
+            : FutureRestraintStyle.resolve(AppearanceMode.dark).colors.accent,
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using StarBridge.HostRuntime.Communities;
 using StarBridge.HostRuntime.Hangar;
+using StarBridge.HostRuntime.Privacy;
 using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Account;
@@ -65,13 +66,23 @@ internal sealed partial class ScmAccountBridgeHost
                 _ = RequireSession(context);
                 RequireSameRelaySession(RequireRelaySession(context), session);
             }
+            var cachedOnly = action == "open" && payload.TryGetProperty("inventoryEditRef", out _);
+            // R1 P1: "refresh" on an open editor re-reads only the hangar snapshot. It never repeats the
+            // sharing read, whose membership reconciliation can persist on the relay.
+            var refreshInventory = cachedOnly && payload.TryGetProperty("inventoryRefresh", out var forced) &&
+                forced.ValueKind == JsonValueKind.True;
             LocalHangarSnapshot Local()
             {
                 Current();
                 var source = _sharingHangarSource ?? throw new LocalHangarStoreException("hangar.unavailable", "Local inventory unavailable.");
-                var result = source(context); Current(); return result;
+                var result = source(context);
+                Current(); return result;
             }
             Current();
+            if (cachedOnly && !refreshInventory) return client.RecheckOfficialInventory(payload, scope, Current, Local);
+            // Plan 乙: Japan sees this computer's local IDs, as in 0.7.3, so the local inventory is always ready to
+            // compare and publish; the ship key only syncs the catalog-image-only list on Hong Kong.
+            const bool inventoryReady = true;
             entryCode = "relay-send-failed";
             if (action == "page")
             {
@@ -80,7 +91,11 @@ internal sealed partial class ScmAccountBridgeHost
             }
             var response = await SendRelayRequestAsync<object>(session, async (active, ct) =>
             {
+                PositivePublicationSend Guard(Action current) =>
+                    (send, sendToken) => SendWithSharingConsentAsync(context, generation, current, send, sendToken);
+
                 entryCode = "reached-client";
+                if (refreshInventory) return await client.RefreshOfficialInventoryAsync(active.AccessToken, payload, scope, Current, Local, ct);
                 if (images && action == "clearImages") return await client.ClearOfficialHangarImagesAsync(active.AccessToken, payload, scope, Current, ct);
                 if (images && action == "save")
                 {
@@ -98,11 +113,18 @@ internal sealed partial class ScmAccountBridgeHost
                         Current(); var read = _sharingHangarImages ?? throw new LocalHangarStoreException("hangar.unavailable", "Local images unavailable.");
                         var result = read(context, revision, id); Current(); return result;
                     }
-                    return await client.SaveOfficialHangarImageDraftAsync(active.AccessToken, payload, scope, Current, Local, Owner, ReadImage, ct);
+                    var saved = await client.SaveOfficialHangarImageDraftAsync(active.AccessToken, payload, scope, Current, Local, Owner, ReadImage, ct, Guard);
+                    await RefreshOfficialInventoryAfterSaveAsync(client, saved, active.AccessToken, scope, payload, Current, Local, ct);
+                    return saved;
                 }
-                return action == "save" ? await client.SaveOfficialHangarSharingAsync(active.AccessToken, payload, scope, Current, Local, ct)
-                    : images ? await client.ReadOfficialHangarImageDraftAsync(active.AccessToken, payload, scope, Current, Local, ct)
-                    : await client.ReadOfficialHangarSharingAsync(active.AccessToken, payload, scope, Current, Local, ct);
+                if (action == "save")
+                {
+                    var saved = await client.SaveOfficialHangarSharingAsync(active.AccessToken, payload, scope, Current, Local, ct, Guard);
+                    await RefreshOfficialInventoryAfterSaveAsync(client, saved, active.AccessToken, scope, payload, Current, Local, ct);
+                    return saved;
+                }
+                return await client.ReadOfficialHangarSharingAsync(active.AccessToken, payload, scope, Current, Local, ct,
+                    negotiateImages: images, inventoryReady: inventoryReady);
             }, token);
             Current();
             CommitSharingSession(session, response.ActiveSession);
@@ -114,5 +136,18 @@ internal sealed partial class ScmAccountBridgeHost
             RecordOfficialDiagnostic("official-hangar-entry", entryCode, null,
                 (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
+    }
+
+    internal static async Task RefreshOfficialInventoryAfterSaveAsync(CommunityClient client, CommunityCommand saved,
+        string bearer, string scope, JsonElement payload, Action current, Func<LocalHangarSnapshot> local, CancellationToken token)
+    {
+        if (saved.Status != "accepted") return;
+        client.InvalidateOfficialInventory(scope);
+        if (!payload.TryGetProperty("strategy", out var strategy) || strategy.GetString() != "organizationPool") return;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(2));
+        try { await client.ReadOfficialInventoryStatusAsync(bearer, scope, local(), true, current, budget.Token); }
+        catch (Exception error) when (error is LocalHangarStoreException or IOException or UnauthorizedAccessException
+            or OperationCanceledException or BridgeStaleGenerationException or AccountBridgeHostException) { }
     }
 }

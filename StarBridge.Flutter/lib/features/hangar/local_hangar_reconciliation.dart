@@ -12,11 +12,16 @@ class LocalHangarRemovalGroup {
   final List<String> shipIds;
 }
 
+typedef LocalHangarRemovalPreview = ({
+  List<LocalHangarRemovalGroup> groups,
+  bool? movesToFormer,
+});
+
 /// Optional Host capability. The verified scan stays in Host; only the user's
 /// selected local IDs cross the bridge. No client-supplied replacement ships.
 abstract interface class LocalHangarReconciliationPort {
   bool get reconciliationAvailable;
-  Future<List<LocalHangarRemovalGroup>> previewRemovals(
+  Future<LocalHangarRemovalPreview> previewRemovals(
     String operationId,
     int expectedRevision,
   );

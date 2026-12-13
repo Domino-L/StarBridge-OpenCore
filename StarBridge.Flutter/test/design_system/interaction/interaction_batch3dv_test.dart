@@ -57,6 +57,7 @@ class EventMotionBridge {
   List<BridgeEnvelope> get saves => named('eventSharing.save');
   List<BridgeEnvelope> get directories => named('privacy.communityTargets');
   Map<String, Object?> snapshot({BridgeEnvelope? save}) => {
+    'widening': 'available',
     'state': 'inactive',
     'snapshot': {
       'schemaVersion': 1,
@@ -365,9 +366,11 @@ void main() {
                   'operationId',
                   'publicationEnabled',
                   'settings',
+                  'basisRevision',
                 ]),
               );
               expect(request.payload['expectedRevision'], 1);
+              expect(request.payload['basisRevision'], 1);
               expect(
                 request.payload['operationId'],
                 matches(RegExp(r'^[0-9a-f]{32}$')),

@@ -48,15 +48,31 @@ internal static class CommunityLogoBridgeTests
         var avatarInvalid = await bridge.DispatchAsync(Request("account.pickAvatar", new { schemaVersion = 1, path = "never-read.png" }));
         Require(avatarInvalid.Response.Error is not null, "Avatar cannot supply an arbitrary native path");
         Require((await bridge.DispatchAsync(Request("account.clearAvatarDraft"))).Response.Status == "ok", "Avatar draft can be cleared");
+        // Logos and avatars keep the small PNG preview; only wide images take the 2048 px JPEG.
+        foreach (var name in new[] { "communities.pickLogo", "account.pickAvatar" })
+        {
+            foreach (var preview in new[] { "data:image/jpeg;base64,AQ==",
+                "data:image/png;base64," + new string('A', 700000 - 21) })
+            {
+                picker.Preview = preview;
+                Require((await bridge.DispatchAsync(Request(name))).Response.Error?.Code == "communities.invalidImage",
+                    $"{name} rejects a JPEG or over-700000 preview");
+            }
+            picker.Preview = "data:image/png;base64," + new string('A', 700000 - 22);
+            Require((await bridge.DispatchAsync(Request(name))).Response.Payload.GetProperty("status").GetString() == "selected",
+                $"{name} accepts a PNG preview at exactly 700000");
+            picker.Preview = "data:image/png;base64,AQ==";
+        }
     }
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
     private sealed class Picker : ICommunityLogoPicker
     {
         internal int Picks, Crops, Clears;
         internal bool Cancel;
+        internal string Preview = "data:image/png;base64,AQ==";
         internal TaskCompletionSource<CommunityLogoSource?>? Pending;
         public Task<CommunityLogoSource?> PickAsync(CancellationToken token)
-        { Picks++; return Pending?.Task ?? Task.FromResult(Cancel ? null : new CommunityLogoSource(new string('a', 32), "data:image/png;base64,AQ==", 512, 512)); }
+        { Picks++; return Pending?.Task ?? Task.FromResult(Cancel ? null : new CommunityLogoSource(new string('a', 32), Preview, 512, 512)); }
         public string Crop(string sourceRef, double x, double y, double size) { Crops++; return "data:image/png;base64,AQ=="; }
         public void Clear() => Clears++;
         public void Dispose() { }

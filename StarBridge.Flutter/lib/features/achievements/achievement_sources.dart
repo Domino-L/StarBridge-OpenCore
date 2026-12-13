@@ -22,6 +22,7 @@ AchievementCollection combineAchievementSources(
     progress: bridge.progress == null && scm.progress == null
         ? null
         : {...?bridge.progress, ...?scm.progress},
+    rarityState: bridge.rarityState,
     percentages: bridge.percentages,
     tiers: bridge.tiers,
     contractRecords: bridge.contractRecords,

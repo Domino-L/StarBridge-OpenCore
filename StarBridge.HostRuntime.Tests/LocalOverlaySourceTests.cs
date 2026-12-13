@@ -1,7 +1,11 @@
 using System.IO;
 using System.Security.Cryptography;
 using StarBridge.Core.Overlay;
+using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Onboarding;
+using StarBridge.HostRuntime.Privacy;
+using StarBridge.HostRuntime.Settings;
+using StarBridge.NativeBridge;
 using StarBridge.HostRuntime.Overlay;
 using StarBridge.HostRuntime.Presence;
 
@@ -22,7 +26,56 @@ internal static class LocalOverlaySourceTests
         }) { test.Test(); Console.WriteLine("PASS local overlay source: " + test.Name); }
         await Retirement();
         Console.WriteLine("PASS local overlay source: retirement drains actual capture and retained-frame reads");
+        await OverlayAccountChangeAndPresence();
+        await OnlineAfterRetirement();
+        Console.WriteLine("PASS local overlay source: confirmed online restores account sources after local retirement");
     }
+    private static async Task OverlayAccountChangeAndPresence()
+    {
+        using var f = new Fixture();
+        var host = new LocalAccountTestHost();
+        var modes = new PresenceVisibilityStore(f.Root);
+        using var runtime = new AccountBridgeRuntime(host, privacy: new LocalPrivacyStore(f.Root), visibility: modes);
+        await using var binding = new NativeAccountRuntimeBinding(runtime);
+        var first = binding.CaptureOverlayScope();
+        Check(first.Read(owner => owner.OverlayAccount?.Subject, null) == "owner-1", "Read original owner data.");
+        var interrupted = first.Read(owner =>
+        {
+            var value = owner.OverlayAccount?.Subject;
+            host.Switch();
+            return value;
+        }, null);
+        var second = binding.CaptureOverlayScope();
+        Check(interrupted is null && !first.IsCurrent && first.Read(_ => true, false) == false &&
+            second.Read(owner => owner.OverlayAccount?.Subject, null) == "owner-2",
+            "A switch during an actual owner read discards the value and the next capture reads the new owner.");
+        Console.WriteLine("PASS local overlay source: account switch during read discards the previous account result");
+
+        var notices = new List<bool>();
+        binding.OverlaySourceChanged += () => notices.Add(binding.CaptureOverlayScope().AllowsOnline);
+        async Task Set(string mode)
+        {
+            var result = await binding.DispatchAsync(BridgeEnvelope.Request("presence.set", Guid.NewGuid().ToString("N"),
+                host.Generation, new { schemaVersion = 1, expectedRevision = modes.Read().Revision, mode }, host.CurrentContext));
+            Check(result.Response.Status == BridgeResponseStatuses.Ok &&
+                result.Response.Payload.GetProperty("state").GetString() == "ready", "The current account confirmed its presence mode.");
+        }
+        await Set("invisible");
+        var hidden = binding.CaptureOverlayScope();
+        Check(!second.IsCurrent && !hidden.AllowsOnline && hidden.ReadPointsOwnership() is null &&
+            hidden.Read(_ => throw new InvalidOperationException("An invisible account reached an online reader."), "isolated") == "isolated",
+            "Invisible mode invalidates existing frames and does not read the online owner.");
+        await Set("online");
+        Check(!hidden.IsCurrent && binding.CaptureOverlayScope().Read(owner => owner.OverlayAccount?.Subject, null) == "owner-2" &&
+            notices.SequenceEqual([false, true]) && host.NetworkCalls == 0,
+            "Leaving invisible state refreshes and restores reads for exactly the same current account.");
+        await Set("invisible");
+        host.Switch();
+        Check(binding.CaptureOverlayScope().Read(owner => owner.OverlayAccount?.Subject, null) == "owner-3",
+            "A different account does not inherit confirmed invisibility from the old account.");
+        Console.WriteLine("PASS local overlay source: confirmed invisible isolates reads and leaving it refreshes the current user");
+    }
+
     private static void Modes()
     {
         using var f = new Fixture(); f.Mode = (false, 2);
@@ -37,8 +90,8 @@ internal static class LocalOverlaySourceTests
     {
         using var first = new Fixture(); using var second = new Fixture();
         first.Enable(); second.Enable();
-        LocalOverlaySourceRuntime? selected = first.Source;
-        var binding = new LocalOverlaySourceBinding(() => selected);
+        Fixture? selected = first;
+        var binding = new LocalOverlaySourceBinding(() => selected?.Source, () => selected?.Mode ?? (false, -1));
         var firstFrame = binding.Capture()!;
         var modules = firstFrame.ReadModules(Workspace()).Frame!;
         Check(firstFrame.Read().State == "ready", "Binding retains actual local parser facts.");
@@ -46,7 +99,7 @@ internal static class LocalOverlaySourceTests
         Check(binding.Capture()?.Read().State == "unavailable" && firstFrame.Read().State == "unavailable" &&
             modules.ReadModules(Start).Values.All(c => !c.Source.Available),
             "Recovery gap invalidates both retained frames, without selecting account sources.");
-        selected = second.Source;
+        selected = second;
         var secondFrame = binding.Capture()!;
         Check(secondFrame.Read().State == "ready" && firstFrame.Read().State == "unavailable" &&
             secondFrame.ReadModules(Workspace()).Frame!.OwnerKey != modules.OwnerKey,
@@ -59,11 +112,13 @@ internal static class LocalOverlaySourceTests
     private static void ReplacementDuringCapture()
     {
         using var first = new Fixture(); using var second = new Fixture();
-        LocalOverlaySourceRuntime? selected = first.Source;
+        Fixture selected = first;
         var fail = false;
-        var binding = new LocalOverlaySourceBinding(() => fail ? throw new InvalidOperationException("synthetic") : selected);
+        var binding = new LocalOverlaySourceBinding(
+            () => fail ? throw new InvalidOperationException("synthetic") : selected.Source,
+            () => selected.ReadMode());
         first.Mode = (false, 2);
-        first.SourceModeHook = () => selected = second.Source;
+        first.SourceModeHook = () => selected = second;
         Check(binding.Capture()?.Read().State == "unavailable", "Old owner's null cannot authorize account fallback after replacement.");
         second.Enable(); var frame = binding.Capture()!;
         Check(frame.Read().State == "ready", "Replacement obtains fresh facts.");
@@ -163,6 +218,26 @@ internal static class LocalOverlaySourceTests
             finally { release.TrySetResult(); await reading.WaitAsync(TimeSpan.FromSeconds(5)); f.SourceModeHook = null; }
         }
     }
+
+    private static async Task OnlineAfterRetirement()
+    {
+        using var f = new Fixture();
+        f.Enable();
+        var binding = new LocalOverlaySourceBinding(() => f.Source, f.ReadMode);
+        var local = binding.Capture();
+        Check(local?.Read().State == "ready", "Local mode uses the actual local frame.");
+
+        f.Mode = (false, -1);
+        await f.Source.RetireAsync();
+        Check(binding.Capture()?.Read().State == "unavailable", "A retired reader cannot enable account sources during a pending switch.");
+
+        f.Mode = (false, 2);
+        Check(binding.Capture() is null, "Confirmed online mode restores account sources independently of the retired reader.");
+        Check(local?.Read().State == "unavailable", "Online mode does not revive retained local data.");
+
+        f.Mode = (true, 3);
+        Check(binding.Capture()?.Read().State == "unavailable", "Returning to local mode closes account access until the local source is rebuilt.");
+    }
     internal static InformationOverlayRuntimeWorkspace Workspace(OverlayPresetSources? sources = null) =>
         new(1, OverlayDisplaySettings.Default with { ShowSquads = true, ShowMembers = true, ShowChat = true }, [], "Alt+O", false,
             GameLogSessionSnapshot.Empty, "en", sources ?? new(OverlaySourceBinding.Automatic), SourcePresetsEnabled: true);
@@ -181,12 +256,18 @@ internal static class LocalOverlaySourceTests
         internal LocalGameLogRuntime Game { get; }
         internal LocalOverlaySourceRuntime Source { get; }
         internal string Key => Identities.Read().SelectedSourceKey!;
+        internal (bool Active, long Generation) ReadMode()
+        {
+            var mode = Mode;
+            SourceModeHook?.Invoke();
+            return mode;
+        }
         internal Fixture()
         {
             Log = Path.Combine(Root, "install", "LIVE", "Game.log"); Directory.CreateDirectory(Path.GetDirectoryName(Log)!);
             Identities = new(Path.Combine(Root, "device"), Clock); Evidence = new(Identities, () => Process, Clock);
             Game = new(Identities, () => Mode, () => Process, Clock);
-            Source = new(Identities, Game, () => { var mode = Mode; SourceModeHook?.Invoke(); return mode; }, Clock);
+            Source = new(Identities, Game, ReadMode, Clock);
             Write(at: Start.AddMinutes(-1)); var candidate = Evidence.Select(Identities.Read().Revision, Log, "LIVE");
             Evidence.Confirm(candidate.SourceKey!, candidate.EvidenceKey!);
             Process = new("running", Log, Start, "synthetic-local-overlay-session"); Write();

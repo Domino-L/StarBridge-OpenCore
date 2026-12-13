@@ -101,7 +101,13 @@ Future<void> fire(WidgetTester t, String input, Finder target) async {
       expect(rowFocus.canRequestFocus, isTrue);
       rowFocus.requestFocus();
     } else {
-      Focus.of(t.element(anchor)).requestFocus();
+      // A hover hint's own Focus never takes focus (canRequestFocus: false);
+      // keyboard focus lands on the nearest control that can.
+      var node = Focus.of(t.element(anchor));
+      while (!node.canRequestFocus && node.parent != null) {
+        node = node.parent!;
+      }
+      node.requestFocus();
     }
     await t.pump();
     if (rowFocus != null) {

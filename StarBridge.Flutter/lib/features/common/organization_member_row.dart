@@ -1,13 +1,19 @@
-import 'dart:typed_data';
+import 'package:flutter/services.dart';
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../platform/window/native_viewport_visibility.dart';
+import '../../design_system/interaction/starbridge_menu_anchor.dart';
+import '../../design_system/interaction/starbridge_context_region.dart';
 import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'last_online_days.dart';
 import 'organization_holo.dart';
 import 'organization_member_copy.dart';
 import 'organization_member_runtime_cells.dart';
+import 'organization_presence_flash.dart';
 import 'user_avatar_menu.dart';
 export 'organization_member_runtime_cells.dart';
 
@@ -47,10 +53,22 @@ class OrganizationMemberEntry {
     this.presence = OrganizationMemberPresence.unknown,
     this.lastOnlineDays,
     this.runtime = const MemberRuntimeCells.empty(),
+    this.runtimeUnavailable = false,
+    this.presenceLabel,
     this.actions,
+    this.contextEntries = const [],
+    this.contextLabel = '',
   });
   final String reference, role;
+
+  /// The row's right-click menu (context menu step 3); empty = none.
+  final List<StarBridgeMenuEntry> contextEntries;
+
+  /// Screen-reader name of that menu, e.g. "成员操作".
+  final String contextLabel;
   final MemberRuntimeCells runtime;
+  final bool runtimeUnavailable;
+  final String? presenceLabel;
   String get server => runtime.server.text;
   String get ship => runtime.ship.text;
   String get location => runtime.location.text;
@@ -79,10 +97,24 @@ class OrganizationMemberRow extends StatelessWidget {
     final tokens = context.tokens;
     final holo = OrganizationHolo.of(context);
     final presence = _visiblePresence(entry.presence);
+    // 0.7.4 TODO 42: the board's signal for this row, when it really changed.
+    final signal = OrganizationPresenceFlashScope.of(context, entry.reference);
+    // Keyed by member: a row reused for another member (a custom row without
+    // a key, reordered) starts fresh instead of replaying that member's last
+    // signal (R1 P1-1).
+    Key motionKey(String part) =>
+        ValueKey<(String, String)>((entry.reference, part));
+    Widget rolling(String column, Widget child) => OrganizationRollingCell(
+      key: motionKey(column),
+      signal: signal,
+      child: child,
+    );
     final notInGame = MemberRuntimeCell.placeholder(
       memberBoardText(context, 'notInGame'),
     );
-    final runtime = presence == OrganizationMemberPresence.inGame
+    final runtime = entry.runtimeUnavailable
+        ? const MemberRuntimeCells.empty()
+        : presence == OrganizationMemberPresence.inGame
         ? entry.runtime
         : MemberRuntimeCells(
             server: notInGame,
@@ -95,13 +127,17 @@ class OrganizationMemberRow extends StatelessWidget {
         label: entry.role,
         color: entry.roleColor,
       ),
-      'presence': OrganizationMemberStatus(
-        presence: presence,
-        lastOnlineDays: entry.lastOnlineDays,
+      'presence': rolling(
+        'presence',
+        OrganizationMemberStatus(
+          presence: presence,
+          lastOnlineDays: entry.lastOnlineDays,
+          label: entry.presenceLabel,
+        ),
       ),
-      'server': Text(runtime.server.text),
-      'ship': Text(runtime.ship.text),
-      'location': Text(runtime.location.text),
+      'server': rolling('server', Text(runtime.server.text)),
+      'ship': rolling('ship', Text(runtime.ship.text)),
+      'location': rolling('location', Text(runtime.location.text)),
     };
     final row = Container(
       decoration: holo
@@ -127,6 +163,18 @@ class OrganizationMemberRow extends StatelessWidget {
               bottom: holo ? 14 : 8,
               width: holo ? 3 : tokens.space.xxs,
               child: ColoredBox(color: _presenceColor(context, presence)),
+            ),
+          // Above the background, below the content; never takes hits.
+          if (columns.presence)
+            Positioned.fill(
+              child: OrganizationPresenceFlash(
+                key: motionKey('flash'),
+                signal: signal,
+                color: _presenceColor(context, presence),
+                barStart: holo ? 4 : 0,
+                barTop: holo ? 14 : 8,
+                barBottom: holo ? 14 : 8,
+              ),
             ),
           Padding(
             padding: holo
@@ -204,7 +252,27 @@ class OrganizationMemberRow extends StatelessWidget {
         ],
       ),
     );
-    return holo ? _HoloHover(child: row) : row;
+    final shown = holo ? _HoloHover(child: row) : row;
+    if (entry.contextEntries.isEmpty) return shown;
+    return NativeViewportMenu(
+      builder: (leaseOpen, leaseClose) => StarBridgeMenuAnchor(
+        contextMenu: true,
+        closeOnWindowDeactivate: true,
+        // The avatar button and "⋯" stay their own screen-reader nodes.
+        mergeContextSemantics: false,
+        semanticLabel: entry.contextLabel,
+        entries: entry.contextEntries,
+        onOpen: leaseOpen,
+        onClose: leaseClose,
+        builder: (context, controller, focus, toggle) =>
+            StarBridgeContextRegion(
+              focusNode: focus,
+              toggle: toggle,
+              childOwnsFocus: true,
+              child: StarBridgeContextFocus(focusNode: focus, child: shown),
+            ),
+      ),
+    );
   }
 }
 
@@ -248,6 +316,12 @@ OrganizationMemberPresence _visiblePresence(OrganizationMemberPresence value) =>
     value == OrganizationMemberPresence.unknown
     ? OrganizationMemberPresence.offline
     : value;
+
+/// The state a row shows: unknown (and invisible, which arrives as offline)
+/// looks offline. Used by the board to compare rows (0.7.4 TODO 42).
+OrganizationMemberPresence organizationVisiblePresence(
+  OrganizationMemberPresence value,
+) => _visiblePresence(value);
 
 Color _presenceColor(
   BuildContext context,
@@ -437,25 +511,30 @@ class OrganizationMemberStatus extends StatelessWidget {
   const OrganizationMemberStatus({
     required this.presence,
     this.lastOnlineDays,
+    this.label,
     super.key,
   });
   final OrganizationMemberPresence presence;
   final int? lastOnlineDays;
+  final String? label;
   @override
   Widget build(BuildContext context) {
     final visible = _visiblePresence(presence);
     final color = _presenceColor(context, visible);
     final label = Text(
-      offlineWithLastOnline(
-        memberBoardText(
-          context,
-          visible == OrganizationMemberPresence.online
-              ? 'appOnline'
-              : visible.name,
-        ),
-        visible == OrganizationMemberPresence.offline ? lastOnlineDays : null,
-        AppStrings.of(context).locale,
-      ),
+      this.label ??
+          offlineWithLastOnline(
+            memberBoardText(
+              context,
+              visible == OrganizationMemberPresence.online
+                  ? 'appOnline'
+                  : visible.name,
+            ),
+            visible == OrganizationMemberPresence.offline
+                ? lastOnlineDays
+                : null,
+            AppStrings.of(context).locale,
+          ),
       maxLines: 1,
       overflow: TextOverflow.fade,
       softWrap: false,
@@ -472,25 +551,31 @@ class OrganizationMemberStatus extends StatelessWidget {
   }
 }
 
-/// Only the identity is interactive; an absent trusted target creates no menu,
-/// hover affordance, disabled action, or lookup by display name.
+/// The identity opens a menu for a trusted target or an explicitly disabled
+/// profile entry.
 class OrganizationMemberIdentity extends StatelessWidget {
   const OrganizationMemberIdentity({
     required this.name,
     required this.avatar,
     this.gameId = '',
+    this.statusText,
     this.isSelf = false,
     this.target,
+    this.profileDisabledReason,
     this.includeSocialActions = true,
+    this.listPresenceKey,
     this.avatarImageData,
     this.avatarBytes,
     this.actions = const [],
     super.key,
   });
   final String name, gameId;
+  final String? statusText;
+  final String? listPresenceKey;
   final Widget avatar;
   final bool isSelf, includeSocialActions;
   final UserTarget? target;
+  final String? profileDisabledReason;
   final String? avatarImageData;
   final Uint8List? avatarBytes;
   final List<AvatarMenuAction> actions;
@@ -515,6 +600,13 @@ class OrganizationMemberIdentity extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelLarge,
               ),
+              if (statusText case final String status)
+                Text(
+                  status,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               if (gameId.isNotEmpty && gameId != name)
                 Text(
                   gameId,
@@ -532,16 +624,61 @@ class OrganizationMemberIdentity extends StatelessWidget {
         ),
       ],
     );
-    if (target == null) return identity;
+    if (target == null && profileDisabledReason == null) return identity;
     return UserAvatarMenu(
       name: name,
-      target: target,
+      target: target == null || target!.query.isNotEmpty || gameId.isEmpty
+          ? target
+          : UserTarget(
+              target!.source,
+              target!.reference,
+              contextRef: target!.contextRef,
+              query: gameId,
+            ),
+      profileDisabledReason: profileDisabledReason,
       isSelf: isSelf,
       includeSocialActions: includeSocialActions,
+      listPresenceKey: listPresenceKey,
       avatarImageData: avatarImageData,
       avatarBytes: avatarBytes,
       actions: actions,
       child: identity,
     );
   }
+}
+
+/// The member items every organization's row menu starts with: the profile
+/// (the same page the avatar menu opens), then copying the callsign and,
+/// when it differs, the game ID.
+List<StarBridgeMenuEntry> organizationMemberEntries(
+  BuildContext context, {
+  required String reference,
+  VoidCallback? openProfile,
+  String? profileDisabledReason,
+  String callsign = '',
+  String gameId = '',
+}) {
+  StarBridgeMenuEntry copy(String key, String value) => StarBridgeMenuEntry(
+    id: '$key-$reference',
+    label: memberBoardText(context, key),
+    group: 'member',
+    controlKey: ValueKey('member-menu-$key-$reference'),
+    child: Text(memberBoardText(context, key)),
+    onActivate: (_) => unawaited(Clipboard.setData(ClipboardData(text: value))),
+  );
+  final name = callsign.trim(), id = gameId.trim();
+  return [
+    if (openProfile != null || profileDisabledReason != null)
+      StarBridgeMenuEntry(
+        id: 'profile-$reference',
+        label: memberBoardText(context, 'viewProfile'),
+        group: 'member',
+        controlKey: ValueKey('member-menu-profile-$reference'),
+        child: Text(memberBoardText(context, 'viewProfile')),
+        disabledReason: profileDisabledReason,
+        onActivate: openProfile == null ? null : (_) => openProfile(),
+      ),
+    if (name.isNotEmpty) copy('copyCallsign', name),
+    if (id.isNotEmpty && id != name) copy('copyGameId', id),
+  ];
 }

@@ -1,18 +1,28 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'marketplace_control_label.dart';
+import 'marketplace_read_feedback.dart';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart';
+
+import '../../app/localization/app_strings.dart';
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_chat_controller.dart';
+import 'marketplace_chat_viewport.dart';
+import 'marketplace_chat_read_state.dart';
 import 'marketplace_trade_chat_copy.dart';
 import 'marketplace_trade_chat_parts.dart';
 import 'marketplace_trade_feedback.dart';
 import 'marketplace_trade_style.dart';
 import 'marketplace_widgets.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 /// 好友与私信 · 交易消息 (0.7.2 G9, approved preview trade-chat-preview):
@@ -24,10 +34,14 @@ class MarketplaceTradeChatView extends StatefulWidget {
     this.c, {
     required this.header,
     this.recentOrders,
+    this.contextMenu = true,
     super.key,
   });
   final MarketplaceChatController c;
   final Widget header;
+
+  /// False inside the in-game menu overlay (no right-click menu there).
+  final bool contextMenu;
   final List<MarketChatAttachment> Function()? recentOrders;
   @override
   State<MarketplaceTradeChatView> createState() => _TradeChatState();
@@ -35,8 +49,17 @@ class MarketplaceTradeChatView extends StatefulWidget {
 
 class _TradeChatState extends State<MarketplaceTradeChatView> {
   final _scroll = ScrollController();
+  final _activityFocus = FocusNode();
+  final _backFocus = FocusNode();
+  final _backHitRegion = GlobalKey();
+  late final _viewport = TradeChatViewport(
+    activity: () => c.activity,
+    current: () => mounted && (ModalRoute.of(context)?.isCurrent ?? true),
+  );
   int? _lastTail;
   String? _lastRef;
+  bool _rereading = false;
+  late final _accountAccess = TradeChatAccountAccess(c.updateAccountPhase);
 
   MarketplaceChatController get c => widget.c;
 
@@ -45,6 +68,7 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
     super.initState();
     c.setVisible(true);
     _scroll.addListener(_loadOnScroll);
+    HardwareKeyboard.instance.addHandler(_keyActivity);
     unawaited(c.loadConversations());
     c.requests.addListener(_request);
     _request();
@@ -52,12 +76,24 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _accountAccess.bind(context);
+    _viewport.schedule();
+  }
+
+  @override
   void dispose() {
+    _viewport.dispose();
+    _accountAccess.dispose();
     c.setVisible(false);
     c.requests.removeListener(_request);
     c.removeListener(_follow);
     unawaited(c.close());
     _scroll.dispose();
+    HardwareKeyboard.instance.removeHandler(_keyActivity);
+    _activityFocus.dispose();
+    _backFocus.dispose();
     super.dispose();
   }
 
@@ -111,11 +147,35 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
   );
 
   void _loadOnScroll() {
+    _viewport.schedule();
     if (_scroll.hasClients &&
-        _scroll.offset <= 24 &&
-        !c.threadLoading &&
-        (!c.threadEnd || c.hasGap)) {
-      unawaited(c.loadOlder());
+        _scroll.position.userScrollDirection != ScrollDirection.idle &&
+        _scroll.position.extentAfter <= 24 &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      c.activity.userActivity();
+    }
+    if (_scroll.hasClients && _scroll.offset <= 24 && c.canAutoLoadOlder) {
+      unawaited(c.loadOlder(automatic: true));
+    }
+  }
+
+  bool _keyActivity(KeyEvent event) {
+    if (event is KeyDownEvent &&
+        _activityFocus.hasFocus &&
+        !_backFocus.hasFocus &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      c.activity.userActivity();
+    }
+    return false;
+  }
+
+  Future<void> _reread() async {
+    if (_rereading || c.threadLoading) return;
+    setState(() => _rereading = true);
+    try {
+      await c.retryHistory();
+    } finally {
+      if (mounted) setState(() => _rereading = false);
     }
   }
 
@@ -136,11 +196,14 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
           ),
           if (c.loading && c.conversations.isEmpty)
             const LinearProgressIndicator(minHeight: 2),
+          if (c.recovering && c.conversations.isNotEmpty) _recovering(),
           Expanded(
             child: c.conversations.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.all(16),
-                    child: c.failed
+                    child: c.recovering
+                        ? _recovering()
+                        : c.failed
                         ? marketTextAction(
                             key: const Key('trade-chat-retry'),
                             onPressed: c.loadConversations,
@@ -149,7 +212,7 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
                                 context,
                                 c.error == 'marketplace.reauthorize_required'
                                     ? '交易消息需要 SCM 授权更新后才能使用。'
-                                    : '读取失败，点此重试',
+                                    : 'retryConversations',
                               ),
                             ),
                           )
@@ -178,6 +241,11 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
       ),
     );
   }
+
+  Widget _recovering() => StarBridgePageState.empty(
+    title: AppStrings.of(context).text('direct.identity.syncHint'),
+    size: StarBridgePageStateSize.inline,
+  );
 
   /// 解除拉黑 here, with the same confirmation as 我的交易 → 举报与拉黑.
   Future<void> _unblock(BuildContext context, String name) async {
@@ -218,7 +286,10 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
     final confirmed = await c.unblock();
     if (!confirmed && context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showOnly(
-        starBridgeTimedSnackBar(content: Text(chatText(context, '没有解除成功，会话已刷新为 SCM 上的当前状态。'))),
+        starBridgeTimedSnackBar(
+          tone: ActionTone.danger,
+          content: Text(chatText(context, '没有解除成功，会话已刷新为 SCM 上的当前状态。')),
+        ),
       );
     }
   }
@@ -236,176 +307,273 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
     }
     final name = '${row['name'] ?? ''}';
     final blocked = row['blockedByMe'] == true || row['blockedMe'] == true;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: t.surfaces.panel.fill,
-            border: Border(bottom: BorderSide(color: t.surfaces.panel.border)),
-          ),
-          child: Row(
-            children: [
-              if (narrow) ...[
-                StarBridgeActionButton(
-                  controlKey: const Key('trade-chat-back'),
-                  kind: StarBridgeActionKind.quiet,
-                  semanticLabel: chatText(context, '返回'),
-                  onActivate: (_) => unawaited(c.close()),
-                  child: const Text('←'),
+    _viewport.schedule();
+    return Focus(
+      focusNode: _activityFocus,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) {
+          if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+          final back = _backHitRegion.currentContext?.findRenderObject();
+          if (back is RenderBox &&
+              (back.localToGlobal(Offset.zero) & back.size).contains(
+                event.position,
+              )) {
+            return;
+          }
+          if (!_activityFocus.hasFocus) _activityFocus.requestFocus();
+          c.activity.userActivity();
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: t.surfaces.panel.fill,
+                border: Border(
+                  bottom: BorderSide(color: t.surfaces.panel.border),
                 ),
-                const SizedBox(width: 6),
-              ],
-              TradeChatAvatar(name, row['online']),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+              ),
+              child: Row(
+                children: [
+                  if (narrow) ...[
+                    SizedBox(
+                      key: _backHitRegion,
+                      child: StarBridgeActionButton(
+                        focusNode: _backFocus,
+                        controlKey: const Key('trade-chat-back'),
+                        kind: StarBridgeActionKind.quiet,
+                        semanticLabel: chatText(context, '返回'),
+                        onActivate: (_) => unawaited(c.close()),
+                        child: const Text('←'),
                       ),
                     ),
-                    Text(
-                      tradeChatPresence(context, row['online']),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: t.colors.textSecondary,
-                      ),
-                    ),
+                    const SizedBox(width: 6),
                   ],
-                ),
-              ),
-              StarBridgeActionButton(
-                controlKey: const Key('trade-chat-open-scm'),
-                onActivate: (_) => unawaited(c.openInScm()),
-                child: Text(chatText(context, '在 SCM 打开')),
-              ),
-            ],
-          ),
-        ),
-        if (row['banHistory'] == true)
-          _Banner(
-            color: MarketplacePalette.attention,
-            text: chatText(
-              context,
-              '该用户在 SCM 有 {n} 次封禁记录（最近原因：{reason}，{state}）。交易前请核对对方信誉。',
-              {
-                'n': '${(row['banCount'] as num?)?.toInt() ?? 1}',
-                'reason': '${row['banReason'] ?? '—'}',
-                'state': chatText(
-                  context,
-                  row['banActive'] == true ? '封禁中' : '已解封',
-                ),
-              },
-            ),
-          ),
-        if (row['blockedByMe'] == true)
-          _Banner(
-            color: t.colors.danger,
-            text: chatText(
-              context,
-              c.blockRef == null
-                  ? '你已拉黑该用户，双方都不能再发消息或发起交易。可在“我的交易 → 举报与拉黑”解除。'
-                  : '你已拉黑该用户，双方都不能再发消息或发起交易。',
-            ),
-            action: c.blockRef == null
-                ? null
-                : c.unblocking
-                ? const SizedBox.square(
-                    dimension: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : marketTextAction(
-                    key: const Key('trade-chat-unblock'),
-                    onPressed: () => unawaited(_unblock(context, name)),
-                    child: Text(chatText(context, '解除拉黑')),
+                  TradeChatAvatar(
+                    name,
+                    row['online'],
+                    avatar: row['avatar'] as String?,
                   ),
-          )
-        else if (row['blockedMe'] == true)
-          _Banner(
-            color: t.colors.danger,
-            text: chatText(context, '对方已将你拉黑，无法发送消息或发起交易。'),
-          ),
-        Expanded(
-          child: ListView(
-            controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            children: [
-              if (!c.threadEnd && c.thread.isNotEmpty)
-                Center(
-                  child: marketTextAction(
-                    key: const Key('trade-chat-older'),
-                    onPressed: c.threadLoading ? null : c.loadOlder,
-                    child: Text(chatText(context, '加载更早的消息')),
-                  ),
-                ),
-              if (c.threadFailed)
-                Center(
-                  child: marketTextAction(
-                    key: const Key('trade-chat-thread-retry'),
-                    onPressed: () => unawaited(c.open(c.openRef!)),
-                    child: Text(chatText(context, '读取失败，点此重试')),
-                  ),
-                ),
-              if (c.threadLoading && c.thread.isEmpty)
-                const LinearProgressIndicator(minHeight: 2),
-              for (final message in c.thread) ...[
-                if (c.hasGap && message['id'] == c.gapStartId)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  const SizedBox(width: 10),
+                  Expanded(
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Divider(),
                         Text(
-                          chatText(context, '更早的消息尚未同步，请向上滚动加载。'),
-                          key: const Key('trade-chat-history-gap'),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: t.colors.textSecondary,
+                          name,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        marketTextAction(
-                          key: const Key('trade-chat-gap-load'),
-                          onPressed: c.threadLoading ? null : c.loadOlder,
-                          child: Text(chatText(context, '加载更早的消息')),
+                        Text(
+                          tradeChatPresence(context, row['online']),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: t.colors.textSecondary,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TradeChatBubble(
-                    message,
-                    openOrder: c.openOrderDetail == null ? null :
-                        (number) => unawaited(c.openOrderDetail!(context, number)),
-                    key: ValueKey(('trade-chat-message', message['id'])),
+                  StarBridgeActionButton(
+                    controlKey: const Key('trade-chat-open-scm'),
+                    onActivate: (_) => unawaited(c.openInScm()),
+                    child: Text(chatText(context, '在 SCM 打开')),
                   ),
+                ],
+              ),
+            ),
+            if (row['banHistory'] == true)
+              _Banner(
+                color: MarketplacePalette.attention,
+                text: chatText(
+                  context,
+                  '该用户在 SCM 有 {n} 次封禁记录（最近原因：{reason}，{state}）。交易前请核对对方信誉。',
+                  {
+                    'n': '${(row['banCount'] as num?)?.toInt() ?? 1}',
+                    'reason': '${row['banReason'] ?? '—'}',
+                    'state': chatText(
+                      context,
+                      row['banActive'] == true ? '封禁中' : '已解封',
+                    ),
+                  },
                 ),
-              ],
-              for (final pending in c.outgoing)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TradeChatOutgoingBubble(
-                    pending,
-                    refresh: () => unawaited(c.open(c.openRef!)),
-                    resend: () => unawaited(c.resend(pending)),
-                    remove: () => c.dismiss(pending),
-                  ),
+              ),
+            if (row['blockedByMe'] == true)
+              _Banner(
+                color: t.colors.danger,
+                text: chatText(
+                  context,
+                  c.blockRef == null
+                      ? '你已拉黑该用户，双方都不能再发消息或发起交易。可在“我的交易 → 举报与拉黑”解除。'
+                      : '你已拉黑该用户，双方都不能再发消息或发起交易。',
                 ),
-            ],
-          ),
+                action: c.blockRef == null
+                    ? null
+                    : c.unblocking
+                    ? const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : marketTextAction(
+                        key: const Key('trade-chat-unblock'),
+                        onPressed: () => unawaited(_unblock(context, name)),
+                        child: Text(chatText(context, '解除拉黑')),
+                      ),
+              )
+            else if (row['blockedMe'] == true)
+              _Banner(
+                color: t.colors.danger,
+                text: chatText(context, '对方已将你拉黑，无法发送消息或发起交易。'),
+              ),
+            if (c.focusReadError != null)
+              _Banner(
+                color: t.colors.textSecondary,
+                text: chatText(context, '交易消息需要 SCM 授权更新后才能使用。'),
+              ),
+            Expanded(
+              child: ListView(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                children: [
+                  if (!c.threadEnd && c.thread.isNotEmpty)
+                    Center(
+                      child: marketTextAction(
+                        key: const Key('trade-chat-older'),
+                        onPressed: c.threadLoading ? null : c.loadOlder,
+                        child: MarketControlLabel(
+                          chatText(
+                            context,
+                            c.threadLoading ? 'olderLoading' : '加载更早的消息',
+                          ),
+                          reserve: [
+                            chatText(context, 'olderLoading'),
+                            chatText(context, '加载更早的消息'),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (c.hasHiddenEarlierRows)
+                    Text(
+                      chatText(context, '更早的消息尚未同步，请向上滚动加载。'),
+                      key: const Key('trade-chat-hidden-earlier'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: t.colors.textSecondary,
+                      ),
+                    ),
+                  if (c.threadRecovering) _recovering(),
+                  if (c.threadFailed)
+                    Text(
+                      marketReadFailureText(context, 'history', c.threadError),
+                    ),
+                  if (c.threadFailed)
+                    Center(
+                      child: marketTextAction(
+                        key: const Key('trade-chat-thread-retry'),
+                        onPressed: c.threadLoading ? null : c.retryHistory,
+                        child: Text(
+                          chatText(context, 'retryConversationHistory'),
+                        ),
+                      ),
+                    ),
+                  if (c.threadLoading && c.thread.isEmpty)
+                    const LinearProgressIndicator(minHeight: 2),
+                  if (c.threadUnconfirmed &&
+                      !c.threadFailed &&
+                      !c.threadRecovering &&
+                      (!c.threadLoading || _rereading))
+                    Column(
+                      children: [
+                        Text(
+                          chatText(context, '还没有读到历史消息。'),
+                          style: TextStyle(color: t.colors.textSecondary),
+                        ),
+                        marketTextAction(
+                          key: const Key('trade-chat-thread-reread'),
+                          onPressed: c.threadLoading ? null : _reread,
+                          child: Text(chatText(context, '重新读取')),
+                        ),
+                      ],
+                    ),
+                  for (final segment in c.threadSegments) ...[
+                    if (segment.gapStartId != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Column(
+                          children: [
+                            const Divider(),
+                            Text(
+                              chatText(
+                                context,
+                                segment.gapStartId == c.gapStartId
+                                    ? '更早的消息尚未同步，请向上滚动加载。'
+                                    : '这里还有消息尚未同步。',
+                              ),
+                              key: const Key('trade-chat-history-gap'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: t.colors.textSecondary,
+                              ),
+                            ),
+                            if (segment.gapStartId == c.gapStartId)
+                              marketTextAction(
+                                key: const Key('trade-chat-gap-load'),
+                                onPressed: c.threadLoading ? null : c.loadOlder,
+                                child: MarketControlLabel(
+                                  chatText(
+                                    context,
+                                    c.threadLoading ? 'olderLoading' : '加载更早的消息',
+                                  ),
+                                  reserve: [
+                                    chatText(context, 'olderLoading'),
+                                    chatText(context, '加载更早的消息'),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    for (final message in segment.messages)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: TradeChatBubble(
+                          message,
+                          viewport: _viewport,
+                          contextMenu: widget.contextMenu,
+                          openOrder: c.openOrderDetail == null
+                              ? null
+                              : (number) => unawaited(
+                                  c.openOrderDetail!(context, number),
+                                ),
+                          key: ValueKey(('trade-chat-message', message['id'])),
+                        ),
+                      ),
+                  ],
+                  for (final pending in c.outgoing)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: TradeChatOutgoingBubble(
+                        pending,
+                        refresh: () => unawaited(c.open(c.openRef!)),
+                        resend: () => unawaited(c.resend(pending)),
+                        remove: () => c.dismiss(pending),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            TradeChatComposer(
+              c,
+              enabled: !blocked,
+              recentOrders: widget.recentOrders,
+            ),
+          ],
         ),
-        TradeChatComposer(
-          c,
-          enabled: !blocked,
-          recentOrders: widget.recentOrders,
-        ),
-      ],
+      ),
     );
   }
 }

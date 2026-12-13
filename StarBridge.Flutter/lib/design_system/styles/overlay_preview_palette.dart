@@ -35,7 +35,6 @@ Color overlayPreviewAccent(String theme) => Color(switch (theme) {
   'Aopoa' => 0xff7effed,
   'Esperia' => 0xffff5c70,
   'Gatac' => 0xffffcde6,
-  'NightShadow' => 0xffd61f35,
   _ => 0xff53beff,
 });
 

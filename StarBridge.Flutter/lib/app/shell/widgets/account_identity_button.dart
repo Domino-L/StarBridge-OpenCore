@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../design_system/icons/starbridge_icon.dart';
@@ -6,6 +8,7 @@ import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../../design_system/interaction/starbridge_action_button.dart';
 import '../../../design_system/interaction/starbridge_tooltip.dart';
 import '../../../design_system/interaction/starbridge_interaction_theme.dart';
+import '../../../design_system/surfaces/slanted_border.dart';
 import '../../presence/manual_presence.dart';
 import '../../presence/manual_presence_widgets.dart';
 
@@ -44,6 +47,19 @@ class AccountIdentityButton extends StatelessWidget {
           1.0,
           double.infinity,
         );
+    // 待办 58 R2: the 32 px avatar must never be cut by the slant. Where the
+    // slant edge crosses the avatar's top edge it must stay left of it. The
+    // compact (avatar-only, 44 wide) button leans more gently; the wide one
+    // keeps 14° and only grows its start padding when large text needs it.
+    final avatarTop = (height - 32) / 2;
+    final reach = 1 - avatarTop / height;
+    final compactRun = (6 - 1) / reach;
+    // At 1x the edge already clears the avatar inside the original 10 px.
+    final wideStart = math.max(10.0, starBridgeSlantRun(height) * reach);
+    final slant = compact ? SlantedBorder(maxRun: compactRun) : const SlantedBorder();
+    final padding = compact
+        ? const EdgeInsets.symmetric(horizontal: 5)
+        : EdgeInsetsDirectional.only(start: wideStart, end: 10);
     return ListenableBuilder(
       listenable: presence,
       builder: (context, _) => StarBridgeTooltip(
@@ -97,16 +113,13 @@ class AccountIdentityButton extends StatelessWidget {
                 controlKey: const Key('account-identity-command'),
                 focusNode: focusNode,
                 minHeight: height,
-                padding: EdgeInsets.symmetric(horizontal: compact ? 5 : 10),
+                padding: padding,
                 onActivate: (source) =>
                     onActivate != null ? onActivate!(source) : onPressed(),
                 nativeStyle: ButtonStyle(
-                  padding: WidgetStatePropertyAll(
-                    EdgeInsets.symmetric(horizontal: compact ? 5 : 10),
-                  ),
-                  shape: WidgetStatePropertyAll(
-                    RoundedRectangleBorder(borderRadius: tokens.shape.small),
-                  ),
+                  padding: WidgetStatePropertyAll(padding),
+                  // 待办 58 定稿：和备用账号按钮一样斜切（R1 P1-2）。
+                  shape: WidgetStatePropertyAll(slant),
                   side: WidgetStateProperty.resolveWith(
                     (states) => states.contains(WidgetState.focused)
                         ? BorderSide(

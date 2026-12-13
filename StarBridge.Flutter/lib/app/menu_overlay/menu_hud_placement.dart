@@ -10,16 +10,17 @@ import '../../features/overlay_settings/overlay_visor_projection.dart';
 import '../../features/overlay_settings/overlay_workspace_layout_geometry.dart';
 import '../../features/overlay_settings/overlay_workspace_models.dart';
 import '../localization/app_strings.dart';
-import 'menu_bridge_style.dart';
 import 'menu_hud_placement_bars.dart';
+import 'menu_hud_placement_classic.dart';
 import 'menu_hud_placement_module.dart';
 import 'menu_hud_placement_opacity.dart';
+import 'menu_hud_placement_outbox.dart';
 import 'menu_hud_placement_paint.dart';
 import 'menu_hud_placement_samples.dart';
 import 'menu_hud_placement_visor.dart';
 import 'menu_hud_quick_view.dart';
 
-const _layoutModules = ['Notice', 'Squads', 'Members', 'Chat'];
+const _layoutModules = MenuHudClassicPlacement.layoutModules;
 const _eventSlot =
     OverlayWorkspaceLayoutGeometry.singleEventNotificationPlacementHeight;
 
@@ -45,10 +46,13 @@ class MenuHudPlacementLayer extends StatefulWidget {
 
 class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
   bool _grid = true, _align = true, _hiddenOpen = false, _opacityOpen = false;
-  bool _edited = false, _finishing = false;
+  bool _finishing = false;
   String? _selected, _hovered, _dragging, _toast;
   Offset? _toolbarOffset;
-  Timer? _toastTimer, _sendTimer;
+  Timer? _toastTimer;
+  late final _outbox = MenuHudPlacementOutbox(
+    (key, value) => widget.onAction(key, value),
+  );
   // Local geometry while a gesture is in flight, so outlines track the pointer
   // even before the primary engine echoes the draft back.
   final _local = <String, OverlayWorkspaceLayoutItem>{};
@@ -61,7 +65,6 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
   Offset _gestureDelta = Offset.zero;
   Offset? _grab;
   bool _gestureFirst = false;
-  String? _pendingKey, _pendingValue;
   ({List<double> vertical, List<double> horizontal}) _guides = (
     vertical: const [],
     horizontal: const [],
@@ -82,7 +85,7 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
     final result = widget.view.placeResult;
     if (result != oldWidget.view.placeResult && result.isNotEmpty) {
       _showToast(switch (result) {
-        'saved' when _edited => _t('menu.hudPlace.saved', {
+        'saved' when _outbox.edited => _t('menu.hudPlace.saved', {
           'preset': widget.view.presetName,
         }),
         'saved' => _t('menu.hudPlace.unchanged'),
@@ -172,32 +175,13 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
 
   // ---- outbound intents (throttled to one frame while dragging) ----
 
-  void _send(String key, String value, {bool now = false}) {
-    _edited = true;
-    if (_pendingKey != null && _pendingKey != key) _flush();
-    _pendingKey = key;
-    _pendingValue = value;
-    if (now) {
-      _flush();
-      return;
-    }
-    _sendTimer ??= Timer(const Duration(milliseconds: 16), _flush);
-  }
+  void _send(String key, String value, {bool now = false}) =>
+      _outbox.send(key, value, now: now);
 
-  void _flush() {
-    _sendTimer?.cancel();
-    _sendTimer = null;
-    final key = _pendingKey, value = _pendingValue;
-    _pendingKey = _pendingValue = null;
-    if (key != null && value != null) widget.onAction(key, value);
-  }
+  void _flush() => _outbox.flush();
 
   void _sendItem(OverlayWorkspaceLayoutItem item, {required bool first}) =>
-      _send(
-        'placeItem',
-        jsonEncode({'item': item.toMap(), 'first': first}),
-        now: first,
-      );
+      _outbox.sendItem(item, first: first);
 
   // ---- geometry ----
 
@@ -220,23 +204,12 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
         rally: _rallyDrag,
       );
     }
-    final shown = [
-      for (final item in _items)
-        if (_layoutModules.contains(item.key) && _visible(item.key)) item,
-    ];
-    final rects = OverlayWorkspaceLayoutGeometry.resolveItems(
-      shown,
-      surfaceSize: surface,
+    return MenuHudClassicPlacement.rects(
+      _items,
+      _visible,
+      () => _eventsRect(surface),
+      surface,
     );
-    if (_visible('Events')) rects['Events'] = _eventsRect(surface);
-    if (_visible('Crosshair')) {
-      rects['Crosshair'] = Rect.fromCenter(
-        center: surface.center(Offset.zero),
-        width: 80,
-        height: 80,
-      );
-    }
-    return rects;
   }
 
   Rect _eventsRect(Size surface) {
@@ -321,30 +294,20 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
     }
     final rects = _rects(surface);
     if (key == 'Events') {
-      final start = _eventsStart!;
-      final available = (surface.height - start.height).clamp(
-        1.0,
-        double.infinity,
+      final events = MenuHudClassicPlacement.eventsDrag(
+        start: _eventsStart!,
+        dy: _gestureDelta.dy,
+        pointer: pointer,
+        surface: surface,
+        align: _align,
+        grid: _grid,
       );
-      var top = (start.top + _gestureDelta.dy).clamp(0.0, available);
-      if (_align) {
-        for (final target in [0.0, available / 2, available]) {
-          if ((top - target).abs() <=
-              OverlayWorkspaceLayoutGeometry.edgeSnapThreshold) {
-            top = target;
-          }
-        }
-      }
-      if (_grid && top != 0 && top != available) {
-        top = (top / 16).round() * 16.0;
-      }
-      final side = pointer.dx < surface.width / 2 ? 'Left' : 'Right';
-      _localEvents = (side: side, y: top / available);
+      _localEvents = events;
       _send(
         'placeEvents',
         jsonEncode({
-          'side': side,
-          'y': top / available,
+          'side': events.side,
+          'y': events.y,
           'first': _gestureFirst,
         }),
         now: _gestureFirst,
@@ -361,24 +324,15 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
     }
     final start = _gestureStart;
     if (start == null) return;
-    final layout = _items;
-    final next = resize
-        ? OverlayWorkspaceLayoutGeometry.resize(
-            item: start,
-            layout: layout,
-            delta: _gestureDelta,
-            snapPixels: _grid ? 16 : 0,
-            smartSnap: _align,
-            surfaceSize: surface,
-          )
-        : OverlayWorkspaceLayoutGeometry.move(
-            item: start,
-            layout: layout,
-            delta: _gestureDelta,
-            snapPixels: _grid ? 16 : 0,
-            smartSnap: _align,
-            surfaceSize: surface,
-          );
+    final next = MenuHudClassicPlacement.itemDrag(
+      start: start,
+      layout: _items,
+      delta: _gestureDelta,
+      resize: resize,
+      grid: _grid,
+      align: _align,
+      surface: surface,
+    );
     _local[key] = next;
     _sendItem(next, first: _gestureFirst);
     _gestureFirst = false;
@@ -437,12 +391,11 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
       return;
     }
     if (key == 'Events') {
-      final rect = _eventsRect(surface);
-      final available = (surface.height - rect.height).clamp(
-        1.0,
-        double.infinity,
+      final y = MenuHudClassicPlacement.eventsNudge(
+        _eventsRect(surface),
+        delta.dy,
+        surface,
       );
-      final y = ((rect.top + delta.dy).clamp(0.0, available)) / available;
       _send(
         'placeEvents',
         jsonEncode({'side': widget.view.eventSide, 'y': y, 'first': true}),
@@ -452,24 +405,10 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
     }
     final item = _item(key);
     if (item == null || item.isLocked) return;
-    var next = item;
-    if (delta.dx != 0) {
-      next = OverlayWorkspaceLayoutGeometry.nudge(
-        next,
-        'x',
-        delta.dx,
-        surfaceSize: surface,
-      );
-    }
-    if (delta.dy != 0 && key != 'Notice') {
-      next = OverlayWorkspaceLayoutGeometry.nudge(
-        next,
-        'y',
-        delta.dy,
-        surfaceSize: surface,
-      );
-    }
-    _sendItem(next, first: true);
+    _sendItem(
+      MenuHudClassicPlacement.itemNudge(item, delta, surface),
+      first: true,
+    );
   }
 
   void _hide(String key) {
@@ -528,14 +467,10 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
       _hide(selected);
       return KeyEventResult.handled;
     }
-    final step = keyboard.isShiftPressed ? 10.0 : 1.0;
-    final delta = switch (key) {
-      LogicalKeyboardKey.arrowLeft => Offset(-step, 0),
-      LogicalKeyboardKey.arrowRight => Offset(step, 0),
-      LogicalKeyboardKey.arrowUp => Offset(0, -step),
-      LogicalKeyboardKey.arrowDown => Offset(0, step),
-      _ => null,
-    };
+    final delta = MenuHudClassicPlacement.arrowStep(
+      key,
+      shift: keyboard.isShiftPressed,
+    );
     if (delta == null) return KeyEventResult.ignored;
     _nudge(selected, delta, surface);
     return KeyEventResult.handled;
@@ -572,13 +507,7 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
         child: Material(
           type: MaterialType.transparency,
           child: DefaultTextStyle(
-            style: const TextStyle(
-              fontFamily: 'Source Sans 3',
-              fontFamilyFallback: ['Source Han Sans CN'],
-              color: BridgeInk.text,
-              fontSize: 14,
-              height: 1.4,
-            ),
+            style: menuHudPlacementTextStyle,
             child: Stack(
               key: const ValueKey('menu-hud-placement'),
               children: [
@@ -589,16 +518,8 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
                   ),
                 ),
                 if (_grid && _visor == null)
-                  const Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(painter: MenuHudPlacementGrid()),
-                    ),
-                  ),
-                const Positioned.fill(
-                  child: IgnorePointer(
-                    child: CustomPaint(painter: MenuHudPlacementFrame()),
-                  ),
-                ),
+                  const MenuHudPlacementPaintLayer(MenuHudPlacementGrid()),
+                const MenuHudPlacementPaintLayer(MenuHudPlacementFrame()),
                 ?menuHudVisorAids(
                   items: _items,
                   visor: _visorNow,
@@ -609,82 +530,65 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
                 ),
                 for (final entry in rects.entries)
                   _module(entry.key, entry.value, surface, tilts),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: MenuHudGuides(
-                        _guides.vertical,
-                        _guides.horizontal,
-                      ),
-                    ),
-                  ),
+                MenuHudPlacementPaintLayer(
+                  MenuHudGuides(_guides.vertical, _guides.horizontal),
                 ),
                 if (_dragging case final key? when rects[key] != null)
                   _readout(key, rects[key]!, surface),
                 if (_selected case final key?
                     when rects[key] != null && _dragging == null)
                   _moduleTools(key, rects[key]!, surface),
-                Positioned(
-                  left: _toolbarOffset?.dx ?? 0,
-                  right: _toolbarOffset == null ? 0 : null,
-                  top: _toolbarOffset?.dy ?? toolbarTop,
-                  child: IgnorePointer(
-                    ignoring: faded,
-                    child: MenuHudPlacementToolbarOpacity(
-                      opacity: faded ? .18 : 1,
-                      reduceMotion: resolveStarBridgeInteraction(context)
-                          .reduceMotion,
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        widthFactor: _toolbarOffset == null ? null : 1,
-                        child: MenuHudPlacementToolbar(
-                          text: _t,
-                          presetName: view.presetName,
-                          changed: view.canUndo,
-                          grid: _grid,
-                          align: _align,
-                          canUndo: view.canUndo,
-                          canRedo: view.canRedo,
-                          hidden: hidden,
-                          hiddenOpen: _hiddenOpen,
-                          busy: busy,
-                          onDrag: (details) => setState(
-                            () => _toolbarOffset = menuHudToolbarOffset(
-                              _toolbarOffset,
-                              (context.findRenderObject() as RenderBox?)?.size,
-                              toolbarTop,
-                              details.delta,
-                              surface,
-                            ),
-                          ),
-                          onGrid: () => setState(() => _grid = !_grid),
-                          onAlign: () => setState(() => _align = !_align),
-                          onUndo: () {
-                            _flush();
-                            widget.onAction('placeUndo', '');
-                          },
-                          onRedo: () {
-                            _flush();
-                            widget.onAction('placeRedo', '');
-                          },
-                          onHiddenOpen: () =>
-                              setState(() => _hiddenOpen = !_hiddenOpen),
-                          onShow: (key) {
-                            _send('placeShow', key, now: true);
-                            setState(() {
-                              _selected = key;
-                              _hiddenOpen = false;
-                            });
-                          },
-                          onCancel: _cancel,
-                          onDone: _done,
-                          showGrid: _visor == null,
-                          hintKey: _visor == null
-                              ? 'menu.hudPlace.hint'
-                              : 'menu.hudPlace.hintVisor',
-                        ),
+                MenuHudPlacementToolbarDock(
+                  offset: _toolbarOffset,
+                  top: toolbarTop,
+                  faded: faded,
+                  reduceMotion: resolveStarBridgeInteraction(context)
+                      .reduceMotion,
+                  child: MenuHudPlacementToolbar(
+                    text: _t,
+                    presetName: view.presetName,
+                    changed: view.canUndo,
+                    grid: _grid,
+                    align: _align,
+                    canUndo: view.canUndo,
+                    canRedo: view.canRedo,
+                    hidden: hidden,
+                    hiddenOpen: _hiddenOpen,
+                    busy: busy,
+                    onDrag: (details) => setState(
+                      () => _toolbarOffset = menuHudToolbarOffset(
+                        _toolbarOffset,
+                        (context.findRenderObject() as RenderBox?)?.size,
+                        toolbarTop,
+                        details.delta,
+                        surface,
                       ),
                     ),
+                    onGrid: () => setState(() => _grid = !_grid),
+                    onAlign: () => setState(() => _align = !_align),
+                    onUndo: () {
+                      _flush();
+                      widget.onAction('placeUndo', '');
+                    },
+                    onRedo: () {
+                      _flush();
+                      widget.onAction('placeRedo', '');
+                    },
+                    onHiddenOpen: () =>
+                        setState(() => _hiddenOpen = !_hiddenOpen),
+                    onShow: (key) {
+                      _send('placeShow', key, now: true);
+                      setState(() {
+                        _selected = key;
+                        _hiddenOpen = false;
+                      });
+                    },
+                    onCancel: _cancel,
+                    onDone: _done,
+                    showGrid: _visor == null,
+                    hintKey: _visor == null
+                        ? 'menu.hudPlace.hint'
+                        : 'menu.hudPlace.hintVisor',
                   ),
                 ),
                 if (_toast case final toast?)
@@ -750,23 +654,16 @@ class _MenuHudPlacementLayerState extends State<MenuHudPlacementLayer> {
 
   Widget _moduleTools(String key, Rect rect, Size surface) {
     final item = _layoutModules.contains(key) ? _item(key) : null;
-    // A top-docked notice keeps its tools beside it, clear of the main bar.
-    final beside = key == 'Notice' && rect.center.dy < surface.height / 2;
-    final above = rect.top > 70;
+    final at = MenuHudClassicPlacement.toolsAt(key, rect, surface);
     return Positioned(
-      left: beside
-          ? (rect.right + 12).clamp(0, surface.width - 480)
-          : rect.left.clamp(8, surface.width - 480),
-      top: beside
-          ? 6
-          : above
-          ? rect.top - 62
-          : rect.bottom + 34,
+      left: at.dx,
+      top: at.dy,
       child: MenuHudModuleTools(
         text: _t,
         moduleKey: key,
         item: item,
         opacityOpen: _opacityOpen,
+        canSetOpacity: _visor == null || key != 'Squads',
         onLock: () {
           if (item == null) return;
           _sendItem(item.copyWith(isLocked: !item.isLocked), first: true);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart'
     show SuitePressable;
@@ -47,6 +48,52 @@ Future<void> push(WidgetTester tester, Object value) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('expanding notice sends its delivery sequence to primary', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.reset);
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return call.method == 'ready' ? snapshot(0, wanted: false) : null;
+    });
+    await tester.pumpWidget(
+      const MenuOverlaySurfaceApp(workspacePreview: true),
+    );
+    await push(tester, {...snapshot(17), 'liveFriends': true});
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('noticeView', {
+          'opening': 17,
+          'revision': 1,
+          'payload': jsonEncode({
+            'title': '通知',
+            'message': List.filled(40, '这是一条需要展开的长通知。').join(),
+            'sequence': 23,
+          }),
+        }),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(calls.where((c) => c.method == 'noticeHold'), isEmpty);
+    await tester.tap(find.text('展开全文'));
+    await tester.pumpAndSettle();
+    final hold = calls.where((c) => c.method == 'noticeHold').single;
+    expect(hold.arguments, {'opening': 17, 'sequence': 23});
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('收起'), findsOneWidget);
+    await push(tester, snapshot(17, wanted: false));
+    await tester.pumpAndSettle();
+    expect(find.text('收起'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('hangar widget belongs only to a current visible menu opening', (
     tester,
   ) async {
@@ -152,13 +199,14 @@ void main() {
         await tester.pump();
       }
 
-      const content = '{"title":"Fixture notice","message":"Fixture summary"}';
-      const clear = '{"title":"","message":""}';
+      const content =
+          '{"title":"Fixture notice","message":"Fixture summary","sequence":1}';
+      const clear = '{"title":"","message":"","sequence":0}';
       await notice(1, 4, content);
       expect(find.text('Fixture notice'), findsOneWidget);
       await notice(0, 90, clear);
       await notice(1, 3, clear);
-      await notice(1, 100, '{"title":false,"message":""}');
+      await notice(1, 100, '{"title":false,"message":"","sequence":1}');
       expect(find.text('Fixture notice'), findsOneWidget);
       await notice(1, 5, clear);
       expect(find.text('Fixture notice'), findsNothing);
@@ -770,16 +818,25 @@ void main() {
         );
         await tester.pump();
         await tester.ensureVisible(find.byKey(const ValueKey('f1')));
-        await tester.tap(find.byKey(const ValueKey('f1')));
+        await tester.tap(
+          find.byKey(const ValueKey('f1')),
+          buttons: kSecondaryButton,
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('friend-remove-f1')));
+        await tester.pumpAndSettle();
+        // Removing asks in the panel first; only the confirmation sends it.
+        expect(calls.where((c) => c.method == 'friendsAction'), isEmpty);
+        await tester.tap(
+          find.byKey(const ValueKey('starbridge-danger-confirm-action')),
+        );
         await tester.pump();
         await tester.pump(const Duration(seconds: 6));
         await tester.pump();
         final action = calls.where((c) => c.method == 'friendsAction').single;
         expect(action.arguments, {
           'opening': 1,
-          'action': 'prepare',
+          'action': 'confirm',
           'key': 'f1',
           'value': 'remove',
         });
@@ -976,7 +1033,7 @@ void main() {
 
       await tester.tap(find.byType(MenuInlineAvatar).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('查看个人页面'));
+      expect(find.text('查看个人页面'), findsNothing);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const ValueKey('menu-panel-p1')), findsOneWidget);
@@ -1004,7 +1061,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(MenuInlineAvatar).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('查看个人页面'));
+      expect(find.text('查看个人页面'), findsNothing);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(

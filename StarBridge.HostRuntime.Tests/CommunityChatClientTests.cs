@@ -199,6 +199,120 @@ internal static class CommunityChatClientTests
         Check((await Mark(ReadBody(a))).GetProperty("status").GetString() == "rejected" && receipts.Count == receiptCount,
             "disposed references cannot submit receipts");
     }
+    internal static async Task VerifyReadLeaseRenewal()
+    {
+        await VerifyReadLease("same organization and scope", "A", "scope", expectReceipt: true);
+        await VerifyReadLease("without polling", null, "scope");
+        await VerifyReadLease("different organization", "B", "scope");
+        await VerifyReadLease("different scope", "A", "other-scope");
+        await VerifyReadLease("account changed before publication", "A", "scope", staleAccount: true);
+    }
+
+    private static async Task VerifyReadLease(string scenario, string? pollCode, string pollScope,
+        bool expectReceipt = false, bool staleAccount = false)
+    {
+        var clock = new ReadLeaseClock();
+        var receiptCount = 0;
+        var incrementalReads = 0;
+        using var handler = new Handler(async request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath == "/api/fleets/directory")
+                return Json(new
+                {
+                    schemaVersion = 1, membershipModelVersion = 2, view = "mine", query = "", next = (string?)null,
+                    items = new[] { "A", "B" }.Select(code => new
+                    {
+                        code, name = code, description = "", language = "", activeTime = "", memberCount = 2,
+                        relationship = "member", joinMode = "direct", actions = new[] { "leave" }, logoImageData = (string?)null
+                    })
+                });
+            if (uri.AbsolutePath == "/api/fleets/chat/read")
+            {
+                receiptCount++;
+                Check(request.Method == HttpMethod.Post, scenario + ": receipt uses POST");
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+                Check(body.RootElement.GetProperty("fleetCode").GetString() == "A" &&
+                    body.RootElement.GetProperty("channelId").GetString() == "fleet:A" &&
+                    body.RootElement.GetProperty("throughSequence").GetInt64() == 12,
+                    scenario + ": receipt posts message A's sequence and channel");
+                return Json(new { channelId = "fleet:A", readThroughSequence = 12 });
+            }
+            var query = Uri.UnescapeDataString(uri.Query);
+            var channel = query.Contains("fleetCode=B", StringComparison.Ordinal) ? "fleet:B" : "fleet:A";
+            if (uri.AbsolutePath == "/api/fleets/chat/channels")
+                return Json(new { totalUnread = 1, channels = new[] { new { channelId = channel, type = "fleet", unreadCount = 1, canSend = true } } });
+
+            Check(uri.AbsolutePath == "/api/fleets/chat/messages", scenario + ": expected history request");
+            var incremental = query.Contains("&after=12&", StringComparison.Ordinal);
+            if (incremental) incrementalReads++;
+            return Json(new
+            {
+                schemaVersion = 1, channelId = channel, latestSequence = 12, oldestSequence = incremental ? 0 : 12,
+                hasOlder = false, canSend = true, serverTime = "2026-09-07T00:00:00Z",
+                messages = (incremental ? Array.Empty<int>() : new[] { 12 }).Select(sequence => new
+                {
+                    sequence, messageId = "fixture-message", senderAccountId = "fixture-sender", senderCallsign = "Fixture",
+                    senderGameId = "", senderRoleTitle = "", senderRoleColor = "#29AFFF", text = "fixture",
+                    createdAt = "2026-09-07T00:00:00Z", isSelf = false, hasAvatar = false, hasAttachment = false
+                })
+            });
+        });
+        using var client = new CommunityClient(new Uri("https://community.invalid"), handler, targetClock: clock);
+        const string originalScope = "scope";
+        var directory = await client.ReadAsync("test-bearer", new("mine", "", null, null), originalScope, default);
+        var targetRef = directory.Items[0].TargetRef;
+        var page = await Read(targetRef, originalScope, after: 0, current: () => { });
+        var messageRef = page.GetProperty("messages")[0].GetProperty("messageRef").GetString()!;
+        clock.Advance(TimeSpan.FromMinutes(4));
+        if (pollCode is not null)
+        {
+            var pollDirectory = pollScope == originalScope ? directory :
+                await client.ReadAsync("test-bearer", new("mine", "", null, null), pollScope, default);
+            var pollTarget = pollDirectory.Items[pollCode == "A" ? 0 : 1].TargetRef;
+            if (staleAccount)
+            {
+                var checks = 0;
+                await Error(() => Read(pollTarget, pollScope, after: 12, current: () =>
+                {
+                    if (++checks == 4) throw new AccountBridgeHostException("communities.identityUnavailable");
+                }), "communities.identityUnavailable");
+            }
+            else
+            {
+                var delta = await Read(pollTarget, pollScope, after: 12, current: () => { });
+                Check(delta.GetProperty("messages").GetArrayLength() == 0, scenario + ": poll returns an empty page");
+            }
+            Check(incrementalReads == 1, scenario + ": requested one incremental page");
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(4));
+        // Refresh the organization handle without reading chat or extending the message lease.
+        var receiptDirectory = await client.ReadAsync("test-bearer", new("mine", "", null, null), originalScope, default);
+        var receiptTarget = receiptDirectory.Items[0].TargetRef;
+        var receipt = JsonSerializer.SerializeToElement(await client.MarkChatReadAsync("test-bearer",
+            JsonSerializer.SerializeToElement(new { schemaVersion = 1, targetRef = receiptTarget, messageRef }),
+            originalScope, () => { }, default));
+        Check(receipt.GetProperty("status").GetString() == (expectReceipt ? "accepted" : "rejected"),
+            scenario + ": receipt status");
+        if (!expectReceipt)
+            Check(receipt.GetProperty("error").GetString() == "refreshRequired", scenario + ": original reference expired");
+        Check(receiptCount == (expectReceipt ? 1 : 0), scenario + ": exact receipt request count");
+
+        async Task<JsonElement> Read(string reference, string scope, long after, Action current) =>
+            JsonSerializer.SerializeToElement(await client.ReadChatAsync("test-bearer",
+                JsonSerializer.SerializeToElement(new { schemaVersion = 1, targetRef = reference, after, before = 0L }), scope, current, default));
+    }
+
+    private sealed class ReadLeaseClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 9, 7, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        internal void Advance(TimeSpan elapsed) => _now += elapsed;
+    }
+
     private static HttpResponseMessage Json(object value)=>new(HttpStatusCode.OK){Content=JsonContent.Create(value)};
     private static void Check(bool condition,string label){if(!condition)throw new InvalidOperationException(label);}
     private static async Task Error(Func<Task> action,string code)

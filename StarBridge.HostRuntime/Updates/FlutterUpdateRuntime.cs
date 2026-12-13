@@ -72,8 +72,11 @@ public sealed class FlutterUpdateRuntime : IApplicationUpdateSource
 
     // Only the manifest already checked by this instance can be staged. Bridge callers
     // must not submit paths, URLs, keys or a replacement manifest as an update command.
-    public async Task<string> StageAsync(string ownedStagingRoot, CancellationToken cancellation = default,
-        string? expectedVersion = null)
+    public Task<string> StageAsync(string ownedStagingRoot, CancellationToken cancellation = default,
+        string? expectedVersion = null) => StageAsync(ownedStagingRoot, cancellation, expectedVersion, null);
+
+    internal async Task<string> StageAsync(string ownedStagingRoot, CancellationToken cancellation,
+        string? expectedVersion, FlutterUpdatePreparationDiagnostics? diagnostics)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
@@ -86,16 +89,19 @@ public sealed class FlutterUpdateRuntime : IApplicationUpdateSource
             _preparedArtifact = null;
             if (expectedVersion is not null && manifest.Version != expectedVersion)
                 throw new InvalidOperationException("The confirmed update offer changed.");
+            if (diagnostics is not null) diagnostics.Step = "integrity";
             if (!_verifier.Verify(manifest, _target, DateTimeOffset.UtcNow)) throw new InvalidDataException();
             if (!Path.IsPathFullyQualified(ownedStagingRoot) || !Directory.Exists(ownedStagingRoot))
                 throw new IOException("Owned staging directory is unavailable.");
             for (var directory = new DirectoryInfo(ownedStagingRoot); directory is not null; directory = directory.Parent)
                 if ((directory.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Redirected staging root.");
             var package = Path.Combine(ownedStagingRoot, "flutter-download-" + Guid.NewGuid().ToString("N") + ".zip");
+            if (diagnostics is not null) diagnostics.Step = "download";
             using var response = await GetAsync(new Uri(manifest.PackageUrl), cancellation);
             using (var output = new FileStream(package, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 81920, FileOptions.Asynchronous))
                 await CopyBoundedAsync(response, output, manifest.PackageBytes, exactSize: true, cancellation);
+            if (diagnostics is not null) diagnostics.Step = "integrity";
             var stage = await Task.Run(() => FlutterUpdateStager.Prepare(package, ownedStagingRoot,
                 manifest, _verifier, _target, DateTimeOffset.UtcNow, cancellation), cancellation);
             cancellation.ThrowIfCancellationRequested();
@@ -110,8 +116,9 @@ public sealed class FlutterUpdateRuntime : IApplicationUpdateSource
         var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellation);
         if (response.StatusCode != HttpStatusCode.OK)
         {
+            var status = response.StatusCode;
             response.Dispose();
-            throw new HttpRequestException("Update endpoint did not return a direct successful HTTPS response.");
+            throw new HttpRequestException("Update endpoint did not return a direct successful HTTPS response.", null, status);
         }
         return response;
     }

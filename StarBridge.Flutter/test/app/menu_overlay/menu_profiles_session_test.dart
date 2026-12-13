@@ -484,9 +484,15 @@ void main() {
     ports.last.pending.complete(fixtureProfile);
     await tester.pump();
     expect(views.last['state'], 'ready');
+    await tester.pump();
+    // D117 R1 P2: this port refuses the relationship read, so the window
+    // also gets a "read failed" update from the current port.
+    expect((views.last['social'] as Map)['failed'], isTrue);
+    final ready = views.where((v) => v['state'] == 'ready').length;
     ports.first.pending.complete(fixtureProfile);
     await tester.pump();
-    expect(views.where((v) => v['state'] == 'ready').length, 1);
+    // The stale port's late profile publishes nothing.
+    expect(views.where((v) => v['state'] == 'ready').length, ready);
     session.dispose();
     await tester.pump();
   });

@@ -12,6 +12,7 @@ import 'package:starbridge_flutter/features/marketplace/marketplace_trade_feedba
 import 'package:starbridge_flutter/design_system/appearance/appearance_layers.dart';
 import 'package:starbridge_flutter/design_system/appearance/appearance_scope.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/user_background.dart';
@@ -64,9 +65,7 @@ List<String> _assetNames(WidgetTester tester) => [
 ];
 
 Future<(int, int, int, int, int)> _opaqueBounds(String path) async {
-  final codec = await ui.instantiateImageCodec(
-    File(path).readAsBytesSync(),
-  );
+  final codec = await ui.instantiateImageCodec(File(path).readAsBytesSync());
   final image = (await codec.getNextFrame()).image;
   final data = (await image.toByteData())!;
   final bytes = Uint8List.sublistView(data);
@@ -88,6 +87,36 @@ void main() {
   final xmas = AppearanceLayers(holiday: xmasHolidayTheme);
 
   group('左上角星标', () {
+    testWidgets('元旦：深浅星标存在，开关关闭恢复，预览仍生效', (tester) async {
+      final theme = newyearHolidayTheme;
+      expect(
+        theme.mark.darkSurface,
+        'assets/brand/holiday/newyear_mark_dark_surface.png',
+      );
+      expect(
+        theme.mark.lightSurface,
+        'assets/brand/holiday/newyear_mark_light_surface.png',
+      );
+      for (final (mode, asset) in [
+        (AppearanceMode.dark, theme.mark.darkSurface),
+        (AppearanceMode.light, theme.mark.lightSurface),
+      ]) {
+        expect(File(asset).existsSync(), isTrue, reason: asset);
+        await _pumpLockup(
+          tester,
+          layers: AppearanceLayers(holiday: theme),
+          mode: mode,
+        );
+        expect(_markAsset(tester), asset);
+      }
+      final off = AppearanceLayers(holiday: theme, holidayEnabled: false);
+      expect(off.holidayActive, isFalse);
+      await _pumpLockup(tester, layers: off);
+      expect(_markAsset(tester), _defaultDark);
+      expect(off.copyWith(previewing: true).holidayActive, isTrue);
+      await _pumpLockup(tester, layers: off.copyWith(previewing: true));
+      expect(_markAsset(tester), theme.mark.darkSurface);
+    });
     testWidgets('不在节日里，或者没有外观层：平时的星标', (tester) async {
       await _pumpLockup(tester, layers: AppearanceLayers.standard);
       expect(_markAsset(tester), _defaultDark);
@@ -241,7 +270,10 @@ void main() {
       );
       final standardAccent = _tokens(AppearanceMode.dark).colors.accent;
       expect(standardAccent, isNot(HolidayHalloweenPalette.accentDark));
-      expect(tester.element(find.byKey(inner)).tokens.colors.accent, standardAccent);
+      expect(
+        tester.element(find.byKey(inner)).tokens.colors.accent,
+        standardAccent,
+      );
       expect(
         Theme.of(tester.element(find.byKey(inner))).colorScheme.primary,
         standardTheme.colorScheme.primary,

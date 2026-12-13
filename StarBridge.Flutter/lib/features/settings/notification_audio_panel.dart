@@ -5,6 +5,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
+import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -287,14 +288,49 @@ class _NotificationAudioPanelState extends State<NotificationAudioPanel>
                               runSpacing: 8,
                               children: [
                                 StarBridgeActionButton(
+                                  // Outlined like the page's other "try it"
+                                  // buttons (test notification, rally).
                                   controlKey: const Key('audio-preview'),
-                                  kind: StarBridgeActionKind.primary,
                                   onActivate: !blocked && owner.canPreview
                                       ? (source) =>
                                             command(source, owner.preview)
                                       : null,
-                                  child: Text(t('preview')),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const StarBridgeIcon(
+                                        StarBridgeIconSemantic.notifications,
+                                        size: 16,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(t('preview')),
+                                    ],
+                                  ),
                                 ),
+                                // D396: invitations and messages have their
+                                // own sounds; each can be tried on its own.
+                                for (final (key, cue, label) in const [
+                                  (
+                                    'audio-preview-invite',
+                                    notificationInviteCue,
+                                    'previewInvite',
+                                  ),
+                                  (
+                                    'audio-preview-message',
+                                    notificationMessageCue,
+                                    'previewMessage',
+                                  ),
+                                ])
+                                  StarBridgeActionButton(
+                                    controlKey: Key(key),
+                                    onActivate: !blocked && owner.canPreview
+                                        ? (source) => command(
+                                            source,
+                                            () => owner.preview(cue),
+                                          )
+                                        : null,
+                                    child: Text(t(label)),
+                                  ),
                                 StarBridgeActionButton(
                                   controlKey: const Key('audio-stop'),
                                   onActivate: owner.status == 'played'

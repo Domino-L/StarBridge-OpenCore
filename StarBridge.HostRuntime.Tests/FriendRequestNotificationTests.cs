@@ -45,8 +45,8 @@ internal static class FriendRequestNotificationTests
             sink.Notices[0].Activated!();
             var activation = await dispatcher.DispatchAsync(BridgeEnvelope.Request("notificationSettings.consumeActivation", "consume", 1,
                 new { schemaVersion = 1, activationId = sink.Notices[0].Id.ToString("N") }));
-            if (activation.Response.Payload.GetProperty("destination").GetString() != "notificationInbox")
-                throw new Exception("Friend notification must open the action inbox, not private chat requests.");
+            if (activation.Response.Payload.GetProperty("destination").GetString() != "friendRequests")
+                throw new Exception("Friend notification must open friend requests (D574), not the inbox or private chat.");
             await Read(4, "4", read: true);
             await Read(5, "5", generation: 0);
             if (sink.Notices.Count != 1) throw new Exception("Read or stale event notified.");

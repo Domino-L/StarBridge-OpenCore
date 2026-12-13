@@ -19,7 +19,7 @@ internal sealed partial class ScmAccountBridgeHost
         lock (_realtimeGate)
         {
             if (_disposed || generation != Generation) return false;
-            _localModeSessionLoopsStopped = true;
+            StopLocalRecordsForLocalMode();
             StopAccountRealtime();
             StopRoomMembershipKeepalive();
             StopParticipantLoop();
@@ -32,7 +32,7 @@ internal sealed partial class ScmAccountBridgeHost
     // neither can this physical exit acknowledge the older identity as current.
     internal async Task RetireSessionLoopsPreservingSessionAsync()
     {
-        lock (_realtimeGate) _localModeSessionLoopsStopped = true;
+        lock (_realtimeGate) StopLocalRecordsForLocalMode();
         var failures = new List<Exception>();
         foreach (var stop in new Action[] { StopAccountRealtime, StopRoomMembershipKeepalive, StopParticipantLoop })
             try { stop(); } catch (Exception error) { failures.Add(error); }

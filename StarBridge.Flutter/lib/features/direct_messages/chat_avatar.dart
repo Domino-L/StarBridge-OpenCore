@@ -23,6 +23,7 @@ class ChatAvatar extends StatefulWidget {
     this.actions = const [],
     this.target,
     this.includeSocialActions = true,
+    this.listPresenceKey,
     this.onViewProfile,
     super.key,
   });
@@ -35,6 +36,7 @@ class ChatAvatar extends StatefulWidget {
   final UserTarget? target;
   final bool includeSocialActions;
   final VoidCallback? onViewProfile;
+  final String? listPresenceKey;
   @override
   State<ChatAvatar> createState() => _ChatAvatarState();
 }
@@ -125,7 +127,9 @@ class _ChatAvatarState extends State<ChatAvatar> {
             uri.userInfo.isEmpty) {
           picture = RemoteImage(
             uri.toString(),
-            kind: RemoteImageResourceKind.avatar,
+            kind: isSelf
+                ? RemoteImageResourceKind.accountAvatar
+                : RemoteImageResourceKind.avatar,
             key: ValueKey(value),
             width: size,
             height: size,
@@ -147,6 +151,7 @@ class _ChatAvatarState extends State<ChatAvatar> {
       actions: actions,
       target: widget.target,
       includeSocialActions: widget.includeSocialActions,
+      listPresenceKey: widget.listPresenceKey,
       child: Semantics(
         label: label,
         image: true,

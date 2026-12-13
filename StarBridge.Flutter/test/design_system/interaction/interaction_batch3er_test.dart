@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_row.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_idea_form.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_detail.dart';
@@ -11,13 +10,11 @@ import '../../features/achievements/achievement_collection_controller_test.dart'
     show achievementTestAccount;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3eo_test.dart'
-    show IdeasProbe, CatalogProbe, activate, key;
+    show IdeasProbe, CatalogProbe, activate, key, settleAchievementHall;
 import 'interaction_batch3i_test.dart' show scopedApp;
-import 'interaction_batch3aa_test.dart' show reader;
 
 Future<void> _openFirstEntry(WidgetTester t, String source) async {
-  // Three catalog groups enable the directory overview, which only lists recent
-  // unlocks and active goals. Browse the locked entry through its owning group.
+  // Browse the locked object through its hall category.
   for (final name in [
     'achievement-group-bridge:journey',
     'achievement-entry-first-entry',
@@ -26,17 +23,7 @@ Future<void> _openFirstEntry(WidgetTester t, String source) async {
     await t.ensureVisible(target);
     // Scrolling rebuilds the exposed semantics tree on the following frame.
     await t.pumpAndSettle();
-    if (source == 'reader' && name == 'achievement-entry-first-entry') {
-      // The entry key wraps artwork/layout; use the row's exposed accessible
-      // name rather than asking the wrapper for its ancestor's semantics.
-      final row = t.widget<StarBridgeActionRow>(
-        find.descendant(of: target, matching: find.byType(StarBridgeActionRow)),
-      );
-      reader(t, row.semanticLabel!);
-      await t.pump();
-    } else {
-      await activate(t, target, source);
-    }
+    await activate(t, target, source);
     await t.pumpAndSettle();
   }
 }
@@ -57,17 +44,10 @@ void main() {
               scopedApp(AchievementsPage(account: account, port: port), suite),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             expect(key('achievement-group-bridge:contract'), findsOneWidget);
             expect(key('achievement-group-control'), findsNothing);
-            expect(key('achievement-entry-first-entry'), findsNothing);
-            // Scrolling the overview cannot reveal an entry outside its recent
-            // unlocks/goals; this is not a lazily built offscreen grid item.
-            await t.drag(
-              key('achievement-collection-scroll'),
-              const Offset(0, -1000),
-            );
-            await t.pumpAndSettle();
-            expect(key('achievement-entry-first-entry'), findsNothing);
+            expect(key('achievement-entry-first-entry'), findsOneWidget);
             await _openFirstEntry(t, source);
             await t.pumpAndSettle();
             expect(find.byType(AchievementDetail), findsOneWidget);
@@ -96,6 +76,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             await activate(t, key('achievement-contribute'), 'pointer');
             await t.pumpAndSettle();
             await t.enterText(key('achievement-idea-name'), 'Old draft');
@@ -125,6 +106,8 @@ void main() {
             expect(find.byType(AchievementIdeaForm), findsNothing);
             navigator.pop();
             await t.pumpAndSettle();
+            // A new account starts on the hall again (D449).
+            await settleAchievementHall(t);
             await activate(t, key('achievement-contribute'), 'keyboard');
             await t.pumpAndSettle();
             expect(
@@ -163,6 +146,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             await _openFirstEntry(t, 'pointer');
             await t.pumpAndSettle();
             final route =
@@ -220,6 +204,7 @@ void main() {
                 ),
               );
               await t.pumpAndSettle();
+              await settleAchievementHall(t);
               if (idea) {
                 await activate(t, key('achievement-contribute'), 'pointer');
                 await t.pumpAndSettle();
@@ -271,6 +256,7 @@ void main() {
             scopedApp(AchievementsPage(account: account, port: port), suite),
           );
           await t.pumpAndSettle();
+          await settleAchievementHall(t);
           await _openFirstEntry(t, 'pointer');
           await t.pumpAndSettle();
           await activate(t, key('achievement-detail-close'), 'pointer');
@@ -310,6 +296,7 @@ void main() {
                 ),
               );
               await t.pumpAndSettle();
+              await settleAchievementHall(t);
               await activate(t, key('achievement-contribute'), 'pointer');
               await t.pumpAndSettle();
               await t.enterText(

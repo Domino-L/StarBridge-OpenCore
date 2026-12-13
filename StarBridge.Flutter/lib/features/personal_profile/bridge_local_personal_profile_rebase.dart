@@ -86,7 +86,10 @@ final class VersionedProfileEditBaseline {
     required bool Function() sameOwner,
     required Map<String, Map<String, Object?>> groups,
   }) async {
-    PersonalProfilePresentation? conflictedWrite;
+    ({PersonalProfilePresentation page, bool refreshRequested})? previousWrite;
+    // R1: a second re-read request may come from a write check that already
+    // saw another account; one more owner-checked read tells the two apart.
+    var ownerCheckOnly = false;
     for (;;) {
       final latest = await readLatest();
       if (!current()) return staleProfileEdit;
@@ -94,6 +97,7 @@ final class VersionedProfileEditBaseline {
           !sameOwner()) {
         return staleProfileEdit;
       }
+      if (ownerCheckOnly) return _retryProfileEdit;
       final fresh = latest.presentation;
       if (!latest.allowEditing ||
           fresh == null ||
@@ -113,8 +117,9 @@ final class VersionedProfileEditBaseline {
         }
         return confirmProfileEditConflict;
       }
-      if (conflictedWrite?.revision == fresh.revision &&
-          conflictedWrite?.sourceVersion == fresh.sourceVersion) {
+      if (previousWrite case (:final page, refreshRequested: false)
+          when page.revision == fresh.revision &&
+              page.sourceVersion == fresh.sourceVersion) {
         return _retryProfileEdit;
       }
       final result = await writer.savePresentation(fresh, groups);
@@ -132,17 +137,17 @@ final class VersionedProfileEditBaseline {
         }
         return result;
       }
-      if (result.failureKey == 'profile.error.writeConflict') {
-        if (conflictedWrite != null) return _retryProfileEdit;
-        conflictedWrite = fresh;
+      final refreshRequested = result.failureKey == staleProfileEdit.failureKey;
+      if (refreshRequested || result.failureKey == 'profile.error.writeConflict') {
+        if (refreshRequested && !sameOwner()) return staleProfileEdit;
+        if (previousWrite != null) {
+          if (!refreshRequested) return _retryProfileEdit;
+          ownerCheckOnly = true;
+          continue;
+        }
+        // A fresh read can renew the write lease without changing the page.
+        previousWrite = (page: fresh, refreshRequested: refreshRequested);
         continue;
-      }
-      if (result.failureKey == staleProfileEdit.failureKey) {
-        return PersonalProfileActionResult(
-          result.outcome,
-          requiresReload: true,
-          failureKey: result.failureKey,
-        );
       }
       // The next user-initiated attempt starts with a fresh, owner-checked
       // read even if this write's acknowledgement was lost.

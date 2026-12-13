@@ -17,10 +17,15 @@ internal sealed partial class ScmAccountBridgeHost
         var snapshot = supportSnapshot;
         var now = DateTimeOffset.UtcNow;
         return snapshot is null || snapshot.Generation != Generation || snapshot.Owner != CurrentContext ||
-            now - snapshot.ObservedAt > TimeSpan.FromMinutes(2) ? [] : snapshot.View.TemporaryEntitlements
-                .Where(g => g.ExpiresAt > now).Select(g => g.Entitlement).Distinct(StringComparer.Ordinal).ToArray();
+            now - snapshot.ObservedAt > TimeSpan.FromMinutes(2)
+            ? []
+            : ActiveSupportAppearanceGrants(snapshot.View.TemporaryEntitlements, now);
     }
 
+    internal static string[] ActiveSupportAppearanceGrants(IEnumerable<DailySupportGrant> grants, DateTimeOffset now) =>
+        grants.Where(grant => grant.ExpiresAt > now &&
+                  !grant.Entitlement.Trim().Equals("overlay.skin.night-shadow", StringComparison.OrdinalIgnoreCase))
+            .Select(grant => grant.Entitlement).Distinct(StringComparer.Ordinal).ToArray();
     private void EnsureSupportRead()
     {
         if (IsBusinessStartupDeferred || _dailySupport is null || _disposed || _reauthorizationRequired || _credentialTemporarilyUnavailable ||

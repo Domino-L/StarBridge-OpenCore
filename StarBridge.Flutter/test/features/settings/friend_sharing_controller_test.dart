@@ -8,6 +8,34 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  test('CONSENT-STATE #40: consent rejection reads narrowing and retains the reason', () async {
+    final h = Harness();
+    addTearDown(h.close);
+    await h.ready();
+    await h.controller.saveFields(8);
+    h.fail = true;
+    h.failCode = 'privacy_local.invisible';
+    h.beforeSave = () async {
+      h.snapshot = {...h.snapshot, 'revision': 2, 'fields': 0};
+    };
+    await h.controller.saveFields(1);
+    expect(h.controller.fields, 0);
+    expect(h.controller.error, 'privacy_local.invisible');
+    expect(h.controller.canEdit, isTrue);
+    expect(h.writes, hasLength(2));
+  });
+  test(
+    'CONSENT-STATE #40: mixed friend receipt accepts two revisions',
+    () async {
+      final h = Harness()..revisionStep = 2;
+      addTearDown(h.close);
+      await h.ready();
+      await h.controller.saveFields(8);
+      expect(h.controller.snapshot!['revision'], 2);
+      expect(h.controller.fields, 8);
+      expect(h.controller.error, isNull);
+    },
+  );
   test(
     'background refresh allows save and cannot overwrite its receipt',
     () async {
@@ -111,6 +139,9 @@ class Harness {
   final writes = <BridgeEnvelope>[];
   String subject = 'synthetic';
   bool fail = false;
+  String failCode = 'friendsSharing.write_unconfirmed';
+  Future<void> Function()? beforeSave;
+  int revisionStep = 1;
   bool loseWriteReceipt = false;
   Completer<void>? readGate;
   final readStarted = Completer<void>();
@@ -132,17 +163,20 @@ class Harness {
     }
     if (request.name == 'friendSharing.save') {
       writes.add(request);
+      await beforeSave?.call();
       if (!fail) {
         snapshot = {
           'schemaVersion': 1,
-          'revision': (request.payload['expectedRevision'] as int) + 1,
+          'revision':
+              (request.payload['expectedRevision'] as int) + revisionStep,
           'operationId': request.payload['operationId'],
           'appliedAt': DateTime.now().toUtc().toIso8601String(),
           'fields': request.payload['fields'],
         };
       }
     }
-    final failed = (fail || loseWriteReceipt) && request.name == 'friendSharing.save';
+    final failed =
+        (fail || loseWriteReceipt) && request.name == 'friendSharing.save';
     await (responseConnection ?? connection).send(
       BridgeEnvelope(
         protocolVersion: 1,
@@ -157,8 +191,8 @@ class Harness {
         ),
         status: failed ? 'error' : 'ok',
         error: failed
-            ? const BridgeErrorBody(
-                code: 'friendsSharing.write_unconfirmed',
+            ? BridgeErrorBody(
+                code: failCode,
                 message: 'fixture',
                 retryable: false,
               )

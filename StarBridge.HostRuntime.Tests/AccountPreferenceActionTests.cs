@@ -95,6 +95,20 @@ internal static partial class AccountPreferenceActionTests
         Equal("en-US", f.Cache.Load(f.Route)?.Locale, "confirmed retry updates cache");
     }
 
+    internal static async Task NetworkSaveFailureKeepsCacheAndCanRetry()
+    {
+        using var f = new Fixture();
+        f.Cache.Save(f.Route, f.Handler.Profile, DateTimeOffset.UtcNow);
+        f.Handler.NetworkPatchFailure = true;
+        var failed = await f.Send("profile.patchPreferences", new { schemaVersion = 1, patch = new { locale = "en-US" } });
+        Equal("profile.write_unavailable", failed.Response.Error?.Code, "network failure is not a conflict");
+        Equal(true, failed.Response.Error?.Retryable, "network failure offers retry");
+        Equal("zh-CN", f.Cache.Load(f.Route)?.Locale, "network failure preserves cache");
+        f.Handler.NetworkPatchFailure = false;
+        var retried = await f.Send("profile.patchPreferences", new { schemaVersion = 1, patch = new { locale = "en-US" } });
+        Equal("ok", retried.Response.Status, "network retry succeeds");
+    }
+
     internal static async Task ClearIsLocalAndIsolated()
     {
         using var f = new Fixture();
@@ -151,19 +165,35 @@ internal static partial class AccountPreferenceActionTests
 
     internal static async Task BrowserDeclineKeepsCallbackStateProtection()
     {
-        foreach (var state in new[] { "expected-state", "wrong-state" })
+        // Matching state: the browser decline is the user's cancellation.
         {
             await using var listener = LoopbackCallbackListener.Start("/callback");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var waiting = listener.WaitForCallbackAsync("expected-state", deadline.Token);
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            var uri = new UriBuilder(listener.RedirectUri) { Query = $"state={state}&error=access_denied" }.Uri;
+            var uri = new UriBuilder(listener.RedirectUri) { Query = "state=expected-state&error=access_denied" }.Uri;
             using var response = await client.GetAsync(uri, deadline.Token);
             Exception? failure = null;
             try { await waiting; } catch (InvalidOperationException error) { failure = error; }
-            Equal(true, failure != null, "declined callback cannot authorize");
-            Equal(state == "expected-state", failure is OAuthAuthorizationDeniedException,
+            Equal(true, failure is OAuthAuthorizationDeniedException,
                 "only a matching callback is treated as the user's cancellation");
+        }
+
+        // Wrong state: ignored (failure page), listener keeps waiting and never yields a code.
+        {
+            await using var listener = LoopbackCallbackListener.Start("/callback");
+            using var cancel = new CancellationTokenSource();
+            var waiting = listener.WaitForCallbackAsync("expected-state", cancel.Token);
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            var uri = new UriBuilder(listener.RedirectUri)
+                { Query = "state=wrong-state&code=wrong-state-code&error=access_denied" }.Uri;
+            using var response = await client.GetAsync(uri);
+            var finished = await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromMilliseconds(500)));
+            Equal(false, finished == waiting, "wrong-state decline does not end the wait");
+            cancel.Cancel();
+            Exception? failure = null;
+            try { await waiting; } catch (OperationCanceledException error) { failure = error; }
+            Equal(true, failure != null, "caller cancellation ends the wait without a code");
         }
     }
 
@@ -241,6 +271,7 @@ internal static partial class AccountPreferenceActionTests
         internal int Requests { get; private set; }
         internal int Patches { get; private set; }
         internal bool FailPatch { get; set; }
+        internal bool NetworkPatchFailure { get; set; }
         internal bool FailRead { get; set; }
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? ReadReply { get; set; }
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? DirectoryReply { get; set; }
@@ -268,6 +299,7 @@ internal static partial class AccountPreferenceActionTests
                 Patches++;
                 Equal("write-token", request.Headers.Authorization?.Parameter, "scoped bearer used for write");
                 PatchBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                if (NetworkPatchFailure) throw new HttpRequestException("Fixture connection unavailable");
                 if (FailPatch) return new HttpResponseMessage(HttpStatusCode.Conflict) { Content = JsonContent.Create(new { }) };
                 Profile = Profile with { Locale = "en-US" };
             }

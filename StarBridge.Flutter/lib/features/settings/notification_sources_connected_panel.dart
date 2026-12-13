@@ -311,6 +311,16 @@ class _State extends State<NotificationSourcesConnectedPanel> {
                                       '私訊',
                                       'Private messages',
                                     ),
+                                    'groups' => copy(
+                                      '群邀请',
+                                      '群邀請',
+                                      'Group invitations',
+                                    ),
+                                    'spaceMessages' => copy(
+                                      '群和房间消息',
+                                      '群和房間訊息',
+                                      'Group and room messages',
+                                    ),
                                     _ => source.displayName,
                                   },
                                   contextLabel: '',

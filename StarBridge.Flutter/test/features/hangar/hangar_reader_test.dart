@@ -9,37 +9,110 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
+import 'package:starbridge_flutter/features/hangar/bridge_hangar_preview.dart';
 import 'package:starbridge_flutter/features/hangar/hangar_page.dart';
 import 'package:starbridge_flutter/features/hangar/hangar_browser_viewport.dart';
 import 'package:starbridge_flutter/features/hangar/hangar_reader_controller.dart';
 import 'package:starbridge_flutter/features/hangar/hangar_reader_port.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
+import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
+import 'package:starbridge_flutter/platform/window/method_channel_hangar_browser.dart';
 import 'package:starbridge_flutter/platform/window/native_viewport_visibility.dart';
 
 void main() {
-  test(
-    'saveable scan stays available until the user leaves or cancels',
-    () async {
-      final preview = PreviewFake()
-        ..results = [
-          {...result('complete'), 'canSave': true},
-        ];
-      final reader = HangarReaderController(BrowserFake(), preview);
-      await reader.open();
-      final before = preview.cancels;
-      await reader.read();
-      expect(reader.phase, 'complete');
-      expect(
-        preview.cancels,
-        before,
-        reason: 'Finishing a scan must not discard the pending local save',
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('completed reader sends no Host or native log requests', () async {
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(
+      connection: pair.client,
+      sessionGeneration: 7,
+    );
+    const owner = BridgeAccountContext(
+      environment: 'test',
+      authority: 'test',
+      subject: 'owner',
+    );
+    final requests = <String>[], methods = <String>[];
+    final host = pair.host.incoming.listen((request) async {
+      requests.add(request.name);
+      final payload = switch (request.name) {
+        'account.getCurrent' => {'schemaVersion': 1, 'state': 'signedIn'},
+        'hangarReader.browserProfile' => {
+          'schemaVersion': 1,
+          'profileKey': 'A' * 64,
+        },
+        'hangarReader.begin' => result('ready'),
+        'hangarReader.verify' => result('reading'),
+        'hangarReader.observe' => {...result('complete'), 'canSave': true},
+        _ => <String, Object?>{'schemaVersion': 1},
+      };
+      await pair.host.send(
+        BridgeEnvelope(
+          protocolVersion: 1,
+          messageType: 'response',
+          name: request.name,
+          correlationId: request.correlationId,
+          sessionGeneration: 7,
+          accountContext: owner,
+          status: 'ok',
+          payload: payload,
+        ),
       );
+    });
+    const channel = MethodChannel('starbridge/hangar-browser');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      methods.add(call.method);
+      return switch (call.method) {
+        'readChoice' => {'remember': true},
+        'open' => 1,
+        'lock' || 'capture' => {'json': '{}'},
+        _ => null,
+      };
+    });
+    final reader = HangarReaderController(
+      MethodChannelHangarBrowser(),
+      BridgeHangarPreview(session),
+    );
+    addTearDown(() async {
       await reader.cancel();
-      expect(preview.cancels, before + 1);
       reader.dispose();
-    },
-  );
+      messenger.setMockMethodCallHandler(channel, null);
+      channel.setMethodCallHandler(null);
+      await session.close();
+      await host.cancel();
+      await pair.host.close();
+    });
+
+    await reader.open();
+    await reader.read();
+
+    expect(reader.phase, 'complete');
+    expect(
+      requests,
+      containsAllInOrder([
+        'hangarReader.begin',
+        'hangarReader.verify',
+        'hangarReader.observe',
+      ]),
+    );
+    expect(
+      methods,
+      containsAllInOrder(['open', 'lock', 'page', 'capture', 'unlock']),
+    );
+    expect(requests, isNot(contains('hangarReader.cancel')));
+    for (final name in ['hangarReader.logPlan', 'hangarReader.logResult']) {
+      expect(requests, isNot(contains(name)));
+    }
+    for (final name in ['logStart', 'logPoll', 'logSnapshot', 'logStop']) {
+      expect(methods, isNot(contains(name)));
+    }
+    await reader.cancel();
+    expect(requests.last, 'hangarReader.cancel');
+  });
   if (const bool.fromEnvironment('HANGAR_READER_GOLDENS')) {
-    TestWidgetsFlutterBinding.ensureInitialized();
     setUpAll(() async {
       for (final font in {
         'Source Sans 3': 'assets/fonts/SourceSans3VF-Upright.ttf',

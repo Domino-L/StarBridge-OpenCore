@@ -8,7 +8,7 @@ internal sealed partial class FirstUseModeRuntime
     // One original transition owns the durable intent, physical online exit and
     // reconstruction. Cancelling a UI observer cannot abandon any of that work.
     internal Task<FirstUseModeObservation> ApplyOfflineAsync(long revision, string operationId,
-        long accountGeneration, CancellationToken token = default)
+        long accountGeneration, CancellationToken token = default, bool signOut = false)
     {
         token.ThrowIfCancellationRequested();
         if (revision < 0 || !LocalFirstUseValidation.Id(operationId))
@@ -17,7 +17,7 @@ internal sealed partial class FirstUseModeRuntime
         if (existing is not null)
         {
             if (existing.Online.Revision != revision || existing.OperationId != operationId ||
-                existing.AccountGeneration != accountGeneration)
+                existing.AccountGeneration != accountGeneration || existing.SignOut != signOut)
                 throw new LocalFirstUseException("firstUse.context_changed");
             return Observe(existing.Completion.Task, token);
         }
@@ -37,7 +37,7 @@ internal sealed partial class FirstUseModeRuntime
                 if (_closed || _offline is not null || !ReferenceEquals(_onlineCommit, committed))
                     throw new LocalFirstUseException("firstUse.context_changed");
                 transition = new(this, committed, online, operationId, accountGeneration,
-                    Interlocked.Increment(ref _epoch));
+                    Interlocked.Increment(ref _epoch), signOut);
                 _offline = transition; _changing = true;
             }
         }
@@ -47,12 +47,13 @@ internal sealed partial class FirstUseModeRuntime
     }
 
     internal sealed class OfflineTransition(FirstUseModeRuntime mode, OnlineCommit original,
-        FirstUseModeChoice online, string operationId, long accountGeneration, long epoch)
+        FirstUseModeChoice online, string operationId, long accountGeneration, long epoch, bool signOut)
     {
         internal readonly OnlineCommit Original = original;
         internal readonly FirstUseModeChoice Online = online;
         internal readonly string OperationId = operationId;
         internal readonly long AccountGeneration = accountGeneration, Epoch = epoch;
+        internal readonly bool SignOut = signOut;
         internal readonly TaskCompletionSource<FirstUseModeObservation> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal volatile FirstUseModeChoice? Pending, Completed;
         internal volatile bool LocalRestored;
@@ -62,7 +63,9 @@ internal sealed partial class FirstUseModeRuntime
         internal bool BeginCurrent() => OwnsTransition && mode._accepted == Online &&
             mode.ModeStore.Read() == Online && Original.Graph.IsLive &&
             Original.Graph.Installation.Owner.Generation == AccountGeneration;
-        internal bool HasPhysicalExit => Original.Graph.Installation.Owner.HasPreservedFirstUseSessionExit &&
+        internal bool HasPhysicalExit => (SignOut
+            ? Original.Graph.Installation.Owner.HasSignedOutFirstUseSessionExit
+            : Original.Graph.Installation.Owner.HasPreservedFirstUseSessionExit) &&
             Original.Graph.HasNativeExit;
         internal bool CompleteCurrent() => OwnsTransition && Pending is { } pending &&
             mode._accepted == pending && mode.ModeStore.Read() == pending && HasPhysicalExit;
@@ -93,14 +96,17 @@ internal sealed partial class FirstUseModeRuntime
             // Persist before closing any online owner: a crash cannot authorize
             // implicit account restore. This path never writes a clear checkpoint.
             store.BeginOffline(transition);
-            var retainedAccount = transition.Original.Graph.Installation.Owner.NativeNotificationOwner.Context;
+            var owner = transition.Original.Graph.Installation.Owner;
+            var retainedAccount = transition.SignOut ? null : owner.NativeNotificationOwner.Context;
             var retainedCredential = retainedAccount is null ? null :
                 transition.Original.Graph.Installation.Owner.ReadRetainedCredentialVersion(retainedAccount, transition.AccountGeneration);
             result = new("recoveryRequired", transition.Pending!.Revision);
-            var deviceExit = DeviceNetwork.PauseAsync();
+            var deviceExit = PauseNetworkAsync();
             _issuedIdentity = null; _confirmedIdentity = null; _preparedOnline = null;
             CancelCandidateLifetime();
-            var accountExit = transition.Original.Graph.Installation.Owner.ShutdownFirstUseOnlineCandidateAsync();
+            var accountExit = transition.SignOut
+                ? owner.SignOutInstalledFirstUseCandidateAsync()
+                : owner.ShutdownFirstUseOnlineCandidateAsync();
             await Task.WhenAll(deviceExit, accountExit).ConfigureAwait(false);
             if (!await accountExit.ConfigureAwait(false) ||
                 !transition.CompleteCurrent()) return;
@@ -113,7 +119,7 @@ internal sealed partial class FirstUseModeRuntime
                 !await transition.Original.Graph.RestoreNativeAsync(transition.Epoch).ConfigureAwait(false) ||
                 !transition.OwnsTransition || store.Read() != transition.Completed) return;
             transition.LocalRestored = true;
-            result = new("offline", transition.Completed!.Revision, "local", true);
+            result = new(transition.Completed!.Phase, transition.Completed.Revision, "local", true);
         }
         catch
         {

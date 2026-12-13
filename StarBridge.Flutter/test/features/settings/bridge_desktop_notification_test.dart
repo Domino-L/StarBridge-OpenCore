@@ -20,6 +20,7 @@ void main() {
       ]);
       var reason = 'doNotDisturb';
       var destination = 'roomReminders';
+      String? reminderRef;
       final requests = <BridgeEnvelope>[];
       final sub = pair.host.incoming.listen((request) {
         requests.add(request);
@@ -36,6 +37,7 @@ void main() {
               'submitted': false,
               'reason': reason,
               'destination': destination,
+              'ref': ?reminderRef,
             },
           ),
         );
@@ -48,6 +50,11 @@ void main() {
         await port.consume(DesktopReminderActivation('a' * 32, 3)),
         isTrue,
       );
+      final activation = DesktopReminderActivation('a' * 32, 3);
+      reminderRef = 'b' * 32;
+      expect(await port.consumeTarget(activation), (destination: 'roomReminders', ref: reminderRef));
+      reminderRef = 'invalid';
+      expect(await port.consumeTarget(activation), (destination: 'roomReminders', ref: null));
       final count = requests.length;
       destination = 'execHangar';
       expect(
@@ -125,7 +132,7 @@ void main() {
   );
 
   test(
-    'reminder ticket survives projection; malformed ticket is rejected',
+    'reminder ticket and ID are validated independently',
     () async {
       final pair = InMemoryBridgeConnection.createPair();
       final session = BridgeClientSession(
@@ -142,11 +149,16 @@ void main() {
         'applications': 0,
         'desktopEligible': true,
         'desktopTicket': 'a' * 32,
+        'reminderId': 'b' * 32,
       };
       adapter.onRoomReminder(data);
       expect(seen.single!.desktopTicket, 'a' * 32);
+      expect(seen.single!.reminderId, 'b' * 32);
       adapter.onRoomReminder({...data, 'desktopTicket': '../invalid'});
       expect(seen, hasLength(1));
+      adapter.onRoomReminder({...data, 'reminderId': 'g' * 32});
+      expect(seen, hasLength(2));
+      expect(seen.last!.reminderId, isNull);
       await sub.cancel();
       await adapter.close();
       await session.close();

@@ -14,6 +14,9 @@ import 'official_fleet_governance_management.dart';
 import 'official_fleet_governance_writer.dart';
 import 'official_fleet_member_role_dialog.dart';
 import 'official_fleet_members_models.dart';
+import '../../design_system/controls/semantic_action_style.dart';
+import '../../design_system/interaction/starbridge_snack_bar.dart';
+import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import '../../design_system/interaction/panel_dialog_scope.dart';
 
 /// Whether a member row offers 设置角色: the roles pane's own decisions, read
@@ -111,10 +114,14 @@ class OfficialFleetMemberRoleActions extends ChangeNotifier {
       try {
         roles = await _readRoles();
       } on Object {
-        if (context.mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(
+        if (context.mounted && ScaffoldMessenger.maybeOf(context) != null) {
+          showStarBridgeSnackBar(
+            context,
+            starBridgeTimedSnackBar(
               content: Text(fleetGovernanceText(context, 'unavailable')),
+              duration: const Duration(seconds: 4),
+              startOnVisible: true,
+              tone: ActionTone.danger,
             ),
           );
         }
@@ -138,7 +145,9 @@ class OfficialFleetMemberRoleActions extends ChangeNotifier {
           member: {
             'memberRef': member.memberRef,
             if (member.identityState !=
-                OfficialFleetMemberIdentityState.restricted)
+                    OfficialFleetMemberIdentityState.restricted &&
+                member.identityState !=
+                    OfficialFleetMemberIdentityState.callsignModerated)
               'callsign': member.callsign,
           },
           roles: roles,
@@ -175,22 +184,9 @@ Widget officialFleetMemberRoleMenu(
   OfficialFleetMemberRoleActions actions,
 ) {
   final label = memberBoardText(context, 'actions');
-  final assign = fleetGovernanceText(context, 'assign');
   return StarBridgeMenuAnchor(
     semanticLabel: label,
-    entries: [
-      StarBridgeMenuEntry(
-        id: 'assign-fleet-member-${member.memberRef}',
-        label: assign,
-        onActivate: (source) => unawaited(
-          runStarBridgeActivation<void>(
-            source,
-            () => actions.open(context, member),
-          ),
-        ),
-        child: Text(assign),
-      ),
-    ],
+    entries: [officialFleetMemberRoleEntry(context, member, actions)],
     builder: (context, controller, focus, toggle) => StarBridgeIconAction(
       controlKey: ValueKey('member-actions-${member.memberRef}'),
       focusNode: focus,
@@ -198,5 +194,27 @@ Widget officialFleetMemberRoleMenu(
       icon: const StandardIcon(StandardIconSemantic.moreHoriz),
       onActivate: toggle,
     ),
+  );
+}
+
+/// 设置角色… as a menu row, shared by the "⋯" button and the row's
+/// right-click menu (context menu step 3).
+StarBridgeMenuEntry officialFleetMemberRoleEntry(
+  BuildContext context,
+  OfficialFleetMember member,
+  OfficialFleetMemberRoleActions actions,
+) {
+  final assign = fleetGovernanceText(context, 'assign');
+  return StarBridgeMenuEntry(
+    id: 'assign-fleet-member-${member.memberRef}',
+    label: assign,
+    group: 'manage',
+    onActivate: (source) => unawaited(
+      runStarBridgeActivation<void>(
+        source,
+        () => actions.open(context, member),
+      ),
+    ),
+    child: Text(assign),
   );
 }

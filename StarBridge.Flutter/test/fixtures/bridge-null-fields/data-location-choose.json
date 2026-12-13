@@ -1,0 +1,16 @@
+{
+  "empty": {
+    "schemaVersion": 1,
+    "state": "unchanged",
+    "ticket": null,
+    "source": null,
+    "destination": null
+  },
+  "filled": {
+    "schemaVersion": 1,
+    "state": "confirmation-required",
+    "ticket": "00000000000000000000000000000001",
+    "source": "C:\\StarBridge\\source",
+    "destination": "D:\\StarBridge\\data"
+  }
+}

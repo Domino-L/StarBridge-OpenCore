@@ -2,20 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../common/user_avatar_menu.dart';
+import '../points_shop/points_scope.dart';
 
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
-import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 
 import '../../app/legal/cig_fankit_notice.dart';
 import '../../app/localization/app_strings.dart';
-import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -23,9 +19,14 @@ import 'personal_profile_avatar.dart';
 import '../account/account_avatar_editor.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_draft.dart';
+import 'personal_profile_layout.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
 import 'personal_profile_playstyle_editor.dart';
 import 'personal_profile_schedule_editor.dart';
 import 'personal_profile_wallpaper_catalog.dart';
+import 'profile_wallpaper_picker.dart';
+import 'profile_wallpaper_decoration.dart' show WallpaperPickerThumbnail;
+import 'profile_showcase_limit_notice.dart';
 import '../common/callsign_rules.dart';
 
 class PersonalProfileEditorPanel extends StatefulWidget {
@@ -37,6 +38,7 @@ class PersonalProfileEditorPanel extends StatefulWidget {
     required this.moduleLayout,
     required this.onWallpaperChanged,
     this.initialDraft,
+    this.onLayoutChanged,
     this.ownerRequiresReload,
     this.achievementShowcase,
     super.key,
@@ -49,6 +51,7 @@ class PersonalProfileEditorPanel extends StatefulWidget {
   final VoidCallback onSaved;
   final List<PersonalProfileModuleLayoutItem> moduleLayout;
   final ValueChanged<String> onWallpaperChanged;
+  final ValueChanged<List<PersonalProfileModuleLayoutItem>>? onLayoutChanged;
   final PersonalProfileEditorDraft? initialDraft;
   final bool? ownerRequiresReload;
   final List<String>? achievementShowcase; // The page's picks draft.
@@ -60,16 +63,6 @@ class PersonalProfileEditorPanel extends StatefulWidget {
 
 class PersonalProfileEditorPanelState
     extends State<PersonalProfileEditorPanel> {
-  final _positionsKey = GlobalKey<PersonalProfilePlayStyleEditorState>();
-  void editPositions() {
-    if (_saving) return;
-    _positionsKey.currentState?.openAll();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = _positionsKey.currentContext;
-      if (mounted && target != null) Scrollable.ensureVisible(target);
-    });
-  }
-
   late final TextEditingController _callSignController;
 
   // An account callsign is the one SCM callsign (11-15): legacy rules, at most 10.
@@ -93,8 +86,80 @@ class PersonalProfileEditorPanelState
   final _formKey = GlobalKey<FormState>();
   PersonalProfilePlayStyle? _playStyle;
   PersonalProfileSchedule? _schedule;
+  bool? _showPlayStyle;
+  bool get _playStyleVisible =>
+      _showPlayStyle ??
+      widget.moduleLayout.any(
+        (item) =>
+            item.moduleId == PersonalProfileModuleIds.skilledRoles &&
+            item.isVisible,
+      );
+
+  List<PersonalProfileModuleLayoutItem> get _moduleLayout {
+    final visible = _showPlayStyle;
+    if (visible == null) return widget.moduleLayout;
+    const id = PersonalProfileModuleIds.skilledRoles;
+    final stored = widget.projection.moduleLayout
+        .where((item) => item.moduleId == id)
+        .firstOrNull;
+    final current = widget.moduleLayout
+        .where((item) => item.moduleId == id)
+        .firstOrNull;
+    final item =
+        stored ??
+        current ??
+        const PersonalProfileModuleLayoutItem(
+          moduleId: id,
+          size: PersonalProfileModuleSize.two,
+          isVisible: false,
+          position: -1,
+        );
+    final nextPosition = widget.moduleLayout
+        .where((item) => item.isVisible && item.moduleId != id)
+        .fold<int>(
+          0,
+          (end, item) => item.position >= end
+              ? (item.position ~/ PersonalProfileLayout.columnCount + 1) *
+                    PersonalProfileLayout.columnCount
+              : end,
+        );
+    final updated = item.copyWith(
+      isVisible: visible,
+      position: visible && item.position < 0 ? nextPosition : item.position,
+    );
+    return [
+      for (final entry in widget.moduleLayout)
+        entry.moduleId == id ? updated : entry,
+      if (current == null) updated,
+    ];
+  }
+
+  PersonalProfileSchedule get _currentSchedule =>
+      _schedule ??
+      PersonalProfileSchedule(
+        timeZoneId: widget.projection.timeZoneLabel,
+        rhythm: widget.projection.activityRhythm,
+        windows: widget.projection.availabilityWindows,
+      );
+
   bool _validationError = false;
   StarBridgeDialogRoute<String>? _backgroundRoute;
+  bool _requestedSlotsOnEntry = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_requestedSlotsOnEntry || PointsScope.maybeOf(context)?.slots == null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _requestedSlotsOnEntry) return;
+      final slots = PointsScope.maybeOf(context)?.slots;
+      if (slots == null) return;
+      _requestedSlotsOnEntry = true;
+      slots.refresh();
+    });
+  }
 
   @override
   void initState() {
@@ -127,7 +192,7 @@ class PersonalProfileEditorPanelState
       avatarStyle: _avatarStyle,
       wallpaperId: _wallpaperId,
       visibility: _visibility,
-      moduleLayout: List.unmodifiable(widget.moduleLayout),
+      moduleLayout: List.unmodifiable(_moduleLayout),
       playStyle: _playStyle,
       schedule: _schedule,
       achievementShowcase: widget.achievementShowcase,
@@ -168,16 +233,12 @@ class PersonalProfileEditorPanelState
                     strings.text('profile.edit.avatar'),
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
-                  UserAvatarMenu(
-                    name: widget.projection.callSign,
-                    isSelf: true,
-                    child: PersonalProfileAvatar(
-                      key: const Key('profile-current-avatar'),
-                      callSign: widget.projection.callSign,
-                      styleIndex: _avatarStyle,
-                      imageData: widget.projection.avatarImageData,
-                      size: tokens.density.controlHeight,
-                    ),
+                  PersonalProfileAvatar(
+                    key: const Key('profile-current-avatar'),
+                    callSign: widget.projection.callSign,
+                    styleIndex: _avatarStyle,
+                    imageData: widget.projection.avatarImageData,
+                    size: tokens.density.controlHeight,
                   ),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 240),
@@ -195,6 +256,7 @@ class PersonalProfileEditorPanelState
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
                   _CurrentBackgroundSelection(
+                    wallpaperId: _wallpaperId,
                     preset: PersonalProfileWallpaperCatalog.resolve(
                       _wallpaperId,
                     ),
@@ -307,6 +369,7 @@ class PersonalProfileEditorPanelState
                     : null,
               ),
               onChanged: (_) => setState(() {}),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
           SizedBox(height: tokens.space.sm),
@@ -322,12 +385,50 @@ class PersonalProfileEditorPanelState
               decoration: InputDecoration(
                 labelText: strings.text('profile.edit.about'),
               ),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
           if (widget.projection.local case final local?) ...[
             SizedBox(height: tokens.space.lg),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    strings.text('profile.position.title'),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                Flexible(
+                  child: Text(strings.text('profile.position.showOnProfile')),
+                ),
+                StarBridgeSwitch(
+                  controlKey: const Key('profile-play-style-visible'),
+                  value: _playStyleVisible,
+                  label: strings.text('profile.position.showOnProfile'),
+                  onChanged: _saving
+                      ? null
+                      : (value) {
+                          setState(() => _showPlayStyle = value);
+                        },
+                ),
+              ],
+            ),
             PersonalProfilePlayStyleEditor(
-              key: _positionsKey,
+              rhythmControl: ProfileActivityRhythmField(
+                value: _currentSchedule.rhythm,
+                onChanged: _saving
+                    ? null
+                    : (rhythm) {
+                        final current = _currentSchedule;
+                        setState(
+                          () => _schedule = PersonalProfileSchedule(
+                            timeZoneId: current.timeZoneId,
+                            rhythm: rhythm,
+                            windows: current.windows,
+                          ),
+                        );
+                      },
+              ),
               initial: _playStyle,
               projection: widget.projection,
               enabled: !_saving,
@@ -335,13 +436,7 @@ class PersonalProfileEditorPanelState
             ),
             PersonalProfileScheduleEditor(
               initiallyChanged: _schedule != null,
-              initial:
-                  _schedule ??
-                  PersonalProfileSchedule(
-                    timeZoneId: widget.projection.timeZoneLabel,
-                    rhythm: widget.projection.activityRhythm,
-                    windows: widget.projection.availabilityWindows,
-                  ),
+              initial: _currentSchedule,
               timeZones: local.timeZones,
               enabled: !_saving,
               onChanged: (value) => _schedule = value,
@@ -445,11 +540,13 @@ class PersonalProfileEditorPanelState
           ),
           SizedBox(height: tokens.space.lg),
           if (widget.projection.failureKey case final failure?) ...[
-            Text(
-              strings.text(failure),
-              key: const Key('profile-save-error'),
-              style: TextStyle(color: tokens.colors.warning),
-            ),
+            _saveFailureNotice(failure),
+            if (failure == 'profile.wallpaper.openDownloadStatus')
+              StarBridgeActionButton(
+                controlKey: const Key('profile-wallpaper-open-status'),
+                onActivate: _chooseBackground,
+                child: Text(strings.text('profile.wallpaper.decorations')),
+              ),
             SizedBox(height: tokens.space.md),
           ],
           if (_validationError) ...[
@@ -472,6 +569,25 @@ class PersonalProfileEditorPanelState
     );
   }
 
+  Widget _saveFailureNotice(String failure) {
+    if (failure == 'profile.ships.showcaseFull') {
+      return ProfileShowcaseLimitNotice(
+        layout: widget.moduleLayout,
+        saved:
+            widget.projection.local?.confirmedModuleLayout ??
+            widget.projection.moduleLayout,
+        onLayoutChanged: _saving ? null : widget.onLayoutChanged,
+        saveRejected: true,
+      );
+    }
+
+    return Text(
+      AppStrings.of(context).text(failure),
+      key: const Key('profile-save-error'),
+      style: TextStyle(color: context.tokens.colors.warning),
+    );
+  }
+
   Future<void> _save() async {
     if (_saving || (widget.ownerRequiresReload ?? _requiresReload)) return;
     if (!(_formKey.currentState?.validate() ?? false)) {
@@ -489,7 +605,7 @@ class PersonalProfileEditorPanelState
         avatarStyle: _avatarStyle,
         wallpaperId: _wallpaperId,
         visibility: _visibility,
-        moduleLayout: widget.moduleLayout,
+        moduleLayout: _moduleLayout,
         playStyle: _playStyle,
         schedule: _schedule,
         achievementShowcase: widget.achievementShowcase,
@@ -525,7 +641,10 @@ class PersonalProfileEditorPanelState
         scopesRoute: true,
         explicitChildNodes: true,
         child: SafeArea(
-          child: _BackgroundPickerDialog(selectedId: _wallpaperId),
+          child: ProfileWallpaperPickerDialog(
+            selectedId: _wallpaperId,
+            currentId: widget.projection.wallpaperId,
+          ),
         ),
       ),
     );
@@ -540,10 +659,12 @@ class PersonalProfileEditorPanelState
 class _CurrentBackgroundSelection extends StatelessWidget {
   const _CurrentBackgroundSelection({
     required this.preset,
+    required this.wallpaperId,
     required this.onChoose,
   });
 
   final PersonalProfileWallpaperPreset preset;
+  final String wallpaperId;
   final ValueChanged<InteractionSource>? onChoose;
 
   /// A small thumbnail, the background's name and the button (plan A).
@@ -556,11 +677,21 @@ class _CurrentBackgroundSelection extends StatelessWidget {
       runSpacing: tokens.space.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        SizedBox(width: 72, child: _BackgroundPreview(preset: preset)),
+        SizedBox(
+          width: 72,
+          child: preset.id == wallpaperId
+              ? ProfileWallpaperPickerPreview(preset: preset)
+              : AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: WallpaperPickerThumbnail(id: wallpaperId),
+                ),
+        ),
         Text(
           preset.hasImage
               ? preset.displayNumber
-              : strings.text(preset.labelKey),
+              : preset.id == wallpaperId
+              ? strings.text(preset.labelKey)
+              : wallpaperId,
           key: const Key('profile-background-current-name'),
           style: Theme.of(context).textTheme.titleSmall,
         ),
@@ -570,198 +701,6 @@ class _CurrentBackgroundSelection extends StatelessWidget {
           child: Text(strings.text('profile.edit.backgroundChoose')),
         ),
       ],
-    );
-  }
-}
-
-class _BackgroundPickerDialog extends StatelessWidget {
-  const _BackgroundPickerDialog({required this.selectedId});
-
-  final String selectedId;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920, maxHeight: 720),
-        child: Padding(
-          padding: EdgeInsets.all(tokens.space.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          strings.text('profile.edit.backgroundPickerTitle'),
-                          style: Theme.of(context).textTheme.headlineSmall,
-                        ),
-                        SizedBox(height: tokens.space.xxs),
-                        Text(
-                          strings.text(
-                            'profile.edit.backgroundPickerDescription',
-                          ),
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: tokens.colors.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  StarBridgeIconAction(
-                    controlKey: const Key('profile-background-picker-close'),
-                    label: strings.text('common.cancel'),
-                    consumeHintEscape: false,
-                    onActivate: (source) =>
-                        dismissStarBridgeDialog(context, source: source),
-                    icon: const StarBridgeIcon(
-                      StarBridgeIconSemantic.windowClose,
-                    ),
-                  ),
-                ],
-              ),
-              SizedBox(height: tokens.space.md),
-              Expanded(
-                child: GridView.builder(
-                  key: const Key('profile-background-picker-grid'),
-                  itemCount: PersonalProfileWallpaperCatalog.presets.length,
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 190,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 1.28,
-                  ),
-                  itemBuilder: (context, index) {
-                    final preset =
-                        PersonalProfileWallpaperCatalog.presets[index];
-                    return _BackgroundChoice(
-                      key: Key('profile-wallpaper-choice-${preset.id}'),
-                      preset: preset,
-                      selected: selectedId == preset.id,
-                      onPressed: (source) => dismissStarBridgeDialog(
-                        context,
-                        source: source,
-                        result: preset.id,
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BackgroundChoice extends StatelessWidget {
-  const _BackgroundChoice({
-    required this.preset,
-    required this.selected,
-    required this.onPressed,
-    super.key,
-  });
-
-  final PersonalProfileWallpaperPreset preset;
-  final bool selected;
-  final ValueChanged<InteractionSource> onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return DecoratedBox(
-      // Static fill belongs below the feedback layer. An opaque child would
-      // hide Rail/Glow's pointer press while its animation still runs.
-      decoration: BoxDecoration(
-        color: tokens.surfaces.status.fill,
-        borderRadius: tokens.shape.small,
-      ),
-      child: StarBridgeActionRow(
-        controlKey: Key('profile-wallpaper-target-${preset.id}'),
-        semanticSelected: selected,
-        semanticLabel: preset.hasImage
-            ? preset.displayNumber
-            : strings.text(preset.labelKey),
-        baseRadius: tokens.shape.radiusSmall,
-        onActivate: (_, source) => onPressed(source),
-        child: DefaultTextStyle.merge(
-          style: DefaultTextStyle.of(context).style,
-          child: ExcludeSemantics(
-            child: Container(
-              padding: EdgeInsets.all(tokens.space.xxs),
-              decoration: BoxDecoration(
-                borderRadius: tokens.shape.small,
-                border: Border.all(
-                  color: selected
-                      ? tokens.colors.focusRing
-                      : tokens.surfaces.status.border,
-                  width: selected
-                      ? tokens.stroke.focusWidth
-                      : tokens.stroke.hairline,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Flexible(child: _BackgroundPreview(preset: preset)),
-                  SizedBox(height: tokens.space.xs),
-                  Text(
-                    preset.hasImage
-                        ? preset.displayNumber
-                        : strings.text(preset.labelKey),
-                    maxLines: 1,
-                    overflow: TextOverflow.fade,
-                    softWrap: false,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BackgroundPreview extends StatelessWidget {
-  const _BackgroundPreview({required this.preset});
-
-  final PersonalProfileWallpaperPreset preset;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return AspectRatio(
-      aspectRatio: 16 / 9,
-      child: ClipRRect(
-        borderRadius: tokens.shape.small,
-        child: preset.assetPath == null
-            ? DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      tokens.domainColors.ship.soft,
-                      tokens.surfaces.raised.fill,
-                    ],
-                  ),
-                ),
-              )
-            : Image.asset(
-                preset.assetPath!,
-                cacheWidth: 640,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) =>
-                    ColoredBox(color: tokens.surfaces.raised.fill),
-              ),
-      ),
     );
   }
 }

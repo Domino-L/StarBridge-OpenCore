@@ -5,10 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_alert_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_row.dart';
-import 'package:starbridge_flutter/features/settings/help_support_action.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
 import 'package:starbridge_flutter/features/settings/in_memory_sync_privacy_adapter.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
@@ -72,22 +72,27 @@ Widget editorApp(
   );
 }
 
+final privacyLeaveDialog = find.byWidgetPredicate(
+  (widget) =>
+      widget is StarBridgeAlertDialog &&
+      widget.key == const Key('privacy-leave-dialog'),
+);
+
+Finder editorButtonFinder(String key) => find.byWidgetPredicate(
+  (widget) => widget is StarBridgeActionButton && widget.controlKey == Key(key),
+);
+
 StarBridgeActionButton editorButton(WidgetTester t, String key) =>
-    t.widget<StarBridgeActionButton>(
-      find
-          .ancestor(
-            of: find.byKey(Key(key)),
-            matching: find.byType(StarBridgeActionButton),
-          )
-          .first,
-    );
+    t.widget<StarBridgeActionButton>(editorButtonFinder(key));
 
 Future<void> editorAct(WidgetTester t, String key, String source) async {
-  final target = find.byKey(Key(key));
-  final adapter = t.widget<HelpSupportAction>(
-    find.ancestor(of: target, matching: find.byType(HelpSupportAction)).first,
+  final label = t.widget<Text>(
+    find.descendant(
+      of: editorButtonFinder(key),
+      matching: find.byType(Text),
+    ),
   );
-  await fixture.act(t, target, source, (adapter.child as Text).data!);
+  await fixture.act(t, find.byKey(Key(key)), source, label.data!);
 }
 
 void main() {
@@ -149,7 +154,7 @@ void main() {
             );
             expect(c.draft!.effectiveHideLowConfidenceLocation, isFalse);
             expect(p.writes, 0);
-            expect(find.byKey(const Key('privacy-leave-dialog')), findsNothing);
+            expect(privacyLeaveDialog, findsNothing);
             expect(t.takeException(), isNull);
           } finally {
             await t.pumpWidget(const SizedBox.shrink());
@@ -374,9 +379,7 @@ void main() {
             );
             await editorFrames(t);
             expect(
-              ModalRoute.of(
-                t.element(find.byKey(const Key('privacy-leave-dialog'))),
-              ),
+              ModalRoute.of(t.element(privacyLeaveDialog)),
               isA<StarBridgeDialogRoute<String>>(),
             );
             await editorAct(t, 'privacy-leave-cancel', source);

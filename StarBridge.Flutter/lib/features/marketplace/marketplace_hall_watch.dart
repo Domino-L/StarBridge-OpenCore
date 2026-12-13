@@ -1,6 +1,14 @@
+import 'marketplace_context_menus.dart';
+import '../../design_system/interaction/starbridge_context_region.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_change_text.dart';
 
 import '../../design_system/icons/favorite_icon.dart';
+import '../../design_system/controls/semantic_action_style.dart';
+import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_native_icon_action.dart';
 import '../../design_system/styles/marketplace_palette.dart';
@@ -15,13 +23,14 @@ import 'marketplace_widgets.dart';
 /// The hall's "我的关注" strip (G3, 0.7.2; preview watch-2): under 我的挂单,
 /// changed items first, at most three, then "全部 N 件 →" to the 关注 tab.
 class MarketHallWatch extends StatelessWidget {
-  const MarketHallWatch(this.c, {super.key});
+  const MarketHallWatch(this.c, {this.heading, super.key});
+  final Widget? heading;
   final MarketplaceController c;
 
   @override
   Widget build(BuildContext context) {
     final entries = c.watchEntries;
-    final order = {for (final (i, id) in c.favorites.indexed) id: i};
+    final order = {for (final (i, id) in c.visibleFavorites.indexed) id: i};
     entries.sort((a, b) {
       if (a.changed != b.changed) return a.changed ? -1 : 1;
       return order[a.id]!.compareTo(order[b.id]!);
@@ -31,13 +40,23 @@ class MarketHallWatch extends StatelessWidget {
       builder: (context, box) {
         final columns = box.maxWidth >= 900 ? 4 : 2;
         final width = (box.maxWidth - 12 * (columns - 1)) / columns;
-        return Wrap(
+        return MarketMotionCollection<MarketWatchEntry>(
+          rows: shown,
+          identity: (entry) => entry.id,
+          pending: (entry) => c.favoritePendingId == entry.id,
+          builder: (context, animated, motion) => animated.isEmpty
+              ? const SizedBox.shrink()
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ?heading,
+                    Wrap(
           spacing: 12,
           runSpacing: 12,
           children: [
-            for (final entry in shown)
-              SizedBox(width: width, child: _WatchTile(c, entry)),
-            SizedBox(
+            for (final entry in animated)
+              motion.wrap(entry, SizedBox(width: width, child: _WatchTile(c, entry))),
+            motion.fixed(#watchAll, SizedBox(
               width: width,
               height: 76,
               child: MarketSurface(
@@ -48,8 +67,8 @@ class MarketHallWatch extends StatelessWidget {
                   baseRadius: 0,
                   onActivate: (_, _) => c.tab(5),
                   child: Center(
-                    child: Text(
-                      '${marketTextN(context, 'watchAll', c.favorites.length)} →',
+                    child: MarketChangeText(
+                      '${marketTextN(context, 'watchAll', c.favorites.length)} →', numeric: true,
                       style: TextStyle(
                         fontWeight: FontWeight.w600,
                         color: context.tokens.colors.accent,
@@ -58,8 +77,11 @@ class MarketHallWatch extends StatelessWidget {
                   ),
                 ),
               ),
-            ),
+            )),
           ],
+                    ),
+                  ],
+                ),
         );
       },
     );
@@ -71,8 +93,62 @@ class _WatchTile extends StatelessWidget {
   final MarketplaceController c;
   final MarketWatchEntry entry;
 
+  /// Same as the 关注 tab: "已取消关注「name」· 撤销"; undo restores the
+  /// snapshot and the place in the list. The messenger is taken before the
+  /// save because this tile leaves the strip once the item is unfollowed.
+  Future<void> _unfollow(BuildContext context) async {
+    final id = entry.id;
+    final snapshot = c.watchSnapshot(id);
+    final position = c.favorites.indexOf(id);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final item = entry.item;
+    final name = item == null
+        ? marketText(context, 'thisItem')
+        : marketName(item, marketLocale(context));
+    final removed = marketTextN(context, 'watchRemoved', name);
+    final undo = marketText(context, 'watchUndo');
+    final failed = marketText(context, 'preferencesFailed');
+    await c.toggleFavorite(id);
+    if (c.preferencesFailed) {
+      messenger?.showOnly(starBridgeTimedSnackBar(
+        tone: ActionTone.danger,
+        content: Text(failed),
+      ));
+      return;
+    }
+    // Another save was still pending: nothing changed, nothing to undo.
+    if (c.favorites.contains(id)) return;
+    messenger?.showOnly(
+      // QualityPass ②: 2.5 s, paused while pointed at so 撤销 stays reachable.
+      starBridgeTimedSnackBar(
+        content: Text(removed),
+        action: SnackBarAction(
+          label: undo,
+          onPressed: () => unawaited(
+            c.toggleFavorite(id, snapshot: snapshot, restoreAt: position),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StarBridgeContextMenu(
+      mergeSemantics: false,
+    semanticLabel: marketText(context, 'menuItem'),
+    entries: marketWatchMenu(
+      context,
+      c,
+      entry.id,
+      name: entry.item == null
+          ? ''
+          : marketName(entry.item!, marketLocale(context)),
+      unfollow: () => unawaited(_unfollow(context)),
+    ),
+    child: _body(context),
+  );
+
+  Widget _body(BuildContext context) {
     final t = context.tokens;
     final item = entry.item;
     final change = entry.changePercent;
@@ -149,10 +225,10 @@ class _WatchTile extends StatelessWidget {
           StarBridgeNativeIconAction(
             controlKey: ValueKey(('market-watch-favorite', entry.id)),
             style: IconButton.styleFrom(visualDensity: VisualDensity.compact),
-            label: marketText(context, 'favorites'),
+            label: marketText(context, 'unfollow'),
             onActivate: c.savingPreferences || c.preferencesFailed
                 ? null
-                : (_) => c.toggleFavorite(entry.id),
+                : (_) => unawaited(_unfollow(context)),
             icon: const FavoriteIcon(selected: true, size: 16, color: MarketplacePalette.heart),
           ),
         ],

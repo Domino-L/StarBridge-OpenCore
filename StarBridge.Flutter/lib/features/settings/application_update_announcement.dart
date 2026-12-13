@@ -79,6 +79,44 @@ final class UpdateAnnouncement {
   }
 }
 
+/// 版本记录里一条的摘要要点（待办 51）。catalog 条目的 `poster`（headline、subline、cards）
+/// 按发布工具写进更新说明开头的同一格式拼成文字，再交给 [UpdateAnnouncement.parse]，
+/// 和更新弹窗走同一个解析函数：要点 3 到 4 条、标签和文字都有，才算有摘要；否则返回 null，
+/// 版本记录照旧只显示原来的内容。
+UpdateAnnouncement? releaseKeyPoints(Map<dynamic, dynamic> entry) {
+  final poster = entry['poster'];
+  if (poster is! Map) return null;
+  final headline = poster['headline'], subline = poster['subline'];
+  final cards = poster['cards'];
+  // Each part must stay on one line: any line break would let a part add or
+  // hide summary lines (review CX-NOTES-074-SUMMARY-R P2).
+  // Invisible characters count as breaks too: they make "empty" parts look filled.
+  final lineBreak = RegExp(
+    '[\r\n\u000B\u000C\u0085  ﻿​‌‍⁠­]',
+  );
+  if (headline is! String || cards is! List || headline.contains(lineBreak)) {
+    return null;
+  }
+  if (subline != null && (subline is! String || subline.contains(lineBreak))) {
+    return null;
+  }
+  final lines = <String>['# $headline'];
+  if (subline is String && subline.trim().isNotEmpty) lines.add(subline);
+  for (final card in cards) {
+    if (card is! Map ||
+        card['label'] is! String ||
+        card['text'] is! String ||
+        (card['label'] as String).trim().isEmpty ||
+        (card['label'] as String).contains('】') ||
+        '${card['label']}${card['text']}'.contains(lineBreak)) {
+      return null;
+    }
+    lines.add('- 【${card['label']}】${card['text']}');
+  }
+  if (cards.length > UpdateAnnouncement.maxHighlights) return null;
+  return UpdateAnnouncement.parse(lines.join('\n'));
+}
+
 /// 大更新是三段版本号（0.7.3），小更新和修复是四段（0.7.3.1）。只有大更新用海报。
 bool isMajorUpdateVersion(String version) => version.split('.').length == 3;
 

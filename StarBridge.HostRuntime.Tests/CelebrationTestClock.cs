@@ -1,4 +1,4 @@
-internal sealed class CelebrationTestClock : TimeProvider
+internal class CelebrationTestClock : TimeProvider
 {
     private readonly object _gate = new();
     private DateTimeOffset _now = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -13,7 +13,15 @@ internal sealed class CelebrationTestClock : TimeProvider
     {
         lock (_gate) { var timer = new Timer(this, callback, state); _timers.Add(timer); timer.Change(dueTime, period); return timer; }
     }
-    internal bool Waiting(TimeSpan delay) { lock (_gate) return _timers.Any(t => t.Due == _now + delay); }
+    internal int TimerCount { get { lock (_gate) return _timers.Count; } }
+    internal bool Waiting(TimeSpan delay, int timersToSkip = 0)
+    {
+        lock (_gate) return _timers.Skip(timersToSkip).Any(t => t.Due == _now + delay);
+    }
+    internal TimeSpan? NextDelay()
+    {
+        lock (_gate) return _timers.Where(t => t.Due != DateTimeOffset.MaxValue).Select(t => (TimeSpan?)(t.Due - _now)).Min();
+    }
     internal void Advance(TimeSpan amount)
     {
         Timer[] due;

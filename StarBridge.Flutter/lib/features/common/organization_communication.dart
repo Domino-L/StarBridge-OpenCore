@@ -1,8 +1,11 @@
+import 'chat_reconnect_recovery.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../communities/community_chat_recovery.dart';
 import '../communities/community_announcements_controller.dart';
 import '../communities/community_announcements_management.dart';
 import '../communities/community_announcements_dialog.dart';
@@ -24,8 +27,12 @@ import 'organization_announcement_outcomes_controller.dart';
 /// Retains the existing collaboration controllers across navigation and manual
 /// identity refresh. Discard the whole scope when its authorized viewer changes.
 final class OrganizationCommunication extends ChangeNotifier {
-  OrganizationCommunication(this.factory);
+  OrganizationCommunication(this.factory, {this.rereadOnReconnect = false});
   final OrganizationCommunicationFactory? factory;
+
+  /// TODO 77: off by default; the composition decides (the main window and
+  /// the in-game menu both turn it on).
+  final bool rereadOnReconnect;
   Object? _governanceOwner;
   OrganizationGovernancePort? _governance;
   OrganizationGovernancePort get governance =>
@@ -129,7 +136,8 @@ final class OrganizationCommunication extends ChangeNotifier {
 
   void _syncPreviewAuthors() {
     _previewAuthors?.setActive(
-      _previewOwners.isNotEmpty &&
+      _surfaceActive &&
+          _previewOwners.isNotEmpty &&
           !_readOnly &&
           _context != null &&
           chatAvailable,
@@ -179,13 +187,54 @@ final class OrganizationCommunication extends ChangeNotifier {
   CommunityAvatarCache? _avatars;
   CommunityChatAttention? _attention;
   StreamSubscription<void>? _scopeInvalidations, _connection;
+  ChatReconnectRecovery? _reread;
+
+  /// The reconnect recovery of the open port (TODO 77), for tests.
+  @visibleForTesting
+  ChatReconnectRecovery? get reconnectRecovery => _reread;
   StreamSubscription<void>? _workspaceActivity;
   StreamSubscription<String>? _activityErrors;
-  bool get backgroundAttentionManaged => _workspaceActivity != null;
+  bool get backgroundAttentionManaged => _port is CommunityActivityPort;
+  bool _surfaceActive = true;
+
+  /// Menu copies have no app-owned off-page badge. Their owner suspends the
+  /// wait subscription too, so hiding cannot leave a compatibility poll alive.
+  /// Main-window communication keeps its independent app-owned worker.
+  void setSurfaceActive(bool active) {
+    if (_closed || active == _surfaceActive) return;
+    _surfaceActive = active;
+    unawaited(_workspaceActivity?.cancel());
+    _workspaceActivity = null;
+    if (active) {
+      _listenWorkspaceActivity();
+      _reread?.start();
+    } else {
+      _reread?.stop();
+    }
+    _syncPreviewAuthors();
+  }
+
+  void _listenWorkspaceActivity() {
+    final port = _port;
+    if (!_surfaceActive || port is! CommunityActivityPort) return;
+    final epoch = _epoch;
+    _workspaceActivity = (port as CommunityActivityPort).workspaceChanges
+        .listen((_) {
+          if (!_closed &&
+              _surfaceActive &&
+              epoch == _epoch &&
+              identical(port, _port)) {
+            unawaited(refreshReadback());
+            onWorkspaceActivity?.call();
+          }
+        });
+  }
+
   final _attentionCount = ValueNotifier<int>(0);
   ValueListenable<int> get attentionCount => _attentionCount;
   bool _notifyQueued = false;
   bool get needsScopeRefresh => factory != null && _source == null;
+
   /// The same push, for what lives beside this module. It adds no listener, so
   /// it never keeps the wait running longer than the module itself does.
   VoidCallback? onWorkspaceActivity;
@@ -269,7 +318,11 @@ final class OrganizationCommunication extends ChangeNotifier {
 
   void _connectionChanged() {
     final port = _port;
-    if (_closed || port is! OrganizationCommunicationConnectionPort) return;
+    if (_closed ||
+        !_surfaceActive ||
+        port is! OrganizationCommunicationConnectionPort) {
+      return;
+    }
     final connection = port as OrganizationCommunicationConnectionPort;
     if (!connection.onlineTrafficAllowed) {
       retainReadOnly();
@@ -284,7 +337,7 @@ final class OrganizationCommunication extends ChangeNotifier {
   /// A visible owner calls this on existing invalidations or bounded fallback.
   /// Reads neither advance receipts nor replay a pending send.
   Future<void> refreshReadback() async {
-    if (_closed || _source == null) return;
+    if (_closed || !_surfaceActive || _source == null) return;
     final port = _port;
     final connection = port is OrganizationCommunicationConnectionPort
         ? port as OrganizationCommunicationConnectionPort
@@ -308,7 +361,7 @@ final class OrganizationCommunication extends ChangeNotifier {
   Future<void> refresh(String source) => _open(source, revalidate: true);
 
   Future<void> _open(String source, {required bool revalidate}) {
-    if (_closed || factory == null) return Future.value();
+    if (_closed || !_surfaceActive || factory == null) return Future.value();
     if (_source == source && _opening != null) return _opening!;
     final retained = _source == source && _context != null;
     if (retained && !_readOnly && !revalidate) return Future.value();
@@ -332,15 +385,31 @@ final class OrganizationCommunication extends ChangeNotifier {
       }
       _attention = CommunityChatAttention.forChat(port, observeActivity: false)
         ..addListener(_attentionChanged);
-      if (port is CommunityActivityPort) {
-        _workspaceActivity = (port as CommunityActivityPort).workspaceChanges
-            .listen((_) {
-              if (!_closed && epoch == _epoch && identical(port, _port)) {
-                unawaited(refreshReadback());
-                onWorkspaceActivity?.call();
-              }
-            });
+      if (rereadOnReconnect && port is CommunityActivityPort) {
+        final activity = port as CommunityActivityPort;
+        // TODO 77: after a real interruption read the chat once more; a stuck
+        // (refresh-required) chat also renews its reference.
+        _reread = ChatReconnectRecovery(
+          healthy: () => _closed || !identical(port, _port)
+              ? null
+              : activity.activityHealthy,
+          recover: () async {
+            if (_closed || !identical(port, _port) || _source == null) return;
+            final chat = _chat;
+            if (chat == null) return;
+            // As refreshReadback: read-only or failed also reopens (R1 P2-2).
+            if (_readOnly ||
+                chat.error != null ||
+                chatNeedsNewReference(chat)) {
+              await refresh(_source!);
+            } else {
+              await chat.refresh(silent: true);
+            }
+          },
+        );
+        if (_surfaceActive) _reread!.start();
       }
+      _listenWorkspaceActivity();
       if (port is CommunityActivityFailurePort) {
         _activityErrors = (port as CommunityActivityFailurePort)
             .activityReadErrors
@@ -354,7 +423,10 @@ final class OrganizationCommunication extends ChangeNotifier {
     return _opening = () async {
       try {
         final context = await port.open();
-        if (_closed || epoch != _epoch || accessRevision != _accessRevision) {
+        if (_closed ||
+            !_surfaceActive ||
+            epoch != _epoch ||
+            accessRevision != _accessRevision) {
           return;
         }
         if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(context.targetRef)) {
@@ -395,13 +467,14 @@ final class OrganizationCommunication extends ChangeNotifier {
                   source,
                   outcomes: outcomes,
                 );
-          _announcements = CommunityAnnouncementsController(
-            port,
-            context.targetRef,
-            management: _managementSession,
-          )
-            ..setManagementReadOnly(_readOnly)
-            ..addListener(_announcementsChanged);
+          _announcements =
+              CommunityAnnouncementsController(
+                  port,
+                  context.targetRef,
+                  management: _managementSession,
+                )
+                ..setManagementReadOnly(_readOnly)
+                ..addListener(_announcementsChanged);
         }
         // A cached history error remains on the existing controller until an
         // actual successful history read replaces it. Keep admission paused
@@ -427,13 +500,10 @@ final class OrganizationCommunication extends ChangeNotifier {
         _chat?.setReadOnly(false);
         _attention?.bind(port.chatAvailable ? [context.targetRef] : const []);
         if (port is OrganizationChatPreviewAuthorPort) {
-          (_previewAuthors ??=
-                  OrganizationChatPreviewAuthors(
-                    port as OrganizationChatPreviewAuthorPort,
-                    onAccessLost: _readFailed,
-                  )..addListener(_notifySoon))
-              .target = context
-              .targetRef;
+          (_previewAuthors ??= OrganizationChatPreviewAuthors(
+            port as OrganizationChatPreviewAuthorPort,
+            onAccessLost: _readFailed,
+          )..addListener(_notifySoon)).target = context.targetRef;
           _syncPreviewAuthors();
         }
         // The upper screen's announce shortcut needs the editor before any
@@ -467,13 +537,14 @@ final class OrganizationCommunication extends ChangeNotifier {
     }();
   }
 
-  Widget announcement({bool expanded = false}) => CommunityAnnouncementEntry(
-    key: ValueKey((_port, 'announcement', expanded)),
-    port: _port!,
-    targetRef: _context!.targetRef,
-    controller: _announcements,
-    expanded: expanded,
-  );
+  CommunityAnnouncementEntry announcement({bool expanded = false}) =>
+      CommunityAnnouncementEntry(
+        key: ValueKey((_port, 'announcement', expanded)),
+        port: _port!,
+        targetRef: _context!.targetRef,
+        controller: _announcements,
+        expanded: expanded,
+      );
 
   Widget chat({required VoidCallback onBack}) => CommunityChatPanel(
     key: ValueKey((_port, 'chat')),
@@ -497,6 +568,8 @@ final class OrganizationCommunication extends ChangeNotifier {
     unawaited(_connection?.cancel());
     unawaited(_workspaceActivity?.cancel());
     unawaited(_activityErrors?.cancel());
+    _reread?.dispose();
+    _reread = null;
     _workspaceActivity = null;
     _activityErrors = null;
     _attentionCount.value = 0;

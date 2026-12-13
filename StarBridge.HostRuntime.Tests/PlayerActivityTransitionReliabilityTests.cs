@@ -38,7 +38,8 @@ internal static class PlayerActivityTransitionReliabilityTests
                     transientHandoffUnknown && ++environmentReads == 2 ||
                     recoveryUnknownReads > 0 && ++environmentReads >= 2 && environmentReads < recoveryUnknownReads + 2)
                     ? new(false, true, true, false) : environment;
-            using var runtime = new PlayerActivityRuntime(root, () => 1, sink, ReadEnvironment, () => timestamp, clock);
+            using var runtime = new PlayerActivityRuntime(root, () => 1, sink, ReadEnvironment, () => timestamp, clock)
+            { GameSettle = TimeSpan.Zero };
             long sequence = 0;
             Task Observe(string state, string? avatar = null) => runtime.ObserveAsync(new(1, "fixture", "friends", "friends", ++sequence,
                 true, [new("peer", "Fixture", "fixture", state, false, true, avatar)], () => true));

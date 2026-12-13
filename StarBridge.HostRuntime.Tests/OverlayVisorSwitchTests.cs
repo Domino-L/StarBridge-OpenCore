@@ -52,9 +52,9 @@ internal static class OverlayVisorSwitchTests
                 Check(File.Exists(Path.Combine(root, OverlayWorkspaceStore.V2Folder, OverlayWorkspaceStore.CarriedFile)),
                     "the first save stores the kept choices in the v2 folder" + tag);
                 Check(Same(before, Snapshot(root)), "a save leaves every earlier file as it was, desktop.config included" + tag);
-                Check(File.Exists(Path.Combine(root, "desktop.registered-hotkey.json")) &&
-                    !File.Exists(Path.Combine(root, OverlayWorkspaceStore.V2Folder, "desktop.registered-hotkey.json")),
-                    "the shared hotkey file stays shared, as before v2" + tag);
+                // D75: the system-hotkey record is gone; a save writes it nowhere
+                Check(!File.Exists(Path.Combine(root, OverlayWorkspaceStore.V2Folder, "desktop.registered-hotkey.json")),
+                    "a save writes no system-hotkey record" + tag);
                 var v2Files = Directory.GetFiles(Path.Combine(root, OverlayWorkspaceStore.V2Folder)).Select(Path.GetFileName).ToArray();
                 Check(v2Files.Length > 0 && v2Files.All(name => name!.StartsWith("overlay.", StringComparison.Ordinal)),
                     "the save went into the v2 folder" + tag);

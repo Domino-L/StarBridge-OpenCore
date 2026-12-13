@@ -20,6 +20,18 @@ internal sealed partial class FirstUseModeRuntime
             catch { return false; }
         }
     }
+    // STUCK-PATHS-0742 #1 (D807 乙): false only when the authenticated
+    // candidate cannot reach its local-data owner. Anything else is left to
+    // the installation, which keeps every existing check.
+    internal Task<bool> ProbeOnlineOwnerAsync(long revision, CancellationToken token)
+    {
+        var start = _candidateStart;
+        return HasAuthenticatedOnlineCandidate && _accepted is { } pending && pending.Revision == revision &&
+            start is { IsCompletedSuccessfully: true }
+            ? start.Result.ProbeFirstUseOwnerAsync(OnlineIntent(pending), token)
+            : Task.FromResult(true);
+    }
+
     private FirstUseOnlineCandidateIntent OnlineIntent(FirstUseModeChoice pending) => new(store, pending, _onlineGenerations,
         store.ReadOnlineOrigin() is { Local.Phase: "offline" } origin && origin.IsFor(pending));
 

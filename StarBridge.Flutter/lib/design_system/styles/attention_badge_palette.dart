@@ -1,7 +1,4 @@
-import 'package:flutter/material.dart';
-
-/// Accepted unread-count artwork, independent of theme danger/status colors.
-abstract final class AttentionBadgePalette {
-  static const background = Color(0xFFFF5555);
-  static const foreground = Color(0xFFFFFFFF);
-}
+// Keep the app's public token path while sharing the same definition with
+// package-owned navigation badges (without a package-to-app dependency).
+export 'package:starbridge_interaction/starbridge_interaction.dart'
+    show AttentionBadgePalette;

@@ -16,6 +16,7 @@ class RoomSelectedTags extends StatelessWidget {
     required this.tags,
     required this.onRemove,
     this.changeSource,
+    this.removable = true,
     this.fallbackFocus,
     super.key,
   });
@@ -23,6 +24,7 @@ class RoomSelectedTags extends StatelessWidget {
   final void Function(String id, InteractionSource source) onRemove;
   final InteractionSource? changeSource;
   final FocusNode? fallbackFocus;
+  final bool removable;
   static const _prefix = 'selected-tag-';
 
   @override
@@ -35,7 +37,7 @@ class RoomSelectedTags extends StatelessWidget {
         SuiteChipData(
           id: '$_prefix${tag.id}',
           label: RoomTagCatalog.fullText(tag, strings: AppStrings.of(context)),
-          removable: true,
+          removable: removable,
           backgroundColor: roomTagColors(context, tag.id).soft,
           foregroundColor: roomTagColors(context, tag.id).foreground,
           removeLabel:

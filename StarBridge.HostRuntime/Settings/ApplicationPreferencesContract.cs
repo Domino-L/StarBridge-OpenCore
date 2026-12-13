@@ -78,7 +78,8 @@ internal sealed record ApplicationPreferencesSnapshot(
     // "读取自己的血量": off unless the user turns it on (11-09 user decision: a separate switch, default off).
     bool ReadOwnHealth = false,
     // "游戏在后台时也读取": a sub-switch of ReadOwnHealth, off by default (11-13 user: "默认关"); only used while ReadOwnHealth is on.
-    bool ReadOwnHealthInBackground = false)
+    bool ReadOwnHealthInBackground = false,
+    bool ShowOrganizationPresence = true)
 {
     // New installs start on the new default, so there is nothing to migrate.
     internal static ApplicationPreferencesSnapshot Default { get; } = new(

@@ -15,7 +15,37 @@ public sealed partial class OAuthPkceClient
         CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(current);
+        try
+        {
+            while (true)
+            {
+                try { return await ResumeFirstUseSessionCoreAsync(current, token).ConfigureAwait(false); }
+                catch (RetryRefreshCapture retry)
+                {
+                    await WaitForRefreshRotationAsync(retry, token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (ScmApiAuthenticationException)
+        {
+            token.ThrowIfCancellationRequested();
+            return new("unavailable");
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
+            System.Security.Cryptography.CryptographicException or UnauthorizedAccessException or
+            System.Security.SecurityException or NotSupportedException or OperationCanceledException or InvalidOperationException)
+        {
+            token.ThrowIfCancellationRequested();
+            return new("unavailable");
+        }
+    }
+
+    private async Task<FirstUseSessionResume> ResumeFirstUseSessionCoreAsync(Func<bool> current,
+        CancellationToken token)
+    {
         await _refreshGate.WaitAsync(token).ConfigureAwait(false);
+        (Task Save, Task Deadline)? cancelledRotation = null;
         try
         {
             // Never reuse a preloaded/current authorization or adopt an ordinary
@@ -29,26 +59,54 @@ public sealed partial class OAuthPkceClient
             token.ThrowIfCancellationRequested();
             if (!current()) return new("contextChanged");
             if (original is null) return new("signInRequired");
-            if (!vault.IsRetirementCurrent(original.Version)) return new("contextChanged");
-            _firstUseResumeCredential = original;
             var correlation = ScmAuthDiagnostics.NewCorrelationId();
             ScmTokenResponse response;
-            try { response = await RefreshTokenAsync(correlation, original.RefreshToken, token).ConfigureAwait(false); }
-            catch (ScmRefreshTokenRejectedException)
+            DateTimeOffset receivedAt;
+            ScmCredentialRetirementStamp? rotated = null;
+            // Once sent, the exchange keeps its own transport deadline so a
+            // cancelled resume can still save the server-side rotation.
+            var originalVersion = _credentialRetirement;
+            var exchange = StartRefreshRotation(correlation, original.RefreshToken, original, CancellationToken.None, token,
+                out var rotation);
+            try
+            {
+                // A takeover starts from a provisional snapshot. Keep it out of
+                // the first-use context fence until its rotation commits.
+                if (!rotation.HadExpiredPredecessor) _firstUseResumeCredential = original;
+                try { response = await AwaitRefreshExchangeAsync(rotation, exchange, token).ConfigureAwait(false); }
+                catch (ScmRefreshTokenRejectedException)
+                {
+                    token.ThrowIfCancellationRequested();
+                    rotation.BeginRejection();
+                    return ObserveFirstUseCredentialRejection(current, token);
+                }
+                receivedAt = SessionNow;
+                token.ThrowIfCancellationRequested();
+                if (!current()) return new("contextChanged");
+                rotated = vault.RotateResumeCredential(original, response.RefreshToken,
+                    () => !token.IsCancellationRequested && !rotation.IsAbandoned && current());
+                if (rotated is null) rotation.ThrowIfAbandoned();
+            }
+            finally
+            {
+                if (token.IsCancellationRequested && rotated is null)
+                {
+                    cancelledRotation = (FinishDetachedRotationAsync(rotation, exchange, original, originalVersion,
+                        null, original.AccountKey, original.RefreshToken), rotation.SettlementDeadline);
+                }
+                else rotation.Dispose();
+            }
+            if (rotated is null)
             {
                 token.ThrowIfCancellationRequested();
-                return ObserveFirstUseCredentialRejection(current, token);
+                return new("contextChanged");
             }
-            var receivedAt = SessionNow;
-            token.ThrowIfCancellationRequested();
-            if (!current()) return new("contextChanged");
-            var rotated = vault.RotateResumeCredential(original, response.RefreshToken, current);
-            if (rotated is null) return new("contextChanged");
             // Refresh rotation is retained even if /me is temporarily unavailable:
             // the server may have consumed the previous refresh credential.
             _credentialRetirement = rotated;
             _firstUseResumeCredential = new(original.AccountKey, response.RefreshToken, rotated);
             _locallyRevokedSession = null;
+            token.ThrowIfCancellationRequested();
             bool StillCurrent() => current() && vault.IsRetirementCurrent(rotated);
             if (response.ExpiresIn <= 0) return new("reauthorizationRequired");
             DateTimeOffset expiresAt;
@@ -74,6 +132,7 @@ public sealed partial class OAuthPkceClient
             }
             if (!StillCurrent()) return new("contextChanged");
             if (session.ExpiresAt <= SessionNow) return new("reauthorizationRequired");
+            token.ThrowIfCancellationRequested();
             _currentSession = session;
             _sessionWasInstalled = true;
             _retainedRefresh = null;
@@ -83,14 +142,18 @@ public sealed partial class OAuthPkceClient
             RouteState?.LoginSucceeded();
             return new("observed", session);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (ScmApiAuthenticationException)
-        { return new("unavailable"); }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
-            System.Security.Cryptography.CryptographicException or UnauthorizedAccessException or
-            System.Security.SecurityException or NotSupportedException or OperationCanceledException or InvalidOperationException)
-        { return new("unavailable"); }
-        finally { _refreshGate.Release(); }
+        finally
+        {
+            // The fenced save takes the refresh gate. Once the rotation deadline
+            // passes, the save can finish independently of the cancelled caller.
+            _refreshGate.Release();
+            if (cancelledRotation is { } pending)
+            {
+                if (await Task.WhenAny(pending.Save, pending.Deadline).ConfigureAwait(false) == pending.Save)
+                    await pending.Save.ConfigureAwait(false);
+                else ObserveDetachedRestoreIo(pending.Save);
+            }
+        }
     }
 
     private FirstUseSessionResume ObserveFirstUseCredentialRejection(Func<bool> current, CancellationToken token)

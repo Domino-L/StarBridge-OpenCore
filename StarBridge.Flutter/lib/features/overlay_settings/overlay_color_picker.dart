@@ -340,6 +340,7 @@ class _OverlayColorPickerDialogState extends State<OverlayColorPickerDialog> {
                     _valid = color != null;
                     if (color != null) _hsv = HSVColor.fromColor(color);
                   }),
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
               const SizedBox(height: 8),

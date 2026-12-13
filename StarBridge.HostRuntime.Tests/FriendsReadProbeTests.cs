@@ -44,10 +44,12 @@ internal static class FriendsReadProbeTests
             using (var reader = new FriendsReader(new Uri("https://probe.invalid/"), new Handler((_, _) =>
                        Task.FromResult(Directory(scmId)))))
             {
-                try { await reader.ReadScmDirectoryAsync("secret-bearer", (_, _) =>
+                // BUILD128: a single forbidden identity remains a non-actionable friend row.
+                var directory = await reader.ReadScmDirectoryAsync("secret-bearer", (_, _) =>
                     Task.FromException<FriendView>(new AccountBridgeHostException("friends.forbidden")),
-                    default, "secret-scope", false, () => { }); throw new Exception("Expected identity rejection."); }
-                catch (AccountBridgeHostException error) { Require(error.Code == "friends.forbidden", "identity semantics preserved"); }
+                    default, "secret-scope", false, () => { });
+                Require(directory.Friends.Single() is { IdentityUnavailable: true, TargetRef: null, GameId: "" },
+                    "SCM identity rejection stays attached to its row");
                 Require(Log().Contains("phase=scm-identity status=none code=friends.forbidden"), "identity boundary distinguishable");
             }
             var requests = 0;
@@ -57,16 +59,18 @@ internal static class FriendsReadProbeTests
                 try { await reader.ReadScmDirectoryAsync("secret-bearer", (_, _) => throw new Exception("Legacy identity queried."),
                     default, "secret-scope", false, () => { }); throw new Exception("Expected recheck rejection."); }
                 catch (AccountBridgeHostException error) { Require(error.Code == "friends.read_unavailable", "recheck semantics preserved"); }
-                Require(requests == 2 && Log().Contains("phase=relationship-recheck status=none code=friends.read_unavailable"), "recheck boundary distinguishable");
+                // BUILD128: preserve the transient HTTP status while keeping the recheck fail-closed.
+                Require(requests == 2 && Log().Contains("phase=relationship-recheck status=503 code=friends.read_unavailable"), "recheck boundary distinguishable");
             }
             requests = 0;
             using (var reader = new FriendsReader(new Uri("https://probe.invalid/"), new Handler((_, _) =>
                        Task.FromResult(Directory(++requests == 1 ? "secret-before-id" : "secret-after-id")))))
             {
-                try { await reader.ReadScmDirectoryAsync("secret-bearer", (_, _) => throw new Exception("Legacy identity queried."),
-                    default, "secret-scope", false, () => { }); throw new Exception("Expected changed relationship rejection."); }
-                catch (AccountBridgeHostException error) { Require(error.Code == "friends.read_unavailable", "relationship safety preserved"); }
-                Require(Log().Contains("phase=directory-projection status=none code=friends.read_unavailable"), "projection boundary distinguishable");
+                // BUILD128 FIX3: only the second relationship read authorizes the returned roster.
+                var latest = await reader.ReadScmDirectoryAsync("secret-bearer",
+                    (_, _) => throw new Exception("Legacy identity queried."), default, "secret-scope", false, () => { });
+                Require(latest.Friends.Single().AccountId == "secret-after-id" &&
+                    Log().Contains("phase=directory-projection"), "projection uses the latest relationships");
             }
             var log = Log();
             Require(!log.Contains("secret-") && !log.Contains(scmId) && !log.Contains("probe.invalid"), "only fixed phases and errors are logged");
@@ -76,6 +80,74 @@ internal static class FriendsReadProbeTests
             Console.WriteLine("PASS friends probe: HTTP versus payload, SCM identity, recheck, relationship race, redaction and existing read/identity regressions");
         }
         finally { HostDataRoot.UsePreparedRoot(previous); System.IO.Directory.Delete(root, true); }
+    }
+
+    internal static async Task VerifyBuild128()
+    {
+        LoadPrivateAdapter();
+        var previous = HostDataRoot.CurrentRoot;
+        var root = System.IO.Directory.CreateTempSubdirectory("sb-friends-build128-").FullName;
+        HostDataRoot.UsePreparedRoot(root);
+        try
+        {
+            var ids = new[] { "scm-v1:" + new string('a', 64), "scm-v1:" + new string('b', 64), "scm-v1:" + new string('c', 64) };
+            var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
+                friends = ids.Select(id => new { user = FriendsReaderTests.User(id), relationshipUpdatedAt = FriendsReaderTests.Now }),
+                incomingRequests = Array.Empty<object>(), outgoingRequests = Array.Empty<object>(),
+                blockedUsers = Array.Empty<object>(), refreshedAt = FriendsReaderTests.Now
+            });
+            using var reader = new FriendsReader(new Uri("https://probe.invalid/"), new Handler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) })));
+            var view = await reader.ReadScmDirectoryAsync("test-bearer-fixture", (id, _) => id == ids[0]
+                ? Task.FromException<FriendView>(new HttpRequestException("https://probe.invalid/private-path", null, HttpStatusCode.NotFound))
+                : id == ids[1] ? Task.FromException<FriendView>(new AccountBridgeHostException("friends.data_invalid"))
+                : Task.FromResult(new FriendView("Verified pilot", "Visible handle", "friend", null, FriendsReaderTests.Now) { AccountId = id }),
+                default, "test-scope", false, () => { });
+            Require(view.Friends.Length == 3 && view.Friends.Single(row => !row.IdentityUnavailable).Callsign == "Verified pilot",
+                "404 and invalid fields must leave the verified friend visible");
+            Require(view.Friends.Where(row => row.IdentityUnavailable).All(row => row.TargetRef is null &&
+                row.ChatTargetRef is null && row.AvatarImageData is null && row.GameId.Length == 0), "unverified rows cannot open profiles or chat");
+            var log = Log();
+            Require(log.Contains("phase=scm-identity status=404") && log.Contains("elapsedMs=") && log.Contains("count=3"),
+                "release diagnostics include bounded phase, status, time and count");
+            Require(!log.Contains("probe.invalid") && !log.Contains("test-bearer-fixture") && !ids.Any(log.Contains),
+                "release diagnostics omit URLs, credentials and IDs");
+        }
+        finally { HostDataRoot.UsePreparedRoot(previous); System.IO.Directory.Delete(root, true); }
+    }
+
+    internal static async Task Build128Fix3AllIdentitiesTransient()
+    {
+        var retained = "scm-v1:" + new string('a', 64);
+        var removed = "scm-v1:" + new string('b', 64);
+        var blocked = "scm-v1:" + new string('c', 64);
+        var reads = 0;
+        var identities = 0;
+        using var reader = new FriendsReader(new Uri("https://fixture.invalid/"), new Handler((_, _) =>
+        {
+            var first = ++reads == 1;
+            var ids = first ? new[] { retained, removed, blocked } : [retained];
+            var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
+                friends = ids.Select(id => new { user = FriendsReaderTests.User(id), relationshipUpdatedAt = FriendsReaderTests.Now }),
+                incomingRequests = Array.Empty<object>(), outgoingRequests = Array.Empty<object>(),
+                blockedUsers = first ? Array.Empty<object>() : [new {
+                    user = FriendsReaderTests.User(blocked, relation: "blocked"), relationshipUpdatedAt = FriendsReaderTests.Now
+                }],
+                refreshedAt = FriendsReaderTests.Now
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+        }));
+        var view = await reader.ReadScmDirectoryAsync("fixture", (_, _) =>
+        {
+            Interlocked.Increment(ref identities);
+            return Task.FromException<FriendView>(new AccountBridgeHostException("friends.read_transient", true));
+        }, default, "fixture", false, () => { });
+        var row = view.Friends.Single();
+        Require(reads == 2 && identities == 3 && row.AccountId == retained &&
+            view.Blocked.Single().AccountId == blocked &&
+            row is { IdentityUnavailable: true, Callsign: "—", GameId: "", TargetRef: null, ChatTargetRef: null, AvatarImageData: null },
+            "relationship recheck retires blocked and removed friends, and the surviving row has no actionable identity");
+        Console.WriteLine("PASS BUILD128 FIX3 all transient identities still recheck relationships");
     }
 
     internal static Task VerifyDisabled()

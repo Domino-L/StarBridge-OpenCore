@@ -20,6 +20,8 @@ because it is stored in a Git repository.
 | Path | Origin | StarBridge contribution | License status |
 | --- | --- | --- | --- |
 | `data/location-names/navigation-station-display-map.json` | Identifiers and station/system names already present in the existing StarBridge location name pack | Explicit display pairings and four gateway captions with host-system context; no raw XML or business IDs | Apache-2.0 applies to the authored pairing structure, selection, and caption composition, not to underlying game identifiers or names. Traceable source and validation limits are recorded in the adjacent provenance file |
+| `data/location-names/location-aliases-unpacked.json` | Links between game identifiers from locally unpacked game data and existing catalog identifiers | Identifier links and review tiers only, without display names. Raw unpacked files stay outside the repository | Apache-2.0 covers the authored link structure, selection, and tier assignments only. StarBridge claims no license over the game identifiers |
+| `data/location-names/location-aliases-unpacked.provenance.json` | Provenance for links between game identifiers | Records source builds and review methodology, without display names. Raw unpacked files stay outside the repository | Apache-2.0 covers the authored link structure, selection, and tier assignments only. StarBridge claims no license over the game identifiers |
 | `data/ship-names/ship-name-pack.json` | Community Chinese ship translations compiled from the historical StarBridge compatibility table; exact per-entry upstream attribution remains pending | Complete normalized runtime-code, readable English-name, Chinese-display-name and alias mappings for the client | Apache-2.0 applies only to the StarBridge-authored schema, selection, normalization and compilation. No Apache-2.0 claim is made for community translations, underlying game identifiers, names or marks. Public or binary redistribution remains subject to documenting upstream permission |
 | `data/ship-names/ship-name-pack.schema.json` | StarBridge-authored schema | Complete schema and validation contract | Apache-2.0 |
 | `data/ship-names/ship-name-pack.provenance.json` | Pack-wide provenance coverage plus entry-level overrides for independently verified rows | Records the rights boundary once for the complete pack and preserves stronger evidence where available | Included in the public source package for audit, but not copied into the desktop client output |
@@ -27,6 +29,7 @@ because it is stored in a Git repository.
 | `StarBridge.Desktop/Data/starbridge_location_catalog.json` | Generated from game-derived StarMap XML, localization data, LayerBackups object-container chains, SCM catalogue data, and community Chinese localization | Runtime normalization, alias resolution, hierarchy validation, confidence boundaries, and the generated catalogue structure | Excluded from the public source package pending source-by-source redistribution review. The public client must continue to build and fall back safely without this catalogue |
 | `StarBridge.Desktop/Data/ship-names-zh.txt` | Historical compatibility table with incomplete entry-level provenance | Private migration source and optional legacy local lookup behavior | Excluded from the public source package. It does not override public pack entries and is not required by the public client |
 | `StarBridge.Desktop/Data/ship-catalog.tsv` | Historical compilation; exact source records are incomplete | Selection, structure, and annotations require row-level review | Excluded from the public source package pending provenance review |
+| `StarBridge.Flutter/assets/daily-sign/ships-v1.json` | Generated from `StarBridge.Desktop/Data/ship-catalog.tsv` (English and Chinese names, role) joined with the daily-sign ship keys of the server index | Key table that lets the daily-sign card and the Host name a drawn ship | Retains the source catalogue's rights boundary: Git-ignored, kept on the packaging machine only, and excluded from the public source package. The Host embeds it only when restricted game data is enabled |
 | `StarBridge.Desktop/Data/ship-loaner-matrix.tsv` | Historical internal compilation; the public RSI Loaner Ship Matrix is the canonical verification reference, but row-level comparison is still pending | Chinese display names, normalization, display rules, hidden tags, and runtime integration | Excluded from the public source package until row-level verification and third-party redistribution review are complete; no Apache-2.0 claim is made for official RSI text or marks |
 
 ## Public build behavior
@@ -37,6 +40,11 @@ rights boundary, is Git-ignored, and is not embedded when restricted game data
 is disabled. Its local integration does not approve public source or binary
 redistribution. Generic overlay parsing and rendering code remains independent
 of this optional data.
+
+`StarBridge.Flutter/assets/daily-sign/ships-v1.json` follows the same rule. It is
+Git-ignored and present only on the packaging machine; an official package is
+not built without it. Without it, the daily-sign card shows a generic line in
+place of the ship name and the draw itself is unchanged.
 
 The public desktop build sets `StarBridgeIncludeRestrictedGameData=false`.
 Missing restricted catalogues are treated as optional data. The client first

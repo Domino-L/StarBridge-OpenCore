@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
+import '../settings/scm_route_port.dart';
 import 'account_models.dart';
 import 'account_port.dart';
+import 'account_login_browser_link.dart';
 import 'account_payload_decoder.dart';
 import 'account_preference_confirmation.dart';
 import 'legacy_profile_migration.dart';
@@ -17,21 +21,34 @@ import 'bridge_account_legacy_snapshot.dart';
 import 'bridge_account_legacy_presentation.dart';
 import 'account_avatar_read_preparation.dart';
 import 'account_restore_display.dart';
+import 'bridge_account_action_snapshot.dart';
+import 'bridge_account_events.dart';
+import 'bridge_account_logout.dart';
+import 'bridge_password_recovery_reply.dart';
 
 final class BridgeAccountAdapter
     implements
         AccountPort,
+        AccountLoginBrowserLinkProvider,
         AccountReadPreparationPort,
         AccountAvatarReadPreparationPort,
         AccountRestoreDisplayPort,
         LegacyProfileMigrationPort,
         PasswordRecoveryPort,
+        AccountStalledReadPort,
+        ScmRouteRedetectionProvider,
         LegacyPasswordLoginPort {
   BridgeAccountAdapter(this._session) {
     _eventSubscription = _session.events.listen(_onBridgeEvent);
   }
-
+  @override
+  ValueListenable<String?> get loginBrowserLink => _loginBrowserLink;
+  final AccountLoginBrowserLink _loginBrowserLink = AccountLoginBrowserLink();
   final BridgeClientSession _session;
+  late final _scmRoute = BridgeScmRoute(_session);
+  @override
+  ScmRouteRedetectionPort? get routeRedetection =>
+      _scmRoute.supportsRedetection ? _scmRoute : null;
   final StreamController<AccountInvalidation> _invalidations =
       StreamController<AccountInvalidation>.broadcast();
   late final StreamSubscription<BridgeEnvelope> _eventSubscription;
@@ -82,6 +99,8 @@ final class BridgeAccountAdapter
   bool get shouldRetryReadPreparation => _stagedReads.shouldRetry;
   @override
   void cancelReadPreparation() => _stagedReads.cancel();
+  @override
+  void abandonStalledRead() => _restoreDisplay.abandonReads();
   @override
   Future<AccountPortResult?> prepareNextRead({bool retry = false}) async {
     final current = _lastSnapshot;
@@ -237,31 +256,7 @@ final class BridgeAccountAdapter
     _recoveryOperation = operation;
     try {
       final response = await operation.future;
-      AccountPayloadDecoder.requireSchema(response.payload);
-      const outcomes = {
-        'codeRequested',
-        'reset',
-        'invalidEmail',
-        'invalidCode',
-        'invalidPassword',
-        'commonPassword',
-        'throttled',
-        'unavailable',
-        'busy',
-      };
-      final outcome = response.payload['outcome'];
-      if (outcome is! String ||
-          !outcomes.contains(outcome) ||
-          (outcome == 'reset' && action != 'account.confirmPasswordReset') ||
-          (outcome == 'codeRequested' &&
-              action != 'account.sendPasswordResetCode')) {
-        return const PasswordRecoveryResult('unavailable');
-      }
-      final retry = response.payload['retryAfterSeconds'];
-      return PasswordRecoveryResult(
-        outcome,
-        retryAfterSeconds: retry is int ? retry.clamp(0, 3600) : 0,
-      );
+      return decodePasswordRecoveryReply(action, response.payload);
     } on BridgeCancelledException {
       return const PasswordRecoveryResult('cancelled');
     } on Object {
@@ -274,7 +269,6 @@ final class BridgeAccountAdapter
   // Host restore/profile reads aggregate multiple individually bounded HTTP
   // requests. Let the Host report their outcome before the Bridge deadline.
   static const _snapshotReadTimeout = Duration(seconds: 60);
-
   @override
   Future<LegacyProfileMigrationView> migrationStatus() =>
       _migration('migrationStatus');
@@ -295,7 +289,6 @@ final class BridgeAccountAdapter
     'previewId': previewId,
     'replaceExisting': replaceExisting,
   });
-
   Future<LegacyProfileMigrationView> _migration(
     String action, [
     Map<String, Object?> fields = const {},
@@ -332,7 +325,6 @@ final class BridgeAccountAdapter
 
   @override
   Stream<AccountInvalidation> get invalidations => _invalidations.stream;
-
   @override
   Future<AccountPortResult> read() {
     _avatarReads.allowReread();
@@ -392,22 +384,26 @@ final class BridgeAccountAdapter
           command is BeginAccountLogin || command is LogoutAccount;
       switch (command) {
         case BeginAccountLogin():
-          await _session.request(
+          final login = _session.beginRequest(
             'account.login',
             payload: const {'schemaVersion': 1},
             timeout: const Duration(minutes: 3),
           );
+          final attemptId = login.correlationId!;
+          _loginBrowserLink.begin(_session.activeGeneration, attemptId);
+          try {
+            adoptAccountControlGeneration(_session, await login.future);
+          } finally {
+            _loginBrowserLink.clear(attemptId);
+          }
         case CancelAccountLogin():
+          _loginBrowserLink.clear(_loginBrowserLink.attemptId);
           await _session.request(
             'account.cancelLogin',
             payload: const {'schemaVersion': 1},
           );
         case LogoutAccount():
-          await _session.request(
-            'account.logout',
-            payload: const {'schemaVersion': 1},
-            accountContext: _requiredContext(),
-          );
+          await executeHostLogout(_session, _requiredContext());
         case SaveAccountPreferences(:final patch):
           if (_lastSnapshot?.supportsPreferenceWrite != true) {
             throw const BridgeClientException('bridge.capability_unavailable');
@@ -572,19 +568,8 @@ final class BridgeAccountAdapter
     }
   }
 
-  AccountHostSnapshot _requireActionSnapshot(int generation) {
-    final snapshot = _lastSnapshot;
-    if (snapshot == null ||
-        snapshot.generation != generation ||
-        _session.activeGeneration != generation) {
-      throw BridgeStaleGenerationException(
-        generation,
-        _session.activeGeneration,
-      );
-    }
-    return snapshot;
-  }
-
+  AccountHostSnapshot _requireActionSnapshot(int generation) =>
+      requireAccountActionSnapshot(_lastSnapshot, _session, generation);
   Future<AccountHostSnapshot> _readSnapshot(
     BridgeEnvelope accountEnvelope,
   ) async {
@@ -632,7 +617,6 @@ final class BridgeAccountAdapter
         timeZoneOptions: const [],
       );
     }
-
     final context = accountEnvelope.accountContext;
     if (context == null) {
       throw const BridgeFormatException(
@@ -640,11 +624,15 @@ final class BridgeAccountAdapter
       );
     }
     _accountContext = context;
+    final missingScopes = AccountPayloadDecoder.missingAuthorizationScopes(
+      accountEnvelope.payload,
+    );
     if (supportsStagedReads) {
       final snapshot = await _stagedReads.readCached(
         accountEnvelope,
         _lastSnapshot,
         _profileReadSnapshot,
+        missingScopes,
       );
       _profileReadSnapshot = AccountProfileReadSnapshot.capture(
         snapshot,
@@ -657,14 +645,12 @@ final class BridgeAccountAdapter
       authority: context.authority,
       subject: context.subject,
     );
-
     AccountProfile? profile;
     var freshness = AccountProfileFreshness.unavailable;
     DateTime? cachedAt;
     var localeOptions = const <String>[];
     var timeZoneOptions = const <AccountTimeZoneOption>[];
     var identity = const AccountIdentityProjection.unavailable();
-
     AccountProfilePayload profileData;
     try {
       final profileEnvelope = await _session.request(
@@ -685,6 +671,7 @@ final class BridgeAccountAdapter
           generation: accountEnvelope.sessionGeneration,
           route: route,
           previous: _profileReadSnapshot,
+          missingAuthorizationScopes: missingScopes,
         ),
         error,
       );
@@ -711,7 +698,6 @@ final class BridgeAccountAdapter
     cachedAt = profileData.cachedAt;
     localeOptions = profileData.localeOptions;
     timeZoneOptions = profileData.timeZoneOptions;
-
     _profileReadSnapshot = AccountProfileReadSnapshot(
       route,
       accountEnvelope.sessionGeneration,
@@ -726,20 +712,17 @@ final class BridgeAccountAdapter
       timeout: _snapshotReadTimeout,
     );
     identity = AccountPayloadDecoder.identity(identityEnvelope.payload);
-
     final compatibility = await readLegacyAccountCompatibility(
       _session,
       context,
       _snapshotReadTimeout,
     );
-
     if (_session.activeGeneration != accountEnvelope.sessionGeneration) {
       throw BridgeStaleGenerationException(
         accountEnvelope.sessionGeneration,
         _session.activeGeneration,
       );
     }
-
     return AccountHostSnapshot(
       generation: accountEnvelope.sessionGeneration,
       sessionState: AccountSessionState.signedIn,
@@ -751,6 +734,7 @@ final class BridgeAccountAdapter
       compatibility: compatibility,
       localeOptions: localeOptions,
       timeZoneOptions: timeZoneOptions,
+      missingAuthorizationScopes: missingScopes,
       supportsPreferenceWrite: profileData.supportsPreferenceWrite,
       supportsCacheClear: profileData.supportsCacheClear,
     );
@@ -762,6 +746,7 @@ final class BridgeAccountAdapter
   }
 
   void _onBridgeEvent(BridgeEnvelope event) {
+    _loginBrowserLink.observe(event);
     _restoreDisplay.observeEvent(event);
     if (event.name == 'account.changed' ||
         event.name == 'bootstrap.invalidated') {
@@ -772,13 +757,8 @@ final class BridgeAccountAdapter
         _lastSnapshot = null;
       }
     }
-    if (event.name == 'account.changed' ||
-        event.name == 'account.avatarChanged' ||
-        event.name == 'account.presentationChanged' ||
-        event.name == 'personalProfile.changed' ||
-        event.name == 'bootstrap.invalidated' ||
-        event.name == 'gameIdentity.changed') {
-      _avatarReads.invalidate();
+    if (accountEventInvalidatesSnapshot(event.name)) {
+      if (event.name != scopeUpgradeEvent) _avatarReads.invalidate();
       _invalidations.add(
         AccountInvalidation(generation: event.sessionGeneration),
       );
@@ -794,6 +774,7 @@ final class BridgeAccountAdapter
     await cancelPasswordRecovery();
     await _compatibilityOperation?.cancel();
     await _eventSubscription.cancel();
+    _loginBrowserLink.dispose();
     await _invalidations.close();
   }
 }

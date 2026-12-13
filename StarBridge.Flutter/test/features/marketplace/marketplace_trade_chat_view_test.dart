@@ -20,6 +20,7 @@ import 'package:starbridge_flutter/features/marketplace/marketplace_trade_chat_v
 import 'package:starbridge_flutter/features/marketplace/marketplace_trade_chat_parts.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_trade_chat_entry.dart';
 import 'package:starbridge_flutter/features/notifications/notification_inbox_controller.dart';
+import 'package:starbridge_flutter/shared/remote_image.dart';
 import 'package:starbridge_flutter/shared/trade_chat_slot.dart';
 
 import '../../app/social_windows/social_window_test.dart' show Port, native;
@@ -28,9 +29,13 @@ import '../../design_system/interaction/interaction_batch3i_test.dart'
 import '../friends/social_layout_test.dart' show size;
 
 class ChatPort implements MarketplaceChatPort {
+  ChatPort({this.avatar});
+
+  final String? avatar;
   final calls = <(String, MarketRow)>[];
   final pushes = StreamController<MarketRow>.broadcast(sync: true);
   String sendStatus = 'sent';
+  final failedReads = <String>{};
   @override
   bool get chatSupported => true;
   @override
@@ -38,12 +43,14 @@ class ChatPort implements MarketplaceChatPort {
   @override
   Future<MarketRow> chat(String operation, [MarketRow input = const {}]) async {
     calls.add((operation, input));
+    if (failedReads.contains(operation)) throw StateError('fixture');
     return switch (operation) {
       'conversations' => {
         'rows': [
           {
             'ref': 'p1',
             'name': 'Trader_Long_Handle_9000',
+            'avatar': avatar,
             'online': 1,
             'lastMessage': '今晚 9 点新巴贝奇可以吗？',
             'lastTime': DateTime.now().millisecondsSinceEpoch - 180000,
@@ -182,6 +189,108 @@ Widget _header() =>
     const SizedBox(height: 36, child: Center(child: Text('交易消息')));
 
 void main() {
+  testWidgets(
+    'order attachments explain why their details cannot open',
+    (tester) async {
+      const invalidOrder = Key('invalid-order');
+      const unavailableOrder = Key('unavailable-order');
+      await tester.pumpWidget(
+        _app(
+          Column(
+            children: [
+              TradeChatOrderCard(
+                const {'type': 'order', 'orderNo': 'invalid number'},
+                key: invalidOrder,
+                openOrder: (_) {},
+              ),
+              const TradeChatOrderCard(
+                {'type': 'order', 'orderNo': 'SO88'},
+                key: unavailableOrder,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(invalidOrder),
+          matching: find.text('订单号无效，无法打开详情。'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(unavailableOrder),
+          matching: find.text('订单详情入口不可用。'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('chat retries name and reload the list and the current history', (tester) async {
+    size(tester, const Size(1280, 720));
+    final port = ChatPort()..failedReads.addAll(['conversations', 'history']);
+    final chat = MarketplaceChatController(port);
+    addTearDown(port.pushes.close);
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(_app(MarketplaceTradeChatView(chat, header: _header())));
+    await tester.pumpAndSettle();
+
+    port.failedReads.remove('conversations');
+    port.calls.clear();
+    await tester.tap(find.text('重试会话列表'));
+    await tester.pumpAndSettle();
+    final listRetry = port.calls.map((call) => call.$1).toList();
+    await tester.tap(find.text('Trader_Long_Handle_9000'));
+    await tester.pumpAndSettle();
+
+    port.failedReads.remove('history');
+    port.calls.clear();
+    await tester.tap(find.text('重试此会话历史消息'));
+    await tester.pumpAndSettle();
+    expect(
+      [listRetry, port.calls.where((call) => call.$1 == 'history')
+          .map((call) => call.$2['ref']).toList()],
+      [['conversations'], ['p1']],
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('list and open thread use rounded RSI avatars, with initials for missing images', (tester) async {
+    size(tester, const Size(1280, 720));
+    const avatar = 'https://robertsspaceindustries.com/media/x.png';
+    final port = ChatPort(avatar: avatar);
+    final chat = MarketplaceChatController(port);
+    addTearDown(port.pushes.close);
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(_app(
+      MarketplaceTradeChatView(chat, header: const SizedBox.shrink()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trader_Long_Handle_9000'));
+    await tester.pumpAndSettle();
+
+    final images = find.byType(RemoteImage);
+    expect(images, findsNWidgets(2));
+    for (var i = 0; i < 2; i++) {
+      final image = tester.widget<RemoteImage>(images.at(i));
+      expect(image.source, avatar);
+      expect(image.kind, RemoteImageResourceKind.avatar);
+      expect(image.followRedirects, isFalse);
+      expect(image.excludeFromSemantics, isTrue);
+      final clip = find.ancestor(of: images.at(i), matching: find.byType(ClipRRect));
+      expect(tester.widget<ClipRRect>(clip.first).borderRadius, BorderRadius.circular(6));
+      expect(find.ancestor(of: images.at(i), matching: find.byType(ClipOval)), findsNothing);
+    }
+    final noAvatar = find.ancestor(of: find.text('K'), matching: find.byType(TradeChatAvatar));
+    expect(noAvatar, findsOneWidget);
+    expect(find.descendant(of: noAvatar, matching: find.byType(RemoteImage)), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('transaction identifiers never become an order attachment', () {
     expect(tradeChatAttachment({
       'orderId': 88, 'id': 9, 'transactionNumber': 'TX9',

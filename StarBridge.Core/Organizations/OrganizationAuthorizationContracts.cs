@@ -26,14 +26,20 @@ public sealed record OrganizationRootActivation(string Id, long Version, string 
     string MembershipEpoch, string Basis, string ProofDefinition, bool Revoked = false);
 
 public sealed record OrganizationCapabilityPermission(string Capability, bool CanUse, bool CanDelegate);
-public sealed record OrganizationRankPermission(int RankValue, bool Announcements, bool Rally, bool Audit);
+public sealed record OrganizationRankPermission(int RankValue, bool Announcements, bool Rally, bool Audit,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? Polls = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? Events = null);
 public sealed record OrganizationRoleDefinition(string Key, OrganizationAuthorizationScope Scope,
     int PermissionVersion, long MetadataRevision, bool Enabled, IReadOnlyList<OrganizationCapabilityPermission> Permissions);
 public sealed record OrganizationGrant(string Id, long Version, OrganizationAuthorizationScope Scope,
     string Subject, string MembershipEpoch, string RoleKey, int RolePermissionVersion,
     IReadOnlyList<OrganizationCapabilityPermission> Ceiling, string? ParentGrantId = null,
     long? ParentGrantVersion = null, string? RootActivationId = null, long? RootActivationVersion = null,
-    bool Revoked = false, DateTimeOffset? ExpiresAt = null);
+    bool Revoked = false, DateTimeOffset? ExpiresAt = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? ExplicitActivityCeiling = null);
 
 // A known empty policy and an unreadable policy are different facts. Activations
 // are provenance, never reusable current root eligibility evidence.

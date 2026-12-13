@@ -17,6 +17,32 @@ internal static partial class OfficialFleetPreviewAuthorTests
     private static readonly string Version = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
         "StarBridge.OfficialFleet.CommunicationAuthor.v1\n" + JsonSerializer.Serialize(new string?[] { "Preview fixture", null })))).ToLowerInvariant();
 
+    internal static async Task NegotiatedBlockedAuthor()
+    {
+        using var fixture = new Fixture();
+        await fixture.Open();
+        var legacy = (await fixture.Success(fixture.Renewal())).GetProperty("messages")[0];
+        Check(legacy.GetProperty("authorIdentityState").GetString() == "visible" &&
+            !legacy.TryGetProperty("profileEntryAllowed", out _), "Legacy visible authors omit the profile flag");
+        fixture.Handler.AuthorProfileEntry = "false";
+        var blocked = (await fixture.Success(fixture.Renewal())).GetProperty("messages")[0];
+        Check(blocked.GetProperty("authorIdentityState").GetString() == "visible" &&
+            blocked.GetProperty("senderCallsign").GetString() == "Preview fixture" &&
+            blocked.GetProperty("profileEntryAllowed").ValueKind == JsonValueKind.False,
+            "The relay-facing Host accepts false and retains the author's callsign");
+        foreach (var invalid in new[] { "true", "null", "0", "\"false\"" })
+        {
+            fixture.Handler.AuthorProfileEntry = invalid;
+            var rejected = (await fixture.Success(fixture.Renewal())).GetProperty("messages")[0];
+            Check(rejected.GetProperty("authorIdentityState").GetString() == "unavailable" &&
+                !rejected.TryGetProperty("profileEntryAllowed", out _), "Malformed profile flags fail closed");
+        }
+        fixture.Handler.AuthorProfileEntry = "false";
+        fixture.Handler.UnknownAuthorField = true;
+        var unknown = (await fixture.Success(fixture.Renewal())).GetProperty("messages")[0];
+        Check(unknown.GetProperty("authorIdentityState").GetString() == "unavailable", "Unknown author fields fail closed");
+    }
+
     internal static async Task Run()
     {
         Check(AccountBridgeRuntime.AdvertisedCapabilities.Contains("officialFleet.communication.previewAuthors"), "new capability advertised");
@@ -167,7 +193,7 @@ internal static partial class OfficialFleetPreviewAuthorTests
         public void SaveRefreshToken(string a, string b) => throw new InvalidOperationException("No credential writes");
         public string? LoadRefreshToken(string a) => null;
         public string? LoadActiveAccountKey() => null;
-        public void DeleteRefreshToken(string a) => throw new InvalidOperationException("No credential deletion");
+        public void DeleteRefreshToken(string a) { } // This fixture vault has no stored credentials.
     }
     private sealed class Handler : HttpMessageHandler
     {
@@ -175,6 +201,9 @@ internal static partial class OfficialFleetPreviewAuthorTests
         internal readonly List<(string Path, JsonElement Body)> Requests = new();
         internal object? Preview = true;
         internal bool OldRelay, BadProof, Hold, HideChatAuthors;
+        internal string AuthorState = "visible";
+        internal string? AuthorProfileEntry;
+        internal bool UnknownAuthorField;
         internal int Unread = 3;
         internal HttpStatusCode Status = HttpStatusCode.OK;
         internal string FailureBody = "{\"reason\":\"previewAuthorsDisabled\"}";
@@ -201,7 +230,7 @@ internal static partial class OfficialFleetPreviewAuthorTests
                 EchoMessageId = body.GetProperty("clientMessageId").GetString();
                 throw new HttpRequestException("Synthetic lost send response");
             }
-            object Message() => new { sequence = 1, messageId = EchoMessageId ?? "preview-fixture", senderAccountId = Subject, senderCallsign = "", senderGameId = "",
+            object Message() => new { sequence = 1, channelId = "fleet:" + Code, messageId = EchoMessageId ?? "preview-fixture", senderAccountId = Subject, senderCallsign = "", senderGameId = "",
                 senderRoleTitle = "", senderRoleColor = "#9DAAB3", text = "synthetic content", createdAt = Clock.Now.ToString("O"),
                 isSelf = EchoMessageId is not null, hasAvatar = false, avatarVersion = (string?)null, hasAttachment = false };
             object Page(bool empty = false) => new { schemaVersion = 1, channelId = "fleet:" + Code, latestSequence = 1,
@@ -209,14 +238,26 @@ internal static partial class OfficialFleetPreviewAuthorTests
             if (path == "/api/official-fleets/chat/messages") return Json(Page());
             if (path is not ("/api/official-fleets/chat/messages/read" or "/api/official-fleets/chat/messages/read-preview"))
                 throw new InvalidOperationException("Unexpected synthetic route " + path);
-            if (Hold) { Started.TrySetResult(); await Release.Task.WaitAsync(token); }
+            Check(request.Headers.GetValues("X-StarBridge-Fleet-Identity").Single() == "blocked-entry-v1",
+                "Host declares the blocked-entry capability on relay author reads");
             if (Status != HttpStatusCode.OK) return new(Status) { Content = new StringContent(FailureBody, Encoding.UTF8, "application/json") };
             var observed = body.GetProperty("observedMessages").EnumerateArray().Select(row => new
                 { messageId = row.GetProperty("messageId").GetString(), sequence = row.GetProperty("sequence").GetInt64(), recordState = "found", senderAccountId = Subject }).ToArray();
-            return Json(new { schemaVersion = 2, sourceRef = Source, page = Page(body.GetProperty("after").GetInt64() > 0), observedMessages = observed,
-                identities = new[] { new { businessSubjectId = Subject, state = "visible", callsign = "Preview fixture", hasAvatar = false,
-                    identityVersion = BadProof ? new string('0', 64) : Version, identityObservedAtUtc = Clock.Now, identityValidUntilUtc = Clock.Now.AddSeconds(5) } },
-                authorRefreshRequired = false });
+            object identity = AuthorState == "visible"
+                ? new { businessSubjectId = Subject, state = AuthorState, callsign = "Preview fixture", hasAvatar = false,
+                    identityVersion = BadProof ? new string('0', 64) : Version, identityObservedAtUtc = Clock.Now, identityValidUntilUtc = Clock.Now.AddSeconds(5) }
+                : new { businessSubjectId = Subject, state = AuthorState };
+            var page = body.GetProperty("mode").GetString() == "detail" ? Message() : Page(body.GetProperty("after").GetInt64() > 0);
+            if (Hold) { Started.TrySetResult(); await Release.Task.WaitAsync(token); }
+            if (AuthorProfileEntry is not null || UnknownAuthorField)
+            {
+                var wire = JsonSerializer.SerializeToNode(identity)!.AsObject();
+                if (AuthorProfileEntry is not null) wire["profileEntryAllowed"] = JsonNode.Parse(AuthorProfileEntry);
+                if (UnknownAuthorField) wire["unknownField"] = false;
+                identity = wire;
+            }
+            return Json(new { schemaVersion = 2, sourceRef = Source, page, observedMessages = observed,
+                identities = new[] { identity }, authorRefreshRequired = false });
         }
         private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
     }

@@ -8,7 +8,7 @@ public sealed partial class NativeInformationOverlayRuntime
     private InformationOverlayRoomContent? SafeReadRoom()
     {
         if (ReadLocalSource() is not null) return null;
-        try { return _roomProvider(); }
+        try { return ReadFrameAccount(owner => owner.CurrentRoomOverlay, _roomProvider, null); }
         catch { return null; }
     }
 

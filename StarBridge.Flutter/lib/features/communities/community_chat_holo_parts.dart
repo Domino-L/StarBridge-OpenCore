@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../common/chat_message_grouping.dart';
 import '../common/organization_holo.dart';
 import 'community_chat_copy.dart';
 
@@ -35,13 +36,10 @@ class CommunityChatTitle extends StatelessWidget {
 }
 
 /// Whether a message at [at] starts a new local day after [previous].
-bool communityChatNewDay(DateTime? previous, DateTime at) {
-  if (previous == null) return true;
-  final a = previous.toLocal(), b = at.toLocal();
-  return a.year != b.year || a.month != b.month || a.day != b.day;
-}
+bool communityChatNewDay(DateTime? previous, DateTime at) =>
+    chatMessageNewDay(previous, at);
 
-/// Holo surfaces separate days with a centred date over a hairline.
+/// Holo surfaces separate days with a small centred date pill.
 class CommunityChatDayBreak extends StatelessWidget {
   const CommunityChatDayBreak(this.at, {super.key});
 
@@ -57,26 +55,29 @@ class CommunityChatDayBreak extends StatelessWidget {
         : day == today.subtract(const Duration(days: 1))
         ? communityChatText(context, 'yesterday')
         : MaterialLocalizations.of(context).formatMediumDate(local);
-    final line = Expanded(
-      child: Divider(color: OrganizationHoloColors(context).hair, height: 1),
-    );
+    // D203: a small centred pill (Telegram-like), no hairlines.
+    final tokens = context.tokens;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        children: [
-          line,
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.surfaces.panel.fill,
+            border: Border.all(color: OrganizationHoloColors(context).hair),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
             child: Text(
               label,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                letterSpacing: 2,
-                color: context.tokens.colors.textDisabled,
+                letterSpacing: 1,
+                // D543: readable; the pill itself stays (D203).
+                color: tokens.colors.textSecondary,
               ),
             ),
           ),
-          line,
-        ],
+        ),
       ),
     );
   }

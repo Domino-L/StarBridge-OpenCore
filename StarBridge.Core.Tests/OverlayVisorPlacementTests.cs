@@ -29,8 +29,8 @@ internal static class OverlayVisorPlacementTests
             var csv = value.Serialize();
             var back = OverlayDisplaySettings.Parse(csv);
             True(back.VisorSize == size && back.VisorHolidayGold == gold, $"visor settings round-trip {size}/{gold}");
-            // 97 columns since the 11-12 events place across (CSV 96)
-            True(csv.Split(',').Length == 97 && csv.StartsWith(first80 + ",Visor,", StringComparison.Ordinal), "the first 80 fields are unchanged and column 80 is the reserved \"Visor\"");
+            // Contract event settings follow the visor event position (CSV 96).
+            True(csv.Split(',').Length == 99 && csv.StartsWith(first80 + ",Visor,", StringComparison.Ordinal), "the first 80 fields are unchanged and column 80 is the reserved \"Visor\"");
         }
         // 11-06 "角标自由": the DM badge at CSV 83..84; files without them, or with bad values, keep the default spot.
         var badge = OverlayDisplaySettings.Default with { VisorBadgeX = 0.25, VisorBadgeY = 0.4 };
@@ -49,6 +49,14 @@ internal static class OverlayVisorPlacementTests
         // 11-07 聊天底框: CSV 86, on unless saved off.
         True(old.VisorChatPlate && OverlayDisplaySettings.Default.VisorChatPlate, "a file from before the chat plate keeps the plate");
         True(!OverlayDisplaySettings.Parse((OverlayDisplaySettings.Default with { VisorChatPlate = false }).Serialize()).VisorChatPlate, "the chat plate turned off round-trips");
+
+        var atmosphereOff = (OverlayDisplaySettings.Default with { VisorModuleAtmosphere = false }).Serialize();
+        var atmosphereFields = atmosphereOff.Split(',');
+        True(atmosphereFields.Length == 99 && atmosphereFields[98] == "0", "module atmosphere occupies CSV index 98");
+        True(OverlayDisplaySettings.Parse(string.Join(',', atmosphereFields.Take(98))).VisorModuleAtmosphere,
+            "earlier visor rows default module atmosphere to on");
+        True(OverlayDisplaySettings.Parse(atmosphereOff + ",1").Serialize() == atmosphereOff,
+            "the retired P1b CSV field is ignored");
         // 11-07 members size: CSV 87..90, adaptive with 364 x 394 by default; values clamped to their ranges.
         True(old.VisorMembersAutoWidth && old.VisorMembersAutoHeight && old.VisorMembersWidth == 364 && old.VisorMembersHeight == 394,
             "a file from before the members size reads adaptive, 364 x 394");

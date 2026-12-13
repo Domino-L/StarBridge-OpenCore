@@ -24,6 +24,12 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 import '../friends/social_layout_test.dart' show loadFonts;
+import '../settings/community_sharing_test.dart' show SharingFixture;
+
+import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
+import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
+import 'package:starbridge_flutter/features/settings/sharing_consent_view.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 
 String ref(int i) => i.toRadixString(16).padLeft(32, '0');
 Map<String, Object?> page({
@@ -209,13 +215,24 @@ class _Harness {
     adapter = BridgeOfficialFleetHangarSharing(session, connectionMode: mode);
     sub = wire.incoming.listen((request) async {
       requests.add(request);
-      final payload = request.name == 'account.getCurrent'
-          ? <String, Object?>{'schemaVersion': 1, 'state': state}
-          : request.name == 'officialFleet.hangarSharing'
-          ? draft(total: 10000)
-          : request.name == 'officialFleet.hangarSharingPage'
-          ? page(offset: request.payload['offset'] as int, total: 10000)
-          : <String, Object?>{'schemaVersion': 1, 'status': result};
+      final payload = switch (request.name) {
+        'account.getCurrent' => <String, Object?>{
+          'schemaVersion': 1,
+          'state': state,
+        },
+        'officialFleet.hangarSharing'
+            when request.payload.containsKey('inventoryEditRef') =>
+          <String, Object?>{'schemaVersion': 1, 'serverInventory': 'synced'},
+        'officialFleet.hangarSharing' => <String, Object?>{
+          ...draft(total: 10000),
+          'serverInventory': ?serverInventory,
+        },
+        'officialFleet.hangarSharingPage' => page(
+          offset: request.payload['offset'] as int,
+          total: 10000,
+        ),
+        _ => <String, Object?>{'schemaVersion': 1, 'status': result},
+      };
       await wire.send(
         BridgeEnvelope(
           protocolVersion: 1,
@@ -241,6 +258,7 @@ class _Harness {
     subject: 'synthetic-owner',
   );
   String state = 'signedIn', result = 'unknown';
+  String? serverInventory;
   Future<void> close() async {
     await adapter.close();
     await session.close();
@@ -251,6 +269,174 @@ class _Harness {
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets(
+    'CONSENT-STATE #26: refusal rebuilds confirmed selection with fresh ship and editor refs',
+    (tester) async {
+      final port = _RefusalPort();
+      addTearDown(port.close);
+      await tester.pumpWidget(_open(port));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      StarBridgeCheckboxTile row(int id) => tester.widget(
+        find.byWidgetPredicate(
+          (w) =>
+              w is StarBridgeCheckboxTile &&
+              w.controlKey == ValueKey('hangar-share-target-${ref(id)}'),
+        ),
+      );
+      row(1).onChanged!(false);
+      row(3).onChanged!(true);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('hangar-sharing-save')));
+      await tester.pumpAndSettle();
+      expect(port.reads, 2);
+      expect(
+        tester
+            .widget<Checkbox>(
+              find.byKey(ValueKey('hangar-share-target-${ref(102)}')),
+            )
+            .value,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<Checkbox>(
+              find.byKey(ValueKey('hangar-share-target-${ref(101)}')),
+            )
+            .value,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<Checkbox>(
+              find.byKey(ValueKey('hangar-share-target-${ref(103)}')),
+            )
+            .value,
+        isFalse,
+      );
+      // A further closure must contain only refs from the refreshed snapshot.
+      row(102).onChanged!(false);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('hangar-sharing-save')));
+      await tester.pumpAndSettle();
+      expect(port.savedEditor, ref(30001));
+      expect(port.saved, [ref(104)]);
+      expect(port.writes, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'CONSENT-STATE #36: official hangar images are disabled while paused',
+    (tester) async {
+      final port = _ConsentImagePort();
+      final privacy = LocalPrivacyController(SharingFixture());
+      privacy.publicationView = const PrivacyPublicationView(
+        'inactive',
+        errorCode: 'privacy_local.sharing_paused',
+      );
+      sharingConsentViews[port] = SharingConsentView(privacy);
+      addTearDown(port.close);
+      addTearDown(privacy.dispose);
+      await tester.pumpWidget(_open(port));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      final images = find.byWidgetPredicate(
+        (w) =>
+            w is StarBridgeCheckboxTile &&
+            w.controlKey == const ValueKey('hangar-share-images'),
+      );
+      expect(images, findsOneWidget);
+      expect(tester.widget<StarBridgeCheckboxTile>(images).onChanged, isNull);
+      expect(
+        find.text(
+          'Sharing is paused. Resume it in Settings › Privacy and sharing to share.',
+        ),
+        findsWidgets,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'CONSENT-STATE #37: official hangar save is visible disabled and reductions stay enabled',
+    (tester) async {
+      final port = _Port()..value = draft(total: 2);
+      final privacy = LocalPrivacyController(SharingFixture());
+      privacy.publicationView = const PrivacyPublicationView(
+        'inactive',
+        errorCode: 'privacy_publication.consent_required',
+      );
+      sharingConsentViews[port] = SharingConsentView(privacy);
+      addTearDown(port.close);
+      addTearDown(privacy.dispose);
+      await tester.pumpWidget(_open(port));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      StarBridgeActionButton save() => tester.widget(
+        find.ancestor(
+          of: find.byKey(const Key('hangar-sharing-save')),
+          matching: find.byType(StarBridgeActionButton),
+        ),
+      );
+      expect(save().onActivate, isNull);
+      expect(
+        find.text(
+          'No sharing permission yet. Confirm it in Settings › Privacy and sharing to share.',
+        ),
+        findsOneWidget,
+      );
+      tester
+          .widget<StarBridgeCheckboxTile>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is StarBridgeCheckboxTile &&
+                  w.controlKey == ValueKey('hangar-share-target-${ref(1)}'),
+            ),
+          )
+          .onChanged!(false);
+      await tester.pump();
+      expect(save().onActivate, isNotNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  test(
+    'inventory status uses the existing scope and tolerates older Hosts',
+    () async {
+      final h = _Harness();
+      addTearDown(h.close);
+      var opened = await h.adapter.read('officialFleet:7');
+      expect(opened.serverInventory, 'unknown');
+      final oldRequests = h.requests.length;
+      expect(await h.adapter.recheckInventory(opened.editRef), 'unknown');
+      expect(h.requests, hasLength(oldRequests));
+      h.serverInventory = 'notSynced';
+      opened = await h.adapter.read('officialFleet:7');
+      expect(opened.serverInventory, 'notSynced');
+      expect(await h.adapter.recheckInventory(opened.editRef), 'synced');
+      expect(h.requests.last.payload, {
+        'schemaVersion': 1,
+        'inventoryEditRef': opened.editRef,
+      });
+      expect(h.requests.last.accountContext?.subject, h.context.subject);
+      expect(
+        await h.adapter.recheckInventory(opened.editRef, refresh: true),
+        'synced',
+      );
+      expect(h.requests.last.payload, {
+        'schemaVersion': 1,
+        'inventoryEditRef': opened.editRef,
+        'inventoryRefresh': true,
+      });
+      await h.adapter.refreshInventory(
+        'officialFleet:7',
+        scopeRef: opened.scopeRef,
+      );
+      expect(h.requests.last.payload['inventoryRefresh'], true);
+      expect(h.requests.last.payload['scopeRef'], opened.scopeRef);
+    },
+  );
   test('strict instance projection retains10000 opaque selections and bounded pages', () {
     final value = draft(total: 10000);
     final parsed = OrganizationSharingDraft.parseOfficial(value);
@@ -273,43 +459,51 @@ void main() {
       );
     }
   });
-  test('a draft through the real Bridge omits its null values and still parses', () {
-    // BridgeProtocol.JsonOptions: WhenWritingNull. A fixture holding the null
-    // key hid this from every earlier test (OS-8, real log draft-fields-invalid).
-    Map<String, Object?> bridged(Map<String, Object?> value) => {
-      for (final entry in value.entries)
-        if (entry.value != null) entry.key: entry.value,
-    };
-    final open = draft(strategy: 'notShared');
-    final noStrategy = bridged({...open, 'strategy': null});
-    expect(noStrategy.containsKey('strategy'), isFalse);
-    expect(OrganizationSharingDraft.parseOfficial(noStrategy).strategy, isNull);
-    final noTarget = bridged({
-      ...open,
-      'strategy': null,
-      'sourceRef': null,
-      'scopeRef': null,
-      'canGrant': false,
-      'canPublish': false,
-      'canReduce': false,
-    });
-    final parsed = OrganizationSharingDraft.parseOfficial(noTarget);
-    expect(parsed.sourceRef, isNull);
-    expect(parsed.canGrant, isFalse);
-    // Absent means null, so a draft that can act still needs its target.
-    final actsWithoutTarget = bridged({...open, 'sourceRef': null});
-    expect(
-      () => OrganizationSharingDraft.parseOfficial(actsWithoutTarget),
-      throwsFormatException,
-    );
-    for (final required in ['editRef', 'state', 'inventoryState', 'page']) {
+  test(
+    'a draft through the real Bridge omits its null values and still parses',
+    () {
+      // BridgeProtocol.JsonOptions: WhenWritingNull. A fixture holding the null
+      // key hid this from every earlier test (OS-8, real log draft-fields-invalid).
+      Map<String, Object?> bridged(Map<String, Object?> value) => {
+        for (final entry in value.entries)
+          if (entry.value != null) entry.key: entry.value,
+      };
+      final open = draft(strategy: 'notShared');
+      final noStrategy = bridged({...open, 'strategy': null});
+      expect(noStrategy.containsKey('strategy'), isFalse);
       expect(
-        () => OrganizationSharingDraft.parseOfficial({...draft()}..remove(required)),
-        throwsFormatException,
-        reason: required,
+        OrganizationSharingDraft.parseOfficial(noStrategy).strategy,
+        isNull,
       );
-    }
-  });
+      final noTarget = bridged({
+        ...open,
+        'strategy': null,
+        'sourceRef': null,
+        'scopeRef': null,
+        'canGrant': false,
+        'canPublish': false,
+        'canReduce': false,
+      });
+      final parsed = OrganizationSharingDraft.parseOfficial(noTarget);
+      expect(parsed.sourceRef, isNull);
+      expect(parsed.canGrant, isFalse);
+      // Absent means null, so a draft that can act still needs its target.
+      final actsWithoutTarget = bridged({...open, 'sourceRef': null});
+      expect(
+        () => OrganizationSharingDraft.parseOfficial(actsWithoutTarget),
+        throwsFormatException,
+      );
+      for (final required in ['editRef', 'state', 'inventoryState', 'page']) {
+        expect(
+          () => OrganizationSharingDraft.parseOfficial(
+            {...draft()}..remove(required),
+          ),
+          throwsFormatException,
+          reason: required,
+        );
+      }
+    },
+  );
   test('strict page rejects duplicate, wrong missing metadata and unbounded options', () {
     final value = page();
     final rows = value['options'] as List;
@@ -649,6 +843,80 @@ void main() {
       },
     );
   }
+}
+
+class _RefusalPort extends _Port {
+  _RefusalPort() {
+    value = {
+      ...draft(total: 4),
+      'selectedRefs': [ref(1), ref(2), ref(4)],
+      'selectedCount': 3,
+    };
+  }
+  String? savedEditor;
+  @override
+  Future<CommunityHangarSharingOutcome> save(
+    String editRef,
+    String? sourceRef,
+    String? strategy,
+    List<String> selectedRefs, {
+    bool includeImages = false,
+  }) async {
+    savedEditor = editRef;
+    await super.save(
+      editRef,
+      sourceRef,
+      strategy,
+      selectedRefs,
+      includeImages: includeImages,
+    );
+    if (writes > 1) return const CommunityHangarSharingOutcome('accepted');
+    value = {
+      ...draft(total: 4),
+      'editRef': ref(30001),
+      'selectedRefs': [ref(102), ref(104)],
+      'selectedCount': 2,
+      'page': {
+        ...page(total: 4),
+        'editRef': ref(30001),
+        'options': [
+          for (var i = 1; i <= 4; i++)
+            {
+              'shipRef': ref(100 + i),
+              'name': 'Ship $i',
+              'missing': false,
+              'grantable': true,
+            },
+        ],
+      },
+    };
+    return const CommunityHangarSharingOutcome(
+      'rejected',
+      error: 'privacy_local.sharing_paused',
+    );
+  }
+}
+
+class _ConsentImagePort extends _Port {
+  @override
+  Future<OrganizationSharingDraft> read(
+    String? sourceRef, {
+    String? scopeRef,
+  }) async => OrganizationSharingDraft(
+    mode: OrganizationSharingMode.instances,
+    editRef: ref(30000),
+    sourceRef: 'officialFleet:7',
+    state: 'available',
+    strategy: 'organizationPool',
+    page: OrganizationSharingPage(ref(30000), 0, 2, null, [
+      OrganizationSharingOption(ref(1), 'Ship 1'),
+      OrganizationSharingOption(ref(2), 'Ship 2'),
+    ]),
+    selectedRefs: [ref(1), ref(2)],
+    selectedCount: 2,
+    maximumSelected: 10000,
+    allowImages: true,
+  );
 }
 
 class _Mode extends ChangeNotifier implements ConnectionModeControl {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_presentation.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_edit_groups.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
+import 'package:starbridge_flutter/features/personal_profile/personal_profile_collaboration.dart';
 
 void main() {
   test(
@@ -184,6 +185,120 @@ void main() {
       }
     },
   );
+
+  group('TODO 43 saved showcases', () {
+    PersonalProfileSnapshot pageWith(
+      List<Map<String, Object?>> showcases, {
+      String? mainRole,
+      List<PersonalProfileTagValue> roles = const [],
+    }) => PersonalProfileSnapshot.available(
+      presentation: PersonalProfilePresentation.fromProfile({
+        'revision': 7,
+        'avatarStyle': 2,
+        'wallpaperId': 'none',
+        'presentation': {
+          'schemaVersion': 1,
+          'sourceVersion': 'a' * 64,
+          'origins': {
+            for (final group in PersonalProfilePresentation.groups)
+              group: 'custom',
+          },
+        },
+        'content': {
+          'introduction': '',
+          'modules': [],
+          'showcases': showcases,
+          'skilledRoles': [?mainRole],
+          'mainRole': ?mainRole,
+          'availabilityTimeZoneId': null,
+          'availabilityWindows': [],
+        },
+      })!,
+      callSign: displayed.callSign,
+      gameHandle: displayed.gameHandle,
+      about: displayed.about,
+      avatarStyle: displayed.avatarStyle,
+      wallpaperId: displayed.wallpaperId,
+      visibility: displayed.visibility,
+      presenceIntent: displayed.presenceIntent,
+      affiliations: const [],
+      availabilityWindows: displayed.availabilityWindows,
+      timeZoneLabel: displayed.timeZoneLabel,
+      gameplayMinutes: 0,
+      activityRhythm: displayed.activityRhythm,
+      roles: roles,
+      participationInterests: const [],
+      supportCapabilities: const [],
+      shipWishlist: const [],
+      favoriteShips: const [],
+      hangarSummary: const PersonalProfileHangarSummary.empty(),
+      moduleLayout: modules,
+    );
+    PersonalProfileEdit picksOnly(PersonalProfileSnapshot page) =>
+        PersonalProfileEdit(
+          callSign: page.callSign,
+          about: page.about,
+          avatarStyle: page.avatarStyle,
+          wallpaperId: page.wallpaperId,
+          visibility: page.visibility,
+          moduleLayout: modules,
+          achievementShowcase: const ['first-flight'],
+        );
+
+    test('a picks-only layout write drops never-shown entries, keeping order '
+        'and switches (R1)', () {
+      const kept = [
+        {'id': 'achievements', 'isVisible': true},
+        {'id': 'favorite-ships', 'isVisible': false},
+        {'id': 'trade-card', 'isVisible': false},
+        {'id': 'favorite-ships-2', 'isVisible': true},
+      ];
+      final page = pageWith([
+        kept[0],
+        {'id': 'gameplay-time', 'isVisible': true},
+        kept[1],
+        {'id': 'organizations', 'isVisible': true},
+        kept[2],
+        {'id': 'favorite-ships-99', 'isVisible': true},
+        kept[3],
+      ]);
+      final groups = personalProfileEditGroups(page, picksOnly(page));
+      expect(groups['layout']!['achievementShowcase'], ['first-flight']);
+      expect(groups['layout']!['showcases'], kept);
+      final request = page.presentation!.editRequest(groups)!;
+      expect((request['content']! as Map)['showcases'], kept);
+    });
+
+    test('a full saved list of 64 shown entries is not grown or resent (R1)',
+        () {
+      final full = [
+        for (final item in modules) {'id': item.moduleId, 'isVisible': false},
+      ];
+      expect(full, hasLength(64));
+      final page = pageWith(full);
+      final groups = personalProfileEditGroups(page, picksOnly(page));
+      expect(groups['layout']!.containsKey('showcases'), isFalse);
+      final request = page.presentation!.editRequest(groups)!;
+      expect((request['content']! as Map)['showcases'], hasLength(64));
+    });
+
+    test('a role list sent as ids carries a localized main role as its id '
+        '(R1)', () {
+      final page = pageWith(
+        const [],
+        mainRole: '驾驶员',
+        roles: ProfileCollaboration.tags(['驾驶员'], 'roles')!,
+      );
+      final groups = personalProfileEditGroups(
+        page,
+        edit(style: const PersonalProfilePlayStyle(roles: ['pilot', 'gunner'])),
+      );
+      expect(groups['playStyle'], {
+        'skilledRoles': ['pilot', 'gunner'],
+        'mainRole': 'pilot',
+      });
+    });
+  });
 
   test('explicit style and schedule clears stay within their own groups', () {
     final groups = personalProfileEditGroups(

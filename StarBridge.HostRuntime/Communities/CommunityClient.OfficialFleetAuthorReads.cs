@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.OfficialFleet;
 
 namespace StarBridge.HostRuntime.Communities;
 
@@ -99,6 +100,7 @@ internal sealed partial class CommunityClient
         var endpoint = new Uri(_origin, path);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(body) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        request.Headers.Add(OfficialFleetMemberIdentity.CapabilityHeader, OfficialFleetMemberIdentity.BlockedEntryCapability);
         request.Headers.CacheControl = new() { NoCache = true, NoStore = true };
         try
         {

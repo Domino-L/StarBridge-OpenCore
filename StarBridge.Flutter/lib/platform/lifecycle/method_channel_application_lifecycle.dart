@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../../shared/diagnostics/loading_metrics.dart';
 import 'application_lifecycle_port.dart';
+import 'startup_native_window_port.dart';
+import '../../shared/draft_flush.dart';
 
 final class MethodChannelApplicationLifecycle
-    implements ApplicationLifecyclePort {
+    implements ApplicationLifecyclePort, StartupNativeWindowPort {
   MethodChannelApplicationLifecycle() {
     _channel.setMethodCallHandler(_handleNativeMethod);
+    DraftFlushRegistry.edits.addListener(_draftEdited);
   }
 
   static const MethodChannel _channel = MethodChannel(
@@ -15,10 +19,104 @@ final class MethodChannelApplicationLifecycle
   );
   final StreamController<void> _closeRequests =
       StreamController<void>.broadcast(sync: true);
+  final _startupRetry = StreamController<void>.broadcast(sync: true);
+  final _startupUnavailable = StreamController<void>.broadcast(sync: true);
   bool _disposed = false;
+  int _voidedThrough = -2;
+  final _draftExitWaits = <int, Completer<bool>>{};
+  bool isDraftExitCurrent(int epoch) => !_disposed && epoch > _voidedThrough;
+
+  Future<bool> waitForDraftExit(int epoch, Future<bool> saving) async {
+    if (!isDraftExitCurrent(epoch)) return false;
+    final cancelled = _draftExitWaits.putIfAbsent(epoch, Completer<bool>.new);
+    try {
+      return await Future.any([saving, cancelled.future]);
+    } finally {
+      if (identical(_draftExitWaits[epoch], cancelled)) {
+        _draftExitWaits.remove(epoch);
+      }
+    }
+  }
+
+  void _voidDraftExit(int epoch) {
+    if (epoch > _voidedThrough) _voidedThrough = epoch;
+    for (final entry in _draftExitWaits.entries.toList()) {
+      if (entry.key <= epoch && !entry.value.isCompleted) {
+        entry.value.complete(false);
+      }
+    }
+  }
+
+  Future<bool> Function()? confirmFullExit;
+  void _draftEdited() => unawaited(_invoke('draftEdited'));
+  Future<int> beginDraftExit() async {
+    try {
+      return await _channel.invokeMethod<int>('beginDraftExit') ?? -1;
+    } on MissingPluginException {
+      return -1;
+    }
+  }
+
+  Future<void> showAfterDraftFailure(int epoch) =>
+      _invoke('showAfterDraftFailure', {'epoch': epoch});
+  Future<bool> completeDraftExit(int epoch) async {
+    try {
+      return await _channel.invokeMethod<bool>('completeDraftExit', {
+            'epoch': epoch,
+          }) ==
+          true;
+    } on MissingPluginException {
+      return true;
+    }
+  }
 
   @override
   Stream<void> get closeRequests => _closeRequests.stream;
+
+  @override
+  Stream<void> get startupRetryRequests => _startupRetry.stream;
+
+  @override
+  Stream<void> get startupWindowUnavailable => _startupUnavailable.stream;
+
+  @override
+  Future<StartupNativeWindowState> startupWindowState() async {
+    try {
+      final data = await _channel.invokeMapMethod<String, Object?>(
+        'startupWindowState',
+      );
+      return StartupNativeWindowState(
+        active: data?['active'] == true,
+        language: data?['language'] as String?,
+        firstPaintMs: data?['firstPaintMs'] as int?,
+        elapsedMs: data?['elapsedMs'] as int?,
+        logFolder: data?['logFolder'] as String?,
+        clientVersion: data?['clientVersion'] as String?,
+      );
+    } on MissingPluginException {
+      return const StartupNativeWindowState();
+    }
+  }
+
+  @override
+  Future<void> startupProgress(Map<String, Object?> progress) =>
+      _invoke('startupProgress', progress);
+
+  @override
+  Future<bool> saveStartupWindowRecord(
+    String language,
+    bool startMinimized,
+  ) async {
+    try {
+      return await _channel.invokeMethod<bool>('saveStartupWindowRecord', {
+            'language': language,
+            'startMinimized': startMinimized,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   @override
   Future<void> configure(ApplicationWindowBehavior behavior) =>
@@ -28,8 +126,8 @@ final class MethodChannelApplicationLifecycle
       });
 
   @override
-  Future<void> hideToTray({required bool showHint}) =>
-      _invoke('hideToTray', {'showHint': showHint});
+  Future<void> hideToTray({required bool showHint, bool quiet = false}) =>
+      _invoke('hideToTray', {'showHint': showHint, 'quiet': quiet});
 
   @override
   Future<void> exitApplication() => _invoke('exitApplication');
@@ -37,10 +135,27 @@ final class MethodChannelApplicationLifecycle
   @override
   Future<void> cancelCloseRequest() => _invoke('cancelCloseRequest');
 
-  Future<void> _handleNativeMethod(MethodCall call) async {
-    if (!_disposed && call.method == 'closeRequested') {
-      _closeRequests.add(null);
+  Future<Object?> _handleNativeMethod(MethodCall call) async {
+    if (_disposed) return null;
+    switch (call.method) {
+      case 'draftExitVoided':
+        final args = call.arguments;
+        final epoch = args is Map ? args['epoch'] : null;
+        if (epoch is int) _voidDraftExit(epoch);
+      case 'fullExitRequested':
+        if (confirmFullExit != null) return confirmFullExit!();
+        await DraftFlushRegistry.flushAll();
+        return true;
+      case 'closeRequested':
+        _closeRequests.add(null);
+      case 'startupRetryRequested':
+        _startupRetry.add(null);
+      case 'startupHandoffTimeout':
+        LoadingMetrics.current?.nativeLoadingHandoffTimeout();
+      case 'startupNativeWindowUnavailable':
+        _startupUnavailable.add(null);
     }
+    return null;
   }
 
   static Future<void> _invoke(
@@ -60,7 +175,14 @@ final class MethodChannelApplicationLifecycle
       return;
     }
     _disposed = true;
+    for (final wait in _draftExitWaits.values) {
+      if (!wait.isCompleted) wait.complete(false);
+    }
+    _draftExitWaits.clear();
+    DraftFlushRegistry.edits.removeListener(_draftEdited);
     _channel.setMethodCallHandler(null);
     unawaited(_closeRequests.close());
+    unawaited(_startupRetry.close());
+    unawaited(_startupUnavailable.close());
   }
 }

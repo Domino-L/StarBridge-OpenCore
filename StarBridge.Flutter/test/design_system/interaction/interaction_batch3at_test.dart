@@ -272,8 +272,6 @@ void main() {
                     calls.add(('down', currentStarBridgeActivationSource)),
                 onEditShips: () =>
                     calls.add(('ships', currentStarBridgeActivationSource)),
-                onEditPositions: () =>
-                    calls.add(('positions', currentStarBridgeActivationSource)),
                 onRemove: () =>
                     calls.add(('remove', currentStarBridgeActivationSource)),
               ),
@@ -296,7 +294,7 @@ void main() {
             const Key('profile-module-edit-favorite-ships'),
             source,
           );
-          await icon(t, const Key('profile-positions-edit'), source);
+          expect(find.byKey(const Key('profile-positions-edit')), findsNothing);
           await icon(
             t,
             const Key('profile-module-remove-favorite-ships'),
@@ -306,7 +304,6 @@ void main() {
             ('up', origin(source)),
             ('down', origin(source)),
             ('ships', origin(source)),
-            ('positions', origin(source)),
             ('remove', origin(source)),
           ]);
           expect(t.takeException(), isNull);

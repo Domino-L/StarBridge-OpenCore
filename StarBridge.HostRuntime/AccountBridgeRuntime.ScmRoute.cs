@@ -1,4 +1,5 @@
 using System.Text.Json;
+using StarBridge.HostRuntime.Account;
 using StarBridge.HostRuntime.Auth;
 using StarBridge.NativeBridge;
 
@@ -8,7 +9,7 @@ public sealed partial class AccountBridgeRuntime
 {
     internal ScmRouteState? RouteState { get; set; }
 
-    private BridgeDispatchBatch DispatchScmRoute(BridgeEnvelope request, CancellationToken token)
+    private async Task<BridgeDispatchBatch> DispatchScmRouteAsync(BridgeEnvelope request, CancellationToken token)
     {
         try
         {
@@ -25,12 +26,30 @@ public sealed partial class AccountBridgeRuntime
             if (fields.Length != expected.Length || fields.Except(expected).Any() || fields.Distinct().Count() != fields.Length ||
                 request.Payload.GetProperty("schemaVersion").GetInt32() != 1)
                 throw new ArgumentException();
-            var projection = save ? RouteState.SaveMode(request.Payload.GetProperty("mode").GetString()!) : RouteState.Inspect();
-            return new(BridgeEnvelope.Response(request, projection, preserveRequestAccountContext: false), []);
+            var scm = _host as ScmAccountBridgeHost;
+            object result;
+            if (save)
+            {
+                var mode = request.Payload.GetProperty("mode").GetString()!;
+                result = scm is null ? RouteState.SaveMode(mode) : scm.SaveScmRouteMode(RouteState, mode);
+            }
+            else if (request.Name == AccountBridgeRequestNames.ScmRouteRedetect)
+            {
+                result = scm is null
+                    ? await RouteState.RedetectAsync(token).ConfigureAwait(false)
+                    : await scm.RedetectScmRouteAsync(RouteState, token).ConfigureAwait(false);
+            }
+            else
+            {
+                result = RouteState.Inspect();
+            }
+            return new(BridgeEnvelope.Response(request, result, preserveRequestAccountContext: false), []);
         }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
         catch (BridgeProtocolException exception)
         { return new(BridgeEnvelope.ErrorResponse(request, new(exception.Code, "Route preference request rejected.")), []); }
+        catch (AccountBridgeHostException exception)
+        { return new(BridgeEnvelope.ErrorResponse(request, new(exception.Code, "Route preference request rejected.", exception.Retryable)), []); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         { return new(BridgeEnvelope.ErrorResponse(request, new("scmRoute.write_failed", "Route preference could not be saved.")), []); }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or JsonException or FormatException or KeyNotFoundException)

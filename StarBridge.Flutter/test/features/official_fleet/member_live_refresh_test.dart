@@ -45,6 +45,8 @@ class PendingMembers
   @override
   void retireRuntimeActivity() {}
   @override
+  void setRuntimeActivityVisible(bool visible) {}
+  @override
   Future<OfficialFleetMemberDirectorySnapshot> read(
     OfficialFleetMemberDirectoryQuery q,
   ) {
@@ -149,13 +151,36 @@ void main() {
         await first;
         if (action != 'reset') {
           port.complete(1, [pilot('self', name: 'Current')]);
+          if (action == 'search') {
+            // D487 B: replacing the initial read also needs an unfiltered
+            // summary because the retired read never populated one.
+            await flush();
+            expect(port.reads, hasLength(3));
+            expect(port.queries.last.search, isEmpty);
+            port.complete(2, [pilot('self', name: 'Summary')]);
+          }
           await next;
         }
         await flush();
-        expect(port.reads.length, action == 'reset' ? 1 : 2);
+        expect(
+          port.reads,
+          hasLength(switch (action) {
+            'reset' => 1,
+            'scope' => 2,
+            _ => 3,
+          }),
+        );
         expect(
           module.projection.value.members.any((m) => m.callsign == 'Retired'),
           isFalse,
+        );
+        expect(
+          module.realtimeSummary.value.members.map((m) => m.callsign),
+          switch (action) {
+            'reset' => isEmpty,
+            'scope' => ['Current'],
+            _ => ['Summary'],
+          },
         );
         module.dispose();
       }
@@ -220,19 +245,22 @@ void main() {
   // User report 2026-10-29: the list blanked on every connection-mode
   // revision. A plain revision now arrives as a runtime change (silent
   // reread, rows kept); a real scope invalidation still clears at once.
-  test('a runtime change keeps rows, a scope invalidation clears them', () async {
-    final port = PendingMembers();
-    final module = createOfficialFleetMembersModule(port);
-    addTearDown(module.dispose);
-    final opening = module.open(source);
-    port.complete(0, [pilot('self'), pilot('b', name: 'Other')]);
-    await opening;
-    port.changes.add(null);
-    expect(module.projection.value.members, hasLength(2));
-    port.complete(1, [pilot('self')]);
-    await Future<void>.delayed(Duration.zero);
-    expect(module.projection.value.members, hasLength(1));
-    port.scopes.add(null);
-    expect(module.projection.value.members, isEmpty);
-  });
+  test(
+    'a runtime change keeps rows, a scope invalidation clears them',
+    () async {
+      final port = PendingMembers();
+      final module = createOfficialFleetMembersModule(port);
+      addTearDown(module.dispose);
+      final opening = module.open(source);
+      port.complete(0, [pilot('self'), pilot('b', name: 'Other')]);
+      await opening;
+      port.changes.add(null);
+      expect(module.projection.value.members, hasLength(2));
+      port.complete(1, [pilot('self')]);
+      await Future<void>.delayed(Duration.zero);
+      expect(module.projection.value.members, hasLength(1));
+      port.scopes.add(null);
+      expect(module.projection.value.members, isEmpty);
+    },
+  );
 }

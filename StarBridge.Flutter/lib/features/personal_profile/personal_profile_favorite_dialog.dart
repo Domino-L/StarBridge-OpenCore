@@ -105,6 +105,7 @@ class _FavoriteDialogState extends State<ProfileFavoriteDialog> {
                 ),
                 onChanged: (value) =>
                     setState(() => _query = value.trim().toLowerCase()),
+                    contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ),
             SizedBox(height: context.tokens.space.sm),

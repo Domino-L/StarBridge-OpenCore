@@ -16,7 +16,7 @@ internal static partial class AccountSessionRestoreTests
         System.IO.Directory.CreateDirectory(root);
         try
         {
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var key = options.AuthorityId + ":synthetic-owner";
             var path = System.IO.Path.Combine(root, "vault.json");
             new WindowsTokenVault(path).SaveRefreshToken(key, "synthetic-refresh-1");

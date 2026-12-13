@@ -110,33 +110,24 @@ void main() {
   const boardTest = 'shared byte fixture validates all board states';
   final boardSample = restrictedAchievementSample('leaderboard-response.json');
   final consentSample = restrictedAchievementSample('leaderboard-consent.json');
-  test(
-    boardTest,
-    () {
-      final boards = jsonDecode(boardSample.readAsStringSync()) as Map;
-      for (final sample in boards.values) {
-        SwiftBoard.parse(Map<String, Object?>.from(sample as Map));
-      }
-      expect(
-        SwiftBoard.parse(
-          Map<String, Object?>.from(boards['meUnranked'] as Map),
-        ).rank,
-        isNull,
-      );
-    },
-    skip: restrictedSampleSkipReason(boardTest, boardSample),
-  );
+  test(boardTest, () {
+    final boards = jsonDecode(boardSample.readAsStringSync()) as Map;
+    for (final sample in boards.values) {
+      SwiftBoard.parse(Map<String, Object?>.from(sample as Map));
+    }
+    expect(
+      SwiftBoard.parse(Map<String, Object?>.from(boards['meUnranked'] as Map))
+          .rank,
+      isNull,
+    );
+  }, skip: restrictedSampleSkipReason(boardTest, boardSample));
   const consentTest = 'shared byte fixture validates all consent states';
-  test(
-    consentTest,
-    () {
-      final choices = jsonDecode(consentSample.readAsStringSync()) as Map;
-      for (final sample in choices.values) {
-        SwiftConsent.parse(Map<String, Object?>.from(sample as Map));
-      }
-    },
-    skip: restrictedSampleSkipReason(consentTest, consentSample),
-  );
+  test(consentTest, () {
+    final choices = jsonDecode(consentSample.readAsStringSync()) as Map;
+    for (final sample in choices.values) {
+      SwiftConsent.parse(Map<String, Object?>.from(sample as Map));
+    }
+  }, skip: restrictedSampleSkipReason(consentTest, consentSample));
   test('rejects invalid handles, times, ordering, rank and consent', () {
     for (final patch in [
       {'schemaVersion': 2},

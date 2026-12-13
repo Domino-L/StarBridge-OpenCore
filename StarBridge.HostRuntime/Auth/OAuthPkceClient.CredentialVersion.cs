@@ -4,9 +4,18 @@ public sealed partial class OAuthPkceClient
 {
     private readonly object _restoreFlightSync = new();
     private Task<ScmOAuthSession?>? _restoreFlight;
+    private RestoreFlight? _activeRestore;
+    internal TimeSpan RestoreFlightLifetime { get; init; } = TimeSpan.FromMinutes(2);
+    internal TimeProvider RestoreFlightClock { get; init; } = TimeProvider.System;
+    internal Action<Task>? RestoreIoDetached { get; init; }
     private ScmOAuthSession? _rejectedSession;
     private Guid? _notifiedCredentialVersion;
     private volatile bool _sessionWasInstalled;
+
+    internal Task? PendingRestoreFlight
+    {
+        get { lock (_restoreFlightSync) return _restoreFlight; }
+    }
 
     /// <summary>
     /// Opaque, process-local version of the latest committed credential. Rotation
@@ -19,7 +28,7 @@ public sealed partial class OAuthPkceClient
         Volatile.Read(ref _currentSession)?.CredentialVersion;
 
     private async Task<ScmOAuthSession?> RestoreSessionAsync(
-        CancellationToken token, ScmOAuthSession? rejectedSession)
+        CancellationToken token, ScmOAuthSession? rejectedSession, Action<ScmRestoreDisplayRead>? observeDisplay = null)
     {
         token.ThrowIfCancellationRequested();
         Task<ScmOAuthSession?> flight;
@@ -30,7 +39,9 @@ public sealed partial class OAuthPkceClient
             if (_restoreFlight is { IsCompleted: false } pending) flight = pending;
             else
             {
-                flight = _restoreFlight = RunRestoreFlightAsync(rejectedSession, token);
+                // Only the initiating waiter may publish this flight's display.
+                var owner = _activeRestore = new(RestoreFlightLifetime, RestoreFlightClock);
+                flight = _restoreFlight = RunRestoreFlightAsync(owner, rejectedSession, token, observeDisplay);
                 // All waiters may leave. Observe a later failure without changing
                 // the task result delivered to any remaining/new waiter.
                 _ = flight.ContinueWith(completed => { _ = completed.Exception; }, CancellationToken.None,
@@ -38,26 +49,129 @@ public sealed partial class OAuthPkceClient
                     TaskScheduler.Default);
             }
         }
-        var restored = await flight.WaitAsync(token).ConfigureAwait(false);
+        ScmOAuthSession? restored;
+        try { restored = await flight.WaitAsync(token).ConfigureAwait(false); }
+        catch (ScmRefreshTemporarilyUnavailableException) when (token.IsCancellationRequested)
+        {
+            // A completed flight can win WaitAsync's race with this waiter's cancellation.
+            token.ThrowIfCancellationRequested();
+            throw;
+        }
         token.ThrowIfCancellationRequested();
         if (rejectedSession is not null && restored is not null && !SameOwner(restored, rejectedSession))
             throw new ScmRefreshTemporarilyUnavailableException("Account changed during session recovery.");
         return restored;
     }
 
-    private async Task<ScmOAuthSession?> RunRestoreFlightAsync(ScmOAuthSession? rejected, CancellationToken displayOwnerCancellation)
+    private Task EnterSignInCommitAsync(CancellationToken token)
     {
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_restoreFlightSync)
+        {
+            token.ThrowIfCancellationRequested();
+            _activeRestore?.Stop(superseded: true);
+            // Queue login before another restore can register a flight.
+            return _refreshGate.WaitAsync(token);
+        }
+    }
+
+    private async Task<ScmOAuthSession?> RunRestoreFlightAsync(RestoreFlight flight, ScmOAuthSession? rejected,
+        CancellationToken displayOwnerCancellation, Action<ScmRestoreDisplayRead>? observeDisplay)
+    {
+        // Register the flight before starting synchronous vault and display
+        // work. Sign-in only needs the registry lock to signal and queue.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         try
         {
-            return await RestoreSessionCoreAsync(lifetime.Token, rejected, drained.Task, displayOwnerCancellation).ConfigureAwait(false);
+            while (true)
+            {
+                try
+                {
+                    return await RestoreSessionCoreAsync(flight, rejected, displayOwnerCancellation, observeDisplay).ConfigureAwait(false);
+                }
+                catch (RetryRefreshCapture retry)
+                {
+                    await WaitForRefreshRotationAsync(retry, flight.Token).ConfigureAwait(false);
+                }
+            }
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (flight.Token.IsCancellationRequested)
         {
-            throw new ScmRefreshTemporarilyUnavailableException("Session recovery timed out.");
+            LastSessionRestoreOutcome = ScmSessionRestoreOutcome.CredentialTemporarilyUnavailable;
+            throw new ScmRefreshTemporarilyUnavailableException(flight.Superseded
+                ? "Session recovery was superseded by sign-in." : "Session recovery timed out.");
         }
-        finally { drained.TrySetResult(); }
+        finally
+        {
+            lock (_restoreFlightSync)
+            {
+                if (ReferenceEquals(_activeRestore, flight)) _activeRestore = null;
+            }
+            flight.Dispose();
+        }
+    }
+
+    private sealed class RestoreFlight : IDisposable
+    {
+        private readonly object _sync = new();
+        private readonly CancellationTokenSource _lifetime = new();
+        private readonly CancellationTokenSource _transport = new();
+        private readonly ITimer _deadline;
+        private Task? _cancellation;
+        private bool _disposed;
+        internal CancellationToken Token { get; }
+        internal CancellationToken TransportToken { get; }
+        internal bool Superseded { get; private set; }
+
+        internal RestoreFlight(TimeSpan lifetime, TimeProvider clock)
+        {
+            Token = _lifetime.Token;
+            TransportToken = _transport.Token;
+            _deadline = clock.CreateTimer(_ => Stop(superseded: false), null, lifetime, Timeout.InfiniteTimeSpan);
+        }
+
+        internal void Stop(bool superseded)
+        {
+            lock (_sync)
+            {
+                if (_disposed || _cancellation is not null) return;
+                Superseded = superseded;
+                // Gate and I/O waits have their own signal so a transport
+                // cancellation callback cannot delay their release.
+                _cancellation = Task.WhenAll(_lifetime.CancelAsync(), _transport.CancelAsync());
+            }
+        }
+
+        public void Dispose()
+        {
+            _deadline.Dispose();
+            lock (_sync)
+            {
+                _disposed = true;
+                if (_cancellation is null) DisposeSources();
+                else _ = DisposeAfterCancellationAsync(_cancellation);
+            }
+        }
+
+        private async Task DisposeAfterCancellationAsync(Task cancellation)
+        {
+            try { await cancellation.ConfigureAwait(false); }
+            catch (Exception) { /* A transport callback cannot change the flight outcome. */ }
+            finally { DisposeSources(); }
+        }
+
+        private void DisposeSources()
+        {
+            _lifetime.Dispose();
+            _transport.Dispose();
+        }
+    }
+
+    private void ObserveDetachedRestoreIo(Task operation)
+    {
+        _ = operation.ContinueWith(completed => { _ = completed.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        RestoreIoDetached?.Invoke(operation);
     }
 
     private static bool SameOwner(ScmOAuthSession first, ScmOAuthSession second) =>

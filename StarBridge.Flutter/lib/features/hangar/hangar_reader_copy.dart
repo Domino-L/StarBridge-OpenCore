@@ -35,6 +35,8 @@ class HangarReaderCopy {
   String get reread => pick('重新读取', '重新讀取', 'Read again');
   String get cancel => pick('取消读取', '取消讀取', 'Cancel reading');
   String get login => pick('前往账号与识别', '前往帳號與識別', 'Open account settings');
+  String get readRequiresSignIn =>
+      pick('登录后可用', '登入後可用', 'Available after sign-in');
   String get intro => pick(
     '读取 RSI 机库中的舰船，核对后保存到本机。',
     '讀取 RSI 機庫中的艦船，核對後儲存到本機。',

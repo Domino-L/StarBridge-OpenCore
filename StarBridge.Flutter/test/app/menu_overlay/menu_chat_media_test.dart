@@ -4,6 +4,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_channel_panel.dart';
+import 'package:starbridge_flutter/design_system/scrolling/starbridge_scroll_behavior.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_feature_view.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_inline_avatar.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_loading.dart';
@@ -63,6 +64,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  // D319: the global scroll behavior keeps the scrollbar in its own lane on
+  // the history's end edge and shows it on hover. Desktop-only, so Windows.
   testWidgets('right thumb drags history in a separate avatar gutter', (
     tester,
   ) async {
@@ -83,30 +86,55 @@ void main() {
     };
     await tester.pumpWidget(
       app(
-        MenuChannelPanel(
-          view: MenuFeatureView.parse(data),
-          active: false,
-          onAction: (_, _) {},
+        ScrollConfiguration(
+          behavior: const StarBridgeScrollBehavior(),
+          child: MenuChannelPanel(
+            view: MenuFeatureView.parse(data),
+            active: false,
+            onAction: (_, _) {},
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    final scroll = tester.widget<Scrollbar>(
-      find.byKey(const ValueKey('menu-chat-scrollbar')),
-    );
-    final rect = tester.getRect(
-      find.byKey(const ValueKey('menu-chat-scrollbar')),
-    );
+    final thumb = find
+        .descendant(
+          of: find.byKey(const ValueKey('menu-chat-scrollbar')),
+          matching: find.byType(Scrollbar),
+        )
+        .first;
+    final scroll = tester.widget<Scrollbar>(thumb);
+    expect(scroll.thumbVisibility, isNot(true));
+    final rect = tester.getRect(thumb);
     final listRect = tester.getRect(
       find.byKey(const ValueKey('menu-channel-history')),
     );
-    expect(rect.right - listRect.right, 16);
-    expect(scroll.controller!.offset, 0);
-    await tester.dragFrom(
-      Offset(rect.right - 4, rect.bottom - 24),
-      const Offset(0, -140),
-      kind: PointerDeviceKind.mouse,
+    expect(rect.right, listRect.right);
+    final lane = starBridgeScrollbarGutter(
+      tester.element(find.byKey(const ValueKey('menu-channel-history'))),
     );
+    for (final avatar in tester.widgetList(find.byType(MenuInlineAvatar))) {
+      expect(
+        tester.getRect(find.byWidget(avatar)).right,
+        lessThanOrEqualTo(listRect.right - lane),
+      );
+    }
+    expect(scroll.controller!.offset, 0);
+    // Hover reveals the thumb (D319); then drag it with the same mouse.
+    final start = Offset(rect.right - 4, rect.bottom - 24);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: start - const Offset(0, 40));
+    await tester.pump();
+    await mouse.moveTo(start);
+    await tester.pumpAndSettle();
+    await mouse.down(start);
+    await tester.pump();
+    for (var i = 0; i < 7; i++) {
+      await mouse.moveBy(const Offset(0, -20));
+      await tester.pump();
+    }
+    await mouse.up();
+    await mouse.removePointer();
     await tester.pumpAndSettle();
     expect(scroll.controller!.offset, greaterThan(0));
     (data['rows'] as List).add({
@@ -120,10 +148,13 @@ void main() {
     });
     await tester.pumpWidget(
       app(
-        MenuChannelPanel(
-          view: MenuFeatureView.parse(data),
-          active: false,
-          onAction: (_, _) {},
+        ScrollConfiguration(
+          behavior: const StarBridgeScrollBehavior(),
+          child: MenuChannelPanel(
+            view: MenuFeatureView.parse(data),
+            active: false,
+            onAction: (_, _) {},
+          ),
         ),
       ),
     );
@@ -137,7 +168,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(scroll.controller!.offset, 0);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   testWidgets('channel shows supplied sender portraits', (tester) async {
     size(tester, const Size(900, 740));
     final data = channel();
@@ -170,21 +201,29 @@ void main() {
     final data = channel()..addAll({'refreshing': true, 'notice': '正在更新消息…'});
     await tester.pumpWidget(
       app(
-        MenuChannelPanel(
-          view: MenuFeatureView.parse(data),
-          active: false,
-          onAction: (_, _) {},
+        ScrollConfiguration(
+          behavior: const StarBridgeScrollBehavior(),
+          child: MenuChannelPanel(
+            view: MenuFeatureView.parse(data),
+            active: false,
+            onAction: (_, _) {},
+          ),
         ),
       ),
     );
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     final scrollbar = tester.widget<Scrollbar>(
-      find.byKey(const ValueKey('menu-chat-scrollbar')),
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('menu-chat-scrollbar')),
+            matching: find.byType(Scrollbar),
+          )
+          .first,
     );
-    expect(scrollbar.interactive, isTrue);
-    expect(scrollbar.thumbVisibility, isTrue);
+    expect(scrollbar.interactive, isNot(false));
+    expect(scrollbar.thumbVisibility, isNot(true));
     expect(find.byKey(const ValueKey('menu-channel-history')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 }

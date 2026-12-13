@@ -216,6 +216,7 @@ class CommunityShipCard extends StatelessWidget {
                               avatarBytes: avatarBytes,
                               targetFactory: ownerTargetFactory,
                               includeSocialActions: includeSocialActions,
+                              listPresenceKey: communityShipPresenceKey(ship),
                               child: CommunityShipOwnerAvatar(
                                 ship: ship,
                                 bytes: avatarBytes,

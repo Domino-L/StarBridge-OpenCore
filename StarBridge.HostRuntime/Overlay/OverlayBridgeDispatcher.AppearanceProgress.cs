@@ -13,7 +13,8 @@ public sealed partial class OverlayBridgeDispatcher
         if (ids.Count > 8 || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count ||
             ids.Any(id => string.IsNullOrEmpty(id) || id.Length > 64 || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))) return [];
         var profiles = catalog.GetAppearances();
-        return ids.Where(id => profiles.Any(profile => profile.Id == id)).ToArray();
+        return ids.Where(id => !id.Equals("HajiCitizen", StringComparison.OrdinalIgnoreCase) &&
+            profiles.Any(profile => profile.Id == id)).ToArray();
     }
     private async ValueTask<BridgeDispatchBatch> DispatchAppearanceProgressAsync(
         BridgeEnvelope request, CancellationToken cancellationToken)

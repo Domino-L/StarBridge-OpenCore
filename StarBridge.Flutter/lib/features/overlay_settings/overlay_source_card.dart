@@ -114,8 +114,10 @@ class OverlaySourceCard extends StatelessWidget {
                 // Only a real problem is warning colored; a plan-fixed source
                 // is the user's own setting.
                 color:
-                    !fixed &&
-                        view.fallbackReasonKey == 'overlay.source.unavailable'
+                    state.failure ||
+                        !fixed &&
+                            view.fallbackReasonKey ==
+                                'overlay.source.unavailable'
                     ? tokens.colors.warning
                     : tokens.colors.textSecondary,
               ),
@@ -176,6 +178,8 @@ class OverlaySourceCard extends StatelessWidget {
   }
 
   static String _reasonKey(OverlaySceneState state, String? fallback) {
+    // A failure says what went wrong before any plan hint (12-03 review P1-4).
+    if (state.failure && fallback != null) return fallback;
     if (state.presetBindingId != null) return 'overlay.source.planFixedHint';
     if (fallback != null) return fallback;
     if (state.preferredId != 'auto') return 'overlay.source.why.fixed';

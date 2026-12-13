@@ -43,6 +43,16 @@ class MarketWatchEntry {
 
   bool get changed =>
       (changePercent?.abs() ?? 0) >= .05 || newListings > 0;
+
+  @override
+  bool operator ==(Object other) => other is MarketWatchEntry &&
+      id == other.id && loaded == other.loaded && failed == other.failed &&
+      mapEquals(item, other.item) && lowest == other.lowest && highest == other.highest &&
+      count == other.count && thenCount == other.thenCount && thenPrice == other.thenPrice &&
+      since == other.since;
+
+  @override
+  int get hashCode => Object.hash(id, loaded, failed, lowest, highest, count, thenCount, thenPrice, since);
 }
 
 /// The 关注 tab's reads and comparisons. Snapshots live in the local
@@ -51,6 +61,7 @@ mixin MarketplaceWatch on ChangeNotifier {
   Map<String, MarketRead> get blocks;
   Set<String> get failures;
   List<int> get favorites;
+  List<int> get visibleFavorites;
   int? get itemId;
   num? bestPrice(int itemId, int side);
   Future<void> ensureBestPrices(Iterable<(int, int)> wanted);
@@ -64,6 +75,7 @@ mixin MarketplaceWatch on ChangeNotifier {
     int side,
     int page,
     bool append,
+    bool quiet,
     Map<String, String> options,
   });
   @protected
@@ -113,8 +125,34 @@ mixin MarketplaceWatch on ChangeNotifier {
   }
 
   List<MarketWatchEntry> get watchEntries => [
-    for (final id in favorites.take(watchLimit)) watchEntry(id),
+    for (final id in visibleFavorites.take(watchLimit)) watchEntry(id),
   ];
+
+  Future<void> loadNewFavorite(int id) async => Future.wait([
+    if (blocks['watch:$id'] == null) load('watch:$id', 'item', id: id),
+    if (blocks['watch-price:$id'] == null) load('watch-price:$id', 'offers', id: id),
+    if (blocks['watch-buy:$id'] == null) load('watch-buy:$id', 'offers', id: id, side: 0),
+  ]);
+
+  Future<void> loadFavorites() async {
+    final keys = favorites
+        .expand((id) => ['watch:$id', 'watch-price:$id', 'watch-buy:$id'])
+        .toSet();
+    blocks.removeWhere(
+      (key, _) => key.startsWith('watch') && !keys.contains(key),
+    );
+    await Future.wait(
+      favorites
+          .take(12)
+          .expand(
+            (id) => [
+              load('watch:$id', 'item', id: id),
+              load('watch-price:$id', 'offers', id: id),
+              load('watch-buy:$id', 'offers', id: id, side: 0),
+            ],
+          ),
+    );
+  }
 
   /// Changed items among those read so far (the tab badge and hall summary).
   int get watchChanged => watchEntries.where((e) => e.changed).length;

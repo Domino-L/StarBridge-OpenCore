@@ -1,0 +1,18 @@
+{
+  "empty": {
+    "schemaVersion": 1,
+    "state": "none",
+    "nonce": null,
+    "source": null,
+    "destination": null,
+    "completedAt": null
+  },
+  "filled": {
+    "schemaVersion": 1,
+    "state": "migrated",
+    "nonce": "00000000000000000000000000000001",
+    "source": "C:\\StarBridge\\source",
+    "destination": "D:\\StarBridge\\data",
+    "completedAt": "2026-01-01T00:00:00+00:00"
+  }
+}

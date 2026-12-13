@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../app/runtime/frame_governor.dart';
+import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/organization_holo.dart';
@@ -14,7 +15,7 @@ import 'community_chat_copy.dart';
 /// tuned): only the newest arrival plays, text is fully readable within
 /// 0.2 s, nothing plays for history, catch-up batches or while the reader is
 /// scrolled up, and reduced motion turns every effect off.
-enum CommunityChatHoloArrivalKind { incoming, ownReveal, ownConfirmed }
+enum CommunityChatHoloArrivalKind { incoming, ownReveal }
 
 const _arrivalLength = Duration(milliseconds: 1300);
 
@@ -40,7 +41,25 @@ mixin CommunityChatHoloEffects<T extends StatefulWidget>
   String? holoUnreadRef;
   bool _unreadCaptured = false;
   bool holoLoadingOlder = false;
-  int _localCount = 0;
+  Set<String> _localIds = const {};
+
+  /// Request id → the sequence the send returned, for copies confirmed by
+  /// sequence rather than by request id (as the controller reconciles).
+  Map<String, int?> _localSequences = const {};
+
+  /// The order of send attempts (a retry counts as a new one), per copy.
+  final _attempts = Expando<int>();
+  final _wasSending = Expando<bool>();
+  int _attemptCount = 0;
+
+  /// D543 (方向 A): your newest confirmed message keeps "✓ 已发送" (fading)
+  /// and its 20 px slot until you send again, whatever arrives meanwhile.
+  /// Set even while scrolled up or with reduced motion (then it stays still).
+  String? holoSentRef;
+  late final AnimationController holoSentFade = AnimationController(
+    vsync: this,
+    duration: _arrivalLength,
+  );
 
   bool get _holoActive =>
       mounted &&
@@ -53,7 +72,11 @@ mixin CommunityChatHoloEffects<T extends StatefulWidget>
     holoUnreadRef = null;
     _unreadCaptured = false;
     holoLoadingOlder = false;
-    _localCount = model.localMessages.length;
+    _localIds = _requestIds(model);
+    _localSequences = _sequences(model);
+    _noteAttempts(model);
+    holoSentRef = null;
+    holoSentFade.value = 0;
     holoCaptureUnread(model);
   }
 
@@ -74,9 +97,31 @@ mixin CommunityChatHoloEffects<T extends StatefulWidget>
   }) {
     final settled = _unreadCaptured;
     holoCaptureUnread(model);
-    final locals = model.localMessages.length;
-    final grewLocal = locals > _localCount, shrankLocal = locals < _localCount;
-    _localCount = locals;
+    _noteAttempts(model);
+    final ids = _requestIds(model);
+    // A copy going through (new or retried) carries the line; no receipt.
+    if (model.localMessages.any(_going)) holoSentRef = null;
+    final added = ids.difference(_localIds), gone = _localIds.difference(ids);
+    final sequences = _localSequences;
+    _localIds = ids;
+    _localSequences = _sequences(model);
+    final grewLocal = added.isNotEmpty;
+    // A new local copy shows its own "发送中…"; the old receipt goes.
+    if (grewLocal) holoSentRef = null;
+    final confirmed = gone.isEmpty ? null : _matched(model, gone, sequences);
+    // While a later message of yours is still going through, it keeps its
+    // own "发送中…"; an earlier copy read back late gets no receipt.
+    if (confirmed != null &&
+        !model.localMessages.any(
+          (local) => local.state == 'sending' || local.state == 'sent',
+        )) {
+      holoSentRef = confirmed;
+      if (_holoActive) {
+        holoSentFade.forward(from: 0);
+      } else {
+        holoSentFade.value = 0;
+      }
+    }
     // Nothing for the first read, history, or a reader scrolled up.
     if (!settled || !following) return;
     if (grewLocal) {
@@ -86,15 +131,67 @@ mixin CommunityChatHoloEffects<T extends StatefulWidget>
     final newest = model.messages.lastOrNull;
     if (newest == null || previousLast == null) return;
     if (newest.sequence <= previousLast) return;
+    // The local copy already played; its server copy does not play again.
+    if (newest.messageRef == confirmed) return;
     _arrive(
       newest.messageRef,
-      !newest.isSelf
-          ? CommunityChatHoloArrivalKind.incoming
-          // The local copy already played; the server copy only confirms.
-          : shrankLocal
-          ? CommunityChatHoloArrivalKind.ownConfirmed
-          : CommunityChatHoloArrivalKind.ownReveal,
+      newest.isSelf
+          ? CommunityChatHoloArrivalKind.ownReveal
+          : CommunityChatHoloArrivalKind.incoming,
     );
+  }
+
+  void _noteAttempts(CommunityChatController model) {
+    for (final local in model.localMessages) {
+      final sending = local.state == 'sending';
+      if (sending && _wasSending[local] != true || _attempts[local] == null) {
+        _attempts[local] = ++_attemptCount;
+      }
+      _wasSending[local] = sending;
+    }
+  }
+
+  /// D543: of your copies still going through, the latest send attempt (a
+  /// retry counts) carries the "发送中…" / "已发送" line.
+  CommunityLocalMessage? holoNewestGoing(CommunityChatController model) {
+    CommunityLocalMessage? newest;
+    for (final local in model.localMessages.where(_going)) {
+      if (newest == null ||
+          (_attempts[local] ?? 0) > (_attempts[newest] ?? 0)) {
+        newest = local;
+      }
+    }
+    return newest;
+  }
+
+  static bool _going(CommunityLocalMessage local) =>
+      local.state == 'sending' || local.state == 'sent';
+
+  static Set<String> _requestIds(CommunityChatController model) => {
+    for (final local in model.localMessages) local.intent.requestId,
+  };
+
+  static Map<String, int?> _sequences(CommunityChatController model) => {
+    for (final local in model.localMessages)
+      local.intent.requestId: local.sequence,
+  };
+
+  /// The server copy that replaced a local one, matched as the controller
+  /// reconciles (request id or returned sequence), never by position.
+  static String? _matched(
+    CommunityChatController model,
+    Set<String> gone,
+    Map<String, int?> sequences,
+  ) {
+    final returned = {for (final id in gone) ?sequences[id]};
+    for (final message in model.messages.reversed) {
+      if (message.isSelf &&
+          (gone.contains(message.localRequestId) ||
+              returned.contains(message.sequence))) {
+        return message.messageRef;
+      }
+    }
+    return null;
   }
 
   void _arrive(Object id, CommunityChatHoloArrivalKind kind) {
@@ -104,14 +201,30 @@ mixin CommunityChatHoloEffects<T extends StatefulWidget>
     holoArrival.forward(from: 0);
   }
 
-  /// Wraps the tile that is arriving now; every other tile is returned as is.
-  Widget holoTile(Object id, Widget tile) => id == _arrivalId
-      ? CommunityChatHoloArrival(
-          animation: holoArrival,
-          kind: _arrivalKind,
-          child: tile,
-        )
-      : tile;
+  /// Wraps the tile that is arriving now, and adds the receipt under your
+  /// newest confirmed message; every other tile is returned as is.
+  Widget holoTile(Object id, Widget tile) {
+    final shown = id == holoSentRef && OrganizationHolo.of(context)
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              tile,
+              CommunityChatSendNote(
+                sent: true,
+                animation: _holoActive ? holoSentFade : null,
+              ),
+            ],
+          )
+        : tile;
+    return id == _arrivalId
+        ? CommunityChatHoloArrival(
+            animation: holoArrival,
+            kind: _arrivalKind,
+            child: shown,
+          )
+        : shown;
+  }
 
   /// The signal line under the chat title, swept by an incoming message.
   Widget holoSignal() => SizedBox(
@@ -140,6 +253,7 @@ mixin CommunityChatHoloEffects<T extends StatefulWidget>
   @override
   void dispose() {
     holoArrival.dispose();
+    holoSentFade.dispose();
     super.dispose();
   }
 }
@@ -157,7 +271,28 @@ class CommunityChatHoloArrival extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => switch (kind) {
+    CommunityChatHoloArrivalKind.incoming => _incoming(context),
+    // D543 (方向 A): your own bubble rises 10 px and fades in (200 ms).
+    CommunityChatHoloArrivalKind.ownReveal => AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        final rise = _ease(
+          animation.value * _arrivalLength.inMilliseconds / 200,
+        );
+        return Opacity(
+          opacity: rise,
+          child: Transform.translate(
+            offset: Offset(0, 10 * (1 - rise)),
+            child: child,
+          ),
+        );
+      },
+    ),
+  };
+
+  Widget _incoming(BuildContext context) {
     final light = communityChatHoloLight(context);
     final accent = context.tokens.colors.accent;
     return AnimatedBuilder(
@@ -166,29 +301,72 @@ class CommunityChatHoloArrival extends StatelessWidget {
       builder: (context, child) {
         final ms = animation.value * _arrivalLength.inMilliseconds;
         // The tree keeps its shape after the arrival; only painting stops.
-        final reveal = switch (kind) {
-          CommunityChatHoloArrivalKind.incoming => _ease(ms / 200),
-          CommunityChatHoloArrivalKind.ownReveal => _ease(ms / 220),
-          CommunityChatHoloArrivalKind.ownConfirmed => 1.0,
-        };
+        final reveal = _ease(ms / 200);
         return CustomPaint(
           foregroundPainter: _ArrivalPainter(
-            kind: kind,
             ms: ms,
             reveal: reveal,
             light: light,
             accent: accent,
           ),
-          child: ClipRect(
-            clipper: _RevealClipper(
-              reveal,
-              fromEnd: kind == CommunityChatHoloArrivalKind.ownReveal,
-              vertical: kind == CommunityChatHoloArrivalKind.incoming,
-            ),
-            child: child,
-          ),
+          child: ClipRect(clipper: _RevealClipper(reveal), child: child),
         );
       },
+    );
+  }
+}
+
+/// D543 (方向 A 清晰回执): the status line under your newest bubble, in
+/// readable grey: "发送中…", then "✓ 已发送". With [animation] (the
+/// confirmed arrival) it fades out after 0.9 s; the 20 px slot stays.
+class CommunityChatSendNote extends StatelessWidget {
+  const CommunityChatSendNote({required this.sent, this.animation, super.key});
+
+  final bool sent;
+  final Animation<double>? animation;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final style = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(fontSize: 11.5, color: tokens.colors.textSecondary);
+    final label = communityChatText(
+      context,
+      sent ? 'localSent' : 'localSending',
+    );
+    Widget note = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (sent) ...[
+          StandardIcon(
+            StandardIconSemantic.checkCircle,
+            size: 13,
+            color: tokens.colors.success,
+          ),
+          const SizedBox(width: 4),
+        ],
+        Text(sent ? label : '$label…', style: style),
+      ],
+    );
+    final fade = animation;
+    if (fade != null) {
+      note = AnimatedBuilder(
+        animation: fade,
+        child: note,
+        builder: (context, child) => Opacity(
+          opacity: _fade(fade.value * _arrivalLength.inMilliseconds, 900, 400),
+          child: child,
+        ),
+      );
+    }
+    return SizedBox(
+      key: const Key('community-chat-send-note'),
+      height: 20,
+      child: Align(
+        alignment: Alignment.bottomRight,
+        // Under the bubble: past the 36 px avatar and its 14 px gap.
+        child: Padding(padding: const EdgeInsets.only(right: 50), child: note),
+      ),
     );
   }
 }
@@ -198,71 +376,42 @@ double _fade(double ms, double start, double length) =>
     1 - ((ms - start) / length).clamp(0.0, 1.0);
 
 class _RevealClipper extends CustomClipper<Rect> {
-  const _RevealClipper(
-    this.fraction, {
-    required this.fromEnd,
-    required this.vertical,
-  });
+  const _RevealClipper(this.fraction);
   final double fraction;
-  final bool fromEnd, vertical;
 
   @override
-  Rect getClip(Size size) {
-    if (fraction >= 1) return Offset.zero & size;
-    if (vertical) {
-      return Rect.fromLTWH(0, 0, size.width, size.height * fraction);
-    }
-    final width = size.width * fraction;
-    return fromEnd
-        ? Rect.fromLTWH(size.width - width, 0, width, size.height)
-        : Rect.fromLTWH(0, 0, width, size.height);
-  }
+  Rect getClip(Size size) => fraction >= 1
+      ? Offset.zero & size
+      : Rect.fromLTWH(0, 0, size.width, size.height * fraction);
 
   @override
-  bool shouldReclip(_RevealClipper old) =>
-      old.fraction != fraction ||
-      old.fromEnd != fromEnd ||
-      old.vertical != vertical;
+  bool shouldReclip(_RevealClipper old) => old.fraction != fraction;
 }
 
 class _ArrivalPainter extends CustomPainter {
   _ArrivalPainter({
-    required this.kind,
     required this.ms,
     required this.reveal,
     required this.light,
     required this.accent,
   });
-  final CommunityChatHoloArrivalKind kind;
   final double ms, reveal;
   final Color light, accent;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    switch (kind) {
-      case CommunityChatHoloArrivalKind.incoming:
-        _scanlines(canvas, rect, .6 * _fade(ms, 100, 300));
-        if (reveal < 1) {
-          final y = size.height * reveal;
-          _edge(canvas, Offset(0, y), Offset(size.width, y));
-        }
-        final bar = _fade(ms, 200, 1000);
-        if (bar > 0) {
-          canvas.drawRect(
-            Rect.fromLTWH(0, 6, 2, math.max(0, size.height - 12)),
-            Paint()..color = accent.withValues(alpha: bar),
-          );
-        }
-      case CommunityChatHoloArrivalKind.ownReveal:
-        _scanlines(canvas, rect, .5 * (1 - reveal));
-        if (reveal < 1) {
-          final x = size.width * (1 - reveal);
-          _edge(canvas, Offset(x, 0), Offset(x, size.height));
-        }
-      case CommunityChatHoloArrivalKind.ownConfirmed:
-        final alpha = ms < 100 ? .9 : .9 * _fade(ms, 100, 240);
-        communityChatHoloCorners(canvas, rect, light.withValues(alpha: alpha));
+    _scanlines(canvas, rect, .6 * _fade(ms, 100, 300));
+    if (reveal < 1) {
+      final y = size.height * reveal;
+      _edge(canvas, Offset(0, y), Offset(size.width, y));
+    }
+    final bar = _fade(ms, 200, 1000);
+    if (bar > 0) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, 6, 2, math.max(0, size.height - 12)),
+        Paint()..color = accent.withValues(alpha: bar),
+      );
     }
   }
 
@@ -299,62 +448,7 @@ class _ArrivalPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ArrivalPainter old) =>
-      old.ms != ms || old.reveal != reveal || old.kind != kind;
-}
-
-/// Four L-shaped holo corners just inside [rect].
-void communityChatHoloCorners(Canvas canvas, Rect rect, Color color) {
-  if (color.a <= 0) return;
-  const arm = 10.0;
-  final paint = Paint()
-    ..color = color
-    ..strokeWidth = 1.5
-    ..style = PaintingStyle.stroke;
-  final r = rect.deflate(1);
-  for (final (corner, dx, dy) in [
-    (r.topLeft, 1.0, 1.0),
-    (r.topRight, -1.0, 1.0),
-    (r.bottomLeft, 1.0, -1.0),
-    (r.bottomRight, -1.0, -1.0),
-  ]) {
-    canvas.drawPath(
-      Path()
-        ..moveTo(corner.dx + dx * arm, corner.dy)
-        ..lineTo(corner.dx, corner.dy)
-        ..lineTo(corner.dx, corner.dy + dy * arm),
-      paint,
-    );
-  }
-}
-
-/// Static faint corners around a message that is still sending.
-class CommunityChatHoloSending extends StatelessWidget {
-  const CommunityChatHoloSending({required this.child, super.key});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!OrganizationHolo.of(context) ||
-        resolveStarBridgeInteraction(context).reduceMotion) {
-      return child;
-    }
-    return CustomPaint(
-      foregroundPainter: _CornersPainter(
-        communityChatHoloLight(context).withValues(alpha: .4),
-      ),
-      child: child,
-    );
-  }
-}
-
-class _CornersPainter extends CustomPainter {
-  const _CornersPainter(this.color);
-  final Color color;
-  @override
-  void paint(Canvas canvas, Size size) =>
-      communityChatHoloCorners(canvas, Offset.zero & size, color);
-  @override
-  bool shouldRepaint(_CornersPainter old) => old.color != color;
+      old.ms != ms || old.reveal != reveal;
 }
 
 class _SweepPainter extends CustomPainter {

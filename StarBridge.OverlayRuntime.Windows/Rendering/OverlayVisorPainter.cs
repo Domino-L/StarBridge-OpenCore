@@ -23,12 +23,30 @@ internal sealed class OverlayVisorPainter : IDisposable
     private readonly IDWriteFontCollection1? _fonts;
     private readonly Dictionary<(bool, int, float), IDWriteTextFormat> _formats = [];
     private readonly Dictionary<(string, bool, int, float), float> _widths = [];
+    internal readonly record struct NoticeFitKey(string Text, bool Numeric, FontWeight Weight,
+        float Start, float Available, int Minimum, bool Keycaps);
+    private readonly Dictionary<NoticeFitKey, (float Size, float Width)> _noticeFits = [];
+
     public readonly string Han, Num;
     public float Alpha = 1;
+    // Scrolling text is composed at the text opacity; a look's shapes drawn inside it (夜影 keycaps) scale by this so they
+    // follow the decoration opacity instead (parity R1 P2).
+    public float ShapeAlpha = 1;
+    public float Mask = 1;
     /// <summary>The frame and the text go to separate layers: the frame gets the glow and haze, the text only a thin shadow.</summary>
     public OverlayVisorPass Pass = OverlayVisorPass.All;
     public Matrix3x2 Base = Matrix3x2.Identity;
     public ID2D1DeviceContext Dc => _dc;
+
+    // Stroke styles are device-independent and immutable: one per look, made once per painter (12-03 夜幕之声 perf:
+    // making one per stroke was a large part of a redraw).
+    private readonly Dictionary<int, ID2D1StrokeStyle> _strokeStyles = [];
+    public ID2D1StrokeStyle StrokeStyle(int key, StrokeStyleProperties properties)
+    {
+        if (_strokeStyles.TryGetValue(key, out var style)) return style;
+        using var factory = _dc.Factory;
+        return _strokeStyles[key] = factory.CreateStrokeStyle(properties);
+    }
 
     public OverlayVisorPainter(ID2D1DeviceContext dc, IDWriteFactory5 dw)
     {
@@ -101,9 +119,37 @@ internal sealed class OverlayVisorPainter : IDisposable
         return _widths[key] = layout.Metrics.WidthIncludingTrailingWhitespace;
     }
 
+    internal (float Size, float Width) FitNotice(OverlayVisorRun run, float available, int minimum,
+        Func<string, float, float>? measure = null)
+    {
+        var key = new NoticeFitKey(run.Text, run.Numeric, run.Weight, run.Size, available, minimum, measure is not null);
+        if (_noticeFits.TryGetValue(key, out var fit)) return fit;
+
+        var size = run.Size;
+        float width;
+        while (true)
+        {
+            width = measure?.Invoke(run.Text, size) ?? Measure(run.Text, run.Numeric, run.Weight, size);
+            if (width <= available || size <= minimum) break;
+            size = MathF.Max(minimum, size - 1);
+        }
+        if (_noticeFits.Count >= 128) _noticeFits.Clear();
+        return _noticeFits[key] = (size, width);
+    }
+
     public float Width(OverlayVisorRun run) => run.Gap + Measure(run.Text, run.Numeric, run.Weight, run.Size) + (run.Boxed ? 10 : 0);
 
-    public ID2D1SolidColorBrush Brush(Color4 color, float alpha = 1) => _dc.CreateSolidColorBrush(new Color4(color.R, color.G, color.B, color.A * alpha * Alpha));
+    // One solid brush reused for strokes and fills drawn at once (its colour is read when the draw call is made); the caller
+    // never disposes it (12-03 夜幕之声 perf).
+    private ID2D1SolidColorBrush? _shared;
+    public ID2D1SolidColorBrush SharedBrush(Color4 color, float alpha = 1)
+    {
+        var c = new Color4(color.R, color.G, color.B, color.A * alpha * Alpha * Mask);
+        if (_shared is null) _shared = _dc.CreateSolidColorBrush(c);
+        else _shared.Color = c;
+        return _shared;
+    }
+    public ID2D1SolidColorBrush Brush(Color4 color, float alpha = 1) => _dc.CreateSolidColorBrush(new Color4(color.R, color.G, color.B, color.A * alpha * Alpha * Mask));
 
     public void Text(string text, float x, float y, bool numeric, FontWeight weight, float size, Color4 color, float alpha = 1)
     {
@@ -125,9 +171,9 @@ internal sealed class OverlayVisorPainter : IDisposable
         else Text(run.Text, x, y + run.Dy, run.Numeric, run.Weight, run.Size, run.Color);
     }
 
-    public void Line(float x1, float y1, float x2, float y2, Color4 color, float alpha = 1, float width = 1) { if (Pass == OverlayVisorPass.Text) return; using var b = Brush(color, alpha); _dc.DrawLine(new(x1, y1), new(x2, y2), b, width); }
-    public void Fill(float x, float y, float w, float h, Color4 color, float alpha = 1) { if (Pass == OverlayVisorPass.Text) return; using var b = Brush(color, alpha); _dc.FillRectangle(new Rect(x, y, w, h), b); }
-    public void Stroke(float x, float y, float w, float h, Color4 color, float alpha = 1, float width = 1) { if (Pass == OverlayVisorPass.Text) return; using var b = Brush(color, alpha); _dc.DrawRectangle(new Rect(x, y, w, h), b, width); }
+    public void Line(float x1, float y1, float x2, float y2, Color4 color, float alpha = 1, float width = 1) { if (Pass == OverlayVisorPass.Text) return; var b = SharedBrush(color, alpha); _dc.DrawLine(new(x1, y1), new(x2, y2), b, width); }
+    public void Fill(float x, float y, float w, float h, Color4 color, float alpha = 1) { if (Pass == OverlayVisorPass.Text) return; var b = SharedBrush(color, alpha); _dc.FillRectangle(new Rect(x, y, w, h), b); }
+    public void Stroke(float x, float y, float w, float h, Color4 color, float alpha = 1, float width = 1) { if (Pass == OverlayVisorPass.Text) return; var b = SharedBrush(color, alpha); _dc.DrawRectangle(new Rect(x, y, w, h), b, width); }
     public void RoundStroke(float x, float y, float w, float h, float r, Color4 color, float alpha = 1, float width = 1) { if (Pass == OverlayVisorPass.Text) return; using var b = Brush(color, alpha); _dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), r, r), b, width); }
 
     public void Diamond(float cx, float cy, float size, Color4 color, bool hollow = false)
@@ -174,13 +220,17 @@ internal sealed class OverlayVisorPainter : IDisposable
         if (Pass == OverlayVisorPass.Text) return;
         using var stops = _dc.CreateGradientStopCollection([new GradientStop(0, from), new GradientStop(1, to)]);
         using var brush = _dc.CreateLinearGradientBrush(new LinearGradientBrushProperties(new(x, y), new(x + w, y)), stops);
-        brush.Opacity = Alpha;
+        brush.Opacity = Alpha * Mask;
         _dc.FillRectangle(new Rect(x, y, w, h), brush);
     }
 
     public void Dispose()
     {
         foreach (var format in _formats.Values) format.Dispose();
+        foreach (var style in _strokeStyles.Values) style.Dispose();
+        _shared?.Dispose();
+        _shared = null;
+        _strokeStyles.Clear();
         _formats.Clear();
         _fonts?.Dispose();
     }

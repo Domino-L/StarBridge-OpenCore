@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
+import 'marketplace_motion_collection.dart';
+import 'marketplace_port.dart' show MarketRow;
 import 'marketplace_display_rules.dart';
 
 import '../../design_system/interaction/starbridge_action_row.dart';
@@ -38,16 +41,22 @@ class MarketItemChecklistOffers extends StatelessWidget {
     }
     final t = context.tokens;
     final rows = marketBundlePriceRows(read.rows, buy: buy);
-    return MarketPrefetch(
+    return MarketMotionCollection<MarketRow>(
+      key: ValueKey((c.itemId, key)),
+      rows: rows,
+      identity: (row) => row['orderNumber'] ?? row['id'] ?? row,
+      quiet: c.listingBatchQuiet,
+      builder: (context, shown, motion) => MarketPrefetch(
       read: read,
       loading: c.loading.contains(key),
       failed: c.failures.contains(key),
       load: () => c.moreOffers(buy),
       child: ListView.builder(
         key: PageStorageKey((c.itemId, key)),
-        itemCount: read.rows.length + 1,
+        itemCount: shown.length + 1,
+        findChildIndexCallback: (key) => motion.index(key, shown),
         itemBuilder: (context, index) {
-          if (index == read.rows.length) {
+          if (index == shown.length) {
             return MarketPageStatus(
               read: read,
               loading: c.loading.contains(key),
@@ -55,8 +64,8 @@ class MarketItemChecklistOffers extends StatelessWidget {
               load: () => c.moreOffers(buy),
             );
           }
-          final row = rows[index];
-          return StarBridgeActionRow(
+          final row = shown[index];
+          return motion.wrap(row, StarBridgeActionRow(
             inheritContentStyle: true,
             controlKey: ValueKey((
               'market-checklist-row',
@@ -118,8 +127,8 @@ class MarketItemChecklistOffers extends StatelessWidget {
                   ),
                   SizedBox(
                     width: 64,
-                    child: Text(
-                      '×${row['availableQuantity'] ?? row['remainingQuantity'] ?? '—'}',
+                    child: MarketChangeText(
+                      '×${row['availableQuantity'] ?? row['remainingQuantity'] ?? '—'}', numeric: true,
                       textAlign: TextAlign.right,
                       style: TextStyle(
                         fontFamily: t.typography.monoFamily,
@@ -139,9 +148,9 @@ class MarketItemChecklistOffers extends StatelessWidget {
                 ],
               ),
             ),
-          );
+          ));
         },
       ),
-    );
+    ));
   }
 }

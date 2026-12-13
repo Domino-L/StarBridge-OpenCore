@@ -15,20 +15,18 @@ public sealed partial class LocalHangarStore
         if (expectedRevision < 0 || expectedRevision == long.MaxValue || !ValidText(operationId, 256) || !ValidText(shipId, 128))
             throw new LocalHangarStoreException("hangar.invalid_request", "Invalid bookmark request.");
         var requestHash = Hash(JsonSerializer.SerializeToUtf8Bytes(new { kind = "favorite-v1", shipId, favorite }));
-        _ = PrepareFavorite(ReadFile(storage));
+        _ = PrepareFavorite(ReadFile(storage, canCommit: Current));
         try
         {
             CheckDirectory();
             var path = GetPath(storage);
             CheckFile(path + ".lock");
             using var writeLock = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            var current = ReadFile(storage);
+            var current = ReadFile(storage, lockHeld: true, Current);
             var next = PrepareFavorite(current);
             CheckCanCommit(Current);
             if (ReferenceEquals(current, next)) return next.Snapshot;
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, OwnerHash(storage), next, Integrity(OwnerHash(storage), next)), Json);
-            if (bytes.Length > MaximumBytes) throw new InvalidDataException("Inventory limit exceeded.");
-            Commit(path, bytes, true, Current);
+            WriteFile(path, OwnerHash(storage), next, current, Current);
             return next.Snapshot;
         }
         catch (Exception error) when (IsStorageError(error))
@@ -55,7 +53,8 @@ public sealed partial class LocalHangarStore
                 Ships = current.Snapshot.Ships.Select(Update).ToArray(),
                 FormerShips = current.Snapshot.FormerShips?.Select(Update).ToArray()
             };
-            return new(snapshot, expectedRevision, requestHash);
+            return new(snapshot, expectedRevision, requestHash, current.PendingImageScopeDeletes, current.ImageScopeIntents, current.ImageScopeRelayRevision, current.ImageScopeKeys) {
+                ImageScopeIntentKeys = current.ImageScopeIntentKeys, ImageScopeReviewIds = current.ImageScopeReviewIds };
         }
         LocalHangarShip Update(LocalHangarShip ship) => ship.Id == shipId ? ship with { IsFavorite = favorite } : ship;
     }

@@ -52,7 +52,9 @@ class BridgeMenuAction extends StatefulWidget {
     this.onPressed,
     this.focusNode,
     this.selected = false,
+    this.dimmed = false,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    this.cursor,
   });
   final String label;
   final Widget child;
@@ -62,7 +64,15 @@ class BridgeMenuAction extends StatefulWidget {
   /// Null retains the original locally-owned focus lifecycle.
   final FocusNode? focusNode;
   final bool selected;
+
+  /// A control that cannot be used now: the selected mark stays (still the
+  /// saved choice) but is drawn faded with the rest of the control.
+  final bool dimmed;
   final EdgeInsetsGeometry padding;
+
+  /// A window's drag strip shows the move cursor instead of the click hand
+  /// (feedback 14, 12-03); null keeps the click hand.
+  final MouseCursor? cursor;
   @override
   State<BridgeMenuAction> createState() => _BridgeMenuActionState();
 }
@@ -88,6 +98,15 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
   Widget build(BuildContext context) =>
       StarBridgeInteractionRegion(child: Builder(builder: _face));
 
+  /// The suite pressable sets the click hand itself; a nearer region wins.
+  Widget _cursor(Widget child) =>
+      widget.cursor == null || widget.onPressed == null
+      ? child
+      : MouseRegion(cursor: widget.cursor!, child: child);
+
+  Color _mark(MenuBridgeColors ink) =>
+      widget.dimmed ? ink.blue.withValues(alpha: .45) : ink.blue;
+
   Widget _face(BuildContext context) {
     final ink = MenuBridgeColors.of(context);
     final data = InteractionScope.of(context);
@@ -101,24 +120,26 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
         excludeChildSemantics: true,
         baseRadius: 0,
         onActivate: widget.onPressed == null ? null : _activate,
-        builder: (context, visual) => Container(
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            color: visual.hover > 0 || visual.focused
-                ? ink.selected.withValues(alpha: .22)
-                : Colors.transparent,
-            border: Border(
-              top: BorderSide(
-                color: visual.hover > 0 || visual.focused || widget.selected
-                    ? ink.blue
-                    : Colors.transparent,
-              ),
-              bottom: BorderSide(
-                color: visual.focused ? ink.blue : Colors.transparent,
+        builder: (context, visual) => _cursor(
+          Container(
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: visual.hover > 0 || visual.focused
+                  ? ink.selected.withValues(alpha: .22)
+                  : Colors.transparent,
+              border: Border(
+                top: BorderSide(
+                  color: visual.hover > 0 || visual.focused || widget.selected
+                      ? _mark(ink)
+                      : Colors.transparent,
+                ),
+                bottom: BorderSide(
+                  color: visual.focused ? ink.blue : Colors.transparent,
+                ),
               ),
             ),
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       );
       return widget.onPressed == null
@@ -152,7 +173,7 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
           enabled: widget.onPressed != null,
           mouseCursor: widget.onPressed == null
               ? SystemMouseCursors.basic
-              : SystemMouseCursors.click,
+              : widget.cursor ?? SystemMouseCursors.click,
           onShowHoverHighlight: (value) => setState(() => hovered = value),
           onShowFocusHighlight: (value) => setState(() => focused = value),
           actions: {
@@ -177,7 +198,7 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
                       : Colors.transparent,
                   border: Border(
                     top: BorderSide(
-                      color: highlighted ? ink.blue : Colors.transparent,
+                      color: highlighted ? _mark(ink) : Colors.transparent,
                     ),
                     bottom: BorderSide(
                       color: focused ? ink.blue : Colors.transparent,

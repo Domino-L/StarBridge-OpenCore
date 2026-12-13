@@ -300,7 +300,10 @@ internal readonly record struct OverlayRosterViewport(
     double PanelHeight,
     string? LocalServerShard = null,
     string? LocalLocationKey = null,
-    int RotationPage = 0);
+    int RotationPage = 0,
+    bool OfficialFleet = false,
+    string? ViewerPreferenceKey = null,
+    bool RequiresRuntimeIdentity = true);
 
 internal sealed record OverlayRosterProjection(
     IReadOnlyList<int> VisibleSourceIndices,
@@ -363,7 +366,7 @@ internal static class OverlayRosterPlanner
                 member,
                 sourceIndex,
                 ResolvePinnedIndex(member, pinnedOrder),
-                IsOnSameServer(member, localShard),
+                IsOnSameServer(member, localShard, viewport),
                 IsAtSameLocation(member, localLocation),
                 IsOnline(member)))
             .Where(member => !IsExcluded(member.Player, excluded))
@@ -498,7 +501,7 @@ internal static class OverlayRosterPlanner
     {
         var (localShard, localLocation) = ResolveLocalContext(closedSet, viewport);
         return closedSet.Members
-            .Select(member => (member, IsOnSameServer(member, localShard), IsAtSameLocation(member, localLocation), IsOnline(member)))
+            .Select(member => (member, IsOnSameServer(member, localShard, viewport), IsAtSameLocation(member, localLocation), IsOnline(member)))
             .ToArray();
     }
 
@@ -508,7 +511,8 @@ internal static class OverlayRosterPlanner
     {
         var self = closedSet.Members.FirstOrDefault(member => member.IsSelf);
         return (
-            NormalizeComparableShard(viewport.LocalServerShard) ?? NormalizeComparableShard(self?.ServerShard),
+            viewport.OfficialFleet ? viewport.LocalServerShard :
+                NormalizeComparableShard(viewport.LocalServerShard) ?? NormalizeComparableShard(self?.ServerShard),
             NormalizeComparableLocation(viewport.LocalLocationKey) ?? NormalizeComparableLocation(self));
     }
 
@@ -536,8 +540,11 @@ internal static class OverlayRosterPlanner
     private static bool IsOnline(PlayerRow player) =>
         PlayerPresence.IsOnline(player.SharedPresence);
 
-    private static bool IsOnSameServer(PlayerRow player, string? localShard)
+    private static bool IsOnSameServer(PlayerRow player, string? localShard, OverlayRosterViewport viewport)
     {
+        if (viewport.OfficialFleet)
+            return OfficialFleetOverlayRealtime.IsSameServer(player, localShard,
+                viewport.ViewerPreferenceKey, viewport.RequiresRuntimeIdentity);
         var playerShard = NormalizeComparableShard(player.ServerShard);
         return !player.RealtimeStateUnknown &&
                localShard is not null &&

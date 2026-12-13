@@ -9,6 +9,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/embedded_avatar.dart';
 import 'onboarding_copy.dart';
 import 'onboarding_profile_controller.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// "你的资料" on the completed online finish page: the RSI avatar (read-only,
 /// changed on the RSI website) and an optional nickname rename.
@@ -149,6 +150,7 @@ class _OnboardingProfilePanelState extends State<OnboardingProfilePanel> {
                   errorText: failed ? '' : null,
                   errorStyle: const TextStyle(height: 0, fontSize: 0),
                 ),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ),
             SizedBox(width: t.space.sm),

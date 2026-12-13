@@ -38,6 +38,7 @@ class CommunityWorkspaceImage extends StatefulWidget {
     this.loading = false,
     this.loadFailed = false,
     this.waiting,
+    this.placeholder,
     this.decoder = decodeCommunityImage,
     this.peek,
     this.crop,
@@ -57,6 +58,9 @@ class CommunityWorkspaceImage extends StatefulWidget {
   /// Optional presentation in the existing loading slot. Does not own decoding,
   /// requests or image handles; consumers without it keep their original view.
   final Widget? waiting;
+
+  /// Custom empty and failed-state art for a full-bleed hero.
+  final Widget? placeholder;
   final CommunityImageDecoder decoder;
   final ({double focusX, double focusY, double zoom})? crop;
   @override
@@ -188,7 +192,7 @@ class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
     ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: image == null
-          ? ColoredBox(
+          ? widget.placeholder ?? ColoredBox(
               color: context.tokens.surfaces.raised.fill,
               child: Center(
                 child: widget.loading || (widget.bytes != null && !failed)

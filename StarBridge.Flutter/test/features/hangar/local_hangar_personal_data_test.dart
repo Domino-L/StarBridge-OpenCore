@@ -201,6 +201,25 @@ void main() {
     expect(saved!.ships.single.id, ship.id);
     expect(saved!.inventoryReadSavedAt, inventoryTime);
   });
+  testWidgets('error at large text in a short window keeps buttons visible', (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(640, 420));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final port = _Port()
+      ..failure = const LocalHangarFailure('hangar.revision_conflict');
+    await _open(t, port, scale: 2);
+    await t.enterText(find.byKey(const Key('hangar-nickname')), 'x');
+    await t.tap(find.byKey(const Key('hangar-personal-save')));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.textContaining('Your hangar changed.'), findsOneWidget);
+    for (final key in ['hangar-personal-save', 'hangar-personal-cancel']) {
+      final button = find.byKey(Key(key));
+      expect(button.hitTestable(), findsOneWidget, reason: key);
+      expect(t.getBottomLeft(button).dy, lessThanOrEqualTo(420), reason: key);
+    }
+  });
   testWidgets('cancel leaves metadata unchanged', (t) async {
     final port = _Port();
     await _open(t, port);
@@ -217,7 +236,26 @@ void main() {
     await t.enterText(find.byKey(const Key('hangar-nickname')), '保留草稿');
     await t.tap(find.byKey(const Key('hangar-personal-save')));
     await t.pumpAndSettle();
-    expect(find.textContaining('Your hangar changed.'), findsOneWidget);
+    final error = find.textContaining('Your hangar changed.');
+    final dialog = t.widget<AlertDialog>(find.byType(AlertDialog));
+    final feedback = find.ancestor(
+      of: error,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.liveRegion == true,
+      ),
+    );
+    expect(feedback, findsOneWidget);
+    expect(
+      find.descendant(of: find.byWidget(dialog.content!), matching: error),
+      findsOneWidget,
+    );
+    expect(find.ancestor(of: error, matching: find.byType(Form)), findsNothing);
+    expect(
+      t.getBottomLeft(error).dy,
+      lessThanOrEqualTo(
+        t.getTopLeft(find.byKey(const Key('hangar-personal-save'))).dy,
+      ),
+    );
     expect(
       t
           .widget<TextFormField>(find.byKey(const Key('hangar-nickname')))
@@ -485,9 +523,11 @@ Future<void> _open(
   WidgetTester t,
   _Port port, {
   void Function(LocalHangarSnapshot?)? onResult,
+  double scale = 1,
 }) async {
   await t.pumpWidget(
     _app(
+      scale: scale,
       Builder(
         builder: (context) => TextButton(
           onPressed: () async {

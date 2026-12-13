@@ -8,12 +8,14 @@ public sealed partial class NotificationSettingsBridgeDispatcher
     private long _policyEpoch;
     internal AnnouncementNotificationObserver CreateAnnouncementObserver() => new(new(dataRoot), _rallyTime, ReadPolicies);
     internal NotificationPolicySnapshot ReadPolicies(BridgeAccountContext owner) { lock (_gate) return _policies.Read(owner); }
+    internal NotificationPolicySnapshot? ReadConfirmedPolicies(BridgeAccountContext owner) { lock (_gate) return _policies.ReadConfirmed(owner); }
     internal NotificationPolicySnapshot SavePolicies(BridgeAccountContext owner, long revision, string operation,
-        NotificationPolicyRule[] rules, Func<bool> current, bool extended = false)
+        NotificationPolicyRule[] rules, Func<bool> current, bool extended = false, NotificationSourceMode? groupMode = null,
+        NotificationSourceMode? spaceMessageMode = null)
     {
         lock (_gate) {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var result = _policies.Save(owner, revision, operation, rules, current, extended);
+            var result = _policies.Save(owner, revision, operation, rules, current, extended, groupMode, spaceMessageMode);
             Interlocked.Increment(ref _policyEpoch);
             Interlocked.Increment(ref _directEpoch);
             InvalidateReminder();
@@ -32,6 +34,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 var official = source.SourceKind == OrganizationNotificationSourceKind.OfficialFleet;
                 if (!Enum.IsDefined(source.SourceKind) || official != NotificationPolicyStore.IsOfficialFleetKey(source.PolicyKey) ||
                     official && (source.ManagementAvailable || source.Tasks.Length != 0 || source.JoinedAt != null)) return;
+                if (!AdmitQuiet(QuietKind.CardCommunity)) return;
                 var policies = _policies.Read(incoming.Owner);
                 var admittedAt = _rallyTime.GetUtcNow();
                 var zone = NotificationOrganizationPolicy.LocalZone(_rallyTime);

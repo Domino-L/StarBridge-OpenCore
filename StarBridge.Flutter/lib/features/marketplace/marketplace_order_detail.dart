@@ -1,3 +1,4 @@
+import '../../app/routing/chat_window_entry.dart';
 import 'marketplace_order_full.dart';
 import 'marketplace_order_full_copy.dart';
 import 'marketplace_display_copy.dart';
@@ -22,6 +23,7 @@ import 'marketplace_port.dart';
 import 'marketplace_surfaces.dart' show MarketSurface, marketLine;
 import 'marketplace_unified.dart';
 import 'marketplace_widgets.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 const _copy = <String, List<String>>{
   'sell': ['出售', '出售', 'Selling'],
@@ -133,7 +135,8 @@ class _OrderDetailState extends State<MarketOrderDetail> {
   }
 
   Future<void> _read() async {
-    final port = widget.c.port;
+    final c = widget.c, port = widget.c.port;
+    final account = c.contextRevision, started = c.quoteQuantities.beginRead();
     final id = _id!;
     Future<MarketRead?> quiet(Future<MarketRead> read) async {
       try {
@@ -155,9 +158,10 @@ class _OrderDetailState extends State<MarketOrderDetail> {
       }),
       quiet(port.read('offers', id: id, side: _side)),
     ]);
-    if (!mounted) return;
+    if (!mounted || account != c.contextRevision) return;
     setState(() {
-      _offers = results[1];
+      final offers = results[1];
+      _offers = offers == null ? null : c.quoteQuantities.acceptPage(offers, started);
       _offersFailed = results[1] == null;
     });
   }
@@ -469,7 +473,7 @@ class _OrderDetailState extends State<MarketOrderDetail> {
               alignment: Alignment.centerLeft,
               child: marketButtonAction(
                 TextButton(
-                  onPressed: () => contactOrderOwner(context, widget.c, row),
+                  onPressed: ChatWindowScope.disabledReason(context) != null ? null : () => contactOrderOwner(context, widget.c, row),
                   child: Text(
                     tradeChatEntryText(
                       context,
@@ -694,6 +698,7 @@ class _OrderDetailState extends State<MarketOrderDetail> {
             SelectableText(
               '${_t(context, 'order')} $number',
               style: style.copyWith(fontFamily: t.typography.monoFamily),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
           Row(
             mainAxisSize: MainAxisSize.min,

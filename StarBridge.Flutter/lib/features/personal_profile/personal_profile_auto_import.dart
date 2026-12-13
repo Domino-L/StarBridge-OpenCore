@@ -8,6 +8,7 @@ import 'personal_profile_edit_groups.dart';
 import 'personal_profile_local_projection.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_owner_lock.dart';
+import 'profile_read_failure.dart';
 import 'personal_profile_port.dart';
 
 typedef PersonalProfileAutoImportPlan = ({
@@ -48,7 +49,12 @@ PersonalProfileAutoImportPlan planPersonalProfileAutoImport(
         : ids;
   }
 
-  final mainRole = content['mainRole'] as String?;
+  // A local main role stored as a localized name is compared and sent as its
+  // catalog id, like the role list itself (TODO 43).
+  final storedMainRole = content['mainRole'] as String?;
+  final mainRole = storedMainRole == null
+      ? null
+      : ProfileCollaboration.canonicalId(storedMainRole, 'roles');
   final shownMainRole = displayed.roles
       .where((role) => role.isPrimary)
       .map((role) => ProfileCollaboration.idOf(role, 'roles'))
@@ -269,6 +275,7 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
       final conflict = result?.failureKey == 'profile.error.writeConflict';
       final saved = result?.confirmedProfile;
       final dispatched = result?.presentationDispatched != false;
+      final fieldLossy = profileSaveIsFieldLossy(result?.failureKey);
       final uncertain =
           completed ||
           result == null ||
@@ -279,7 +286,7 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
       }
       if (!current()) {
         if (dispatched && !completed && !conflict && sameOwner()) {
-          owner.defer(edits, uncertain: uncertain);
+          owner.defer(edits, uncertain: uncertain, fieldLossy: fieldLossy);
         }
         return displayed;
       }
@@ -311,7 +318,9 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
           continue;
         }
       }
-      if (dispatched && !conflict) owner.defer(edits, uncertain: uncertain);
+      if (dispatched && !conflict) {
+        owner.defer(edits, uncertain: uncertain, fieldLossy: fieldLossy);
+      }
       _logImport(
         edits.keys,
         conflict

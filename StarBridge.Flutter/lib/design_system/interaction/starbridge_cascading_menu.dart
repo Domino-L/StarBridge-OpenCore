@@ -3,8 +3,10 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../scrolling/starbridge_scroll_behavior.dart';
 import 'starbridge_activation_origin.dart';
 import 'starbridge_interaction_theme.dart';
+import 'starbridge_menu_layout.dart';
 import 'starbridge_native_menu_item.dart';
 
 /// Presentation tree only. Commands and confirmed selection stay with callers.
@@ -20,10 +22,14 @@ class StarBridgeCascadeEntry {
     this.keepOpen = false,
     this.footer,
     this.before,
+    this.wrapRow,
   });
   final Object id;
   final String label;
   final Widget child;
+
+  /// Wraps the entire interactive row, including its focus and pointer target.
+  final Widget Function(Widget row)? wrapRow;
   final ValueChanged<InteractionSource>? onActivate;
   final List<StarBridgeCascadeEntry>? children;
   final Widget? footer, before;
@@ -41,18 +47,26 @@ class StarBridgeCascadingMenu extends StatefulWidget {
     required this.label,
     required this.builder,
     this.header,
+    this.headerTraversalEnabled,
     this.footer,
     this.onOpen,
     this.onClose,
+    this.restorePointerFocus = true,
     this.maximumSize = const Size(340, 520),
     this.anchorFocus,
     this.submenu = false,
     this.closeRoot,
     super.key,
   });
+  final bool restorePointerFocus;
   final List<StarBridgeCascadeEntry> entries;
   final String label;
   final Widget? header, footer;
+
+  /// Opts the header into arrow-key traversal before the first row. Set to
+  /// false while the header control is unavailable. Null keeps row-only
+  /// arrow-key traversal.
+  final bool? headerTraversalEnabled;
   final VoidCallback? onOpen, onClose;
   final Size maximumSize;
   final FocusNode? anchorFocus;
@@ -73,7 +87,15 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
     with SingleTickerProviderStateMixin {
   final _controller = MenuController();
   final _ownedAnchor = FocusNode(debugLabel: 'cascade-anchor');
+  late final _headerFocus = FocusScopeNode(
+    debugLabel: 'cascade-header',
+    traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
+    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.stop,
+  );
   FocusNode get _anchor => widget.anchorFocus ?? _ownedAnchor;
+  FocusNode? get _headerTarget => widget.headerTraversalEnabled == true
+      ? _headerFocus.traversalDescendants.firstOrNull
+      : null;
   final _rows = <Object, FocusNode>{};
   late final _animation = AnimationController(vsync: this)
     ..addStatusListener((s) {
@@ -94,14 +116,13 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
     _sync();
   }
 
-  void _sync() {
+  void _sync({bool repair = false}) {
     final currentIds = widget.entries.map((e) => e.id).toSet();
     assert(
       currentIds.length == widget.entries.length,
       'Menu ids must be unique per level',
     );
     final ids = {...currentIds, ...?_exit?.map((e) => e.id)};
-    var repair = false;
     for (final id in _rows.keys.toList()) {
       if (!ids.contains(id)) {
         final old = _rows.remove(id)!;
@@ -127,7 +148,12 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
   @override
   void didUpdateWidget(StarBridgeCascadingMenu old) {
     super.didUpdateWidget(old);
-    _sync();
+    _sync(
+      repair:
+          old.headerTraversalEnabled == true &&
+          widget.headerTraversalEnabled != true &&
+          _headerFocus.hasFocus,
+    );
   }
 
   @override
@@ -171,7 +197,9 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
     }
     if (_source == InteractionSource.keyboard) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _controller.isOpen && !_closing) _first();
+        if (mounted && _controller.isOpen && !_closing) {
+          _first(includeHeader: true);
+        }
       });
     }
     _source = InteractionSource.pointer;
@@ -193,7 +221,11 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
     _exit ??= List.unmodifiable(widget.entries);
     _exitHeader = widget.header;
     _exitFooter = widget.footer;
-    _anchor.requestFocus();
+    if (_source != InteractionSource.pointer || widget.restorePointerFocus) {
+      _anchor.requestFocus();
+    } else {
+      _anchor.unfocus();
+    }
     final instant =
         _source == InteractionSource.keyboard ||
         !resolveStarBridgeInteraction(context).animates;
@@ -230,32 +262,40 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
     }
   }
 
-  void _focus(Object id) {
-    final node = _rows[id];
-    node?.requestFocus();
-    if (node?.context case final context?) {
+  void _focus(FocusNode node) {
+    node.requestFocus();
+    if (node.context case final context?) {
       Scrollable.ensureVisible(context, duration: Duration.zero);
     }
   }
 
-  void _first() {
-    final enabled = widget.entries.where((e) => e.enabled);
-    if (enabled.isEmpty) {
+  void _first({bool includeHeader = false}) {
+    final entry = widget.entries.where((e) => e.enabled).firstOrNull;
+    final header = includeHeader ? _headerTarget : null;
+    final node = header ?? _rows[entry?.id];
+    if (node == null) {
       _anchor.requestFocus();
     } else {
-      _focus(enabled.first.id);
+      _focus(node);
     }
   }
 
   void _move(int direction, {bool edge = false}) {
     if (_closing) return;
-    final list = widget.entries.where((e) => e.enabled).toList();
+    final header = _headerTarget;
+    final list = [
+      ?header,
+      for (final entry in widget.entries)
+        if (entry.enabled) _rows[entry.id]!,
+    ];
     if (list.isEmpty) return;
-    final current = list.indexWhere((e) => _rows[e.id]!.hasFocus);
+    final current = header != null && _headerFocus.hasFocus
+        ? 0
+        : list.indexWhere((node) => node.hasFocus);
     final index = edge || current < 0
         ? (direction > 0 ? 0 : list.length - 1)
         : (current + direction) % list.length;
-    _focus(list[index].id);
+    _focus(list[index]);
   }
 
   void _activate(Object id, InteractionSource source) {
@@ -274,6 +314,7 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
     _hide = null;
     _animation.dispose();
     _ownedAnchor.dispose();
+    _headerFocus.dispose();
     for (final node in _rows.values) {
       node.dispose();
     }
@@ -296,7 +337,7 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
         minHeight: 40,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         onActivate: action,
-        child: ExcludeSemantics(child: e.child),
+        child: ExcludeSemantics(child: starBridgeMenuRowLabel(e.child)),
       );
     }
     return StarBridgeNativeMenuItem(
@@ -340,6 +381,21 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
     return e.enabled
         ? MouseRegion(onHover: (_) => node.requestFocus(), child: row)
         : IgnorePointer(child: ExcludeFocus(child: row));
+  }
+
+  Widget? _buildHeader() {
+    final header = _closing ? _exitHeader : widget.header;
+    final traversalEnabled = widget.headerTraversalEnabled;
+    if (header == null || traversalEnabled == null) return header;
+    return FocusScope(
+      node: _headerFocus,
+      canRequestFocus: traversalEnabled,
+      // A disabled scope reports false for descendantsAreFocusable, so let
+      // the widget restore it explicitly when the header becomes available.
+      descendantsAreFocusable: traversalEnabled,
+      includeSemantics: false,
+      child: header,
+    );
   }
 
   @override
@@ -440,8 +496,7 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
                                 borderRadius: suiteRadius(data.suite, 6),
                                 side: BorderSide(color: data.palette.border),
                               ),
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.all(4),
+                              child: StarBridgeMenuScrollView(
                                 child: SizedBox(
                                   width: widget.maximumSize.width,
                                   child: FocusTraversalGroup(
@@ -450,12 +505,11 @@ class _CascadeState extends State<StarBridgeCascadingMenu>
                                       crossAxisAlignment:
                                           CrossAxisAlignment.stretch,
                                       children: [
-                                        ?(_closing
-                                            ? _exitHeader
-                                            : widget.header),
+                                        ?_buildHeader(),
                                         for (final e in _display) ...[
                                           ?e.before,
-                                          _row(e, data),
+                                          e.wrapRow?.call(_row(e, data)) ??
+                                              _row(e, data),
                                         ],
                                         ?(_closing
                                             ? _exitFooter

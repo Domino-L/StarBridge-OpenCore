@@ -2,6 +2,8 @@ import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
 
+import '../../shared/auxiliary_window_memory.dart';
+
 import '../../platform/window/native_viewport_visibility.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
 import '../../shared/diagnostics/loading_content_probe.dart';
@@ -10,8 +12,6 @@ import '../../shared/trade_chat_slot.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../design_system/interaction/starbridge_field_frame.dart';
-import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -22,18 +22,25 @@ import 'package:flutter/rendering.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import 'direct_message_conversation_tag.dart';
+import 'direct_conversation_target.dart';
 import 'direct_messages_module.dart';
 import 'direct_message_directory.dart';
-import '../../app/shell/chrome/presence_color.dart';
+import 'direct_messages_directory_pane.dart';
+import 'message_groups_view.dart';
+import '../social_spaces/message_groups.dart';
+import 'direct_message_read_retry.dart';
+import 'direct_message_identity_notice.dart';
 import 'chat_avatar.dart';
+import '../common/user_avatar_menu.dart';
 import '../common/user_interaction.dart';
 import '../common/social_identity_text.dart';
+import '../common/chat_reconnect_recovery.dart';
 import 'chat_connection_notice.dart';
 import 'direct_message_history_list.dart';
 import 'direct_message_composer.dart';
+import 'direct_message_reply.dart';
 import 'communication_time_formatter.dart';
-import '../communities/community_invitation_card.dart';
-import '../common/chat_room_invitation.dart';
 import '../common/social_read_activity.dart';
 import '../communities/community_invitation_send_copy.dart';
 
@@ -42,6 +49,8 @@ class DirectMessagesPage extends StatefulWidget {
     required this.createPort,
     required this.onBack,
     this.initialConversation,
+    this.showTrade = false,
+    this.windowTargetVersion,
     this.sharedModule,
     this.openCommunityInvite,
     this.sendCommunityInvite,
@@ -52,6 +61,8 @@ class DirectMessagesPage extends StatefulWidget {
   final DirectMessagesPort Function() createPort;
   final VoidCallback onBack;
   final Conversation? initialConversation;
+  final bool showTrade;
+  final int? windowTargetVersion;
   final DirectMessagesModule? sharedModule;
   final void Function(Conversation)? openProfile;
   final Future<void> Function(BuildContext, String)? openCommunityInvite;
@@ -70,11 +81,17 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
   final _messageKeys = <String, GlobalKey>{};
 
   /// B1: reads only the existing activity health; none means never shown.
+  /// After a real interruption visible reception reads once more (TODO 77).
+  bool? _healthy() => module.port is DirectMessageActivityHealthPort
+      ? (module.port as DirectMessageActivityHealthPort).activityHealthy
+      : null;
   late final _connection = ChatConnectionNotice(
-    healthy: () => module.port is DirectMessageActivityHealthPort
-        ? (module.port as DirectMessageActivityHealthPort).activityHealthy
-        : null,
+    healthy: _healthy,
     onRestored: module.connectionRestored,
+  );
+  late final _reread = ChatReconnectRecovery.waking(
+    _healthy,
+    () => _receiveLease.wake(),
   );
   String? _viewportRef;
   bool _readScheduled = false;
@@ -97,15 +114,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
     _readScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _readScheduled = false;
-      if (!mounted ||
-          !NativeViewportScope.isActive(context) ||
-          !TickerMode.valuesOf(context).enabled ||
-          !(ModalRoute.of(context)?.isCurrent ?? true) ||
-          (WidgetsBinding.instance.lifecycleState != null &&
-              WidgetsBinding.instance.lifecycleState !=
-                  AppLifecycleState.resumed)) {
-        return;
-      }
+      if (!_receiveVisible()) return;
       var through = 0;
       for (final message in module.messages.where((m) => m.incoming)) {
         final element = _messageKeys[message.id]?.currentContext;
@@ -132,6 +141,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncRetryVisibility();
     if (state == AppLifecycleState.resumed) {
       _receiveLease.wake();
       _scheduleRead();
@@ -140,6 +150,8 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
   }
 
   late final DirectMessagesModule module;
+  late final DirectMessageReplyState _reply;
+  late final _accountAccess = DirectMessageAccountAccess(module);
   late final SocialReadActivityBinding _readActivity;
   late final bool Function() _viewportCurrent;
   late final ScrollController scroll;
@@ -149,30 +161,52 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
 
   Timer? _timeRefresh;
   late final DirectMessageReceiveLease _receiveLease;
+  late final DirectMessageReadRetryView _retryView;
+  bool _receiveVisible() => _viewportCurrent() && directMessageAppResumed();
 
   UserPageLeaveGuard? _pageLeave;
   StarBridgeDialogRoute<bool>? _leaveRoute;
   // 0.7.2 G9: 交易消息, offered by the composition through [TradeChatSlot].
   bool _trade = false;
+  AuxiliaryWindowMemory? _windowMemory;
   Listenable? _tradeRequests;
+  void _syncRetryVisibility() => _retryView.setVisible(
+    _receiveVisible() && (!_trade || _tradeRequests == null),
+  );
+  void _showTrade(bool trade) {
+    setState(() => _trade = trade);
+    _syncRetryVisibility();
+  }
+
   void _tradeRequested() {
-    if (mounted && !_trade) setState(() => _trade = true);
+    if (mounted && !_trade) _showTrade(true);
   }
 
   Widget _groupSwitch(TradeChatSlot slot) => TradeChatGroupSwitch(
     trade: _trade,
     unread: slot.unread,
-    onChanged: (trade) => setState(() => _trade = trade),
+    onChanged: _showTrade,
   );
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final memory = AuxiliaryWindowScope.maybeOf(context);
+    if (!identical(memory, _windowMemory)) {
+      _windowMemory?.remove(this);
+      _windowMemory = memory;
+      _trade = widget.showTrade || memory?.values['tradeTab'] == true;
+      memory?.readers[this] = () => memory.values['tradeTab'] = _trade;
+      memory?.blockers[this] = () =>
+          _searchController.text.isNotEmpty || _reply.replying != null;
+    }
+    _accountAccess.bind(context);
     final requests = TradeChatSlot.maybeOf(context)?.requests;
     if (!identical(requests, _tradeRequests)) {
       _tradeRequests?.removeListener(_tradeRequested);
       _tradeRequests = requests?..addListener(_tradeRequested);
     }
+    _syncRetryVisibility();
     final guard = UserPageLeaveScope.maybeOf(context);
     if (identical(guard, _pageLeave)) return;
     _pageLeave?.confirm = null;
@@ -184,6 +218,8 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
   void initState() {
     super.initState();
     module = widget.sharedModule ?? DirectMessagesModule(widget.createPort());
+    _reply = DirectMessageReplyState(module);
+    unawaited(_reply.refresh());
     _readActivity = SocialReadActivityBinding(
       module,
       () => module.busy || module.directoryRefreshing,
@@ -196,6 +232,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
         (ModalRoute.of(context)?.isCurrent ?? true);
     module.isViewportCurrent = _viewportCurrent;
     _connection.start();
+    _reread.start();
     scroll = ScrollController(initialScrollOffset: module.scrollOffset);
     scroll.addListener(_rememberScroll);
     WidgetsBinding.instance.addObserver(this);
@@ -203,14 +240,8 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
     _timeRefresh = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
-    // All visible borrowers share the module's bounded catch-up schedule.
-    _receiveLease = module.observeVisibleReception(
-      () =>
-          _viewportCurrent() &&
-          (WidgetsBinding.instance.lifecycleState == null ||
-              WidgetsBinding.instance.lifecycleState ==
-                  AppLifecycleState.resumed),
-    );
+    _retryView = module.observeReadRetryView();
+    _receiveLease = module.observeVisibleReception(_receiveVisible);
     final initial = widget.initialConversation;
     if (initial != null) {
       _scheduleInitial(initial);
@@ -224,21 +255,21 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
   @override
   void didUpdateWidget(covariant DirectMessagesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.showTrade != oldWidget.showTrade ||
+        widget.windowTargetVersion != oldWidget.windowTargetVersion) {
+      _trade = widget.showTrade;
+    }
     final initial = widget.initialConversation;
     if (initial != null && !identical(initial, oldWidget.initialConversation)) {
+      _trade = false;
+      _syncRetryVisibility();
       _scheduleInitial(initial);
     }
   }
 
   bool _openingInitial = false;
-  bool _isSelectedConversation(Conversation row) {
-    final current = module.selected;
-    return current != null &&
-        (current.ref == row.ref ||
-            (current.conversationKey?.isNotEmpty == true &&
-                current.conversationKey == row.conversationKey));
-  }
-
+  bool _isSelectedConversation(Conversation row) =>
+      sameDirectConversation(module.selected, row);
   void _scheduleInitial(Conversation initial) {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted ||
@@ -248,23 +279,43 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
       }
       _openingInitial = true;
       try {
+        final groups = MessageGroupsScope.maybeOf(context);
+        if (groups?.selected != null &&
+            !await (groups!.confirmLeave?.call() ?? Future.value(true))) {
+          return;
+        }
         if (!_isSelectedConversation(initial) && !await leaveDraft()) return;
         if (mounted && identical(widget.initialConversation, initial)) {
+          groups?.close();
           if (scroll.hasClients && !_isSelectedConversation(initial)) {
             scroll.jumpTo(0);
           }
           if (!_isSelectedConversation(initial)) {
             await module.openFriend(initial);
           }
+          if (mounted &&
+              _isSelectedConversation(initial) &&
+              identical(widget.initialConversation, initial) &&
+              initial.orderContext != null) {
+            _reply.cancel();
+            module.setOrderContext(initial.orderContext);
+          }
         }
       } finally {
         _openingInitial = false;
+        final latest = widget.initialConversation;
+        if (mounted && latest != null && !identical(latest, initial)) {
+          _scheduleInitial(latest);
+          WidgetsBinding.instance.scheduleFrame();
+        }
       }
     });
   }
 
   @override
   void dispose() {
+    _windowMemory?.remove(this);
+    _accountAccess.dispose();
     _tradeRequests?.removeListener(_tradeRequested);
     _readActivity.dispose();
     retireStarBridgeDialog(_leaveRoute);
@@ -276,7 +327,10 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
     scroll.removeListener(_scheduleRead);
     _timeRefresh?.cancel();
     _connection.dispose();
+    _reread.dispose();
+    _retryView.dispose();
     _receiveLease.dispose();
+    _reply.dispose();
     if (widget.sharedModule == null) module.dispose();
     scroll.dispose();
     _searchController.dispose();
@@ -291,19 +345,21 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
   Future<void> open(Conversation row) => runStarBridgeActivation<void>(
     currentStarBridgeActivationSource,
     () async {
-      if (_isSelectedConversation(row)) return;
+      final groups = MessageGroupsScope.maybeOf(context);
+      if (_isSelectedConversation(row) && groups?.selected == null) return;
       if (!await leaveDraft()) return;
+      groups?.close();
       if (scroll.hasClients) scroll.jumpTo(0);
       await module.open(row);
     },
   );
 
   Future<void> send() async {
-    await module.send();
+    if (!module.readyToSend) return;
+    await module.send(replyToMessageId: _reply.consume());
     // A2: the message is already in the list; show the newest end.
     if (mounted && scroll.hasClients) scroll.jumpTo(0);
   }
-
   Future<bool> leaveDraft() async {
     if (!mounted || _leaveRoute != null) return false;
     if (!module.hasDraft) return true;
@@ -316,7 +372,6 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
     void check() {
       if (!current()) retireStarBridgeDialog(_leaveRoute);
     }
-
     module.addListener(check);
     try {
       final result = await showStarBridgeDialog<bool>(
@@ -361,12 +416,13 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
       _leaveRoute = null;
     }
   }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.communityInviteAvailable == null
-        ? module
-        : Listenable.merge([module, widget.communityInviteAvailable]),
+    listenable: Listenable.merge([
+      module,
+      _reply,
+      ?widget.communityInviteAvailable,
+    ]),
     builder: (context, _) => _loadingContent(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -395,14 +451,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
                 style: TextStyle(color: context.tokens.colors.warning),
               ),
             ),
-          if (module.error != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                t('error.${module.error}'),
-                style: TextStyle(color: context.tokens.colors.warning),
-              ),
-            ),
+          if (module.error != null) DirectMessageErrorNotice(module: module),
           if (module.readError != null)
             Text(
               t('readFailed'),
@@ -417,7 +466,9 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
                 : LayoutBuilder(
                     builder: (context, constraints) {
                       if (constraints.maxWidth < 680) {
-                        return module.selected == null
+                        return module.selected == null &&
+                                MessageGroupsScope.maybeOf(context)?.selected ==
+                                    null
                             ? directoryPane()
                             : history(narrow: true);
                       }
@@ -439,7 +490,6 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
       ),
     ),
   );
-
   Widget _loadingContent(Widget child) {
     final metrics = LoadingMetrics.current;
     if (metrics == null || metrics.stopped) return child;
@@ -454,7 +504,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
               .length
         : module.messages.length;
     return LoadingContentProbe(
-      route: '/messages',
+      route: 'window:messages',
       status: module.busy
           ? (items == 0
                 ? LoadingContentStatus.waiting
@@ -478,104 +528,52 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
       child: child,
     );
   }
-
-  Widget directoryPane() => ColoredBox(
-    color: context.tokens.surfaces.panel.fill,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (TradeChatSlot.maybeOf(context) case final slot?) _groupSwitch(slot),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  t('conversations'),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              StarBridgeIconAction(
-                controlKey: const ValueKey('chat-back-friends'),
-                label: t('backFriends'),
-                icon: const StandardIcon(StandardIconSemantic.people, size: 19),
-                onActivate: (source) => unawaited(
-                  runStarBridgeActivation<void>(source, () async {
-                    if (await leaveDraft()) widget.onBack();
-                  }),
-                ),
-              ),
-              StarBridgeIconAction(
-                controlKey: const ValueKey('chat-refresh-directory'),
-                label: t('refresh'),
-                icon: const StandardIcon(
-                  StandardIconSemantic.refresh,
-                  size: 19,
-                ),
-                onActivate: module.busy || module.directoryRefreshing
-                    ? null
-                    : (_) => module.refresh(),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: StarBridgeFieldFrame(
-            enabled: true,
-            builder: (_, focus) => TextField(
-              focusNode: focus,
-              key: const ValueKey('chat-search'),
-              controller: _searchController,
-              onChanged: (value) =>
-                  setState(() => _search = value.trim().toLowerCase()),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: t('search'),
-                prefixIcon: const StandardIcon(
-                  StandardIconSemantic.search,
-                  size: 18,
-                ),
-              ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Wrap(
-            spacing: 6,
-            children: [
-              for (final requests in [false, true])
-                StarBridgeChoiceChip(
-                  controlKey: Key('direct-messages-filter-$requests'),
-                  label: t(requests ? 'requests' : 'conversations'),
-                  selected: module.requests == requests,
-                  onSelected: module.busy
-                      ? null
-                      : (_) => unawaited(
-                          runStarBridgeActivation<void>(
-                            currentStarBridgeActivationSource,
-                            () async {
-                              if (await leaveDraft()) module.group(requests);
-                            },
-                          ),
-                        ),
-                ),
-            ],
-          ),
-        ),
-        Expanded(child: directory()),
-      ],
-    ),
-  );
-  Widget directory() => DirectMessageDirectory(
+  Widget directoryPane() => DirectMessagesDirectoryPane(
     module: module,
-    search: _search,
-    onOpen: open,
-    onOpenProfile: widget.openProfile,
+    searchController: _searchController,
+    onSearch: (value) => setState(() => _search = value.trim().toLowerCase()),
+    onBack: widget.onBack,
+    leaveDraft: leaveDraft,
+    directory: directory(),
+    tradeSwitch: switch (TradeChatSlot.maybeOf(context)) {
+      final slot? => _groupSwitch(slot),
+      null => null,
+    },
+    // C7: groups live here too (全部 / 好友 / 群 / 交易).
+    filters: switch (MessageGroupsScope.maybeOf(context)) {
+      final groups? => MessageGroupsFilterBar(
+        groups: groups,
+        module: module,
+        leaveDraft: leaveDraft,
+      ),
+      null => null,
+    },
   );
-
+  Widget directory() {
+    final groups = MessageGroupsScope.maybeOf(context);
+    return DirectMessageDirectory(
+      module: module,
+      search: _search,
+      onOpen: open,
+      onOpenProfile: widget.openProfile,
+      include: groups == null ? (widget.showTrade ? (row) => row.state == 'trade' : null) : (row) => groups.includes(row.state),
+      extra: groups == null
+          ? const []
+          : messageGroupRows(
+              context,
+              groups,
+              leaveDraft: leaveDraft,
+              leaveConversation: () {
+                if (module.selected != null) module.back();
+              },
+            ),
+    );
+  }
   Widget history({bool narrow = false}) {
+    final groups = MessageGroupsScope.maybeOf(context);
+    if (groups != null && groups.selected != null) {
+      return messageGroupConversation(groups, narrow: narrow);
+    }
     final target = module.selected;
     if (target == null) return Center(child: Text(t('select')));
     if (_viewportRef != target.ref) {
@@ -609,6 +607,13 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
                     ? null
                     : () => widget.openProfile!(target),
                 label: target.name,
+                listPresenceKey: switch (conversationPresence(
+                  target.state,
+                  target.presence,
+                )) {
+                  final presence? => 'presence.$presence',
+                  _ => null,
+                },
                 source: target.avatar,
                 size: 30,
                 target: UserTarget(
@@ -622,11 +627,32 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SocialIdentityText(
-                      callsign: target.name,
-                      gameId: target.gameId,
-                      callsignStyle: Theme.of(context).textTheme.titleMedium,
-                      gameIdColor: context.tokens.colors.textSecondary,
+                    // D554/D565: the name opens the same profile as the
+                    // avatar beside it.
+                    UserAvatarMenu(
+                      key: const ValueKey('direct-header-name-link'),
+                      name: target.name,
+                      listPresenceKey: switch (conversationPresence(
+                        target.state,
+                        target.presence,
+                      )) {
+                        final presence? => 'presence.$presence',
+                        _ => null,
+                      },
+                      onViewProfile: widget.openProfile == null
+                          ? null
+                          : () => widget.openProfile!(target),
+                      target: UserTarget(
+                        'conversation',
+                        target.ref,
+                        query: target.gameId,
+                      ),
+                      child: SocialIdentityText(
+                        callsign: target.name,
+                        gameId: target.gameId,
+                        callsignStyle: Theme.of(context).textTheme.titleMedium,
+                        gameIdColor: context.tokens.colors.textSecondary,
+                      ),
                     ),
                     if (conversationPresence(target.state, target.presence)
                         case final presence?)
@@ -641,13 +667,18 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
                         context,
                         target.lastOnlineDays!,
                       ),
+                    if (directConversationTag(module.state) case final tag?)
+                      Text(
+                        t(tag),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                   ],
                 ),
               ),
               StarBridgeIconAction(
                 controlKey: const ValueKey('chat-refresh-history'),
                 label: t(module.hasNewer ? 'moreNew' : 'refreshMessages'),
-                onActivate: module.busy
+                onActivate: module.busy || module.authorizationExpired
                     ? null
                     : (_) => module.load(newer: true),
                 icon: const StandardIcon(
@@ -658,7 +689,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
               StarBridgeIconAction(
                 controlKey: const ValueKey('chat-latest'),
                 label: t('latest'),
-                onActivate: module.busy
+                onActivate: module.busy || module.authorizationExpired
                     ? null
                     : (_) {
                         if (scroll.hasClients) scroll.jumpTo(0);
@@ -671,7 +702,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
               ),
             ],
           ),
-          if (module.state != 'friend' && module.state != 'accepted')
+          if (!const {'friend', 'accepted', 'trade'}.contains(module.state))
             Text(
               t('state.${module.state}'),
               style: Theme.of(context).textTheme.bodySmall,
@@ -703,40 +734,37 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
               openProfile: widget.openProfile == null
                   ? null
                   : () => widget.openProfile!(target),
-              body: (message) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (message.text.isNotEmpty) SelectableText(message.text),
-                  if (message.communityInvitation != null)
-                    CommunityInvitationCard(
-                      value: message.communityInvitation!,
-                      busy: _openingInvite,
-                      onOpen: widget.openCommunityInvite == null
-                          ? null
-                          : () => unawaited(
-                              openInvitation(
-                                message.communityInvitation!.inviteCode,
-                              ),
-                            ),
-                    )
-                  else if (message.roomInvitation != null)
-                    ChatRoomInvitationCard(value: message.roomInvitation!)
-                  else if (message.attachment != null)
-                    Text(
-                      '${t('attachment.${message.attachment}')} · ${t('attachmentReadOnly')}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                ],
+              body: (message) => DirectMessageBody(
+                message: message,
+                peer: target.name,
+                openingInvite: _openingInvite,
+                onOpenInvitation: widget.openCommunityInvite == null
+                    ? null
+                    : (code) => unawaited(openInvitation(code)),
+                onReply:
+                    _reply.available &&
+                        (!module.supportsTradeContext ||
+                            module.canSend ||
+                            message.tradeContext != null)
+                    ? () => _reply.start(message)
+                    : null,
+                onOpenReply: _reply.openFor(context, message, _messageKeys),
+                highlighted: _reply.highlighted == message.id,
+                onViewProfile: widget.openProfile == null
+                    ? null
+                    : () => widget.openProfile!(target),
               ),
             ),
           ),
           const Divider(height: 1),
           DirectMessageComposer(
             module,
+            reply: DirectMessageReplyStrip(_reply, peer: target.name),
             onSend: () => unawaited(send()),
             connection: _connection,
           ),
           if (widget.sendCommunityInvite != null &&
+              !module.supportsTradeContext &&
               (widget.communityInviteAvailable?.value ?? true))
             Align(
               alignment: Alignment.centerLeft,
@@ -769,29 +797,4 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
       ),
     );
   }
-
-  Widget presenceLabel(String presence) => Padding(
-    padding: const EdgeInsets.only(top: 3),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 6,
-          height: 6,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: presenceColor(context.tokens.colors, 'presence.$presence'),
-          ),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          t('presence.$presence'),
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            fontSize: 11,
-            color: presenceColor(context.tokens.colors, 'presence.$presence'),
-          ),
-        ),
-      ],
-    ),
-  );
 }

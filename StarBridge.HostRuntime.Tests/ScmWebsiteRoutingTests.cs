@@ -21,7 +21,7 @@ internal static class ScmWebsiteRoutingTests
             domestic ? new("https://flowcld.xyz/") : settings.ApiBaseUri,
             domestic ? new("https://flowcld.xyz/") : settings.ResourceBaseUri,
             source, DateTimeOffset.UnixEpoch);
-        var overseas = ScmOAuthOptions.Create(settings, Route("overseas", false));
+        var overseas = RelayTestOptions.From(settings, Route("overseas", false));
         try
         {
             foreach (var (source, domestic) in new[]
@@ -34,7 +34,7 @@ internal static class ScmWebsiteRoutingTests
             {
                 var route = Route(source, domestic);
                 var host = domestic ? "flowcld.xyz" : "scm.flowcld.com";
-                var options = ScmOAuthOptions.Create(settings, route);
+                var options = RelayTestOptions.From(settings, route);
                 Equal($"https://{host}/oauth/authorize", options.AuthorizeEndpoint.AbsoluteUri);
                 Equal(overseas.AuthorityId, options.AuthorityId);
                 Equal("/oauth/callback", options.CallbackPath);
@@ -45,10 +45,10 @@ internal static class ScmWebsiteRoutingTests
                 Equal($"https://{host}/", HelpSupportBridgeDispatcher.ScmWebsiteRoot.AbsoluteUri);
                 using var blueprint = JsonDocument.Parse("""{"kind":"blueprints","id":42}""");
                 Equal($"https://{host}/search/blueprint?blueprintId=42",
-                    AccountBridgeRuntime.CatalogWebsite(blueprint.RootElement).AbsoluteUri);
+                    StarBridge.HostRuntime.Catalog.CatalogBridgeDispatcher.CatalogWebsite(blueprint.RootElement).AbsoluteUri);
                 using var mission = JsonDocument.Parse("""{"kind":"missions","title":"A & B"}""");
                 Equal($"https://{host}/search/missions?keyword=A%20%26%20B",
-                    AccountBridgeRuntime.CatalogWebsite(mission.RootElement).AbsoluteUri);
+                    StarBridge.HostRuntime.Catalog.CatalogBridgeDispatcher.CatalogWebsite(mission.RootElement).AbsoluteUri);
                 Equal($"https://{host}/message?userId=42", ScmWebsiteRouting.Chat(42).AbsoluteUri);
             }
             var domesticRoute = Route("region-api", true);
@@ -59,16 +59,16 @@ internal static class ScmWebsiteRoutingTests
                     WebBaseUri = new(explicitRoot), HasExplicitWebBaseOverride = true
                 };
                 Equal(explicitRoot + "oauth/authorize",
-                    ScmOAuthOptions.Create(explicitSettings, domesticRoute).AuthorizeEndpoint.AbsoluteUri);
+                    RelayTestOptions.From(explicitSettings, domesticRoute).AuthorizeEndpoint.AbsoluteUri);
             }
             var development = settings with { EnvironmentName = "development", WebBaseUri = new("http://127.0.0.1:3000/") };
             Equal("http://127.0.0.1:3000/oauth/authorize",
-                ScmOAuthOptions.Create(development, domesticRoute).AuthorizeEndpoint.AbsoluteUri);
-            Equal(overseas.AuthorizeEndpoint, ScmOAuthOptions.Create(settings).AuthorizeEndpoint);
+                RelayTestOptions.From(development, domesticRoute).AuthorizeEndpoint.AbsoluteUri);
+            Equal(overseas.AuthorizeEndpoint, RelayTestOptions.From(settings).AuthorizeEndpoint);
             // Account access off (environment-locked) keeps the original page even with a domestic API host.
             var locked = settings with { AccountAccessEnabled = false };
             Equal("https://scm.flowcld.com/oauth/authorize",
-                ScmOAuthOptions.Create(locked, Route("environment-locked", true)).AuthorizeEndpoint.AbsoluteUri);
+                RelayTestOptions.From(locked, Route("environment-locked", true)).AuthorizeEndpoint.AbsoluteUri);
             ScmWebsiteRouting.SetActive(null);
             Equal("https://scm.flowcld.com/", HelpSupportBridgeDispatcher.ScmWebsiteRoot.AbsoluteUri);
         }

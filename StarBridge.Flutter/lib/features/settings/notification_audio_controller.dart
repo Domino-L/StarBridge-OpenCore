@@ -18,6 +18,10 @@ final class AudioPreferences {
   final bool doNotDisturb;
 }
 
+const notificationSoftCue = 'notify.soft';
+const notificationInviteCue = 'notify.invite';
+const notificationMessageCue = 'notify.message';
+
 abstract interface class NotificationAudioPort {
   Future<AudioPreferences> read();
   Future<AudioPreferences> save(
@@ -26,7 +30,9 @@ abstract interface class NotificationAudioPort {
     double volume, {
     bool? doNotDisturb,
   });
-  Future<String> preview();
+
+  /// D396: [cueId] is notify.soft, notify.invite or notify.message.
+  Future<String> preview([String cueId = notificationSoftCue]);
   Future<void> stop();
 }
 
@@ -107,9 +113,9 @@ final class BridgeNotificationAudio implements NotificationAudioPort {
     }),
   );
   @override
-  Future<String> preview() async {
-    final result = await _call('preview', {'cueId': 'notify.soft'});
-    if (result['cueId'] != 'notify.soft' ||
+  Future<String> preview([String cueId = notificationSoftCue]) async {
+    final result = await _call('preview', {'cueId': cueId});
+    if (result['cueId'] != cueId ||
         !const {'played', 'muted'}.contains(result['status'])) {
       throw const AudioFailure('invalidResponse');
     }
@@ -151,11 +157,11 @@ final class NotificationAudioController extends ChangeNotifier {
         );
         status = 'saved';
       });
-  Future<void> preview() async {
+  Future<void> preview([String cueId = notificationSoftCue]) async {
     if (!canPreview) return;
     final epoch = ++_previewEpoch;
     await _run(() async {
-      final result = await port.preview();
+      final result = await port.preview(cueId);
       if (!_disposed && epoch == _previewEpoch) status = result;
     });
   }

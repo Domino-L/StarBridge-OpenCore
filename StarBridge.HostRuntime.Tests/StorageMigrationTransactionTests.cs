@@ -6,11 +6,12 @@ internal static class StorageMigrationTransactionTests
 {
     internal static Task Verify()
     {
-        foreach (var mode in new[] { "normal", "bootstrap", "copied", "copying", "changed-copy", "changed-source", "pointer-switched", "unrelated-pointer" })
+        StorageMigrationReviewTests.CopyRuleRecovery();
+        foreach (var mode in new[] { "normal", "bootstrap", "bootstrap-copied", "copied", "copying", "changed-copy", "changed-source", "pointer-switched", "unrelated-pointer" })
         {
             var fixture = Path.Combine(Path.GetTempPath(), "starbridge-migration-transaction-" + Guid.NewGuid().ToString("N"));
             var bootstrap = Path.Combine(fixture, "bootstrap");
-            var source = mode == "bootstrap" ? bootstrap : Path.Combine(fixture, "source");
+            var source = mode is "bootstrap" or "bootstrap-copied" ? bootstrap : Path.Combine(fixture, "source");
             var destination = Path.Combine(fixture, "中文目标");
             Directory.CreateDirectory(bootstrap); Directory.CreateDirectory(source);
             try
@@ -20,6 +21,11 @@ internal static class StorageMigrationTransactionTests
                 {
                     File.WriteAllText(Path.Combine(source, StorageMigrationPlanFile.Name), "do not migrate");
                     File.WriteAllText(Path.Combine(source, StorageMigrationPlanFile.ResultName), "do not migrate");
+                    foreach (var cache in new[] { "MenuBrowser", "HangarReader" })
+                    {
+                        Directory.CreateDirectory(Path.Combine(bootstrap, cache));
+                        File.WriteAllText(Path.Combine(bootstrap, cache, "cache.bin"), "retained cache");
+                    }
                 }
                 if (source != bootstrap) File.WriteAllText(Path.Combine(bootstrap, StorageRootLocator.FileName), source, new UTF8Encoding(true));
                 if (StorageRootLocator.Read(bootstrap) != source) throw new Exception("Locator BOM compatibility failed.");
@@ -27,6 +33,9 @@ internal static class StorageMigrationTransactionTests
                 if (mode is "normal" or "bootstrap")
                 {
                     transaction.Apply(destination);
+                    using var written = JsonDocument.Parse(File.ReadAllText(Path.Combine(bootstrap, StorageMigrationTransaction.JournalName)));
+                    if (written.RootElement.GetProperty("copyRules").GetInt32() != 2)
+                        throw new Exception("New journal did not record copy rules 2.");
                     if (File.Exists(Path.Combine(destination, StorageMigrationTransaction.JournalName)) ||
                         File.Exists(Path.Combine(destination, StorageActivityLease.FileName)) ||
                         File.Exists(Path.Combine(destination, StorageMigrationTransaction.LeaseName)) ||
@@ -35,9 +44,10 @@ internal static class StorageMigrationTransactionTests
                 }
                 else
                 {
-                    VerifiedStorageCopy.Copy(source, destination);
+                    VerifiedStorageCopy.Copy(source, destination,
+                        source == bootstrap ? relative => !StorageMigrationFiles.IsBootstrapOwned(relative) : null);
                     File.WriteAllText(Path.Combine(bootstrap, StorageMigrationTransaction.JournalName), JsonSerializer.Serialize(new {
-                        schemaVersion = 1, source, destination, phase = mode == "copying" ? "copying" : "copied" }));
+                        schemaVersion = 1, copyRules = 2, source, destination, phase = mode == "copying" ? "copying" : "copied" }));
                     if (mode == "changed-copy") File.WriteAllText(Path.Combine(destination, "data.json"), "changed");
                     if (mode == "changed-source") File.WriteAllText(Path.Combine(source, "data.json"), "changed");
                     if (mode == "pointer-switched") File.WriteAllText(Path.Combine(bootstrap, StorageRootLocator.FileName), destination);
@@ -49,8 +59,17 @@ internal static class StorageMigrationTransactionTests
                         if (StorageRootLocator.Read(bootstrap) != (mode == "unrelated-pointer" ? fixture : source)) throw new Exception("Failure switched locator.");
                         continue;
                     }
+                    if (source == bootstrap)
+                        foreach (var cache in new[] { "MenuBrowser", "HangarReader" })
+                            File.WriteAllText(Path.Combine(bootstrap, cache, "cache.bin"), "retained cache updated");
                     if (transaction.Recover() != "committed") throw new Exception("Interrupted migration did not recover.");
                 }
+                if (source == bootstrap)
+                    foreach (var cache in new[] { "MenuBrowser", "HangarReader" })
+                    {
+                        if (!File.ReadAllText(Path.Combine(bootstrap, cache, "cache.bin")).StartsWith("retained cache", StringComparison.Ordinal) ||
+                            Directory.Exists(Path.Combine(destination, cache))) throw new Exception("Bootstrap cache migrated.");
+                    }
                 if (StorageRootLocator.Read(bootstrap) != destination ||
                     File.ReadAllText(Path.Combine(source, "data.json")) != "original" ||
                     File.ReadAllText(Path.Combine(destination, "data.json")) != "original") throw new Exception("Migration lost source or destination.");

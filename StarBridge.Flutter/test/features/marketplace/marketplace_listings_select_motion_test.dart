@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_listings_controller.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_listings_page.dart';
@@ -25,6 +26,9 @@ const _b = 'TS-35 婆娑罗（3.5倍光学）';
 Finder _row(Object id) =>
     find.byKey(ValueKey<(String, Object?)>(('market-listing-select', id)));
 final _all = find.byKey(const Key('market-listings-select-all'));
+// Preserve the keyed native face for geometry; the tile owns pointer input.
+Finder _tile(Finder control) =>
+    find.ancestor(of: control, matching: find.byType(StarBridgeCheckboxTile));
 
 Future<MarketplaceListingsController> _page(
   WidgetTester tester,
@@ -72,8 +76,13 @@ void main() {
     final c = await _page(tester, InteractionSuite.standard);
     try {
       expect(tester.getRect(_row(_a)), const Rect.fromLTRB(14, 152, 62, 200));
-      await tester.tap(_row(_a), warnIfMissed: false);
+      expect(_tile(_row(_a)).hitTestable(), findsOneWidget);
+      await tester.tap(_tile(_row(_a)));
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<StarBridgeCheckboxTile>(_tile(_row(_a))).value,
+        isTrue,
+      );
       expect(tester.getRect(_all), const Rect.fromLTRB(9, 121, 41, 153));
       expect(tester.takeException(), isNull);
     } finally {
@@ -90,7 +99,7 @@ void main() {
         final c = await _page(tester, suite);
         try {
           expect(_checked(_box(tester, _a)), CheckedState.isFalse);
-          await tester.tap(_row(_a), warnIfMissed: false);
+          await tester.tap(_tile(_row(_a)));
           await tester.pumpAndSettle();
           expect(_checked(_box(tester, _a)), CheckedState.isTrue);
           // Pointer focused the checkbox; Space toggles it back.
@@ -125,7 +134,7 @@ void main() {
           expect(_mixed(_box(tester, '全选')), isFalse);
           expect(_checked(_box(tester, '全选')), CheckedState.isTrue);
           expect(_checked(_box(tester, _b)), CheckedState.isTrue);
-          await tester.tap(_all, warnIfMissed: false);
+          await tester.tap(_tile(_all));
           await tester.pumpAndSettle();
           expect(_all, findsNothing, reason: 'Clearing hides the batch bar.');
           expect(_checked(_box(tester, _a)), CheckedState.isFalse);
@@ -147,7 +156,7 @@ void main() {
         c.pending = true;
         c.notifyListeners();
         await tester.pump();
-        await tester.tap(_row(_a), warnIfMissed: false);
+        await tester.tap(_tile(_row(_a)), warnIfMissed: false);
         await tester.pump();
         final node = _box(tester, _a);
         expect(_checked(node), CheckedState.isFalse);

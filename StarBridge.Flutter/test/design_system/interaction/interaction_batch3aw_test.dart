@@ -18,6 +18,7 @@ import 'interaction_batch3at_test.dart' as profile;
 import 'interaction_batch3aa_test.dart' show select;
 
 import 'interaction_batch3ae_test.dart' show mount;
+import 'snack_bar_test_support.dart' show snackBarSurface;
 import 'interaction_batch3ac_test.dart' show LiveState;
 import '../../features/friends/social_layout_test.dart' show loadFonts;
 import '../../features/communities/community_image_test_support.dart'
@@ -524,7 +525,9 @@ void main() {
         await frame(t);
         await t.pump(const Duration(milliseconds: 500));
         if (close == 'swipe') {
-          await t.drag(find.byType(SnackBar), const Offset(0, 150));
+          // Style C: only the painted readout takes gestures; the slot
+          // around it lets pointers through, so drag the readout itself.
+          await t.drag(snackBarSurface.first, const Offset(0, 150));
         } else {
           ScaffoldMessenger.of(state.caller).clearSnackBars();
         }

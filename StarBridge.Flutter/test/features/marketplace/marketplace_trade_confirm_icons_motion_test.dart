@@ -46,6 +46,40 @@ Widget surface(
 );
 
 void main() {
+  testWidgets(
+    'trade confirmation explains invalid shipping fee and account change',
+    (tester) async {
+      size(tester, const Size(900, 900));
+      final c = MarketplaceController(TradesPort());
+      final trigger = FocusNode();
+      try {
+        await tester.pumpWidget(surface(c, InteractionSuite.standard, trigger));
+        await tester.pumpAndSettle();
+        trigger.requestFocus();
+        await tester.pump();
+        await tester.tap(find.text('打开确认'));
+        await tester.pumpAndSettle();
+
+        final fee = find.byType(TextField);
+        await tester.enterText(fee, '-1');
+        await tester.pumpAndSettle();
+        expect(
+          find.text('请输入 0 至 1,000,000,000,000,000 UEC 的运费。'),
+          findsOneWidget,
+        );
+
+        await tester.enterText(fee, '0');
+        c.contextChanged();
+        await tester.pumpAndSettle();
+        expect(find.text('账号已切换，请重新打开交易确认。'), findsOneWidget);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        c.dispose();
+        trigger.dispose();
+      }
+    },
+  );
+
   for (final suite in InteractionSuite.values) {
     testWidgets(
       'trade confirm ${suite.name} icons preserve compact targets limits and input',
@@ -67,20 +101,24 @@ void main() {
             findsNWidgets(3),
             reason: 'Trade confirmation icons must participate in the selected interaction suite.',
           );
-          final locationShift = Offset(0, -tester.getSize(find.byKey(const Key('market-confirm-location-row'))).height / 2);
+          // Hall 3A reserves a 50px feedback row (10px padding + 40px text).
+          // These controls above it move up exactly 25px in every suite, in
+          // addition to the existing location / m99 quantity row offsets.
+          expect(
+            tester.getSize(target('disabled-reason')).height,
+            50,
+          );
           expect(
             tester.getRect(target('quantity-add')),
-            const Rect.fromLTRB(619, 271.5, 659, 309.5).shift(locationShift),
+            const Rect.fromLTRB(619, 217.5, 659, 255.5),
           );
           expect(
             tester.getRect(target('quantity-remove')),
-            const Rect.fromLTRB(543, 271.5, 583, 309.5).shift(locationShift),
+            const Rect.fromLTRB(543, 217.5, 583, 255.5),
           );
-          // m99 C/D: the quantity row adds one line to the centred dialog, so
-          // the header moves up 12.5; the quantity stepper column does not.
           expect(
             tester.getRect(target('close')),
-            const Rect.fromLTRB(612, 204.5, 660, 252.5).shift(locationShift).shift(const Offset(0, -12.5)),
+            const Rect.fromLTRB(612, 138, 660, 186),
           );
           expect(
             tester

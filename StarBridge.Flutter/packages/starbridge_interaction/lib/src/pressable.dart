@@ -918,12 +918,12 @@ class _EdgePainter extends CustomPainter {
               length: 12,
             );
           } else if (w.kind == PressableKind.menuItem) {
+            // Leading bar only: the trailing one read as a stray right border
+            // on dropdowns (12-03 feedback 6).
             if (h > 0) {
-              final paint = Paint()..color = p.edge(h);
-              canvas.drawRect(Rect.fromLTWH(0, 0, 2, size.height), paint);
               canvas.drawRect(
-                Rect.fromLTWH(size.width - 2, 0, 2, size.height),
-                paint,
+                Rect.fromLTWH(0, 0, 2, size.height),
+                Paint()..color = p.edge(h),
               );
             }
           } else {

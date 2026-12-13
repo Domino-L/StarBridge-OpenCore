@@ -25,8 +25,28 @@ internal sealed partial class OverlayCommunitySource
     private string? _fleetReference;
     private bool _fleetNotMember;
 
-    private bool WantsFleet => _choice.Mode == "fleet" || _choice.Mode == "auto" && _pageFleet;
-    internal bool IsFleetSelected { get { lock (_sync) { CheckScope(); return WantsFleet; } } }
+    private bool WantsFleet => _choice.Mode == "fleet";
+    internal bool IsFleetSelected
+    {
+        get { lock (_sync) { CheckScope(); return WantsFleet || ResolveAutomatic()?.Mode == OverlaySourceMode.Fleet; } }
+    }
+
+    private bool CanRequestAutomaticFleet(BridgeAccountContext owner, long generation)
+    {
+        if (_fleetSource is not { } fleet) return false;
+        lock (fleet._sync)
+            return !fleet._disposed && fleet._owner() == (owner, generation) &&
+                (fleet._scope != (owner, generation) || !fleet._fleetNotMember ||
+                 fleet._catalogAt == default || fleet._now() - fleet._catalogAt >= CatalogLifetime);
+    }
+
+    private bool FleetReadUnavailable(BridgeAccountContext owner, long generation)
+    {
+        if (_fleetSource is not { } fleet) return true;
+        lock (fleet._sync)
+            return fleet._scope == (owner, generation) &&
+                (fleet._transientFailures > 0 || fleet._catalogAt == default && fleet._authorityRejectionVersion > 0);
+    }
 
     private sealed class FleetReader(IOverlayFleetReader reader) : IOverlayCommunityReader, IOverlayCommunityChangeReader
     {

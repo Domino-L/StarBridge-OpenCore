@@ -350,6 +350,7 @@ class _GameIdentityVerificationPanelState
         inputFormatters: [LengthLimitingTextInputFormatter(64)],
         decoration: InputDecoration(labelText: _text('handle')),
         onSubmitted: (_) => unawaited(_requestCode()),
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     ),
     _help(
@@ -380,6 +381,7 @@ class _GameIdentityVerificationPanelState
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
                 ),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ),
             StarBridgeActionButton(
@@ -445,6 +447,7 @@ class _GameIdentityVerificationPanelState
             hintText: _text('contactHint'),
           ),
           onSubmitted: (_) => unawaited(_submit()),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
       ),
       _help(_text('contactHelp')),

@@ -115,9 +115,13 @@ class HelpSupportAction extends StatelessWidget {
     ];
     return ConstrainedBox(
       constraints: BoxConstraints(
+        // Compact density can push both bases below zero; constraints must stay non-negative.
         minWidth: math.max(
-          style.minimumSize!.resolve(states)!.width + adjustment.dx,
-          target + adjustment.dx,
+          0.0,
+          math.max(
+            style.minimumSize!.resolve(states)!.width + adjustment.dx,
+            target + adjustment.dx,
+          ),
         ),
       ),
       child: StarBridgeActionButton(
@@ -125,8 +129,11 @@ class HelpSupportAction extends StatelessWidget {
         controlKey: controlKey,
         nativeStyle: style,
         minHeight: math.max(
-          style.minimumSize!.resolve(states)!.height + adjustment.dy,
-          target + adjustment.dy,
+          0.0,
+          math.max(
+            style.minimumSize!.resolve(states)!.height + adjustment.dy,
+            target + adjustment.dy,
+          ),
         ),
         onActivate: onActivate,
         child: leading == null

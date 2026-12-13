@@ -14,27 +14,28 @@ class AchievementArt extends StatelessWidget {
     required this.definition,
     required this.earned,
     required this.size,
-    this.rank,
+    this.cornerRadius = 6,
     super.key,
   });
 
-  /// Earned state and confirmed rank both come from the presentation.
+  /// Uses the presentation’s confirmed earned state.
   factory AchievementArt.of(
     AchievementPresentation p, {
     required double size,
+    double cornerRadius = 6,
     Key? key,
   }) => AchievementArt(
     definition: p.definition,
     earned: p.earned,
-    rank: p.rank,
     size: size,
+    cornerRadius: cornerRadius,
     key: key,
   );
 
   final AchievementDefinition definition;
   final bool earned;
   final double size;
-  final int? rank;
+  final double cornerRadius;
   static const _fallback = Center(
     child: StarBridgeIcon(
       StarBridgeIconSemantic.achievement,
@@ -63,7 +64,7 @@ class AchievementArt extends StatelessWidget {
     return SizedBox.square(
       dimension: size,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(cornerRadius),
         child: ColoredBox(
           color: AchievementArtPalette.background,
           child: scmArt != null
@@ -97,7 +98,6 @@ class AchievementArt extends StatelessWidget {
                       ? definition.hiddenLockedAsset!
                       : definition.artAsset(
                           earned: earned,
-                          rank: rank,
                           logicalSize: size,
                           devicePixelRatio: MediaQuery.devicePixelRatioOf(
                             context,

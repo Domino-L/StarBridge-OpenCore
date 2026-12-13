@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:starbridge_flutter/app/localization/achievement_scm_names.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_presentation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,9 @@ import 'package:starbridge_flutter/features/achievements/achievement_catalog.dar
 import 'package:starbridge_flutter/features/achievements/achievement_collection_controller.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_sources.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_points.dart';
+import 'package:starbridge_flutter/features/achievements/scm_achievement_key.dart'
+    show scmAchievementKey;
 import 'package:starbridge_flutter/features/achievements/scm_achievement_wire.dart';
 import 'package:starbridge_flutter/features/achievements/scm_holiday_art.dart';
 
@@ -56,6 +60,79 @@ Future<AchievementCollection> read({
 );
 
 void main() {
+  test(
+    'SCM name and condition lookup use the grouped key and source hashes',
+    () {
+      final source = scmDisplayTitle(' 🎄× 星际圣诞 ·\t')!;
+      final key = scmAchievementKey('HOLIDAY', source);
+      expect(
+        scmAchievementName(key, source, 'en-US'),
+        'Interstellar Christmas',
+      );
+      expect(scmAchievementName(key, source, 'zh-TW'), '星際聖誕');
+      expect(scmAchievementName(key, source, 'zh-CN'), source);
+      expect(
+        scmAchievementName(scmAchievementKey('NORMAL', source), source, 'en'),
+        source,
+      );
+      // Punctuation variants share the key, the HK points and the translation.
+      for (final punctuated in ['星际圣诞！', '星际圣诞!', '星际圣诞﹗']) {
+        expect(
+          scmAchievementName(
+            scmAchievementKey('HOLIDAY', punctuated),
+            punctuated,
+            'en',
+          ),
+          'Interstellar Christmas',
+          reason: punctuated,
+        );
+      }
+      expect(
+        scmAchievementName(
+          scmAchievementKey('HOLIDAY', '星际圣诞节'),
+          '星际圣诞节',
+          'en',
+        ),
+        '星际圣诞节',
+      );
+      expect(
+        scmAchievementCondition(key, scmDisplayText('于圣诞节登录网站'), 'en'),
+        'Log in on Christmas Day',
+      );
+      expect(
+        scmAchievementCondition(key, scmDisplayText('于圣诞节登录网站。'), 'en'),
+        '于圣诞节登录。',
+      );
+    },
+  );
+
+  test(
+    'SCM wire keeps display titles and resolves gold and limited steel',
+    () async {
+      final result = await read(
+        first: {
+          ...page(0, total: 2),
+          'items': [
+            {...row(1), 'type': 'HOLIDAY', 'title': ' ×星际圣诞！× '},
+            {...row(2), 'type': 'HOLIDAY', 'title': '春节欢庆!'},
+          ],
+        },
+      );
+      final holiday = result.catalog[0];
+      final limited = result.catalog[1];
+      expect(holiday.serverName, '星际圣诞！');
+      expect(holiday.scmKey?.title, '星际圣诞');
+      expect(achievementQuality(holiday), AchievementQuality.gold);
+      expect(limited.serverName, '春节欢庆!');
+      expect(limited.scmKey?.title, '春节欢庆');
+      expect(achievementQuality(limited), AchievementQuality.steel);
+      expect(
+        scmAchievementName(limited.scmKey, limited.serverName!, 'en'),
+        'Spring Festival Cheer',
+      );
+    },
+  );
+
   test(
     'SCM Title is display name and description is not repeated title',
     () async {
@@ -207,7 +284,7 @@ void main() {
       expect(result.catalog.last.id, 'scm-129');
       expect(result.catalog.first.serverName, 'A title');
       expect(result.catalog.first.rarity, AchievementRarity.epic);
-      expect(result.catalog.first.isSeries, isFalse);
+      expect(result.catalog.first.seriesId, isNull);
       expect(result.isEarned('scm-1'), isTrue);
       expect(result.dateFor('scm-1'), isNull);
       expect(result.progressFor('scm-1'), 1.25);

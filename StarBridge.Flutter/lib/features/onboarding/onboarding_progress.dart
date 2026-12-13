@@ -35,9 +35,7 @@ String onboardingStepStatus(
   if (!done) return '';
   final f = view.facts;
   return switch (step) {
-    OnboardingStep.mode => copy.text(
-      view.mode == OnboardingMode.online ? 'progress.online' : 'progress.local',
-    ),
+    OnboardingStep.mode => '',
     OnboardingStep.log => f.version ?? copy.text('progress.done'),
     OnboardingStep.identity => f.handle ?? copy.text('progress.done'),
     OnboardingStep.verify => verifyStatus ?? copy.text('progress.done'),
@@ -50,23 +48,32 @@ class OnboardingProgress extends StatelessWidget {
     required this.kind,
     required this.view,
     required this.copy,
-    required this.steps,
+    required List<OnboardingStep> steps,
     this.verifyStatus,
     super.key,
-  });
+  }) : _requestedSteps = steps;
   final OnboardingProgressKind kind;
   final OnboardingView view;
   final OnboardingCopy copy;
-  final List<OnboardingStep> steps;
+  final List<OnboardingStep> _requestedSteps;
+  List<OnboardingStep> get steps =>
+      _requestedSteps.where((step) => step != OnboardingStep.mode).toList();
   final String? verifyStatus;
 
-  int get _current => view.completed ? steps.length : steps.indexOf(view.step);
+  int get _current {
+    if (view.completed) return steps.length;
+    // Stages follow checkpoint order. A hidden or omitted checkpoint maps to
+    // the next visible stage, or the end when no following stage remains.
+    final index = steps.indexWhere((step) => step.index >= view.step.index);
+    return index < 0 ? steps.length : index;
+  }
 
   Widget _node(BuildContext context, int index) {
     final t = context.tokens;
     final done = index < _current;
     final now = index == _current;
     return Container(
+      key: ValueKey('onboarding-stage-${steps[index].name}'),
       width: 22,
       height: 22,
       alignment: Alignment.center,
@@ -246,6 +253,7 @@ class OnboardingProgress extends StatelessWidget {
                   if (i > 0) const SizedBox(width: 4),
                   Expanded(
                     child: Container(
+                      key: ValueKey('onboarding-stage-${steps[i].name}'),
                       height: 4,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(2),
@@ -262,7 +270,7 @@ class OnboardingProgress extends StatelessWidget {
             ),
             SizedBox(height: t.space.xs),
             Text(
-              view.completed
+              _current >= steps.length
                   ? copy
                         .text('progress.allDone')
                         .replaceAll('{total}', '${steps.length}')
@@ -270,7 +278,7 @@ class OnboardingProgress extends StatelessWidget {
                         .text('progress.where')
                         .replaceAll('{n}', '${_current + 1}')
                         .replaceAll('{total}', '${steps.length}')
-                        .replaceAll('{name}', copy.step(view.step)),
+                        .replaceAll('{name}', copy.step(steps[_current])),
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: t.colors.textSecondary),
             ),

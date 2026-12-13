@@ -10,13 +10,16 @@ internal interface IMarketplaceTraderProfileTargets
 {
     Task<Func<JsonElement, string?>?> PrepareMarketTraderReferencesAsync(
         BridgeAccountContext context, long generation, CancellationToken token);
+    Task<object> ReadMarketplaceReviewsAsync(
+        BridgeAccountContext context, long generation, JsonElement payload, CancellationToken token);
 }
 
 internal sealed partial class ScmAccountBridgeHost : IMarketplaceTraderProfileTargets
 {
     private const int MarketTraderCapacity = 4096;
     private readonly object _marketTraderGate = new();
-    private sealed record MarketTraderTarget(long Id, string Row, string Scope, DateTimeOffset Expires);
+    private sealed record MarketTraderTarget(long Id, string Row, string Scope, DateTimeOffset Expires,
+        CoreSpaceDisclosure? Disclosure);
     private readonly Dictionary<string, MarketTraderTarget> _marketTraderTargets = new(StringComparer.Ordinal);
     private readonly Dictionary<(long Id, string Row, string Scope), string> _marketTraderReferences = new();
     private sealed class MarketTraderViewerLookup(string scope)
@@ -27,8 +30,57 @@ internal sealed partial class ScmAccountBridgeHost : IMarketplaceTraderProfileTa
     }
     private MarketTraderViewerLookup? _marketTraderViewer;
     internal Func<DateTimeOffset> MarketTraderClock { get; init; } = () => DateTimeOffset.UtcNow;
+    // Profile links are optional: bound the wait for the viewer lookup.
+    internal TimeSpan ReviewReferenceBudget { get; init; } = TimeSpan.FromSeconds(3);
 
     public async Task<Func<JsonElement, string?>?> PrepareMarketTraderReferencesAsync(
+        BridgeAccountContext context, long generation, CancellationToken token)
+    {
+        var register = await PrepareMarketTraderReferenceRegistryAsync(context, generation, token);
+        if (register is null) return null;
+        return row =>
+        {
+            var member = ScmMarketplaceReader.At(row, "creatorId").TryGetInt64Safe() ?? 0;
+            var number = ScmMarketplaceReader.At(row, "orderNumber");
+            return register(member, number.ValueKind == JsonValueKind.String ? number.GetString()! : "");
+        };
+    }
+
+    async Task<object> IMarketplaceTraderProfileTargets.ReadMarketplaceReviewsAsync(
+        BridgeAccountContext context, long generation, JsonElement payload, CancellationToken token)
+    {
+        RequireAccountProfileReadOwner(context, generation);
+        var session = RequireSession(context);
+        bool Current() => !_disposed && Generation == generation && CurrentContext == context && !_localModeSessionLoopsStopped;
+        var result = await _oauth.MarketplaceRecordsAsync(session, payload, Current, token,
+            () => PrepareOptionalMarketTraderReferencesAsync(context, generation, token));
+        lock (_realtimeGate)
+        {
+            token.ThrowIfCancellationRequested();
+            RequireAccountProfileReadOwner(context, generation);
+            CommitSharingSession(new(session), new(result.ActiveSession));
+        }
+        return new { schemaVersion = 1, data = result.Data };
+    }
+
+    private async Task<Func<long, string?>?> PrepareOptionalMarketTraderReferencesAsync(
+        BridgeAccountContext context, long generation, CancellationToken token)
+    {
+        try
+        {
+            var preparing = PrepareMarketTraderReferenceRegistryAsync(context, generation, token);
+            _ = preparing.ContinueWith(done => { _ = done.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            var register = await preparing.WaitAsync(ReviewReferenceBudget, token);
+            return register is null ? null : id => register(id, "");
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private async Task<Func<long, string, string?>?> PrepareMarketTraderReferenceRegistryAsync(
         BridgeAccountContext context, long generation, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -67,7 +119,7 @@ internal sealed partial class ScmAccountBridgeHost : IMarketplaceTraderProfileTa
             token.ThrowIfCancellationRequested();
             if (viewer == 0 || !MarketTraderOwnerCurrent(context, generation)) return null;
         }
-        return row => RegisterMarketTrader(row, viewer, scope, context, generation);
+        return (member, order) => RegisterMarketTrader(member, order, viewer, scope, context, generation);
     }
 
     private async Task CompleteMarketTraderViewerAsync(MarketTraderViewerLookup lookup,
@@ -110,13 +162,10 @@ internal sealed partial class ScmAccountBridgeHost : IMarketplaceTraderProfileTa
         !_disposed && generation == Generation && context == CurrentContext &&
         !_reauthorizationRequired && !_credentialTemporarilyUnavailable && !_localModeSessionLoopsStopped;
 
-    private string? RegisterMarketTrader(JsonElement row, long viewer, string scope,
-        BridgeAccountContext context, long generation)
+    private string? RegisterMarketTrader(long id, string order, long viewer, string scope,
+        BridgeAccountContext context, long generation, CoreSpaceDisclosure? disclosure = null)
     {
-        var id = ScmMarketplaceReader.At(row, "creatorId").TryGetInt64Safe();
-        if (id is not > 0 || id == viewer) return null;
-        var orderValue = ScmMarketplaceReader.At(row, "orderNumber");
-        var order = orderValue.ValueKind == JsonValueKind.String ? orderValue.GetString()! : "";
+        if (id <= 0 || id == viewer) return null;
         lock (_realtimeGate)
         {
             if (!MarketTraderOwnerCurrent(context, generation)) return null;
@@ -125,7 +174,12 @@ internal sealed partial class ScmAccountBridgeHost : IMarketplaceTraderProfileTa
                 var now = MarketTraderClock();
                 foreach (var stale in _marketTraderTargets.Where(p => p.Value.Scope != scope || p.Value.Expires <= now)
                              .Select(p => p.Key).ToArray()) RemoveMarketTrader(stale);
-                var key = (id.Value, order, scope);
+                var key = (id, order, scope);
+                if (disclosure is not null && _marketTraderReferences.TryGetValue(key, out var existing))
+                {
+                    if (_marketTraderTargets[existing].Disclosure == disclosure) return existing;
+                    RemoveMarketTrader(existing);
+                }
                 if (!_marketTraderReferences.TryGetValue(key, out var reference))
                 {
                     if (_marketTraderTargets.Count >= MarketTraderCapacity)
@@ -133,7 +187,7 @@ internal sealed partial class ScmAccountBridgeHost : IMarketplaceTraderProfileTa
                     reference = Guid.NewGuid().ToString("N");
                     _marketTraderReferences[key] = reference;
                 }
-                _marketTraderTargets[reference] = new(id.Value, order, scope, now.AddMinutes(30));
+                _marketTraderTargets[reference] = new(id, order, scope, now + CoreSpaceDisclosureLifetime, disclosure);
                 return reference;
             }
         }
@@ -145,13 +199,27 @@ internal sealed partial class ScmAccountBridgeHost : IMarketplaceTraderProfileTa
             _marketTraderReferences.Remove((target.Id, target.Row, target.Scope));
     }
 
-    private string ResolveMarketTrader(string reference, string scope)
+    private async Task<string> ResolveMarketTraderAsync(string reference, string scope,
+        BridgeAccountContext context, long generation, CancellationToken token)
+    {
+        var target = GetMarketTrader(reference, scope);
+        if (target.Disclosure is { } disclosure)
+        {
+            if (!CoreSpaceProfileScope(RequireSession(context)) ||
+                !await IsCoreSpaceDisclosureCurrentAsync(disclosure, context, generation, token).ConfigureAwait(false) ||
+                GetMarketTrader(reference, scope) != target)
+                throw new AccountBridgeHostException("users.targetChanged");
+        }
+        return target.Id.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private MarketTraderTarget GetMarketTrader(string reference, string scope)
     {
         lock (_marketTraderGate)
         {
             if (!_marketTraderTargets.TryGetValue(reference, out var target) || target.Scope != scope ||
                 target.Expires <= MarketTraderClock()) throw new AccountBridgeHostException("users.targetChanged");
-            return target.Id.ToString(CultureInfo.InvariantCulture);
+            return target;
         }
     }
 }

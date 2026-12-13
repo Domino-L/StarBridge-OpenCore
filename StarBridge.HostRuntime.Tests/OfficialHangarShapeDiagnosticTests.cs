@@ -13,7 +13,7 @@ internal static class OfficialHangarShapeDiagnosticTests
     private static readonly string Edit = new('a', 32), Scope = new('b', 32), Ship = new('c', 32), Other = new('d', 32);
     private static JsonObject Draft() => JsonSerializer.SerializeToNode(new {
         schemaVersion = 1, editRef = Edit, sourceRef = D.Source, state = "available", strategy = "notShared",
-        inventoryState = "complete", canGrant = true, canPublish = true, canReduce = true, selectionKnown = true,
+        inventoryState = "complete", serverInventory = "notApplicable", canGrant = true, canPublish = true, canReduce = true, selectionKnown = true,
         selectedCount = 0, maximumSelected = 10000, selectedRefs = Array.Empty<string>(),
         scopes = new[] { new { scopeRef = Scope, name = ScopeName, isCurrent = true } }, scopeRef = Scope,
         page = new { schemaVersion = 1, editRef = Edit, offset = 0, totalOptions = 1, next = (int?)null,
@@ -45,6 +45,9 @@ internal static class OfficialHangarShapeDiagnosticTests
     private static IEnumerable<(string Code, Action<JsonObject> Change)> Mutations()
     {
         yield return ("ok", _ => { });
+        yield return ("ok", d => d.Remove("serverInventory"));
+        yield return ("ok", d => d["serverInventory"] = "notSynced");
+        yield return ("server-inventory-invalid", d => d["serverInventory"] = D.Name);
         yield return ("ok", Images);
         yield return ("ok", FullPage);
         yield return ("ok", d => Page(d).Remove("next"));
@@ -210,6 +213,7 @@ internal static class OfficialHangarShapeDiagnosticTests
                 : client.ReadOfficialHangarSharingAsync(D.Token, D.Open, D.Reference, () => { }, () => local, default);
             var raw = await Read();
             var result = BridgeEnvelope.Response(BridgeEnvelope.Request("officialFleet.readHangarSharing", "fixture", 1), raw).Payload;
+            D.Check(result.GetProperty("serverInventory").GetString() == "notApplicable", "non-publishing drafts carry only the sync status");
             D.Check(result.GetProperty("page").GetProperty("options")[0].GetProperty("name").GetString() == (blank ? "" : D.Name), "Real projection is unchanged, including invalid names");
             var code = images ? blank ? "blank-name" : "ok" : "draft-fields-invalid";
             D.Check(images || !result.TryGetProperty("imageFeatures", out _) && result.TryGetProperty("imageCount", out _), "Probe matches the actual Bridge null-omitting conversion");

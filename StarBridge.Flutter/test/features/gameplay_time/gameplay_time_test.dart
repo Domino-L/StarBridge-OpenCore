@@ -237,6 +237,26 @@ Widget app(Widget child, {Locale locale = const Locale('zh', 'CN')}) =>
     );
 
 void main() {
+  testWidgets('owner pending uses connection status even with declined consent', (
+    tester,
+  ) async {
+    final h = Harness(consent: 'declined')..error = 'gameplay.ownerPending';
+    await tester.pumpWidget(app(GameplayTimePanel(controller: h.controller)));
+    await tester.pump();
+    final strings = AppStrings.of(tester.element(find.byType(GameplayTimePanel)));
+    expect(h.controller.value.error, 'gameplay.ownerPending');
+    expect(find.text(strings.text('gameplay.ownerPending')), findsOneWidget);
+    for (final key in ['readError', 'error', 'stopError']) {
+      expect(find.text(strings.text('gameplay.$key')), findsNothing);
+    }
+    h.error = null;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(h.controller.value.error, isNull);
+    expect(find.text(strings.text('gameplay.ownerPending')), findsNothing);
+    await h.close(tester);
+  });
+
   testWidgets('reset dialog states account-wide consequence and cancellation', (
     tester,
   ) async {
@@ -649,7 +669,7 @@ void main() {
                 child: GeneralSettingsPage(
                   preferences: InMemoryAppPreferences(),
                   gameplayTime: h.controller,
-                  openUsageMode: wired ? (_) async => opened++ : null,
+                  openAccountAndIdentity: wired ? (_) async => opened++ : null,
                 ),
               ),
               locale: locale,

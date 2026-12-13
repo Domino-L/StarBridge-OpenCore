@@ -23,9 +23,13 @@ internal static class OfficialFleetShipsReadFailureTests
             var targets = (IDictionary)typeof(ScmAccountBridgeHost)
                 .GetField("_fleetProfileTargets", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(fixture.Host)!;
             var targetType = typeof(ScmAccountBridgeHost).GetNestedType("FleetProfileTarget", BindingFlags.NonPublic)!;
+            // 0.7.4 #67/#68: a former profile target must belong to the current navigation epoch.
+            var epoch = (long)typeof(ScmAccountBridgeHost).GetField("_fleetNavigationEpoch",
+                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(fixture.Host)!;
             targets.Add("former-target", Activator.CreateInstance(targetType,
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null,
-                [fixture.Owner, fixture.Host.Generation, OfficialFleetDiagnosticFixture.Source, 43L, "fixture-member"], null));
+                [fixture.Owner, fixture.Host.Generation, OfficialFleetDiagnosticFixture.Source,
+                    new StarBridge.HostRuntime.OfficialFleet.OfficialFleetMemberIdentity(43L, "visible", "fixture-member"), epoch], null));
             Check(targets.Count == 1, "test establishes a former profile target");
             handler.Mode = mode;
             if (mode == "descriptor") fixture.Set("_fleetPublicSource", null);

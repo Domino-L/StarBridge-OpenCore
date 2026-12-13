@@ -1,3 +1,4 @@
+using StarBridge.Core.Locations;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -19,6 +20,7 @@ internal sealed class GameLogLocationNameIndex
     private readonly Dictionary<string, string> _canonicalCodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _compatibilityNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string?> _parents = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _entryCodes = new(StringComparer.OrdinalIgnoreCase);
     private Regex _instanceSuffix = new(@"\s*\[\d+\]\s*$", RegexOptions.CultureInvariant, PatternTimeout);
     private string _optionalPrefix = "LOC_";
 
@@ -39,7 +41,48 @@ internal sealed class GameLogLocationNameIndex
             foreach (var entry in catalog._parents) index._parents[entry.Key] = entry.Value;
             foreach (var entry in catalog._canonicalCodes) index._canonicalCodes[entry.Key] = entry.Value;
         }
+        index.AddSupplement(LocationAliasSupplement.Entries);
         return index;
+    }
+
+    internal static GameLogLocationNameIndex Load(
+        Stream? stream, Stream? compatibility, IReadOnlyList<LocationAliasSupplementEntry> supplement)
+    {
+        var index = Load(stream, compatibility);
+        index.AddSupplement(supplement);
+        return index;
+    }
+
+    private void AddSupplement(IReadOnlyList<LocationAliasSupplementEntry> supplement)
+    {
+        foreach (var alias in supplement)
+        {
+            // Fill gaps only: the target must be a catalogue entry (not an alias), and the code must
+            // not already be answered by the catalogue, the compatibility names, a dynamic pattern
+            // or the navigation station map, in any prefix form.
+            // Only the base code is stored; lookups reach it from the bare and the prefixed form,
+            // so those are the two forms checked. A pattern that times out counts as a collision.
+            var code = alias.Code.StartsWith(_optionalPrefix, StringComparison.OrdinalIgnoreCase)
+                ? alias.Code[_optionalPrefix.Length..] : alias.Code;
+            var prefixed = _optionalPrefix + code;
+            if (code.Length == 0 || code.StartsWith(_optionalPrefix, StringComparison.OrdinalIgnoreCase) ||
+                !_entryCodes.Contains(alias.CanonicalCode) ||
+                !_names.TryGetValue(alias.CanonicalCode, out var name) ||
+                _canonicalCodes.ContainsKey(code) || _canonicalCodes.ContainsKey(prefixed) ||
+                _compatibilityNames.ContainsKey(code) || _compatibilityNames.ContainsKey(prefixed) ||
+                StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationCode(code, out _) ||
+                StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationCode(prefixed, out _) ||
+                _dynamic.Any(dynamic => MatchesOrTimesOut(dynamic.Pattern, code) || MatchesOrTimesOut(dynamic.Pattern, prefixed)))
+                continue;
+
+            Add(code, name, alias.CanonicalCode);
+        }
+    }
+
+    private static bool MatchesOrTimesOut(Regex pattern, string input)
+    {
+        try { return pattern.IsMatch(input); }
+        catch (RegexMatchTimeoutException) { return true; }
     }
 
     // Caller owns the stream. Keeps optional-data behavior testable without
@@ -97,6 +140,7 @@ internal sealed class GameLogLocationNameIndex
                     return new GameLogLocationNameIndex();
                 }
                 index.Add(code, new(english, Safe(chinese, 256) ? chinese : null));
+                index._entryCodes.Add(code);
                 var parent = Text(entry, "parentCode");
                 index._parents[code] = Safe(parent, 256) ? parent : null;
             }
@@ -155,6 +199,36 @@ internal sealed class GameLogLocationNameIndex
         {
             return new GameLogLocationNameIndex();
         }
+    }
+
+    internal bool HasCanonicalLocations => _canonicalCodes.Count > 0;
+
+    internal string? FindCanonicalCode(string raw)
+    {
+        var code = _instanceSuffix.Replace(raw.Trim(), string.Empty);
+        if (StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationCode(code, out var station))
+            code = station;
+        if (_canonicalCodes.TryGetValue(code, out var canonical)) return canonical;
+        var alternate = code.StartsWith(_optionalPrefix, StringComparison.OrdinalIgnoreCase)
+            ? code[_optionalPrefix.Length..] : _optionalPrefix + code;
+        return _canonicalCodes.GetValueOrDefault(alternate);
+    }
+
+    internal string? FindSystem(string raw)
+    {
+        string? current = FindCanonicalCode(raw) ?? raw;
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (current is not null && visited.Add(current))
+        {
+            foreach (var system in new[] { "Stanton", "Pyro", "Nyx" })
+                if (current.Equals(system, StringComparison.OrdinalIgnoreCase) ||
+                    current.StartsWith(system + "_", StringComparison.OrdinalIgnoreCase) ||
+                    current.StartsWith(system + "-", StringComparison.OrdinalIgnoreCase) ||
+                    current.Length > system.Length && current.StartsWith(system, StringComparison.OrdinalIgnoreCase) &&
+                        char.IsAsciiDigit(current[system.Length])) return system;
+            current = _parents.GetValueOrDefault(current);
+        }
+        return null;
     }
 
     internal string? FindCity(string raw)
@@ -224,11 +298,16 @@ internal sealed class GameLogLocationNameIndex
         }
     }
 
-    private GameLogLocationName WithCompatibilityName(string input, string lookup, GameLogLocationName name) =>
-        StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationName(lookup, out var stationName)
-        ? name with { EnglishName = stationName.EnglishName, ChineseName = stationName.ChineseName } :
-        !StarBridge.Core.Locations.NavigationStationDisplay.PreferCatalogStationName(lookup) &&
-        TryCompatibilityName(input, lookup, out var chinese) ? name with { ChineseName = chinese } : name;
+    // Aliases (catalog or unpacked supplement) follow their canonical station, so
+    // an alias of a navigation station shows the same name as the station itself.
+    private GameLogLocationName WithCompatibilityName(string input, string lookup, GameLogLocationName name)
+    {
+        var station = _canonicalCodes.GetValueOrDefault(lookup) ?? lookup;
+        return StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationName(station, out var stationName)
+            ? name with { EnglishName = stationName.EnglishName, ChineseName = stationName.ChineseName } :
+            !StarBridge.Core.Locations.NavigationStationDisplay.PreferCatalogStationName(station) &&
+            TryCompatibilityName(input, lookup, out var chinese) ? name with { ChineseName = chinese } : name;
+    }
 
     private bool TryCompatibilityName(string input, string lookup, out string chinese)
     {

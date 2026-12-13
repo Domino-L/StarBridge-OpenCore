@@ -8,6 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
+import 'package:starbridge_flutter/features/marketplace/marketplace_contract_publish.dart';
+import 'package:starbridge_flutter/features/marketplace/marketplace_contracts_controller.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_contracts_page.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_controller.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_port.dart';
@@ -339,5 +341,83 @@ void main() {
       created['expireTime'] as int,
       greaterThan(DateTime.now().millisecondsSinceEpoch),
     );
+  });
+
+  testWidgets('publish errors sit by the buttons on a short window', (
+    tester,
+  ) async {
+    // The form scrolls on a short window; the error must not land at the end
+    // of the scrolled fields, out of view.
+    size(tester, const Size(1280, 520));
+    final port = ContractsPort();
+    final market = MarketplaceController(port);
+    addTearDown(market.dispose);
+    await tester.pumpWidget(_app(MarketplaceContractsPage(market)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('market-contracts-publish')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scroll.first).position;
+    expect(position.maxScrollExtent, greaterThan(0), reason: 'form scrolls');
+    await tester.tap(find.byKey(const Key('market-contract-publish-submit')));
+    await tester.pumpAndSettle();
+    expect(position.pixels, 0);
+    // Found by text, not key, so the same check runs on the old layout.
+    final error = find.textContaining('请核对');
+    expect(error.hitTestable(), findsOneWidget);
+    final errorBox = tester.getRect(error);
+    final submit = tester.getRect(
+      find.byKey(const Key('market-contract-publish-submit')),
+    );
+    final screen =
+        Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+    expect(screen.contains(errorBox.topLeft), isTrue);
+    expect(screen.contains(errorBox.bottomRight), isTrue);
+    expect(errorBox.bottom, lessThanOrEqualTo(submit.top));
+    expect(submit.top - errorBox.bottom, lessThan(80));
+  });
+
+  testWidgets('long publish validation leaves the short form usable', (
+    tester,
+  ) async {
+    size(tester, const Size(480, 260));
+    tester.platformDispatcher.textScaleFactorTestValue = 2.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final controller = MarketplaceContractsController(ContractsPort());
+    addTearDown(controller.dispose);
+    const openerKey = Key('contract-publish-test-opener');
+    await tester.pumpWidget(_app(const SizedBox.shrink(key: openerKey)));
+    await tester.pumpAndSettle();
+    final opener = tester.element(find.byKey(openerKey));
+    final closed = showContractPublish(opener, controller);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final submit = find.byKey(const Key('market-contract-publish-submit'));
+    expect(submit.hitTestable(), findsOneWidget);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final error = find.byKey(const Key('market-contract-publish-error'));
+    expect(error, findsOneWidget);
+    expect(tester.widget<Text>(error).data, contains('截止时间要在未来'));
+    expect(submit.hitTestable(), findsOneWidget);
+    final form = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(tester.getSize(form).height, greaterThan(0));
+    expect(
+      Scrollable.of(tester.element(error)).position.maxScrollExtent,
+      greaterThan(0),
+    );
+
+    await tester.tap(find.byKey(const Key('market-contract-publish-cancel')));
+    await tester.pumpAndSettle();
+    await closed;
   });
 }

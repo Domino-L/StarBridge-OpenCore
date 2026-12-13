@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../features/notifications/local_notification_content.dart';
 import '../../features/settings/bridge_notification_settings_adapter.dart';
+import '../global_quiet/global_quiet_source.dart';
 import '../../features/settings/notification_settings_models.dart';
 import '../../platform/window/menu_notice.dart';
 import '../../platform/window/menu_social_preferences.dart';
@@ -19,12 +20,14 @@ final class MenuSocialNoticeSource extends ChangeNotifier
     required this.authorization,
     required this.isCurrent,
     required this.strings,
+    this.quiet,
     this.enabled,
     this.preview,
     this.visibleConversationKey,
     Stream<void>? invalidations,
   }) {
     settings.addListener(clear);
+    quiet?.addListener(_quietChanged);
     authorization.addListener(_authorizationChanged);
     _invalidations = invalidations?.listen((_) {
       _revoked = true;
@@ -38,6 +41,7 @@ final class MenuSocialNoticeSource extends ChangeNotifier
   }
   final ValueListenable<NotificationSettingsProjection> settings;
   final Listenable authorization;
+  final ValueListenable<GlobalQuietState>? quiet;
   final bool Function() isCurrent;
   final AppStrings Function() strings;
   final bool Function()? enabled;
@@ -49,6 +53,7 @@ final class MenuSocialNoticeSource extends ChangeNotifier
   late final StreamSubscription<LocalRoomReminder?> _subscription;
   StreamSubscription<void>? _invalidations;
   Timer? _expiry;
+  int _sequence = 0;
   bool _disposed = false, _revoked = false;
   MenuNotice? _value;
   @override
@@ -63,8 +68,13 @@ final class MenuSocialNoticeSource extends ChangeNotifier
     if (!_authorized) clear();
   }
 
+  void _quietChanged() {
+    if (quiet?.value.active == true) clear();
+  }
+
   void _receive(LocalRoomReminder? event) {
     clear();
+    if (quiet?.value.active == true) return;
     final raw = menuSettings?.call();
     final social = raw == null ? null : MenuSocialPreferences.fromSettings(raw);
     if (menuSettings != null && (social == null || !social.notifications)) {
@@ -105,12 +115,24 @@ final class MenuSocialNoticeSource extends ChangeNotifier
         ? local
         : current.previewMode;
     final content = localNotificationContent(strings(), event, effective);
-    final notice = MenuNotice(content.title, content.message);
+    final notice = MenuNotice(
+      content.title,
+      content.message,
+      sequence: _sequence + 1,
+    );
     // Refuse malformed or oversized display payloads instead of truncating secrets.
     if (notice.title.length > 1024 || notice.message.length > 8192) return;
+    _sequence = notice.sequence;
     _value = notice;
     _expiry = Timer(const Duration(seconds: 4), clear);
     notifyListeners();
+  }
+
+  @override
+  void hold(int sequence) {
+    if (!_authorized || _value?.sequence != sequence) return;
+    _expiry?.cancel();
+    _expiry = null;
   }
 
   @override
@@ -129,6 +151,7 @@ final class MenuSocialNoticeSource extends ChangeNotifier
     _value = null;
     _disposed = true;
     settings.removeListener(clear);
+    quiet?.removeListener(_quietChanged);
     authorization.removeListener(_authorizationChanged);
     unawaited(_subscription.cancel());
     unawaited(_invalidations?.cancel());

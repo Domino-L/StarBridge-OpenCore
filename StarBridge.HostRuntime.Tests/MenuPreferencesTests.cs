@@ -2,11 +2,12 @@ using System.Text.Json;
 using StarBridge.HostRuntime.Settings;
 using StarBridge.NativeBridge;
 
-internal static class MenuPreferencesTests
+internal static partial class MenuPreferencesTests
 {
     internal static async Task Verify()
     {
         VerifyWidgets();
+        await VerifyToolPreferencesCompatibility();
         var root = Path.Combine(Path.GetTempPath(), "StarBridge-menu-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -25,7 +26,7 @@ internal static class MenuPreferencesTests
             }
             foreach (var bad in new[] {
                 "{\"version\":1,\"panels\":[],\"open\":[\"friends\"]}",
-                "{\"version\":1,\"panels\":[{\"id\":\"p1\",\"bounds\":[1,2,3,4]}],\"open\":[]}",
+                "{\"version\":1,\"panels\":[{\"id\":\"p-1\",\"bounds\":[1,2,3,4]}],\"open\":[]}",
                 "{\"version\":1,\"panels\":[{\"id\":\"browser\",\"bounds\":[1,2,-3,4]}],\"open\":[]}",
                 "{\"version\":1,\"panels\":[],\"open\":[],\"account\":\"forbidden\"}"
             })
@@ -42,7 +43,7 @@ internal static class MenuPreferencesTests
             Require(restarted.Revision == 2 && restarted.Layout.GetProperty("open")[1].GetString() == "browser" && restarted.Layout.GetProperty("panels")[0].GetProperty("bounds")[0].GetDouble() == -500, "restart preserves desktop z order and offscreen geometry");
             foreach (var bad in new[] {
                 "{\"version\":1,\"panels\":[],\"open\":[\"friends\",\"friends\"]}",
-                "{\"version\":1,\"panels\":[],\"open\":[\"p1\"]}",
+                "{\"version\":1,\"panels\":[],\"open\":[\"p-1\"]}",
                 "{\"version\":1,\"panels\":[],\"open\":[123]}"
             })
             {
@@ -65,7 +66,7 @@ internal static class MenuPreferencesTests
             Require(store.ReadHotkey().Options == changedShortcut.Options, "stale shortcut does not overwrite geometry or key");
             var toolbar = JsonSerializer.SerializeToElement(new { showClock = true, showContext = true, dimming = .5,
                 toolbar = new { order = new[] { "browser", "hud", "organizations", "friends", "comms", "rooms", "screenshot", "image" }, hidden = new[] { "image", "friends" }, density = "compact", labels = "iconsOnly" } });
-            store.Save(5, layout, toolbar);
+            toolbar = store.Save(5, layout, toolbar).Settings;
             var toolbarRestart = new MenuPreferencesStore(root).Read();
             Require(toolbarRestart.Settings.GetProperty("toolbar").GetProperty("order")[0].GetString() == "browser" && toolbarRestart.Hotkey == changedShortcut.Options, "toolbar ordering and visibility survive restart without changing shortcut");
             foreach (var bad in new[] {
@@ -441,10 +442,12 @@ internal static class MenuPreferencesTests
             unknownSettings["toolbar"] = JsonSerializer.SerializeToElement(new {
                 order = new[] { "browser", "hud", "organizations", "friends", "comms", "rooms", "screenshot", "image", "execHangar", "officialFleet" },
                 hidden = Array.Empty<string>(), density = "compact", labels = "iconsOnly" });
-            var refused = false;
-            try { new MenuPreferencesStore(Path.Combine(root, "gap")).Save(0, fleetLayout, JsonSerializer.SerializeToElement(unknownSettings)); }
-            catch (ArgumentException) { refused = true; }
-            Require(refused, "a saved order cannot skip an older tool while holding a newer one");
+            var gap = new MenuPreferencesStore(Path.Combine(root, "gap"))
+                .Save(0, fleetLayout, JsonSerializer.SerializeToElement(unknownSettings));
+            var filled = gap.Settings.GetProperty("toolbar");
+            Require(filled.GetProperty("order")[10].GetString() == "marketplace" &&
+                filled.GetProperty("hidden").GetArrayLength() == 0,
+                "a missing older tool joins at the end and remains visible");
             Require(restored.Layout.GetProperty("open")[0].GetString() == "execHangar" &&
                 restored.Layout.GetProperty("panels")[0].GetProperty("id").GetString() == "execHangar",
                 "hangar menu window geometry and opening survive restart without business state");

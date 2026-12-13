@@ -41,6 +41,9 @@ internal static class OfficialFleetNavigationTests
         internal bool NoFleet;
         internal string? Failure;
         internal bool Visible;
+        // TODO 75: a second visible member (not the viewer) and a business identity that answers.
+        internal bool Wingmate, SelfOk;
+        internal string WingPresence = "inGame";
         internal Action? DuringPage, DuringRuntime;
         internal string? NotificationSource = "officialFleet:7";
         internal TaskCompletionSource? BootstrapStarted, BootstrapRelease;
@@ -83,6 +86,9 @@ internal static class OfficialFleetNavigationTests
                 DuringPage?.Invoke();
                 if (Failure == "page403") return new(HttpStatusCode.Forbidden);
                 if (Failure == "pageInvalid") return Ok(new { code = 0, data = new { total = -1, list = Array.Empty<object>() } });
+                if (Wingmate) return Ok(new { code = 0, data = new { total = 2, list = new[] {
+                    new { userId = 101, nickname = "Pilot", organizationRank = "Member" },
+                    new { userId = 102, nickname = "Wing", organizationRank = "Member" } } } });
                 return Ok(new { code = 0, data = new { total = 1, list = new[] {
                     new { userId = 101, nickname = "Pilot", organizationRank = "Member" } } } });
             }
@@ -97,6 +103,7 @@ internal static class OfficialFleetNavigationTests
                     RefreshedG1Started = null; refreshed.TrySetResult(); await RefreshedG1Release!.Task.WaitAsync(token);
                 }
                 if (Failure == "g1") return new(HttpStatusCode.ServiceUnavailable);
+                if (Failure == "g1Forbidden") return new(HttpStatusCode.Forbidden);
                 if (Failure == "auth") throw new ScmApiAuthenticationException("Synthetic rejection");
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 var source = body.RootElement.GetProperty("sourceRef").GetString();
@@ -105,11 +112,18 @@ internal static class OfficialFleetNavigationTests
                     ? new { memberId = 101, state = "visible", businessSubjectId = "scm-v1:" + new string('a', 64), callsign = "Pilot" }
                     : new { memberId = 101, state = "unlinked" };
                 var after = AfterG1; AfterG1 = null;
-                if (version == 1) return new CompletedResponse(new { schemaVersion = 1, sourceRef = source, members = new[] { member } }, after);
-                var row = JsonSerializer.SerializeToNode(member)!.AsObject();
-                row["identityObservedAtUtc"] = clock.GetUtcNow().ToString("O");
-                row["identityValidUntilUtc"] = clock.GetUtcNow().AddSeconds(5).ToString("O");
-                return new CompletedResponse(new { schemaVersion = 2, sourceRef = source, members = new[] { row } }, after);
+                object[] rows = Wingmate
+                    ? [member, Visible ? new { memberId = 102, state = "visible", businessSubjectId = "scm-v1:" + new string('b', 64), callsign = "Wing" }
+                        : new { memberId = 102, state = "unlinked" }]
+                    : [member];
+                if (version == 1) return new CompletedResponse(new { schemaVersion = 1, sourceRef = source, members = rows }, after);
+                var observed = rows.Select(item => {
+                    var row = JsonSerializer.SerializeToNode(item)!.AsObject();
+                    row["identityObservedAtUtc"] = clock.GetUtcNow().ToString("O");
+                    row["identityValidUntilUtc"] = clock.GetUtcNow().AddSeconds(5).ToString("O");
+                    return row;
+                }).ToArray();
+                return new CompletedResponse(new { schemaVersion = 2, sourceRef = source, members = observed }, after);
             }
             if (path == "/api/official-fleets/realtime/activity") {
                 Activities++;
@@ -117,6 +131,8 @@ internal static class OfficialFleetNavigationTests
                     ActivityStarted = null; started.TrySetResult(); await ActivityRelease!.Task.WaitAsync(token);
                 }
                 if (Failure == "activity401") return new(HttpStatusCode.Unauthorized);
+                if (Failure == "activity403") return new(HttpStatusCode.Forbidden);
+                if (Failure == "activity503") return new(HttpStatusCode.ServiceUnavailable);
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 return Ok(new { schemaVersion = 4, sourceRef = body.RootElement.GetProperty("sourceRef").GetString(), changed = true });
             }
@@ -128,8 +144,13 @@ internal static class OfficialFleetNavigationTests
                 DuringRuntime?.Invoke();
                 if (Failure == "runtime401") return new(HttpStatusCode.Unauthorized);
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                var owners = body.RootElement.GetProperty("ownerBusinessSubjectIds").EnumerateArray().Select(x => x.GetString()!).ToArray();
+                object Cell() => new { state = "notInGame", value = (string?)null, confidence = (string?)null };
                 return Ok(new { schemaVersion = 4, sourceRef = body.RootElement.GetProperty("sourceRef").GetString(),
-                    coverage = "requestedOwners", requestedOwnerCount = 0, members = Array.Empty<object>(),
+                    coverage = "requestedOwners", requestedOwnerCount = owners.Length, members = owners.Select(owner => new {
+                        ownerBusinessSubjectId = owner, presence = owner.EndsWith('b') ? WingPresence : "online",
+                        server = Cell(), ship = Cell(), location = Cell(), arrivalPending = false, arrivalTargetCode = (string?)null,
+                        serverRegion = (string?)null, hasServerSession = (bool?)null, locationHiddenReason = (string?)null }).ToArray(),
                     supportedFilters = new[] { "all" }, runtimeCapabilities = new {
                         presence = true, server = true, ship = true, location = true, onlineCount = false, inGameCount = false } });
             }
@@ -141,6 +162,8 @@ internal static class OfficialFleetNavigationTests
                     return Ok(new { schemaVersion = 1, subject = "fixture-owner", issuer = "fixture",
                         businessSubjectId = "scm-v1:" + new string('a', 64), scopes = new[] { "profile.read" } });
                 }
+                if (SelfOk) return Ok(new { schemaVersion = 1, subject = "fixture-owner", issuer = "fixture",
+                    businessSubjectId = "scm-v1:" + new string('a', 64), scopes = new[] { "profile.read" } });
                 return new(HttpStatusCode.ServiceUnavailable);
             }
             if (path == "/api/official-fleets/context")
@@ -188,9 +211,9 @@ internal static class OfficialFleetNavigationTests
         internal Task<object> Read(string source = "officialFleet:7") => Host.GetOfficialFleetMembersAsync(
             Host.CurrentContext!, JsonSerializer.SerializeToElement(new {
                 schemaVersion = 1, sourceRef = source, search = "", filter = "all", pageNumber = 1, pageSize = 50 }), default);
-        internal Task<object> ReadRuntime(string source = "officialFleet:7") => Host.GetOfficialFleetRuntimeMembersAsync(
-            Host.CurrentContext!, JsonSerializer.SerializeToElement(new {
-                schemaVersion = 2, sourceRef = source, search = "", filter = "all", pageNumber = 1, pageSize = 50 }), default);
+        internal Task<object> ReadRuntime(string source = "officialFleet:7", string search = "", int pageSize = 50, int pageNumber = 1) =>
+            Host.GetOfficialFleetRuntimeMembersAsync(Host.CurrentContext!, JsonSerializer.SerializeToElement(new {
+                schemaVersion = 2, sourceRef = source, search, filter = "all", pageNumber, pageSize }), default);
         internal Task<object> WaitRuntime() => Host.WaitOfficialFleetRuntimeActivityAsync(
             Host.CurrentContext!, JsonSerializer.SerializeToElement(new {
                 schemaVersion = 2, sourceRef = "officialFleet:7", search = "", filter = "all", pageNumber = 1, pageSize = 50 }), default);
@@ -236,6 +259,54 @@ internal static class OfficialFleetNavigationTests
         public Task<InformationOverlayCommunityContent> ReadFleetContentAsync(BridgeAccountContext owner, OverlayCommunityTarget target,
             Action<InformationOverlayCommunityContent>? ready, bool communication, CancellationToken token) => throw new Exception("Unexpected overlay read");
         public Task<OverlayActivityCursor> WaitFleetChangesAsync(BridgeAccountContext owner, long generation, OverlayActivityCursor after, CancellationToken token) => throw new Exception("Unexpected overlay wait");
+    }
+
+    // TODO 75 (scheduler 11-23, option 甲): main fleet activity is published only from a read that already
+    // covers the whole fleet; the viewer is excluded and raw subject ids never leave Host.
+    internal static async Task MainFleetActivitySource()
+    {
+        using var f = new Fixture();
+        f.Runtime();
+        f.Handler.Visible = f.Handler.Wingmate = f.Handler.SelfOk = true;
+        var seen = new List<PlayerActivityObservation>();
+        f.Host.ShouldObservePlayerActivity = () => true;
+        f.Host.PlayerActivityObserved = observation => { lock (seen) seen.Add(observation); };
+        int Count() { lock (seen) return seen.Count; }
+        async Task Settle(int expected)
+        {
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            while (Count() < expected && wait.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
+            await Task.Delay(200);
+        }
+        await f.ReadRuntime();
+        await Settle(1);
+        Equal(1, Count(), "a whole-fleet read publishes one main fleet observation");
+        var only = seen[0];
+        if (only.Source != "officialFleet" || !only.IsComplete || only.Members.Length != 1 || !only.IsCurrent())
+            throw new Exception("The observation is a complete, current main fleet source without the viewer");
+        var wing = only.Members[0];
+        if (wing.Callsign != "Wing" || wing.Presence != "inGame" || !wing.AllowsPresenceEvents || wing.IsSelf ||
+            wing.MemberKey.Contains(new string('b', 64), StringComparison.Ordinal) || wing.PolicySources is not { Length: 1 })
+            throw new Exception("The member carries display fields and an opaque key, never the raw subject id");
+        f.Handler.WingPresence = "offline";
+        await f.ReadRuntime();
+        await Settle(2);
+        Equal(2, Count(), "a later whole-fleet read publishes again");
+        if (!seen[1].Members[0].AllowsPresenceEvents || seen[1].Members[0].Presence != "offline")
+            throw new Exception("Relay offline is published as a baseline (the runtime never turns it into an offline card)");
+        await f.ReadRuntime(search: "Wing");
+        await Settle(3);
+        Equal(2, Count(), "a searched read is never published (it may not cover the whole fleet)");
+        await f.ReadRuntime(pageNumber: 2);
+        await Settle(3);
+        Equal(2, Count(), "a later page is never published");
+        await f.WaitRuntime();
+        await Settle(3);
+        Equal(2, Count(), "the change wait only hints; it never publishes");
+        f.Host.ShouldObservePlayerActivity = () => false;
+        await f.ReadRuntime();
+        await Settle(3);
+        Equal(2, Count(), "no observation while the activity runtime is not observing");
     }
 
     internal static async Task ObservationOrder()
@@ -382,8 +453,95 @@ internal static class OfficialFleetNavigationTests
             } else await Reject(() => pending);
             f.Handler.Failure = null;
             await f.ReadRuntime();
-            Equal(2, f.Handler.Bootstraps, "Wait failure only clears its own entry; current owner reuses navigation");
+            Equal(boundary == "g1" ? 1 : 2, f.Handler.Bootstraps, "Only a real owner change revokes navigation");
             Equal(1, f.Handler.Activities, "One authenticated activity wait");
+        }
+    }
+
+    internal static async Task TransientWaitKeepsMemberRead()
+    {
+        foreach (var forbidden in new[] { false, true })
+        {
+            using var f = new Fixture();
+            f.Runtime();
+            await f.ReadRuntime();
+            var started = f.Handler.RuntimeStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            f.Handler.RuntimeRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = f.ReadRuntime();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            f.Handler.Failure = forbidden ? "activity403" : "activity503";
+            try
+            {
+                await Reject(() => f.WaitRuntime());
+            }
+            finally
+            {
+                f.Handler.RuntimeRelease.TrySetResult();
+            }
+            if (forbidden)
+            {
+                await RejectRevoked(pending);
+                NoNavigation(f);
+            }
+            else
+            {
+                await pending;
+                await f.ReadRuntime();
+                Equal(1, f.Handler.Bootstraps, "Transient wait does not revoke navigation shared by the member page");
+            }
+        }
+    }
+
+    internal static async Task ProfileTargetFollowsNavigation()
+    {
+        foreach (var change in new[] { "removed", "switched", "transient" })
+        {
+            using var f = new Fixture();
+            f.Runtime();
+            f.Handler.Visible = true;
+            var page = JsonSerializer.SerializeToElement(await f.Read());
+            var reference = page.GetProperty("members")[0].GetProperty("profileTargetRef").GetString();
+            if (string.IsNullOrEmpty(reference)) throw new InvalidOperationException("Fixture must create a real profile target.");
+            var owner = f.Host.CurrentContext!;
+            var targets = (System.Collections.IDictionary)Field(f.Host, "_fleetProfileTargets")!;
+            Equal(1, targets.Count, "The original scope has a visible profile target");
+            switch (change)
+            {
+                case "removed":
+                    f.Host.ObserveFleetNotificationMembership(owner, f.Host.Generation, null);
+                    break;
+                case "switched":
+                    f.Clock.Advance(TimeSpan.FromMinutes(5));
+                    f.Handler.FleetId = 8;
+                    f.Handler.Sid = "OTHER";
+                    await Reject(() => f.Read());
+                    break;
+                case "transient":
+                    f.Handler.Failure = "activity503";
+                    await Reject(() => f.WaitRuntime());
+                    f.Handler.Failure = null;
+                    break;
+            }
+            var retained = change == "transient";
+            var cachedTargets = targets.Count;
+            var reads = f.Handler.Identities;
+            // Any admitted identity request reaches the mock, but stops before
+            // reading a downstream visitor profile.
+            f.Handler.Visible = false;
+            var target = JsonSerializer.SerializeToElement(new {
+                schemaVersion = 1, source = "officialFleet", reference, contextRef = "officialFleet:7"
+            });
+            string? errorCode = null;
+            try
+            {
+                await f.Host.ReadUserProfileAsync(owner, target, default);
+            }
+            catch (AccountBridgeHostException error) { errorCode = error.Code; }
+            Equal(reads + (retained ? 1 : 0), f.Handler.Identities, "Only the retained target reaches identity transport");
+            Equal(retained ? 1 : 0, cachedTargets, "Only a transient failure retains the old target");
+            var expectedCode = retained ? "profile.visitor_not_visible" : AccountBridgeStableErrors.OfficialFleetReadForbidden;
+            if (errorCode != expectedCode)
+                throw new InvalidOperationException($"Expected {expectedCode}, got {errorCode}.");
         }
     }
 
@@ -603,21 +761,68 @@ internal static class OfficialFleetNavigationTests
 
     internal static async Task Failures()
     {
-        foreach (var runtime in new[] { false, true }) foreach (var failure in new[] { "page403", "pageInvalid", "g1", "auth" }) {
+        foreach (var runtime in new[] { false, true }) foreach (var failure in new[] { "page403", "pageInvalid", "g1", "g1Forbidden", "auth" }) {
             using var f = new Fixture(); if (runtime) f.Runtime();
             Task<object> Read() => runtime ? f.ReadRuntime() : f.Read();
             await Read();
             f.Handler.Failure = failure;
-            await Reject(Read); NoNavigation(f);
+            await Reject(Read);
+            var revoked = failure is "page403" or "g1Forbidden" or "auth";
+            if (revoked) NoNavigation(f);
             f.Handler.Failure = null; f.Handler.Sid = "RECOVERED";
             // A real authentication rejection may retire the session. Install a new
             // synthetic lifecycle explicitly, never recover from local storage.
             if (failure == "auth") f.Publish(new ScmOAuthSession("fixture-scm", "fixture-owner", "Pilot", "synthetic-access",
                 f.Clock.GetUtcNow().AddHours(3), ["organizations.read", "profile.read"]));
             await Read();
-            Equal(2, f.Handler.Bootstraps, "Failure requires bootstrap: " + failure);
-            if (!f.Handler.PageQueries.Last().Contains("organizationSid=RECOVERED")) throw new Exception("Failed read reused SID");
+            Equal(revoked ? 2 : 1, f.Handler.Bootstraps, "Only authority failure requires bootstrap: " + failure);
+            if (revoked && !f.Handler.PageQueries.Last().Contains("organizationSid=RECOVERED"))
+                throw new Exception("Revoked read reused SID");
         }
+    }
+
+    // R2 P1-2: a same-epoch equivalent refresh (same account, fleet and session) loaded
+    // while an older read is in flight must not shield that read's explicit authority failure.
+    internal static async Task EquivalentRefreshCannotShieldRevocation()
+    {
+        using var f = new Fixture();
+        await f.Read();
+        var hostType = typeof(ScmAccountBridgeHost);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var navigation = hostType.GetField("_fleetNavigation", flags)!;
+        var epochField = hostType.GetField("_fleetNavigationEpoch", flags)!;
+        var original = navigation.GetValue(f.Host)!;
+        var epoch = (long)epochField.GetValue(f.Host)!;
+        var equivalent = original.GetType().GetMethod("<Clone>$")!.Invoke(original, null)!;
+        if (ReferenceEquals(original, equivalent)) throw new Exception("The fixture must load a distinct equivalent entry");
+        navigation.SetValue(f.Host, equivalent);
+        var readType = hostType.GetNestedType("FleetNavigationRead", BindingFlags.NonPublic)!;
+        var oldRead = Activator.CreateInstance(readType, flags | BindingFlags.Public, null, [original, epoch], null)!;
+        hostType.GetMethod("ClearFleetNavigation", flags, [typeof(BridgeAccountContext), typeof(long), readType])!
+            .Invoke(f.Host, [f.Host.CurrentContext, f.Host.Generation, oldRead]);
+        NoNavigation(f);
+        if ((long)epochField.GetValue(f.Host)! != epoch + 1)
+            throw new Exception("An explicit authority failure advances the epoch so in-flight reads of the equivalent entry fail");
+        // R3 P1-2: a same-epoch entry for the same fleet ID but a different SID (a refresh path
+        // that kept the epoch) is a different address; the old read must not clear it.
+        await f.Read();
+        var sameEpoch = (long)epochField.GetValue(f.Host)!;
+        var held = navigation.GetValue(f.Host)!;
+        var moved = held.GetType().GetMethod("<Clone>$")!.Invoke(held, null)!;
+        held.GetType().GetField("<Sid>k__BackingField", flags)!.SetValue(moved, "MOVED-SID");
+        navigation.SetValue(f.Host, moved);
+        var heldRead = Activator.CreateInstance(readType, flags | BindingFlags.Public, null, [held, sameEpoch], null)!;
+        hostType.GetMethod("ClearFleetNavigation", flags, [typeof(BridgeAccountContext), typeof(long), readType])!
+            .Invoke(f.Host, [f.Host.CurrentContext, f.Host.Generation, heldRead]);
+        if (!ReferenceEquals(navigation.GetValue(f.Host), moved))
+            throw new Exception("A late authority failure for an older SID must not clear the current address");
+        // A stale read from an older epoch still cannot clear a newer, really different entry.
+        await f.Read();
+        var newer = navigation.GetValue(f.Host);
+        var staleRead = Activator.CreateInstance(readType, flags | BindingFlags.Public, null, [original, epoch], null)!;
+        hostType.GetMethod("ClearFleetNavigation", flags, [typeof(BridgeAccountContext), typeof(long), readType])!
+            .Invoke(f.Host, [f.Host.CurrentContext, f.Host.Generation, staleRead]);
+        if (!ReferenceEquals(navigation.GetValue(f.Host), newer)) throw new Exception("An older-epoch read must not clear a newer entry");
     }
 
     internal static async Task Lifetime()
@@ -725,11 +930,14 @@ internal static class OfficialFleetNavigationTests
         using (var f = new Fixture()) {
             f.Runtime(); await f.ReadRuntime();
             f.Handler.DuringRuntime = () => f.Clock.Advance(TimeSpan.FromSeconds(16));
-            await Reject(() => f.ReadRuntime()); NoNavigation(f);
+            // 0.7.4 #67/#68: an expired G1 observation rejects this projection,
+            // but does not revoke the navigation address. Every read still needs fresh G1.
+            await Reject(() => f.ReadRuntime());
             Equal(1, f.Handler.Bootstraps, "Final G1 deadline failure happens during navigation reuse");
             Equal(2, f.Handler.Identities, "Fresh G1 requested on both rounds");
             f.Handler.DuringRuntime = null; await f.ReadRuntime();
-            Equal(2, f.Handler.Bootstraps, "Final authorization failure rechecks navigation next round");
+            Equal(1, f.Handler.Bootstraps, "Expired G1 evidence preserves the navigation address");
+            Equal(3, f.Handler.Identities, "The recovery round obtains its own G1 evidence");
         }
     }
 }

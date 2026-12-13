@@ -130,7 +130,15 @@ Future<void> _open(WidgetTester tester, _Port port) async {
   await tester.pumpAndSettle();
   expect(port.images, 1);
   expect(find.byKey(const Key('community-ship-custom-image')), findsOneWidget);
-  await tester.tap(find.byKey(const Key('community-ship-report-image')));
+  final imageSource = find.byKey(const Key('community-ship-image-source'));
+  await tester.tap(find.descendant(of: imageSource, matching: find.text('Catalog image')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.descendant(of: imageSource, matching: find.text('Shared image')));
+  await tester.pumpAndSettle();
+  expect(port.images, 1);
+  final report = find.byKey(const Key('community-ship-report-image'));
+  await tester.ensureVisible(report);
+  await tester.tap(report);
   await tester.pumpAndSettle();
   expect(find.byType(CommunityShipReportDialog), findsOneWidget);
 }

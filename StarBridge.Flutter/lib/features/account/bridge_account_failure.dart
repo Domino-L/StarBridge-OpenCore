@@ -25,9 +25,15 @@ AccountFailure mapAccountBridgeFailure(Object error) {
 }
 
 String _messageKeyForCode(String code) => switch (code) {
+  'account.authorization_expired' => 'account.error.authorizationExpired',
+  'account.authorization_incomplete' => 'account.error.authorizationIncomplete',
   'account.local_mode' => 'account.error.localMode',
   'bridge.disconnected' => 'account.error.hostUnavailable',
   'bridge.timeout' || 'account.login_timeout' => 'account.error.timeout',
+  'account.login_overseas_route_unreachable' =>
+    'account.error.overseasRouteUnreachable',
+  'account.login_domestic_route_unreachable' =>
+    'account.error.domesticRouteUnreachable',
   'bridge.cancelled' || 'account.login_cancelled' => 'account.login.cancelled',
   'bridge.stale_generation' => 'account.error.sessionChanged',
   'account.environment_not_enabled' => 'account.error.environmentNotEnabled',
@@ -39,6 +45,7 @@ String _messageKeyForCode(String code) => switch (code) {
   'bridge.capability_unavailable' => 'account.action.unavailable',
   'profile.cache_clear_unavailable' => 'account.cache.failed',
   'profile.write_conflict' => 'account.error.writeConflict',
+  'profile.write_unavailable' => 'account.error.writeUnavailable',
   'profile.directory_unavailable' => 'account.error.directoryUnavailable',
   'account.compatibility_read_unavailable' =>
     'account.error.compatibilityUnavailable',

@@ -2,6 +2,7 @@ namespace StarBridge.HostRuntime.Notifications;
 
 using System.Security.Cryptography;
 using System.Text.Json;
+using StarBridge.Core.Achievements;
 using StarBridge.NativeBridge;
 
 public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDispatcher
@@ -13,10 +14,17 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
     private readonly NotificationAudioCatalog? _catalog;
     private readonly INotificationAudioOutput _output;
     private readonly Func<long> _generation;
+    private readonly GlobalQuietRuntime? _quiet;
+    private bool SoundStillAllowed(QuietKind kind = QuietKind.Sound) =>
+        _quiet is null || _quiet.Peek(kind) == QuietAdmission.Allow;
+    private bool SoundAllowed(QuietKind kind = QuietKind.Sound) =>
+        _quiet is null || (_drainingAudio ? _quiet.Peek(kind) : _quiet.Admit(kind)) == QuietAdmission.Allow;
     private readonly object _gate = new();
     private bool _disposed;
     private readonly RoomAudioObserver _rooms;
+    private readonly CoreSpaceReminderObserver _coreSpaces;
     private readonly DirectMessageNotificationObserver _direct;
+    private readonly SpaceMessageObserver _spaceMessages;
     private readonly FriendRequestNotificationObserver _friends = new();
     private readonly TimeProvider _time;
     private readonly Func<bool> _canNotify;
@@ -30,21 +38,21 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
     private void Record(NotificationDeliveryStage stage) => _delivery.Record(NotificationDeliveryChannel.Audio, stage);
     internal NotificationAudioBridgeDispatcher(string dataRoot, NotificationAudioCatalog? catalog,
         INotificationAudioOutput output, Func<long> generation, Func<bool>? canNotify = null, TimeProvider? time = null, Func<bool>? canPlaySocial = null, Func<bool>? menuVisible = null,
-        Achievements.AchievementCelebrationActivity? celebration = null)
-    { _delivery = new(dataRoot); _store = new(dataRoot); _policies = new(dataRoot); _catalog = catalog; _output = output; _generation = generation; _canNotify = canNotify ?? (() => false);
+        Achievements.AchievementCelebrationActivity? celebration = null, GlobalQuietRuntime? quiet = null)
+    { _quiet = quiet; _delivery = new(dataRoot); _store = new(dataRoot); _policies = new(dataRoot); _catalog = catalog; _output = output; _generation = generation; _canNotify = canNotify ?? (() => false);
         _canPlaySocial = canPlaySocial ?? _canNotify;
         _menuVisible = menuVisible ?? (() => false); _menuPreferences = new(dataRoot);
-        _time = time ?? TimeProvider.System; _rooms = new(_time); _direct = new(_time);
+        _time = time ?? TimeProvider.System; _rooms = new(_time); _coreSpaces = new(_time); _direct = new(_time); _spaceMessages = new(_time);
         _celebration = celebration ?? Achievements.AchievementCelebrationActivity.Shared;
         _audioDrain = _time.CreateTimer(_ => DrainDeferred(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _celebration.Changed += CelebrationChanged; }
 
-    public static NotificationAudioBridgeDispatcher CreateDefault(string dataRoot, string assetRoot, Func<long> generation, Func<bool>? canNotify = null, Func<bool>? canPlaySocial = null, Func<bool>? menuVisible = null)
+    public static NotificationAudioBridgeDispatcher CreateDefault(string dataRoot, string assetRoot, Func<long> generation, Func<bool>? canNotify = null, Func<bool>? canPlaySocial = null, Func<bool>? menuVisible = null, GlobalQuietRuntime? quiet = null)
     {
         NotificationAudioCatalog? catalog = null;
         try { catalog = NotificationAudioCatalog.Load(assetRoot); }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotificationAudioCatalogException) { }
-        return new(dataRoot, catalog, new WindowsWaveAudioOutput(), generation, canNotify, canPlaySocial: canPlaySocial, menuVisible: menuVisible);
+        return new(dataRoot, catalog, new WindowsWaveAudioOutput(), generation, canNotify, canPlaySocial: canPlaySocial, menuVisible: menuVisible, quiet: quiet);
     }
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
     public ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken cancellationToken = default)
@@ -83,9 +91,10 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
                 var cue = root.GetProperty("cueId").GetString();
                 if (cue == null || !NotificationAudioCueIds.All.Contains(cue)) return ReplyError(request, "invalid_cue");
                 if (!current.Enabled || current.Volume == 0) return Reply(request, new { schemaVersion = 1, status = "muted", played = false, cueId = cue });
-                if (Defer(() => { _ = DispatchAsync(request, cancellationToken); return true; }))
+                if (Defer(() => { _ = DispatchAsync(request, cancellationToken); return true; }, preview: true))
                     return Reply(request, new { schemaVersion = 1, status = "queued", played = false, cueId = cue });
-                var asset = _catalog?.Resolve(cue);
+                var asset = cue is NotificationAudioCueIds.Invite or NotificationAudioCueIds.Message
+                    ? ResolveOrSoft(cue) : _catalog?.Resolve(cue);
                 if (asset == null) return ReplyError(request, "cue_unavailable");
                 var wave = ReadVerifiedWave(asset, current.Volume);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -115,20 +124,26 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
     }
     // Device-local scheduled notice; reuses the verified cue, output and one global playback gain.
     // Authenticated achievement composition only, not a caller-controlled bypass.
-    // DND is deliberately independent; explicit mute/volume and desktop ownership remain in force.
-    public bool TryPlayAchievement(Func<bool> current)
+    // Explicit mute/volume and desktop ownership also apply.
+    public bool TryPlayAchievement(AchievementQuality? quality, Func<bool> current)
     {
         lock (_gate)
         {
             try
             {
-                if (_disposed || !current() || _achievementSound) return false;
+                if (_disposed || !current() || _achievementSound || !SoundAllowed()) return false;
                 var settings = _store.Read();
                 if (!settings.Enabled || settings.Volume == 0) return false;
-                var asset = _catalog?.Resolve(NotificationAudioCueIds.Achievement);
+                var cue = quality switch
+                {
+                    AchievementQuality.Cyan => NotificationAudioCueIds.AchievementCyan,
+                    AchievementQuality.Gold => NotificationAudioCueIds.AchievementGold,
+                    _ => NotificationAudioCueIds.AchievementSteel
+                };
+                var asset = _catalog?.Resolve(cue) ?? _catalog?.Resolve(NotificationAudioCueIds.Achievement);
                 if (asset is null) return false;
                 var wave = ReadVerifiedWave(asset, settings.Volume);
-                if (!current()) return false;
+                if (!current() || !SoundStillAllowed()) return false;
                 var played = _output.TryPlay(wave);
                 if (played) { _achievementSound = true; _lastPlayback = _time.GetTimestamp(); }
                 return played;
@@ -159,7 +174,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
             try {
                 var allowed = environmentAllows ?? _canPlaySocial;
                 if (_disposed || !current()) { RecordHangar(NotificationDeliveryStage.Stale); return false; }
-                if (!allowed()) { RecordHangar(NotificationDeliveryStage.EnvironmentSuppressed); return false; }
+                if (!SoundAllowed() || !allowed()) { RecordHangar(NotificationDeliveryStage.EnvironmentSuppressed); return false; }
                 var settings = _store.Read();
                 if (!settings.Enabled || settings.Volume == 0) { RecordHangar(NotificationDeliveryStage.ChannelDisabled); return false; }
                 if (Defer(() => TryPlayExecHangar(current, environmentAllows))) return false;
@@ -170,7 +185,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
                 if (asset == null) { RecordHangar(NotificationDeliveryStage.CueUnavailable); return false; }
                 var wave = ReadVerifiedWave(asset, settings.Volume);
                 if (!current()) { RecordHangar(NotificationDeliveryStage.Stale); return false; }
-                if (!allowed()) { RecordHangar(NotificationDeliveryStage.EnvironmentSuppressed); return false; }
+                if (!SoundStillAllowed() || !allowed()) { RecordHangar(NotificationDeliveryStage.EnvironmentSuppressed); return false; }
                 var played = _output.TryPlay(wave);
                 if (played) AudioAccepted(wave);
                 RecordHangar(played ? NotificationDeliveryStage.NativeAccepted : NotificationDeliveryStage.NativeRejected,
@@ -197,6 +212,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
                 var official = notice.Source.SourceKind == OrganizationNotificationSourceKind.OfficialFleet;
                 if (!Enum.IsDefined(notice.Source.SourceKind) || official != NotificationPolicyStore.IsOfficialFleetKey(notice.Source.PolicyKey) ||
                     official && (notice.Source.ManagementAvailable || notice.Source.Tasks.Length != 0 || notice.Source.JoinedAt != null)) return false;
+                if (!SoundAllowed()) return false;
                 var policy = _policies.Read(notice.Owner);
                 var admittedAt = _time.GetUtcNow(); var zone = NotificationOrganizationPolicy.LocalZone(_time);
                 if (!NotificationOrganizationPolicy.AllowsEvent(policy.Rule(notice.Source.PolicyKey), notice.Kind, notice.OccurredAt, admittedAt, zone)) return false;
@@ -206,10 +222,14 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
                 if (Defer(() => TryPlayCommunity(notice), notice.Owner, notice.Source.PolicyKey, notice.Kind,
                     notice.Kind == NotificationEventKind.OrganizationAnnouncement ? notice.Revalidate : null)) return false;
                 if (AutomaticThrottled(1)) return false;
-                var asset = _catalog?.Resolve(NotificationAudioCueIds.Soft);
+                var asset = ResolveOrSoft(notice.Kind switch {
+                    NotificationEventKind.OrganizationChat => NotificationAudioCueIds.Message,
+                    NotificationEventKind.OrganizationManagement => NotificationAudioCueIds.Invite,
+                    _ => NotificationAudioCueIds.Soft
+                });
                 if (asset == null) return false;
                 var wave = ReadVerifiedWave(asset, settings.Volume);
-                if (!notice.IsCurrent() || !NotificationOrganizationPolicy.Current(_policies, notice.Owner, notice.Source.PolicyKey,
+                if (!SoundStillAllowed() || !notice.IsCurrent() || !NotificationOrganizationPolicy.Current(_policies, notice.Owner, notice.Source.PolicyKey,
                     notice.Kind, policy.SuppressionRevision(notice.Source.PolicyKey), admittedAt, zone, _time)) return false;
                 var played = _output.TryPlay(wave);
                 if (played) AudioAccepted(wave);
@@ -222,14 +242,16 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
     }
     // Rally admission belongs to the settings observer, independently of source policies.
     internal bool TryPlayRally(Func<bool> current) =>
-        PlayAdmitted(current, () => TryPlayRally(current), NotificationAudioCueIds.Rally, NotificationAudioCueIds.Action);
-    // Order events have their own cue. Trade chat sounds like any other private message,
+        PlayAdmitted(QuietKind.RallySound, current, () => TryPlayRally(current), NotificationAudioCueIds.Rally, NotificationAudioCueIds.Action);
+    // Order events have their own cue. Trade chat sounds like any other message,
     // so a conversation does not stamp on every line.
     internal bool TryPlayTrade(bool chat, Func<bool> current) =>
-        PlayAdmitted(current, () => TryPlayTrade(chat, current),
-            chat ? NotificationAudioCueIds.Soft : NotificationAudioCueIds.Trade, NotificationAudioCueIds.Soft);
-    private bool PlayAdmitted(Func<bool> current, Func<bool> retry, string cue, string fallback)
+        PlayAdmitted(QuietKind.Sound, current, () => TryPlayTrade(chat, current),
+            chat ? NotificationAudioCueIds.Message : NotificationAudioCueIds.Trade, NotificationAudioCueIds.Soft);
+    private bool PlayAdmitted(QuietKind kind, Func<bool> current, Func<bool> retry, string cue, string fallback)
     {
+        bool QuietAllowsPlayback(bool admit) => admit ? SoundAllowed(kind) : SoundStillAllowed(kind);
+
         lock (_gate)
         {
             var trace = Guid.NewGuid().ToString("N");
@@ -240,6 +262,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
             try
             {
                 if (_disposed || !current()) { RecordPlayback(NotificationDeliveryStage.Stale); return false; }
+                if (!QuietAllowsPlayback(admit: true)) { RecordPlayback(NotificationDeliveryStage.EnvironmentSuppressed); return false; }
                 var settings = _store.Read();
                 if (!settings.Enabled || settings.Volume <= 0 || _menuVisible() && !MenuSoundEnabled())
                 { RecordPlayback(NotificationDeliveryStage.ChannelDisabled); return false; }
@@ -251,6 +274,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
                 if (asset == null) { RecordPlayback(NotificationDeliveryStage.CueUnavailable); return false; }
                 var wave = ReadVerifiedWave(asset, settings.Volume);
                 if (!current()) { RecordPlayback(NotificationDeliveryStage.Stale); return false; }
+                if (!QuietAllowsPlayback(admit: false)) { RecordPlayback(NotificationDeliveryStage.EnvironmentSuppressed); return false; }
                 var played = _output.TryPlay(wave);
                 if (played) AudioAccepted(wave);
                 RecordPlayback(played ? NotificationDeliveryStage.NativeAccepted : NotificationDeliveryStage.NativeRejected,
@@ -264,7 +288,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
     }
     internal void ResetAutomaticSession()
     {
-        lock (_gate) { _rooms.Reset(); _direct.Reset(); _friends.Reset(); _deferredAudio.Clear();
+        lock (_gate) { _rooms.Reset(); _coreSpaces.Reset(); _direct.Reset(); _friends.Reset(); _spaceMessages.Reset(); _deferredAudio.Clear();
             _audioAcceptedAt = null; _deferredPlayback = false; _audioDrain.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             if (!_disposed && !AchievementPlaying) _output.Stop(); }
     }
@@ -278,41 +302,66 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
             _delivery.Record(NotificationDeliveryChannel.Audio, stage, trace, _output.DiagnosticTransport, result,
                 stage is NotificationDeliveryStage.NativeAccepted or NotificationDeliveryStage.NativeRejected ? _output.DefaultEndpointSnapshot : null);
         lock (_gate) {
-            if (_disposed || token.IsCancellationRequested) { _rooms.Reset(); _direct.Reset(); _friends.Reset(); return; }
+            if (_disposed || token.IsCancellationRequested) { _rooms.Reset(); _coreSpaces.Reset(); _direct.Reset(); _friends.Reset(); _spaceMessages.Reset(); return; }
+            // D413: SCM Core group and room messages play the message sound.
+            if (SpaceMessageObserver.Handles(request)) {
+                if (!_spaceMessages.Observe(request, response, _generation())) return;
+                trace = NotificationDeliveryJournal.TraceFor(request);
+                Record(NotificationDeliveryStage.FreshEvent);
+                PlayObservedRoom(request, token, false, false, trace, NotificationPolicySnapshot.SpaceMessagesSource);
+                return;
+            }
             var direct = request.Name == "directMessages.read";
             var friend = request.Name == "notificationInbox.read";
-            if (!(friend ? _friends.Observe(request, response, _generation()) > 0 : direct ? _direct.Observe(request, response, _generation()) : _rooms.Observe(request, response, _generation()))) {
+            // D381: SCM Core group and room requests sound like Relay room reminders.
+            IRoomReminderSource rooms = CoreSpaceReminderObserver.Handles(request) ? _coreSpaces : _rooms;
+            if (!(friend ? _friends.Observe(request, response, _generation()) > 0 : direct ? _direct.Observe(request, response, _generation()) : rooms.Observe(request, response, _generation()))) {
                 if (direct && !request.Payload.TryGetProperty("targetRef", out _)) Record(_direct.LastStage);
                 return;
             }
             trace = NotificationDeliveryJournal.TraceFor(request);
             Record(NotificationDeliveryStage.FreshEvent);
-            PlayObservedRoom(request, token, direct, friend, trace);
+            PlayObservedRoom(request, token, direct, friend, trace, RoomSource(request, rooms));
         }
     }
-    private void PlayObservedRoom(BridgeEnvelope request, CancellationToken token, bool direct, bool friend, string? trace)
+    // D389: SCM Core group invitations follow their own source mode; a page with room
+    // requests too sounds when either source allows it.
+    private string RoomSource(BridgeEnvelope request, IRoomReminderSource rooms)
+    {
+        if (rooms.FreshGroupInvitations == 0 || request.AccountContext is null) return "room";
+        if (rooms.FreshInvitations + rooms.FreshApplications == 0) return NotificationPolicySnapshot.GroupsSource;
+        try { return _policies.Read(request.AccountContext).For("room") == NotificationSourceMode.DoNotDisturb
+            ? NotificationPolicySnapshot.GroupsSource : "room"; }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return "room"; }
+    }
+    private void PlayObservedRoom(BridgeEnvelope request, CancellationToken token, bool direct, bool friend, string? trace,
+        string roomSource = "room")
     {
         void Record(NotificationDeliveryStage stage, string? result = null) =>
             _delivery.Record(NotificationDeliveryChannel.Audio, stage, trace, _output.DiagnosticTransport, result,
                 stage is NotificationDeliveryStage.NativeAccepted or NotificationDeliveryStage.NativeRejected ? _output.DefaultEndpointSnapshot : null);
         if (_disposed || token.IsCancellationRequested || request.SessionGeneration != _generation()) return;
         try {
-            if (request.AccountContext is null) return;
-            var mode = _policies.Read(request.AccountContext).For(friend ? "friends" : direct ? "directMessages" : "room");
-            if (direct ? !NotificationSourcePolicy.Allows(mode, NotificationEventKind.DirectMessage) : mode == NotificationSourceMode.DoNotDisturb) { Record(NotificationDeliveryStage.SourceMuted); return; }
+            if (request.AccountContext is null || !SoundAllowed()) return;
+            var space = roomSource == NotificationPolicySnapshot.SpaceMessagesSource;
+            var mode = _policies.Read(request.AccountContext).For(friend ? "friends" : direct ? "directMessages" : roomSource);
+            if (direct ? !NotificationSourcePolicy.Allows(mode, NotificationEventKind.DirectMessage)
+                : space ? !NotificationSourcePolicy.Allows(mode, NotificationEventKind.OrganizationChat)
+                : mode == NotificationSourceMode.DoNotDisturb) { Record(NotificationDeliveryStage.SourceMuted); return; }
             var settings = _store.Read();
             // DoNotDisturb is retained only for v1 compatibility; Enabled is the sole sound switch.
-            var social = direct || friend;
+            var social = direct || friend || space;
             if (!settings.Enabled || settings.Volume == 0) { Record(NotificationDeliveryStage.ChannelDisabled); return; }
             if (social && _menuVisible() && !MenuSoundEnabled()) { Record(NotificationDeliveryStage.ChannelDisabled); return; }
             if (!(social ? _canPlaySocial() : _canNotify())) { Record(NotificationDeliveryStage.EnvironmentSuppressed); return; }
-            if (Defer(() => { PlayObservedRoom(request, token, direct, friend, trace); return true; }, request.AccountContext,
-                friend ? "friends" : direct ? "directMessages" : "room")) return;
+            if (Defer(() => { PlayObservedRoom(request, token, direct, friend, trace, roomSource); return true; }, request.AccountContext,
+                friend ? "friends" : direct ? "directMessages" : roomSource)) return;
             if (AutomaticThrottled(social ? 1 : 10)) { Record(NotificationDeliveryStage.Throttled); return; }
-            var asset = _catalog?.Resolve(NotificationAudioCueIds.Soft);
+            var asset = ResolveOrSoft(direct || space ? NotificationAudioCueIds.Message : NotificationAudioCueIds.Invite);
             if (asset is null) { Record(NotificationDeliveryStage.CueUnavailable); return; }
             var wave = ReadVerifiedWave(asset, settings.Volume);
             if (token.IsCancellationRequested || request.SessionGeneration != _generation()) { Record(NotificationDeliveryStage.Stale); return; }
+            if (!SoundStillAllowed()) { Record(NotificationDeliveryStage.EnvironmentSuppressed); return; }
             var played = _output.TryPlay(wave);
             if (played) AudioAccepted(wave);
             Record(played ? NotificationDeliveryStage.NativeAccepted : NotificationDeliveryStage.NativeRejected,
@@ -323,6 +372,8 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
             Record(NotificationDeliveryStage.Failed);
         }
     }
+    private NotificationAudioAsset? ResolveOrSoft(string cue) =>
+        _catalog?.Resolve(cue) ?? _catalog?.Resolve(NotificationAudioCueIds.Soft);
     private void StopOrdinaryPlayback()
     {
         if (!_achievementSound && !AchievementPlaying) _output.Stop();
@@ -347,8 +398,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
         var bytes = File.ReadAllBytes(asset.FilePath);
         if (bytes.Length > 8 * 1024 * 1024 || !Convert.ToHexString(SHA256.HashData(bytes)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new NotificationAudioCatalogException("Audio checksum mismatch.");
-        try { return NotificationWaveGain.Apply(bytes, volume,
-            asset.CueId == NotificationAudioCueIds.Achievement ? 160 : 0); }
+        try { return NotificationWaveGain.Apply(bytes, volume); }
         catch (InvalidDataException) { throw new NotificationAudioCatalogException("Invalid PCM audio."); }
     }
 }

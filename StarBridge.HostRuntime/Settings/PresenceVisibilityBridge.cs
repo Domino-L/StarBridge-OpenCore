@@ -20,10 +20,13 @@ internal sealed class PresenceVisibilityBridge(
     : IBridgeRequestDispatcher
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _overlayVisibilityGate = new();
+    private ((BridgeAccountContext? Owner, long Generation) Scope, bool Hidden) _overlayVisibility;
     private volatile bool _disposed;
     private sealed record UncertainScope(BridgeAccountContext? Owner, long Generation);
     private UncertainScope? _uncertain;
-    private sealed record ConfirmedScope(BridgeAccountContext? Owner, long Generation, string Revision);
+    private sealed record ConfirmedScope(BridgeAccountContext? Owner, long Generation, string Revision,
+        PlayerPresenceVisibilityMode Mode = PlayerPresenceVisibilityMode.Online);
     private ConfirmedScope? _confirmed;
     private ConfirmedScope? _explicitOnlineResume;
     private ConfirmedScope? _awaitingOnlineObservation;
@@ -72,10 +75,41 @@ internal sealed class PresenceVisibilityBridge(
             if (saved.Mode == PlayerPresenceVisibilityMode.Invisible || observed is not (1 or 2)) return;
             if (saved.Mode == PlayerPresenceVisibilityMode.InGame && observed != 2) return;
             if (current() != scope || IsUncertain(scope)) return;
-            Volatile.Write(ref _confirmed, new ConfirmedScope(owner, generation, saved.Revision));
+            Volatile.Write(ref _confirmed, new ConfirmedScope(owner, generation, saved.Revision, saved.Mode));
         }
         catch (Exception error) when (StorageFailure(error)) { /* Publication remains blocked. */ }
     }
+    internal (bool Hidden, string? Revision) ReadOverlayVisibility(BridgeAccountContext owner, long generation)
+    {
+        var scope = (Owner: (BridgeAccountContext?)owner, Generation: generation);
+        if (_disposed || current() != scope) return default;
+        var (observed, hidden) = ReadRealtimeObservation(scope);
+        var confirmed = Volatile.Read(ref _confirmed);
+        if (confirmed is not null && (confirmed.Owner != owner || confirmed.Generation != generation)) confirmed = null;
+        if (observed == 3)
+        {
+            // Latch server evidence even when the device preference cannot be read.
+            observeVisibility?.Invoke(new(owner, generation, confirmed?.Revision ?? "", observed,
+                PlayerPresenceVisibilityMode.Invisible, null), false);
+        }
+        return !_disposed && current() == scope ? (hidden, confirmed?.Revision) : default;
+    }
+
+    private (int? Status, bool Hidden) ReadRealtimeObservation((BridgeAccountContext? Owner, long Generation) scope)
+    {
+        lock (_overlayVisibilityGate)
+        {
+            if (_disposed || current() != scope) return default;
+            var observed = realtimeStatus?.Invoke();
+            if (_disposed || current() != scope) return default;
+            if (scope.Owner is null) _overlayVisibility = default;
+            else if (observed is 1 or 2 or 3) _overlayVisibility = (scope, observed == 3);
+            else if (_overlayVisibility.Scope != scope) _overlayVisibility = (scope, false);
+            // An expired or unavailable observation carries no visibility decision.
+            return (observed, _overlayVisibility.Hidden);
+        }
+    }
+
     public PlayerPresenceVisibilityMode PublicationMode => ReadPublicationSnapshot().Mode;
     internal PublicationVisibilitySnapshot ReadPublicationSnapshot(bool wakePublication = true, bool captureForPublication = true)
     {
@@ -97,7 +131,7 @@ internal sealed class PresenceVisibilityBridge(
             var saved = store.Read();
             capturedRevision = saved.Revision;
             var requiresConfirmation = requiresSessionConfirmation?.Invoke() == true;
-            var observed = realtimeStatus?.Invoke();
+            var (observed, _) = ReadRealtimeObservation(scope);
             capturedObservation = observed;
             var awaiting = AwaitingOnlineObservation(scope, saved.Revision, observed);
             var uncertain = IsUncertain(scope);
@@ -172,11 +206,31 @@ internal sealed class PresenceVisibilityBridge(
                         var confirmed = await authority(scope.Owner!, scope.Generation, mode.Value, token).ConfigureAwait(false);
                         EnsureChange();
                         if (confirmed != mode.Value) throw new InvalidOperationException();
+                        if (confirmed == PlayerPresenceVisibilityMode.Invisible)
+                        {
+                            // SCM confirmed invisible: isolate before the device save, which can fail on a busy
+                            // settings file. Hiding fails closed; only real 1/2 evidence or online lifts it.
+                            lock (_overlayVisibilityGate)
+                            {
+                                EnsureChange();
+                                _overlayVisibility = (scope, true);
+                            }
+                        }
                         saved = store.Save(confirmed, saved.Revision, EnsureChange);
                         // A device preference is not SCM authority. Confirmation is
                         // scoped to this successful write, account generation and revision.
-                        Volatile.Write(ref _confirmed, new ConfirmedScope(scope.Owner, scope.Generation, saved.Revision));
                         var online = confirmed is PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame;
+                        lock (_overlayVisibilityGate)
+                        {
+                            EnsureChange();
+                            // SCM receipts that lift the isolation reach this latch through the observation
+                            // path, in order with push evidence. Local authority applies directly, and so does
+                            // a confirmed invisible receipt: hiding fails closed, so it never waits for the
+                            // observation latch (a settings read can fail before that latch records it).
+                            if (realtimeStatus is null || requiresSessionConfirmation?.Invoke() != true || !online)
+                                _overlayVisibility = (scope, !online);
+                            Volatile.Write(ref _confirmed, new ConfirmedScope(scope.Owner, scope.Generation, saved.Revision, confirmed));
+                        }
                         var resume = online ? new ConfirmedScope(scope.Owner, scope.Generation, saved.Revision) : null;
                         Volatile.Write(ref _explicitOnlineResume, resume);
                         Volatile.Write(ref _awaitingOnlineObservation, requiresSessionConfirmation?.Invoke() == true ? resume : null);
@@ -200,8 +254,10 @@ internal sealed class PresenceVisibilityBridge(
             if (realtimeStatus is not null && requiresSessionConfirmation?.Invoke() == true)
             {
                 var snapshot = ReadPublicationSnapshot();
-                return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, state,
-                    revision = saved.Revision, mode = WireMode(saved.Mode), realtimeStatus = snapshot.Observation }), []);
+                // The key itself means "SCM realtime authority"; a not-yet-observed
+                // status is null, not absent (null-field audit 11-23).
+                return new(BridgeEnvelope.Response(request, BridgePayload.KeepNulls(new { schemaVersion = 1, state,
+                    revision = saved.Revision, mode = WireMode(saved.Mode), realtimeStatus = snapshot.Observation })), []);
             }
             return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, state,
                 revision = saved.Revision, mode = WireMode(saved.Mode) }), []);

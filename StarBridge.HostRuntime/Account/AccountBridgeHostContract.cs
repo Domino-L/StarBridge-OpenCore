@@ -10,6 +10,7 @@ internal static class AccountBridgeSchema
 
 internal static class AccountBridgeRequestNames
 {
+    internal const string ScmRouteRedetect = "account.scmRouteRedetect";
     internal const string ReadFriendsPage = "friends.readPage";
     internal const string GetCurrent = "account.getCurrent";
     internal const string UpdateAvatar = "account.updateAvatar";
@@ -63,6 +64,14 @@ internal static class AccountBridgeRequestNames
     internal const string WaitOfficialFleetActivity = "officialFleet.wait";
     internal const string OfficialFleetRally = "officialFleet.rally";
     internal const string GetPartyRooms = "partyRooms.getDirectory";
+    internal const string ReadCoreSpaces = "socialSpaces.read";
+    internal const string WriteCoreSpaces = "socialSpaces.write";
+    // D434: the Hong Kong rooms lobby beside Core spaces.
+    internal const string DiscoverRoomLobby = "roomLobby.discover";
+    internal const string JoinRoomLobby = "roomLobby.join";
+    internal const string ReadRoomLobbyListing = "roomLobby.listingRead";
+    internal const string WriteRoomLobbyListing = "roomLobby.listing";
+    internal const string RoomLobbyCapability = "roomLobby.core";
     internal const string ReadFriends = "friends.read";
     internal const string ReadAccountSafety = "accountSafety.read";
     internal const string ReadNotificationInbox = "notificationInbox.read";
@@ -88,6 +97,7 @@ internal static class AccountBridgeRequestNames
     internal const string ReadCommunityChatDetail = "communities.chatDetail";
     internal const string MarkCommunityChatRead = "communities.markChatRead";
     internal const string SendCommunityChat = "communities.sendChat";
+    internal const string ReadChatFeatures = "communities.chatFeatures";
     internal const string DisbandCommunity = "communities.disband";
     internal const string ReadCommunityMedia = "communities.media";
     internal const string ReadCommunityProfile = "communities.profile";
@@ -142,9 +152,14 @@ internal static class AccountBridgeRequestNames
 
 internal static class AccountBridgeStableErrors
 {
+    internal const string DirectMessagesNotMigrated = "directMessages.not_migrated";
     internal const string EnvironmentNotEnabled = "account.environment_not_enabled";
     internal const string LoginCancelled = "account.login_cancelled";
     internal const string LoginTimeout = "account.login_timeout";
+    internal const string AuthorizationExpired = "account.authorization_expired";
+    internal const string AuthorizationIncomplete = "account.authorization_incomplete";
+    internal const string OverseasRouteUnreachable = "account.login_overseas_route_unreachable";
+    internal const string DomesticRouteUnreachable = "account.login_domestic_route_unreachable";
     internal const string ReauthorizationRequired = "account.reauthorization_required";
     internal const string OperationInProgress = "account.operation_in_progress";
     internal const string ProfileReadUnavailable = "profile.read_unavailable";
@@ -154,6 +169,7 @@ internal static class AccountBridgeStableErrors
     internal const string ProfileDataInvalid = "profile.data_invalid";
     internal const string ProfileWriteForbidden = "profile.write_forbidden";
     internal const string ProfileWriteConflict = "profile.write_conflict";
+    internal const string ProfileWriteUnavailable = "profile.write_unavailable";
     internal const string ProfileDirectoryUnavailable = "profile.directory_unavailable";
     internal const string GameIdentityReadUnavailable = "game_identity.read_unavailable";
     internal const string CompatibilityReadUnavailable = "account.compatibility_read_unavailable";
@@ -168,8 +184,12 @@ internal static class AccountBridgeStableErrors
     internal const string PersonalProfileReadTransient = "personal_profile.read_transient";
     internal const string PersonalProfileReadForbidden = "personal_profile.read_forbidden";
     internal const string PersonalProfileDataInvalid = "personal_profile.data_invalid";
+    internal const string PersonalProfileWriteScopeMissing = "personal_profile.write_scope_missing";
     internal const string PersonalProfileWriteForbidden = "personal_profile.write_forbidden";
     internal const string PersonalProfileWriteConflict = "personal_profile.write_conflict";
+    internal const string PersonalProfileBackgroundLocked = "personal_profile.background_locked";
+    // 0.7.4 (D187): a save added a favourite showcase past what the owner bought.
+    internal const string PersonalProfileFavoriteLimitReached = "personal_profile.favorite_limit_reached";
     internal const string OfficialFleetReadUnavailable = "official_fleet.read_unavailable";
     internal const string OfficialFleetReadTransient = "official_fleet.read_transient";
     internal const string OfficialFleetReadForbidden = "official_fleet.read_forbidden";
@@ -183,7 +203,8 @@ internal sealed record AccountBridgeSessionProjection(
     string? DisplayName,
     string? AvatarUrl,
     string? AvatarImageData = null,
-    string? MaskedAccount = null);
+    string? MaskedAccount = null,
+    IReadOnlyList<string>? MissingAuthorizationScopes = null);
 
 internal sealed record AccountBridgeProfile(
     string? DisplayName,
@@ -555,6 +576,8 @@ internal interface IAccountBridgeHost
         Task.FromException<object>(new AccountBridgeHostException("communities.unavailable"));
     Task<object> SendCommunityChatAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
         Task.FromException<object>(new AccountBridgeHostException("communities.unavailable"));
+    Task<object> ReadChatFeaturesAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
+        Task.FromException<object>(new AccountBridgeHostException("communities.unavailable"));
     Task<object> ReadCommunityDisbandAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
         throw new AccountBridgeHostException("communities.unavailable");
     Task<object> DisbandCommunityAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
@@ -642,6 +665,15 @@ internal interface IAccountBridgeHost
         BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken cancellationToken) =>
         Task.FromException<StarBridge.HostRuntime.PartyRooms.RoomCommandView>(new AccountBridgeHostException("party_rooms.command_unavailable"));
 
+    Task<object> ReadCoreSpacesAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
+        Task.FromException<object>(new AccountBridgeHostException("socialSpaces.unavailable"));
+
+    Task<object> WriteCoreSpacesAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
+        Task.FromException<object>(new AccountBridgeHostException("socialSpaces.unavailable"));
+
+    Task<object> RoomLobbyAsync(BridgeAccountContext context, string name, System.Text.Json.JsonElement payload, CancellationToken token) =>
+        Task.FromException<object>(new AccountBridgeHostException("roomLobby.unavailable"));
+
     Task<object> LoginLegacyAsync(System.Text.Json.JsonElement payload, long generation, CancellationToken token) =>
         Task.FromException<object>(new AccountBridgeHostException("bridge.capability_unavailable"));
 
@@ -696,11 +728,13 @@ internal sealed class AccountBridgeHostException(
     string code,
     bool retryable = false,
     System.Net.HttpStatusCode? httpStatus = null,
-    string? membershipUpdatedAt = null) : Exception(code)
+    string? membershipUpdatedAt = null,
+    string? personalProfileField = null) : Exception(code)
 {
     internal string Code { get; } = code;
 
     internal bool Retryable { get; } = retryable;
     internal System.Net.HttpStatusCode? HttpStatus { get; } = httpStatus;
     internal string? MembershipUpdatedAt { get; } = membershipUpdatedAt;
+    internal string? PersonalProfileField { get; } = personalProfileField;
 }

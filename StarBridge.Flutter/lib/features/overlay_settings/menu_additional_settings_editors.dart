@@ -14,6 +14,7 @@ import 'overlay_settings_help.dart';
 import 'overlay_settings_command_feedback.dart';
 import 'overlay_workspace_hotkey_card.dart';
 import 'overlay_workspace_models.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 Future<bool> confirmMenuSettingsSave(
   BuildContext context,
@@ -72,10 +73,10 @@ String _copy(BuildContext context, String key) {
     ('clearTitle', 'tw') => '關閉網頁記憶並儲存？',
     ('clearTitle', _) => 'Turn off page memory and save?',
     ('clearBody', 'cn') =>
-      '将清除此账号在这台电脑上记住的网页地址，不会关闭已经打开的网页。确认后保存本页的所有调整；取消则不保存任何调整。',
+      '将清除当前账号（或未登录时）记住的网页地址，不会关闭已经打开的网页。确认后保存本页的所有调整；取消则不保存任何调整。',
     ('clearBody', 'tw') =>
-      '將清除此帳號在這台電腦上記住的網頁網址，不會關閉已開啟的網頁。確認後儲存本頁的所有調整；取消則不儲存任何調整。',
-    ('clearBody', _) => 'This clears the page URL remembered for this account on this computer. Open pages stay open. Confirm to save all changes on this page, or cancel to save none.',
+      '將清除目前帳號（或未登入時）記住的網頁網址，不會關閉已開啟的網頁。確認後儲存本頁的所有調整；取消則不儲存任何調整。',
+    ('clearBody', _) => 'This clears the page URL remembered for the current account (or while signed out). Open pages stay open. Confirm to save all changes on this page, or cancel to save none.',
     ('clearSave', 'cn') => '清除记忆并保存',
     ('clearSave', 'tw') => '清除記憶並儲存',
     ('clearSave', _) => 'Clear memory and save',
@@ -150,7 +151,7 @@ class MenuAdditionalShortcutEditor extends StatelessWidget {
                   draft: draft,
                   run: run,
                   source: source,
-                  kind: 'shortcut',
+                  item: MenuAdditionalItem.shortcut,
                 ),
             ],
           ),
@@ -200,7 +201,7 @@ class MenuAdditionalResumeEditor extends StatelessWidget {
                   draft: draft,
                   run: run,
                   source: source,
-                  kind: 'resume',
+                  item: MenuAdditionalItem.resume,
                 ),
             ],
           ),
@@ -244,6 +245,7 @@ class MenuAdditionalDirectoryEditor extends StatelessWidget {
                     value.directory,
                     key: const Key('menu-screenshot-directory-path'),
                     style: Theme.of(context).textTheme.bodySmall,
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -291,7 +293,7 @@ class MenuAdditionalDirectoryEditor extends StatelessWidget {
                   draft: draft,
                   run: run,
                   source: source,
-                  kind: 'directory',
+                  item: MenuAdditionalItem.directory,
                 ),
               const SizedBox(height: 8),
               OverlaySettingsHelp(t('privacy')),
@@ -308,12 +310,12 @@ class _AdditionalLoading extends StatelessWidget {
     required this.draft,
     required this.run,
     required this.source,
-    required this.kind,
+    required this.item,
   });
   final MenuAdditionalSettingsDraft draft;
   final OverlaySettingsCommandRunner run;
   final ValueGetter<InteractionSource> source;
-  final String kind;
+  final MenuAdditionalItem item;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -325,12 +327,16 @@ class _AdditionalLoading extends StatelessWidget {
           label: AppStrings.of(context).text('menu.shortcut.busy'),
           source: source(),
         )
+      else if (draft.sessionUnavailable(item))
+        OverlaySettingsHelp(
+          AppStrings.of(context).text('menu.workspace.signInRequired'),
+        )
       else
         OverlaySettingsHelp(_copy(context, 'readFailed')),
       if (!draft.busy)
         StarBridgeActionButton(
           kind: StarBridgeActionKind.quiet,
-          controlKey: Key('menu-additional-$kind-reload'),
+          controlKey: Key('menu-additional-${item.name}-reload'),
           onActivate: draft.dirty
               ? null
               : (origin) => run(origin, draft.reload),

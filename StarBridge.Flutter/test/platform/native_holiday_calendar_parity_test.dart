@@ -1,0 +1,36 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
+
+void main() {
+  test('native holiday table matches every built-in Dart theme', () {
+    final source = File('windows/runner/native_holiday_calendar.h')
+        .readAsStringSync();
+    final table = source.split('kHolidays[] = {')[1].split('};')[0];
+    final entries = RegExp(
+      r'\{"([a-z]+)",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*SmallIconVariant::(k\w+),\s*L"([^"]+)"\}',
+    ).allMatches(table).toList();
+    final themes = BuiltInHolidayCalendar().themes;
+    expect(entries.length, themes.length);
+    expect(entries.map((e) => e[1]).toSet().length, entries.length);
+    for (final theme in themes) {
+      final entry = entries.singleWhere((e) => e[1] == theme.id);
+      expect(int.parse(entry[2]!), theme.start.month);
+      expect(int.parse(entry[3]!), theme.start.day);
+      expect(int.parse(entry[4]!), theme.end.month);
+      expect(int.parse(entry[5]!), theme.end.day);
+      final variant = entry[6]!.substring(1).toLowerCase();
+      expect(variant, theme.iconVariant);
+      expect(entry[7], theme.mark.darkSurface.split('/').last);
+    }
+    final preview = RegExp(r'kPreviewEnvironment\[\] = L"([^"]+)"')
+        .firstMatch(source)![1]!;
+    final runtime = File('lib/app/runtime/starbridge_runtime_host.dart')
+        .readAsStringSync();
+    final dartPreview = RegExp(r"environment\['(STARBRIDGE_HOLIDAY_PREVIEW)'\]")
+        .firstMatch(runtime)![1];
+    expect(preview, dartPreview);
+  });
+}

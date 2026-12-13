@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_tooltip.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -64,6 +66,9 @@ class OfficialFleetCommandRow extends StatelessWidget {
       groups.putIfAbsent(location.value!, () => []).add(member);
     }
     if (groups.isEmpty) {
+      if (members.hasExpiredPresence) {
+        return strings.text('officialFleet.members.presence.expired');
+      }
       final inGame = members.visibleInGameCount ?? 0;
       return inGame > 0
           ? strings
@@ -127,7 +132,7 @@ class OfficialFleetCommandRow extends StatelessWidget {
             for (final (index, member) in shown.indexed)
               Padding(
                 padding: EdgeInsets.only(left: index == 0 ? 0 : 4),
-                child: Tooltip(
+                child: StarBridgeTooltip(
                   message:
                       member.publicPresence == OfficialFleetMemberPresence.away
                       ? '${member.callsign} · ${memberBoardText(context, 'away')}'

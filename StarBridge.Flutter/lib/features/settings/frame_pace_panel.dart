@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../app/diagnostics/frame_pace_recorder.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import 'maintenance_action.dart';
 
 /// The opt-in switch for "记录界面流畅度（排查卡顿用）".
 class FramePacePanel extends StatefulWidget {
@@ -88,12 +88,11 @@ class _FramePacePanelState extends State<FramePacePanel> {
               SizedBox(height: tokens.space.md),
               Align(
                 alignment: Alignment.centerLeft,
-                child: MaintenanceAction(
-                  OutlinedButton(
-                    key: const Key('frame-pace-open-folder'),
-                    onPressed: _open,
-                    child: Text(framePaceText(context, 'folder')),
-                  ),
+                child: StarBridgeActionButton(
+                  kind: StarBridgeActionKind.secondary,
+                  controlKey: const Key('frame-pace-open-folder'),
+                  onActivate: (_) => _open(),
+                  child: Text(framePaceText(context, 'folder')),
                 ),
               ),
             ],

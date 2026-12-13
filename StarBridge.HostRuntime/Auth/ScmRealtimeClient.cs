@@ -19,18 +19,22 @@ internal sealed class ScmRealtimeClient(
     Action<long>? marketplaceInvalidated = null,
     Action<long, JsonElement>? tradeNotice = null,
     Func<IScmChatTransport>? transportFactory = null,
-    Action<long>? inboxInvalidated = null) : IAsyncDisposable
+    Action<long>? inboxInvalidated = null,
+    Action<long>? directInvalidated = null, TimeProvider? clock = null) : IAsyncDisposable
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan AckTimeout = TimeSpan.FromSeconds(10);
     private CancellationTokenSource? _lifetime;
     private Task? _runTask;
     private Task _stopCompletion = Task.CompletedTask;
     internal Task StopCompletion => _stopCompletion;
+    internal event Action<long>? PointsInvalidated;
     private ScmOAuthSession? _session;
     private readonly object _fleetBroadcastScopeGate = new();
     private ScmFleetBroadcastScope? _fleetBroadcastScope;
     private long _fleetBroadcastScopeRevision;
+    private TaskCompletionSource _subscriptionChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _generation;
 
     internal void Start(ScmOAuthSession session)
@@ -86,6 +90,9 @@ internal sealed class ScmRealtimeClient(
 
             _fleetBroadcastScope = scope;
             _fleetBroadcastScopeRevision++;
+            var changed = _subscriptionChanged;
+            _subscriptionChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            changed.TrySetResult();
         }
     }
 
@@ -154,7 +161,7 @@ internal sealed class ScmRealtimeClient(
         }
     }
 
-    private async Task HeartbeatLoopAsync(
+    internal async Task HeartbeatLoopAsync(
         IScmChatTransport socket,
         long generation,
         CancellationToken cancellationToken)
@@ -176,6 +183,10 @@ internal sealed class ScmRealtimeClient(
         {
             while (!connectionToken.IsCancellationRequested)
             {
+                // Capture before reading the desired subscription: a change
+                // during synchronization must not be lost before we sleep.
+                Task subscriptionChanged;
+                lock (_fleetBroadcastScopeGate) subscriptionChanged = _subscriptionChanged.Task;
                 (activeBroadcastScope, activeBroadcastScopeRevision) =
                     await SynchronizeFleetBroadcastSubscriptionAsync(
                         socket,
@@ -187,21 +198,27 @@ internal sealed class ScmRealtimeClient(
                     await receiveTask;
                     throw new WebSocketException("SCM Presence receiver stopped.");
                 }
-                if (DateTimeOffset.UtcNow < nextHeartbeatAt)
+                var remaining = nextHeartbeatAt - _clock.GetUtcNow();
+                if (remaining > TimeSpan.Zero)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(1), connectionToken);
+                    using var waiting = CancellationTokenSource.CreateLinkedTokenSource(connectionToken);
+                    var deadline = Task.Delay(remaining, _clock, waiting.Token);
+                    await Task.WhenAny(deadline, subscriptionChanged, receiveTask);
+                    waiting.Cancel();
+                    try { await deadline; }
+                    catch (OperationCanceledException) when (!connectionToken.IsCancellationRequested) { }
                     continue;
                 }
 
                 var payload = JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     type = "member-online-heartbeat",
-                    timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    timestamp = _clock.GetUtcNow().ToUnixTimeMilliseconds(),
                     deviceId
                 });
                 await socket.SendAsync(Encoding.UTF8.GetString(payload), connectionToken);
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(connectionToken);
-                timeout.CancelAfter(AckTimeout);
+                using var ackDeadline = new CancellationTokenSource(AckTimeout, _clock);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(connectionToken, ackDeadline.Token);
                 try
                 {
                     statusUpdated(generation, await acknowledgements.Reader.ReadAsync(timeout.Token));
@@ -210,7 +227,7 @@ internal sealed class ScmRealtimeClient(
                 {
                     throw new TimeoutException("SCM Presence heartbeat was not acknowledged.");
                 }
-                nextHeartbeatAt = DateTimeOffset.UtcNow.Add(HeartbeatInterval);
+                nextHeartbeatAt = _clock.GetUtcNow().Add(HeartbeatInterval);
             }
         }
         finally
@@ -226,7 +243,7 @@ internal sealed class ScmRealtimeClient(
         }
     }
 
-    private async Task ReceiveLoopAsync(
+    internal async Task ReceiveLoopAsync(
         IScmChatTransport socket,
         long generation,
         ChannelWriter<int> acknowledgements,
@@ -251,6 +268,19 @@ internal sealed class ScmRealtimeClient(
             {
                 if (TryNotice(root, out var notice)) tradeNotice?.Invoke(generation, notice);
                 else DiscardFrame();
+                continue;
+            }
+            if (type.GetString() == "social.chat.changed" && directInvalidated is not null &&
+                _session?.Capabilities.Contains("social.chat.read", StringComparer.Ordinal) == true)
+            {
+                // Wake the account-scoped REST read. The socket cannot supply
+                // conversation IDs, messages, unread counts or command authority.
+                directInvalidated(generation);
+                continue;
+            }
+            if (type.GetString() == "points.changed")
+            {
+                PointsInvalidated?.Invoke(generation);
                 continue;
             }
             // The initial unread frame is the subscription acknowledgement. No payload

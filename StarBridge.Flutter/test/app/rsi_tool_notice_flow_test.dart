@@ -38,7 +38,7 @@ void main() {
           copy.body,
         );
         expect(copy.body, contains('AttachThreadInput'));
-        expect(copy.body, contains('RegisterHotKey'));
+        expect(copy.body, isNot(contains('RegisterHotKey')));
         expect(
           copy.body,
           contains('https://support.robertsspaceindustries.com/'),

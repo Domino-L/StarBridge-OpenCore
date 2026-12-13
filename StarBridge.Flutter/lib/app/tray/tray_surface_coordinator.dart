@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../presence/manual_presence.dart';
 import 'tray_surface_snapshot.dart';
+import 'tray_global_quiet_actions.dart';
+import '../global_quiet/global_quiet_source.dart';
 
 /// Main-isolate owner. Existing modules remain the only command implementations.
 class TraySurfaceCoordinator {
@@ -16,6 +18,9 @@ class TraySurfaceCoordinator {
     this.enterOffline,
     this.restoreOnline,
     this.refresh,
+    this.openNow,
+    this.globalQuiet,
+    this.openQuietSettings,
   }) {
     _channel.setMethodCallHandler(_action);
     snapshot.addListener(_changed);
@@ -28,6 +33,10 @@ class TraySurfaceCoordinator {
   final Future<void> Function(PresenceVisibility mode)? setPresence;
   final Future<void> Function()? enterOffline;
   final Future<bool> Function()? restoreOnline;
+
+  /// 0.7.4 tray B: show the snapshot's "now" item in the main window.
+  final Future<void> Function()? openNow, openQuietSettings;
+  final GlobalQuietSource? globalQuiet;
   bool _disposed = false, _publishing = false, _dirty = false, _busy = false;
   void _changed() {
     _dirty = true;
@@ -63,23 +72,8 @@ class TraySurfaceCoordinator {
       throw PlatformException(code: 'tray.context_changed');
     }
     _busy = true;
-    var restored = false;
     try {
       switch (data['action']) {
-        case 'resumeOnline':
-          if (!snapshot.value.canRestoreOnline ||
-              restoreOnline == null ||
-              data['mode'] != null) {
-            throw PlatformException(code: 'tray.unavailable');
-          }
-          restored = await restoreOnline!();
-        case 'offlineMode':
-          if (!snapshot.value.canEnterOffline ||
-              enterOffline == null ||
-              data['mode'] != null) {
-            throw PlatformException(code: 'tray.unavailable');
-          }
-          await enterOffline!();
         case 'toggleOverlay':
           if (!snapshot.value.canToggleOverlay || toggleOverlay == null) {
             throw PlatformException(code: 'tray.unavailable');
@@ -100,11 +94,24 @@ class TraySurfaceCoordinator {
             throw PlatformException(code: 'tray.unavailable');
           }
           await setPresence!(mode);
+        case 'quietOn' || 'quietOff' || 'quietSettings':
+          await runTrayGlobalQuietAction(globalQuiet, data, openQuietSettings);
+        case 'openNow':
+          if (snapshot.value.state.now == null ||
+              openNow == null ||
+              data['mode'] != null) {
+            throw PlatformException(code: 'tray.unavailable');
+          }
+          // The row the user clicked must still be the projected one.
+          if (data['now'] != snapshot.value.nowSerial) {
+            throw PlatformException(code: 'tray.context_changed');
+          }
+          await openNow!();
         default:
           throw PlatformException(code: 'tray.invalid_action');
       }
       if (_disposed) throw PlatformException(code: 'tray.unavailable');
-      if (data['scope'] != snapshot.value.scope && !restored) {
+      if (data['scope'] != snapshot.value.scope) {
         throw PlatformException(code: 'tray.context_changed');
       }
       return snapshot.value.toMap();

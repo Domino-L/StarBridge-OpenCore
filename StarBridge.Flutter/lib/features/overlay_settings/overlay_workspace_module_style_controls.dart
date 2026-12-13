@@ -7,6 +7,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import 'overlay_settings_help.dart';
 import 'overlay_workspace_global_group.dart';
 import 'overlay_workspace_models.dart';
+import 'overlay_workspace_rules.dart';
 
 const _moduleKeyByGroup = <String, String>{
   'notice': 'Notice',
@@ -63,6 +64,9 @@ class OverlayWorkspaceModuleStyleControls extends StatelessWidget {
         ? (settings['eventNotificationDecorationOpacity']! as num).toDouble()
         : item!.decorationOpacity;
     final tokens = context.tokens;
+    // the visor draws no fleet overview, so its three sliders do nothing there
+    final squadsInVisor =
+        moduleKey == 'Squads' && overlayWorkspaceDrawsVisor(settings);
 
     return Column(
       key: Key('overlay-module-style-$moduleKey'),
@@ -89,13 +93,15 @@ class OverlayWorkspaceModuleStyleControls extends StatelessWidget {
           value: textOpacity,
           minimum: 0.15,
           divisions: 17,
-          onChanged: (value) {
-            if (item == null) {
-              onSettingChanged('eventNotificationTextOpacity', value);
-            } else {
-              onLayoutChanged(item.copyWith(textOpacity: value), true);
-            }
-          },
+          onChanged: squadsInVisor
+              ? null
+              : (value) {
+                  if (item == null) {
+                    onSettingChanged('eventNotificationTextOpacity', value);
+                  } else {
+                    onLayoutChanged(item.copyWith(textOpacity: value), true);
+                  }
+                },
         ),
         _OpacityControl(
           key: Key('overlay-module-background-opacity-$moduleKey'),
@@ -104,13 +110,21 @@ class OverlayWorkspaceModuleStyleControls extends StatelessWidget {
           value: backgroundOpacity,
           minimum: 0,
           divisions: 20,
-          onChanged: (value) {
-            if (item == null) {
-              onSettingChanged('eventNotificationBackgroundOpacity', value);
-            } else {
-              onLayoutChanged(item.copyWith(backgroundOpacity: value), true);
-            }
-          },
+          onChanged: squadsInVisor
+              ? null
+              : (value) {
+                  if (item == null) {
+                    onSettingChanged(
+                      'eventNotificationBackgroundOpacity',
+                      value,
+                    );
+                  } else {
+                    onLayoutChanged(
+                      item.copyWith(backgroundOpacity: value),
+                      true,
+                    );
+                  }
+                },
         ),
         _OpacityControl(
           key: Key('overlay-module-decoration-opacity-$moduleKey'),
@@ -119,13 +133,21 @@ class OverlayWorkspaceModuleStyleControls extends StatelessWidget {
           value: decorationOpacity,
           minimum: 0,
           divisions: 20,
-          onChanged: (value) {
-            if (item == null) {
-              onSettingChanged('eventNotificationDecorationOpacity', value);
-            } else {
-              onLayoutChanged(item.copyWith(decorationOpacity: value), true);
-            }
-          },
+          onChanged: squadsInVisor
+              ? null
+              : (value) {
+                  if (item == null) {
+                    onSettingChanged(
+                      'eventNotificationDecorationOpacity',
+                      value,
+                    );
+                  } else {
+                    onLayoutChanged(
+                      item.copyWith(decorationOpacity: value),
+                      true,
+                    );
+                  }
+                },
         ),
         Padding(
           padding: EdgeInsets.only(top: tokens.space.xs),
@@ -135,6 +157,16 @@ class OverlayWorkspaceModuleStyleControls extends StatelessWidget {
             key: Key('overlay-module-background-help-$moduleKey'),
           ),
         ),
+        // greyed out with the reason, never hidden (user rule)
+        if (squadsInVisor)
+          Padding(
+            padding: EdgeInsets.only(top: tokens.space.xs),
+            child: OverlaySettingsHelp(
+              AppStrings.of(context)
+                  .text('overlay.workspace.layout.squadsVisorOnly'),
+              key: Key('overlay-module-opacity-reason-$moduleKey'),
+            ),
+          ),
         // calm display is the whole visor's: set in the global group (11-11)
         if (moduleKey case 'Squads' || 'Members' || 'Chat') ...[
           SizedBox(height: tokens.space.sm),
@@ -183,7 +215,7 @@ class _OpacityControl extends StatelessWidget {
   final double value;
   final double minimum;
   final int divisions;
-  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChanged;
 
   @override
   Widget build(BuildContext context) {

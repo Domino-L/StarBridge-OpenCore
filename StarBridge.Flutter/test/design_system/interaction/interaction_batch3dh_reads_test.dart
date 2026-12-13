@@ -11,7 +11,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3cz_actions_test.dart' show fire;
-import 'interaction_batch3dc_actions_test.dart' show hitRow;
+import '../../_support/social_activation_helpers.dart' show hitRow;
 import 'interaction_batch3dh_test.dart' show HelpPendingPort, stats, update;
 import 'interaction_batch3i_test.dart' show scopedApp;
 

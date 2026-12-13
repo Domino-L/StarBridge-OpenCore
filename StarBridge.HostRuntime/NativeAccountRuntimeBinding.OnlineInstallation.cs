@@ -139,12 +139,17 @@ public sealed partial class NativeAccountRuntimeBinding
             if (!installation.TryActivate())
                 throw new LocalFirstUseException("firstUse.mode_receipt_required");
             stage = "installNative";
-            if (!OwnsInstallationAttempt(attempt) || InstallBusiness(installation) is not { IsCurrent: true })
+            if (!OwnsInstallationAttempt(attempt) || InstallBusiness(installation) is not { IsCurrent: true } installed)
                 throw new LocalFirstUseException("firstUse.mode_receipt_required");
             stage = "commitMode";
             result = await attempt.Mode.CommitOnlineAsync(attempt.Revision, Guid.NewGuid().ToString("N"), installation)
                 .ConfigureAwait(false);
-            if (result.State != "online") attempt.Failure = new(stage, "notCommitted");
+            if (result.State == "online")
+            {
+                installed.RefreshPointsOwnership();
+                Auth.ScmAuthDiagnostics.Write("account-handoff", "online-install", "completed");
+            }
+            else attempt.Failure = new(stage, "notCommitted");
         }
         catch (Exception error)
         {
@@ -156,6 +161,13 @@ public sealed partial class NativeAccountRuntimeBinding
                 _ => "unexpected"
             });
             result = await RecoverOnlineInstallationAsync(attempt, prepared, sources, nativeDrainStarted).ConfigureAwait(false);
+        }
+        if (attempt.Failure is { } failed)
+        {
+            // Stage and kind only; no identity, path or message text.
+            var detail = $"stage={failed.Stage} kind={failed.Kind} result={result.State}";
+            Auth.ScmAuthDiagnostics.Write("account-handoff", "online-install", "failed", detail);
+            Support.IdentityGateJournal.Event("online-install", "failed " + detail);
         }
         attempt.Completion.TrySetResult(result);
     }

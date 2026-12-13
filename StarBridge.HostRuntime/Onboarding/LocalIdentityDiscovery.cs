@@ -29,6 +29,24 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
     internal LocalIdentityDiscoveryResult Scan(string gameLogPath, string version,
         CancellationToken cancellation = default)
     {
+        var result = ScanScope(gameLogPath, version, includeArchives: true, cancellation);
+        if (result.State != "archiveLimit") return result;
+
+        // A large archive must not lock out the explicitly selected Game.log.
+        // Scan that entire file as its own scope. An incomplete archive scan
+        // must never supply identity or turn a missing identity into a fresh-session gate.
+        var selected = ScanScope(gameLogPath, version, includeArchives: false, cancellation);
+        return selected.State switch
+        {
+            "missing" => new("limit"),
+            "conflict" => new("conflict"),
+            _ => selected
+        };
+    }
+
+    private LocalIdentityDiscoveryResult ScanScope(string gameLogPath, string version,
+        bool includeArchives, CancellationToken cancellation)
+    {
         var started = _clock.GetTimestamp();
         void Check()
         {
@@ -44,7 +62,7 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
             var directory = Path.GetDirectoryName(path)!;
             using var liveGuard = PinnedDirectories.Open(directory, Check);
             var backups = Path.Combine(directory, "logbackups");
-            using var backupGuard = BackupExists(backups) ? PinnedDirectories.Open(backups, Check) : null;
+            using var backupGuard = includeArchives && BackupExists(backups) ? PinnedDirectories.Open(backups, Check) : null;
             var names = ListScope(path, backups, backupGuard is not null, Check);
             long total = 0;
             foreach (var name in names)
@@ -54,8 +72,10 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
                 try
                 {
                     var stamp = Describe(handle, name);
-                    if (stamp.Length > MaximumFileBytes || stamp.Length > MaximumTotalBytes - total)
-                        throw new DiscoveryFailure("limit");
+                    if (stamp.Length > MaximumFileBytes)
+                        throw new DiscoveryFailure(name.Equals(path, StringComparison.OrdinalIgnoreCase) ? "limit" : "archiveLimit");
+                    if (stamp.Length > MaximumTotalBytes - total)
+                        throw new DiscoveryFailure("archiveLimit");
                     total += stamp.Length;
                     files.Add(new(name, new FileStream(handle, FileAccess.Read, 16 * 1024), stamp));
                 }
@@ -64,6 +84,7 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
 
             using var buffers = new ScanBuffers();
             using var generation = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            if (!includeArchives) generation.AppendData("selected-file-only\n"u8);
             var candidates = new Dictionary<(string Handle, string Id), LocalGameIdentityRecord>();
             var invalid = false;
             var tail = false;
@@ -93,7 +114,7 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
                             Check();
                             var bytes = buffers.Line.AsSpan(0, used);
                             if (first && bytes.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
-                            var state = LocalGameIdentityLine.Parse(Utf8.GetString(bytes), now, out var record);
+                            var state = ParseLine(bytes, now, includeArchives, out var record);
                             invalid |= state == LocalGameIdentityLineState.Invalid;
                             if (record is not null)
                             {
@@ -153,7 +174,7 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
                 finally { CryptographicOperations.ZeroMemory(hash); }
                 file.Verify();
             }
-            if (BackupExists(backups) != (backupGuard is not null) ||
+            if ((includeArchives && BackupExists(backups) != (backupGuard is not null)) ||
                 !names.SequenceEqual(ListScope(path, backups, backupGuard is not null, Check), StringComparer.OrdinalIgnoreCase))
                 throw new DiscoveryFailure("changed");
             Check();
@@ -176,6 +197,23 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
             ArgumentException or NotSupportedException or System.Security.SecurityException or DecoderFallbackException)
         { return new("unavailable"); }
         finally { foreach (var file in files) file.Dispose(); }
+    }
+
+    private static LocalGameIdentityLineState ParseLine(ReadOnlySpan<byte> bytes, DateTimeOffset now,
+        bool includeArchives, out LocalGameIdentityRecord? record)
+    {
+        try { return LocalGameIdentityLine.Parse(Utf8.GetString(bytes), now, out record); }
+        catch (DecoderFallbackException) when (!includeArchives)
+        {
+            // Some game diagnostics contain non-UTF-8 bytes. Inspect ASCII markers
+            // conservatively but never parse a decoded replacement as identity.
+            record = null;
+            var markers = Encoding.Latin1.GetString(bytes);
+            return markers.Contains("nickname", StringComparison.OrdinalIgnoreCase) ||
+                   markers.Contains("playerGEID", StringComparison.OrdinalIgnoreCase) ||
+                   markers.Contains("SystemQuit", StringComparison.OrdinalIgnoreCase)
+                ? LocalGameIdentityLineState.Invalid : LocalGameIdentityLineState.Unrelated;
+        }
     }
 
     private static string ValidateSelection(string path, string version)
@@ -216,7 +254,7 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
             foreach (var file in Directory.EnumerateFiles(backups, "*.log", options))
             {
                 check();
-                if (archives++ == MaximumArchives) throw new DiscoveryFailure("limit");
+                if (archives++ == MaximumArchives) throw new DiscoveryFailure("archiveLimit");
                 files.Add(file);
             }
         }

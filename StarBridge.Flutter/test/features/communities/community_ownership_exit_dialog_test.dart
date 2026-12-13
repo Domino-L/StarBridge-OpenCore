@@ -1,3 +1,5 @@
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -127,6 +129,12 @@ void main() {
           await tester.tap(candidate(id(1)));
           await tester.pumpAndSettle();
           expect(find.text(t(tester, 'consequence')), findsOneWidget);
+          final confirm = find.byKey(const Key('ownership-exit-confirm'));
+          final button = tester.widget<FilledButton>(confirm);
+          expect(
+            button.style!.backgroundColor!.resolve({}),
+            tester.element(confirm).tokens.colors.warning,
+          );
           expect(find.text('副负责人'), findsNothing);
           expect(
             (await port.readWorkspace(

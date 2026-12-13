@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
@@ -119,29 +120,24 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
     if (model.dirty) {
       confirming = true;
       final discard = await dialog<bool>(
-        (dialogContext) => AlertDialog(
-          title: Text(t('leaveTitle')),
-          content: Text(t('leaveBody')),
+        (dialogContext) => StarBridgeAlertDialog(
+          title: t('leaveTitle'),
+          message: t('leaveBody'),
           actions: [
-            StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+            StarBridgeDialogAction.close(
+              label: t('continue'),
+              result: false,
               controlKey: const Key('community-create-discard-cancel'),
-              onActivate: (source) => dismissStarBridgeDialog(
-                dialogContext,
-                source: source,
-                result: false,
-              ),
-              child: Text(t('continue')),
             ),
-            StarBridgeActionButton(
-              kind: StarBridgeActionKind.primary,
+            StarBridgeDialogAction(
+              label: t('discard'),
+              kind: StarBridgeActionKind.danger,
               controlKey: const Key('community-create-discard-confirm'),
-              onActivate: (source) => dismissStarBridgeDialog(
+              onActivate: (source) => dismissStarBridgeDialog<bool>(
                 dialogContext,
                 source: source,
                 result: true,
               ),
-              child: Text(t('discard')),
             ),
           ],
         ),
@@ -161,29 +157,24 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
     if (busy || confirming || !_form.currentState!.validate()) return;
     confirming = true;
     final confirmed = await dialog<bool>(
-      (dialogContext) => AlertDialog(
-        title: Text(t('title')),
-        content: Text('${model.draft!['name']}\n\n${t('confirmBody')}'),
+      (dialogContext) => StarBridgeAlertDialog(
+        title: t('title'),
+        message: '${model.draft!['name']}\n\n${t('confirmBody')}',
         actions: [
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+          StarBridgeDialogAction.close(
+            label: t('continue'),
+            result: false,
             controlKey: const Key('community-create-confirm-cancel'),
-            onActivate: (source) => dismissStarBridgeDialog(
-              dialogContext,
-              source: source,
-              result: false,
-            ),
-            child: Text(t('continue')),
           ),
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: t('title'),
             kind: StarBridgeActionKind.primary,
             controlKey: const Key('community-create-confirm-save'),
-            onActivate: (source) => dismissStarBridgeDialog(
+            onActivate: (source) => dismissStarBridgeDialog<bool>(
               dialogContext,
               source: source,
               result: true,
             ),
-            child: Text(t('title')),
           ),
         ],
       ),
@@ -292,6 +283,7 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
             ? (value) =>
                   value == null || value.trim().isEmpty ? t('required') : null
             : null,
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     ),
   );

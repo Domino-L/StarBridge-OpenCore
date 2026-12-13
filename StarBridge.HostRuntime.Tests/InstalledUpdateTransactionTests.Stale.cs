@@ -8,7 +8,7 @@ internal static partial class InstalledUpdateTransactionTests
     private static void VerifyStaleTransactions()
     {
         // Applying is also exercised under the helper's actual installing phase.
-        foreach (var phase in new[] { "prepared", "applying", "installing", "committed", "rolled-back" })
+        foreach (var phase in new[] { "prepared", "not-started", "applying", "installing", "committed", "rolled-back" })
         foreach (var manifest in new[] { 1, 2 })
         foreach (var version in new[] { "0.7.1", "0.7.3" }) {
             using var fixture = new Fixture();
@@ -25,11 +25,12 @@ internal static partial class InstalledUpdateTransactionTests
             Require(before.SequenceEqual(Snapshot(archives[0])), "A later preparation changed the recovery archive.");
             RequireInstallationUnchanged(fixture);
         }
-        foreach (var phase in new[] { "prepared", "applying", "installing", "committed", "rolled-back" })
+        foreach (var phase in new[] { "prepared", "not-started", "applying", "moving-old", "installing", "probing",
+                     "committed", "rolling-back", "restored", "rolled-back" })
         foreach (var version in new[] { "0.7.2", "0.7.2.1" }) {
             // A previous/failed tree makes prepared require recovery too. A committed
             // target and a rolled-back original are still ordinary completed cleanup.
-            if (phase == "committed" && version == "0.7.2.1" || phase == "rolled-back" && version == "0.7.2") continue;
+            if (phase == "committed" || phase == "rolled-back" && version == "0.7.2") continue;
             using var fixture = new Fixture();
             WriteStaleTransaction(fixture, phase, 1);
             RefuseRetirement(fixture, Registration(fixture, version), "Previous update requires recovery.");
@@ -85,6 +86,103 @@ internal static partial class InstalledUpdateTransactionTests
             Require(!Directory.Exists(fixture.Root), "Retirement tried to read a manifest.");
         }
         VerifyStaleLinks();
+    }
+
+    internal static Task VerifyOriginalVersionReinstall()
+    {
+        using var fixture = new Fixture();
+        var priorDataRoot = StarBridge.HostRuntime.HostDataRoot.CurrentRoot;
+        var logRoot = Path.Combine(Path.GetDirectoryName(fixture.Root)!, "diagnostics");
+        StarBridge.HostRuntime.HostDataRoot.UsePreparedRoot(logRoot);
+        try {
+            WriteStaleTransaction(fixture, "committed", 2);
+            var before = Snapshot(fixture.Root);
+            var registration = Registration(fixture, "0.7.2.0");
+            var workspace = FlutterInstalledUpdateInstallation.CreatePreparationWorkspace(fixture.Installation, () => registration);
+            var archives = Directory.GetDirectories(Path.GetDirectoryName(fixture.Root)!, ".starbridge-retired-update-*");
+            Require(!Directory.Exists(fixture.Root) && Directory.Exists(workspace) &&
+                !Directory.EnumerateFileSystemEntries(workspace).Any(), "Preparation did not continue in a new workspace.");
+            Require(archives.Length == 1 && before.SequenceEqual(Snapshot(archives[0])),
+                "Original-version reinstall lost files from the archive.");
+            var lines = File.ReadAllLines(Path.Combine(logRoot, "scm-auth-diagnostics.log"));
+            Require(lines.Length == 1 && lines[0].EndsWith("step=stale-transaction-retired outcome=completed", StringComparison.Ordinal),
+                "Retirement did not write one safe diagnostic.");
+            RequireInstallationUnchanged(fixture);
+        } finally { StarBridge.HostRuntime.HostDataRoot.UsePreparedRoot(priorDataRoot); }
+        return Task.CompletedTask;
+    }
+
+    internal static Task VerifyReinstallRecoveryGuards()
+    {
+        using (var fixture = new Fixture()) {
+            WriteStaleTransaction(fixture, "committed", 2);
+            File.Delete(Path.Combine(fixture.Root, InstalledUpdatePlan.FileName));
+            RefuseRetirement(fixture, Registration(fixture, "0.7.2"), "An incomplete update workspace needs inspection.");
+        }
+        foreach (var phase in new[] { "prepared", "not-started" })
+        foreach (var retained in new[] { "previous", "failed", "" }) {
+            using var fixture = new Fixture();
+            WriteStaleTransaction(fixture, phase, 2);
+            foreach (var tree in new[] { "previous", "failed" })
+                if (tree != retained) {
+                    var path = Path.Combine(fixture.Root, tree);
+                    File.Delete(Path.Combine(path, "kept.txt"));
+                    Directory.Delete(path);
+                }
+            var version = retained == "" ? "0.7.2.1" : "0.7.2";
+            RefuseRetirement(fixture, Registration(fixture, version), "Previous update requires recovery.");
+        }
+        foreach (var damaged in new[] { "schema", "nonce", "phase", "state-json", "plan-json", "version" }) {
+            using var fixture = new Fixture();
+            WriteStaleTransaction(fixture, "committed", 2);
+            var planPath = Path.Combine(fixture.Root, InstalledUpdatePlan.FileName);
+            var statePath = Path.Combine(fixture.Root, "installed-state.json");
+            var state = InstalledUpdateFiles.Read<InstalledUpdateTransaction.State>(statePath);
+            switch (damaged) {
+                case "plan-json": File.WriteAllText(planPath, "{"); break;
+                case "state-json": File.WriteAllText(statePath, "{"); break;
+                case "schema": InstalledUpdateFiles.Write(statePath, state with { SchemaVersion = 2 }, replace: true); break;
+                case "nonce": InstalledUpdateFiles.Write(statePath, state with { Nonce = "" }, replace: true); break;
+                case "phase": InstalledUpdateFiles.Write(statePath, state with { Phase = "unknown" }, replace: true); break;
+                case "version": InstalledUpdateFiles.Write(statePath, state with { Version = "invalid" }, replace: true); break;
+            }
+            var before = Snapshot(fixture.Root);
+            try {
+                FlutterInstalledUpdateInstallation.CreatePreparationWorkspace(fixture.Installation, () => Registration(fixture, "0.7.2"));
+                throw new Exception("Damaged update records were accepted.");
+            } catch (Exception error) when (error is IOException or InvalidDataException or System.Text.Json.JsonException) { }
+            Require(before.SequenceEqual(Snapshot(fixture.Root)) &&
+                Directory.GetDirectories(Path.GetDirectoryName(fixture.Root)!, ".starbridge-retired-update-*").Length == 0,
+                "Damaged records or recovery files were moved or changed.");
+        }
+        foreach (var changePlan in new[] { true, false }) {
+            using var fixture = new Fixture();
+            WriteStaleTransaction(fixture, "committed", 2);
+            var reads = 0;
+            var registration = Registration(fixture, "0.7.2");
+            try {
+                FlutterInstalledUpdateInstallation.CreatePreparationWorkspace(fixture.Installation, () => {
+                    if (++reads == 2 && changePlan) {
+                        var path = Path.Combine(fixture.Root, InstalledUpdatePlan.FileName);
+                        var plan = InstalledUpdateFiles.Read<InstalledUpdatePlan>(path);
+                        InstalledUpdateFiles.Write(path, plan with { HostStartTicks = 3 }, replace: true);
+                    } else if (reads == 2) {
+                        var path = Path.Combine(fixture.Root, "installed-state.json");
+                        var state = InstalledUpdateFiles.Read<InstalledUpdateTransaction.State>(path);
+                        InstalledUpdateFiles.Write(path, state with { Phase = "rolling-back" }, replace: true);
+                    }
+                    return registration;
+                });
+                throw new Exception("A changed recovery record was archived.");
+            } catch (IOException error) {
+                Require(error.Message == "Update workspace changed.", "Wrong recovery race rejection.");
+            }
+            var parent = Path.GetDirectoryName(fixture.Root)!;
+            Require(Directory.GetDirectories(parent, InstalledUpdateFiles.Prefix + "*").SequenceEqual(new[] { fixture.Root }) &&
+                Directory.GetDirectories(parent, ".starbridge-retired-update-*").Length == 0,
+                "A recovery race archived the old workspace or created a new one.");
+        }
+        return Task.CompletedTask;
     }
 
     private static InstalledUpdateRegistration Registration(Fixture fixture, string version) =>

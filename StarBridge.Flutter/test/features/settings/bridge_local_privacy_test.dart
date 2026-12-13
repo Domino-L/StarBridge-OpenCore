@@ -524,6 +524,7 @@ class PrivacyConnection implements BridgeConnection {
   String subject = 'owner';
   String state = 'signedIn';
   String publicationState = 'inactive';
+  int? guardReceipt;
   Object? publicationError;
   Object? firstUseRequired;
   bool failAfterCommit = false;
@@ -631,6 +632,7 @@ class PrivacyConnection implements BridgeConnection {
                   _ => publicationState,
                 },
                 'appliedRevision': revision,
+                if (guardReceipt != null) 'guardReceipt': guardReceipt,
                 'errorCode': publicationError,
                 if (firstUseRequired != null)
                   'firstUseRequired': firstUseRequired,

@@ -16,7 +16,8 @@ internal static partial class MarketplaceWriteTests
         using var handler = new TicketEnvelopeHandler(options, mode, sample.Body);
         var client = new OAuthPkceClient(new ScmHttpClient(handler), new RefreshVault(), options);
         var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic",
-            DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write"]);
+            // Package B chat grants keep this fixture exercising its original behavior.
+            DateTimeOffset.UtcNow.AddHours(1), ["trade.read", "trade.write", "social.chat.read", "social.chat.write"]);
         string? error = null;
         string? ticket = null;
         try { ticket = (await client.IssueChatTicketAsync(session, default)).Ticket; }

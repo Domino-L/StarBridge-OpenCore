@@ -8,6 +8,7 @@ Future<bool> saveJoinedCommunityHangarChoice({
   required CommunitySharingTarget target,
   required bool share,
   required Future<bool> Function() membershipCurrent,
+  bool Function(String?)? acceptVersion,
 }) async {
   try {
     if (!port.hangarSharingAvailable || !await membershipCurrent()) {
@@ -27,21 +28,27 @@ Future<bool> saveJoinedCommunityHangarChoice({
         .map((row) => row.targetRef)
         .toSet();
     final reference = matches.single.targetRef;
+    final versionAccepted = acceptVersion?.call(editor.version) ?? true;
     if (editor.usesExplicitTargets && selected.contains(reference) == share) {
       return true;
     }
+    if (!versionAccepted) return false;
     if (share) {
       selected.add(reference);
     } else {
       selected.remove(reference);
     }
     if (selected.length > CommunityHangarSharing.maximumTargets) return false;
-    return (await port.saveHangarSharing(
-              editor.editRef,
-              selected.toList(),
-            )).status ==
-            'accepted' &&
-        await membershipCurrent();
+    final result = port is MembershipBoundHangarSharingPort
+        ? await port.saveMembershipHangarSharing(
+            editor.editRef,
+            selected.toList(),
+            membershipRef: reference,
+            joinedAt: target.joinedAt,
+          )
+        : await port.saveHangarSharing(editor.editRef, selected.toList());
+    if (result.error == 'membershipChanged') return true;
+    return result.status == 'accepted' && await membershipCurrent();
   } on Object {
     return false;
   }

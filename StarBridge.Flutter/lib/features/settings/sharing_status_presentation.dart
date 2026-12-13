@@ -1,4 +1,16 @@
+import 'community_sharing.dart';
+import 'local_privacy_settings.dart';
 import 'privacy_publication_port.dart';
+
+List<String> unconfirmedOrganizationNames(
+  LocalPrivacySettings? saved,
+  CommunitySharingTargets? targets,
+) => saved == null || targets == null
+    ? const []
+    : [
+        for (final target in targets.communities)
+          if (!(saved.communities?.any(target.matches) ?? false)) target.name,
+      ];
 
 /// Shared by shell and settings. Only transport evidence names a cause; a
 /// missing receipt is not proof of a server outage or an offline computer.
@@ -26,7 +38,8 @@ String? sharingStatusIssue(PrivacyPublicationView view, int savedRevision) {
     'privacy_publication.response_invalid' => 'contract',
     'privacy_publication.route_retired' => 'retired',
     'privacy_publication.unavailable' => 'service',
-    'privacy_local.owner_unavailable' || 'privacy_local.read_unavailable' => 'localRecovering',
+    'privacy_local.owner_unavailable' ||
+    'privacy_local.read_unavailable' => 'localRecovering',
     'privacy_local.read_failed' || 'privacy_local.write_failed' => 'local',
     _ => null,
   };
@@ -55,4 +68,3 @@ const recoveringSharingIssues = {
   'server',
   'rateLimited',
 };
-

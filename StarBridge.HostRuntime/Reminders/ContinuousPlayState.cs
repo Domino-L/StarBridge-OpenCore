@@ -17,15 +17,24 @@ internal sealed record ContinuousPlayState(int SchemaVersion = 1,
     DateTimeOffset? SessionStartedAtUtc = null, DateTimeOffset? LastObservedRunningAtUtc = null,
     DateTimeOffset? MissingSinceUtc = null, DateTimeOffset? ProcessStartedAtUtc = null,
     DateTimeOffset? NextReminderAtUtc = null, DateTimeOffset? LastReminderAtUtc = null,
-    DateTimeOffset? RetryNotBeforeUtc = null)
+    DateTimeOffset? RetryNotBeforeUtc = null, TimeSpan QuietTime = default, TimeSpan QuietTimeAtLastReminder = default,
+    DateTimeOffset? QuietAccountedThroughUtc = null)
 {
-    internal bool Valid => SchemaVersion == 1 && (SessionStartedAtUtc is null
+    internal bool Valid => SchemaVersion == 1 && QuietTime >= QuietTimeAtLastReminder && QuietTimeAtLastReminder >= TimeSpan.Zero && (SessionStartedAtUtc is null
         ? LastObservedRunningAtUtc is null && NextReminderAtUtc is null && LastReminderAtUtc is null
         : LastObservedRunningAtUtc >= SessionStartedAtUtc && NextReminderAtUtc >= SessionStartedAtUtc);
+    internal ContinuousPlayState ExcludeQuietTime(TimeSpan duration, DateTimeOffset through) => this with
+    {
+        QuietTime = QuietTime + duration,
+        QuietAccountedThroughUtc = through,
+        RetryNotBeforeUtc = RetryNotBeforeUtc + duration
+    };
+
     internal ContinuousPlayState Configure(ContinuousPlaySettings settings) => SessionStartedAtUtc is null ? this : this with
     {
-        NextReminderAtUtc = LastReminderAtUtc is { } last ? last.AddMinutes(settings.RepeatReminderMinutes)
-            : SessionStartedAtUtc.Value.AddMinutes(settings.FirstReminderMinutes)
+        NextReminderAtUtc = LastReminderAtUtc is { } last
+            ? last.AddMinutes(settings.RepeatReminderMinutes) + (QuietTime - QuietTimeAtLastReminder)
+            : SessionStartedAtUtc.Value.AddMinutes(settings.FirstReminderMinutes) + QuietTime
     };
     internal ContinuousPlayState Observe(PlayProcessObservation process, DateTimeOffset now, ContinuousPlaySettings settings)
     {

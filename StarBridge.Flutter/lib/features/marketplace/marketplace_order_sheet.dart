@@ -1,3 +1,4 @@
+import '../../app/routing/chat_window_entry.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import 'marketplace_trade_copy.dart';
 import 'marketplace_bundle_copy.dart';
@@ -93,7 +94,7 @@ Future<void> showMarketOrder(
                   Text(bundleText(context, '以物易物需要和对方商量，请先私信联系')),
                   if (c.tradeChat != null && row['orderNumber'] is String)
                     marketButtonAction(FilledButton(
-                      onPressed: () => contactOrderOwner(ctx, c, row),
+                      onPressed: ChatWindowScope.disabledReason(ctx) != null ? null : () => contactOrderOwner(ctx, c, row),
                       child: Text(tradeChatEntryText(context,
                           row['creatorType'] == 0 ? '联系买家' : '联系卖家')),
                     ), key: const Key('market-order-contact')),

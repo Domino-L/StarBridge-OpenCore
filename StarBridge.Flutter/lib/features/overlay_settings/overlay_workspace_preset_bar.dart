@@ -179,8 +179,12 @@ class _OverlayWorkspacePresetBarState extends State<OverlayWorkspacePresetBar> {
               )
             : null,
       );
+      final currentAppearanceId = overlayWorkspaceCurrentAppearanceId(
+        projection.settings!,
+        snapshot.appearances,
+      );
       final appearance = snapshot.appearances
-          .where((a) => a.id == overlayWorkspaceShownSkin(projection.settings!))
+          .where((a) => a.id == currentAppearanceId)
           .firstOrNull;
       final name = Localizations.localeOf(context).languageCode == 'en'
           ? appearance?.displayNameEn
@@ -201,6 +205,7 @@ class _OverlayWorkspacePresetBarState extends State<OverlayWorkspacePresetBar> {
                   StarBridgeMenuEntry(
                     id: 'overlay-preset-select-${preset.id}',
                     label: _shown(preset),
+                    selected: preset.id == active.id,
                     onActivate: projection.busy
                         ? null
                         : (source) =>
@@ -704,6 +709,7 @@ class _OverlayWorkspacePresetBarState extends State<OverlayWorkspacePresetBar> {
             decoration: InputDecoration(
               labelText: _copy(context, 'overlay.workspace.presetName'),
             ),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
         actions: [

@@ -246,6 +246,7 @@ class _CommunityFilterPanelState extends State<CommunityFilterPanel> {
                           labelText: t('language'),
                           counterText: '',
                         ),
+                        contextMenuBuilder: starBridgeTextContextMenu,
                       ),
                     ),
                     const SizedBox(height: 14),

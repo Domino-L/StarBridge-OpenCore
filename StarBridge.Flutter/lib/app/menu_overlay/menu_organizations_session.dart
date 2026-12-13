@@ -1,6 +1,8 @@
 import 'menu_organization_page_actions.dart';
 import 'menu_overlay_text.dart';
+
 import 'dart:async';
+
 import '../../features/communities/communities_module.dart';
 import '../../features/communities/community_workspace_port.dart';
 import '../../features/communities/community_overview_reader.dart';
@@ -22,12 +24,16 @@ import 'menu_chat_archive.dart';
 import 'menu_organization_images.dart';
 import '../../shared/downloadable_image_cache.dart';
 import 'menu_organization_chat_session.dart';
+import 'menu_channel_renewal.dart';
+import 'menu_organizations_navigation_read.dart';
+
 final class MenuOrganizationsSession extends MenuFeatureSession
     implements MenuProfileTargets, DownloadableImageCache {
   MenuOrganizationsSession(
     this.port,
     void Function(Map<String, Object?>) publish, {
     super.locale,
+    super.accountAvailable,
     this.chatOnly = false,
     this.archive,
     CommunityOverviewReader? overview,
@@ -50,23 +56,30 @@ final class MenuOrganizationsSession extends MenuFeatureSession
   );
   void _announcementDenied() {
     if (!visible || disposed) return;
-    super.show(false); // Retire the read AND its busy gate through the existing visibility path. Clear all section snapshots before re-reading the authorized directory.
+    // Retire the read and its busy gate through the existing visibility path.
+    // Clear all section snapshots before re-reading the authorized directory.
+    super.show(false);
     _reset();
     emit({'state': 'unavailable'});
     super.show(true);
   }
+
   @override
   void changeScope() {
     _announcementDetails.clear();
     super.changeScope();
   }
+
   @override
   void show(bool value) {
     if (!value) _announcementDetails.clear();
     super.show(value);
   }
+
   final _shell = MenuOrganizationShell();
-  late final _ships = MenuOrganizationShips(language: () => locale().toLanguageTag());
+  late final _ships = MenuOrganizationShips(
+    language: () => locale().toLanguageTag(),
+  );
   final MenuChatArchive? archive;
   String _readStage = 'directory';
   late final _chatData = MenuOrganizationChatSession(
@@ -84,6 +97,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
   @override
   Map<String, Object?>? get writingView => _chatData.writingView;
   List<CommunityCard> _channelCards = const [];
+  final _renewal = MenuChannelRenewal();
   String? _channelNext;
   final _channelLogos = <String, String?>{};
   List<String> _navigationTargets = const [];
@@ -123,6 +137,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
       emit(shown);
     }
   }
+
   late final _directoryLogos = MenuDirectoryLogos(port, (target, logo) {
     if (disposed || !_channelCards.any((card) => card.targetRef == target)) {
       return;
@@ -154,10 +169,12 @@ final class MenuOrganizationsSession extends MenuFeatureSession
   void beginImageMaintenance() {
     if (!disposed) _images.beginImageMaintenance();
   }
+
   @override
   void endImageMaintenance() {
     if (!disposed) _images.endImageMaintenance();
   }
+
   @override
   void emit(Map<String, Object?> view) {
     view = _chatData.projectDelivery(view);
@@ -166,6 +183,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     _shell.observe(view, chatOnly ? null : port, this);
     super.emit(_chatData.projectPortraits(view));
   }
+
   Map<String, Object?>? _directoryView;
   @override
   bool get backgroundReads =>
@@ -175,6 +193,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
   @override
   Map<String, Object?>? failedRead(Object error) {
     if (!organizationTransientRead(error)) {
+      if (chatOnly) _renewal.remember(error, _selected, _channelCards);
       _announcementDetails.clear();
       if (error is CommunityFailure &&
               const {
@@ -213,6 +232,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     }
     return failed;
   }
+
   @override
   Map<String, Object?>? get readingView {
     if (!chatOnly) return _shell.loading(_selected, _tab, _query, _offset);
@@ -225,6 +245,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     }
     return organizationRefreshingView(source, channelRows());
   }
+
   final CommunitiesPort port;
   String? _selected, _after;
   List<Map<String, Object?>> _navigation = const [];
@@ -237,6 +258,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     _offset = offset;
     if (query != null) _query = query;
   }
+
   List<Map<String, Object?>> _pageButtons(int? next) =>
       menuOrganizationPageActions(this, next, _offset, _selectPage);
   String? get _selectedLogo => _channelLogos[_selected];
@@ -244,6 +266,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
   void _refreshPortraits() {
     if (visible && !disposed) emit(templateView);
   }
+
   final _profiles = <String, MenuProfileTarget>{};
   int _profileSerial = 0;
   @override
@@ -253,6 +276,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     final target = _profiles[key];
     return target?.isCurrent() == true ? target : null;
   }
+
   @override
   void reset() => _reset();
   void _reset({bool keepDeliveries = false}) {
@@ -266,6 +290,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     _directoryLogos.clear();
     _channelCards = const [];
     _channelNext = null;
+    _renewal.clear();
     _channelLogos.clear();
     _chatData.clear();
     _directoryView = null;
@@ -282,6 +307,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
       _closeChats();
     }
   }
+
   void _closeChats() => _chatData.closeChats();
   @override
   Future<void> closePort() {
@@ -292,6 +318,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     _chatData.dispose();
     return port.close();
   }
+
   List<Map<String, Object?>> channelRows() => organizationChannelRows(
     _channelCards,
     _channelLogos,
@@ -309,96 +336,44 @@ final class MenuOrganizationsSession extends MenuFeatureSession
       _chatData.sendStatus = 'idle';
     }, role: 'openOrganizationChat'),
   );
-  Future<void> _readNavigation(int epoch) async {
-    final imageEpoch = _directoryLogos.imageEpoch;
-    final cards = await _shell.readCards(
-      (cursor) =>
-          _directoryLogos.readDirectory(view: 'mine', query: '', after: cursor),
-      () {
-        if (!current(epoch)) throw StateError('retired');
-      },
-    );
-    for (final previous in _channelCards) {
-      final matches = cards.where((c) => sameMenuOrganization(previous, c));
-      if (matches.length != 1 ||
-          currentMenuOrganization(_channelCards, previous) == null) {
-        continue;
-      }
-      final renewed = matches.single;
-      if (previous.targetRef == renewed.targetRef) continue;
-      _previews?.rebind(previous.targetRef, renewed.targetRef);
-      _chatData.rebind(previous.targetRef, renewed.targetRef);
-      if (_selected != previous.targetRef) continue;
-      _shell.rebind(previous.targetRef, renewed);
-      _chatData.portraits.rebind(previous.targetRef, renewed.targetRef);
-      _chatData.clearProfiles();
-      _selected = renewed.targetRef;
-    }
-    for (final target in _chatData.targets.toList()) {
-      if (!cards.any((c) => c.targetRef == target)) {
-        _chatData.remove(target);
-        _chatData.views.remove(target);
-        _chatData.portraits.remove(target);
-      }
-    }
-    if (_selected != null && !cards.any((c) => c.targetRef == _selected)) {
-      _chatData.remove(_selected!);
-      _chatData.active = null;
+
+  Future<void> _readNavigation(int epoch) => readMenuOrganizationNavigation(
+    session: this,
+    epoch: epoch,
+    shell: _shell,
+    directoryLogos: _directoryLogos,
+    channelLogos: _channelLogos,
+    channelCards: () => _channelCards,
+    chatData: () => _chatData,
+    previews: () => _previews,
+    selected: () => _selected,
+    select: (target) => _selected = target,
+    clearSelection: () {
       _avatars.clear();
       _selected = null;
       _query = '';
       _offset = 0;
       changeScope();
-    }
-    _selected ??= cards.firstOrNull?.targetRef;
-    _channelCards = cards;
-    _directoryLogos.retain(cards);
-    _channelLogos.removeWhere(
-      (key, _) => !cards.any((c) => c.targetRef == key),
-    );
-    final navigation = <Map<String, Object?>>[];
-    for (final source in cards) { // First paint uses authorized metadata; previews never hold it hostage.
-      final logo = await _directoryLogos.read(source);
-      final card = source.withoutDownloadedLogo();
-      if (!current(epoch)) throw StateError('retired');
-      _channelLogos[card.targetRef] = logo;
-      final action = button(
-        MenuOverlayText('menu.overlay.organizations.switch'),
-        (_) async {
-          final active = currentMenuOrganization(_channelCards, card);
-          if (active == null || _selected == active.targetRef) return;
-          if ((_previews?.value(active.targetRef)['unread'] as int? ?? 0) > 0) {
-            _tab = 'chat';
-          }
-          _chatData.active?.setReadingContext(
-            visible: false,
-            foreground: false,
-          );
-          _chatData.active = null;
-          _selected = active.targetRef;
-          _chatData.sendStatus = 'idle';
-          _chatData.sentRevision = 0;
-          _query = '';
-          _offset = 0;
-          _avatars.clear();
-          changeScope();
-        },
-        role: 'switchOrganization',
-      );
-      navigation.add(<String, Object?>{
-        'name': card.name,
-        ...?_previews?.value(card.targetRef),
-        'avatar': _channelLogos[card.targetRef] ?? logo,
-        'selected': card.targetRef == _selected,
-        'key': action['key'],
-      });
-    }
-    if (!current(epoch)) throw StateError('retired');
-    _navigation = _directoryLogos.imagesCurrent(imageEpoch)
-        ? navigation
-        : MenuOrganizationImages.navigation(navigation);
-    _navigationTargets = cards.map((card) => card.targetRef).toList();
-  }
+    },
+    replaceCards: (cards) => _channelCards = cards,
+    switchOrganization: (target, hasUnread) {
+      if (hasUnread) _tab = 'chat';
+      _chatData.active?.setReadingContext(visible: false, foreground: false);
+      _chatData.active = null;
+      _selected = target;
+      _chatData.sendStatus = 'idle';
+      _chatData.sentRevision = 0;
+      _query = '';
+      _offset = 0;
+      _avatars.clear();
+      changeScope();
+    },
+    storeNavigation: (navigation, cards) {
+      _navigation = navigation;
+      _navigationTargets = cards.map((card) => card.targetRef).toList();
+    },
+  );
+
   @override
   Future<Map<String, Object?>> read() => _images.read(_read);
   Future<Map<String, Object?>> _read() async {
@@ -497,7 +472,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
       if (chatOnly) _directoryView = result;
       return result;
     }
-    final target = _selected!;
+    var target = _selected!;
     if (chatOnly && archive != null && !_chatData.views.containsKey(target)) {
       try {
         final local = await archive!
@@ -549,21 +524,30 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     if (chatOnly &&
         (_channelCards.isEmpty ||
             !_channelCards.any((c) => c.targetRef == target))) {
-      final directory = await _directoryLogos.readDirectory(
-        view: 'mine',
-        query: '',
-        after: _after,
+      final renewed = await _renewal.readChannels(
+        _directoryLogos,
+        target,
+        _after,
+        _directoryLogo,
+        _channelLogos,
+        (page) {
+          _channelCards = page.items;
+          _channelNext = page.next;
+        },
+        () {
+          if (!current(epoch)) throw StateError('retired');
+        },
       );
-      if (!current(epoch)) throw StateError('retired');
-      _channelCards = directory.items;
-      _channelNext = directory.next;
-      final logos = await Future.wait(directory.items.map(_directoryLogo));
-      if (!current(epoch)) throw StateError('retired');
-      for (var i = 0; i < directory.items.length; i++) {
-        _channelLogos[directory.items[i].targetRef] = logos[i];
+      if (renewed != null) {
+        // lapsed reference: same organization, new one
+        _chatData.portraits.rebind(target, renewed);
+        _chatData.clearProfiles();
+        _selected = target = renewed;
       }
     }
-    _readStage = 'workspace'; // The authenticated chat endpoint checks membership itself. Chat must not wait for member presence, roster media or a second directory round trip.
+    // The authenticated chat endpoint checks membership itself. Chat must not
+    // wait for member presence, roster media or a second directory round trip.
+    _readStage = 'workspace';
     final workspace = chatOnly || _tab == 'chat'
         ? null
         : await (port as CommunityWorkspacePort).readWorkspace(
@@ -616,13 +600,25 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     Object notice = '';
     var total = workspace?.totalCount ?? 0,
         matched = workspace?.matchedCount ?? 0;
+    String registerProfile(String reference, String query, [String? avatar]) {
+      final key = 'om${++_profileSerial}', identity = accountEpoch;
+      _profiles[key] = MenuProfileTarget(
+        source: 'community',
+        reference: reference,
+        contextRef: target,
+        query: query,
+        avatar: avatar,
+        isCurrent: () => current(epoch) && _selected == target,
+        isAccountCurrent: () => currentAccount(identity),
+      );
+      return key;
+    }
+
     if (_tab == 'members') {
       actions.add(
         button(
           MenuOverlayText('menu.overlay.organizations.searchMembers'),
-          (value) async {
-            _selectPage(0, value.trim());
-          },
+          (value) async => _selectPage(0, value.trim()),
           input: MenuOverlayText(
             'menu.overlay.organizations.searchMembersHint',
           ),
@@ -638,21 +634,9 @@ final class MenuOrganizationsSession extends MenuFeatureSession
       if (!current(epoch)) throw StateError('retired');
       for (var i = 0; i < workspace.members.length; i++) {
         final member = workspace.members[i];
-        final profileKey = 'om${++_profileSerial}', identity = accountEpoch;
-        _profiles[profileKey] = MenuProfileTarget(
-          source: 'community',
-          reference: member.memberRef,
-          contextRef: target,
-          query: member.gameName,
-          avatar: avatars[i],
-          isCurrent: () => current(epoch) && _selected == target,
-          isAccountCurrent: () => currentAccount(identity),
-        );
-        final display = organizationMemberPresentation(
-          member,
-          avatars[i],
-          profileKey,
-        );
+        final avatar = avatars[i];
+        final key = registerProfile(member.memberRef, member.gameName, avatar);
+        final display = organizationMemberPresentation(member, avatar, key);
         rows.add(display.row);
         presentation.add(_avatars.bind(display.presentation, target, member));
       }
@@ -705,6 +689,10 @@ final class MenuOrganizationsSession extends MenuFeatureSession
         () {
           if (!current(epoch)) throw StateError('retired');
         },
+        ownerProfile: (ship) {
+          if (ship.ownerMemberRef.isEmpty) return null;
+          return registerProfile(ship.ownerMemberRef, ship.ownerGameName);
+        },
       );
       final page = fleet.page;
       rows.addAll(fleet.rows);
@@ -716,9 +704,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
       actions.add(
         button(
           MenuOverlayText('menu.overlay.organizations.searchShips'),
-          (value) async {
-            _selectPage(0, value.trim());
-          },
+          (value) async => _selectPage(0, value.trim()),
           input: MenuOverlayText('menu.overlay.organizations.searchShipsHint'),
           role: 'searchShips',
         ),

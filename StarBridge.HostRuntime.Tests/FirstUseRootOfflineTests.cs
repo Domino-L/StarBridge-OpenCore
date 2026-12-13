@@ -6,6 +6,7 @@ internal static partial class FirstUseModeTests
 {
     internal static async Task RunRootOffline()
     {
+        await Case("legacy retained offline intent migrates to online startup", MigrateRetainedOffline);
         await Case("offline retains only a display snapshot across cold startup", OfflineAccountDisplay);
         await Case("offline cache is account isolated and cannot pin stale or corrupted records", OfflineAccountIsolation);
         await Case("ordinary online root retains authorization and reconstructs local and Native owners", RootOffline);
@@ -19,6 +20,35 @@ internal static partial class FirstUseModeTests
         await Case("ordinary Close before intent still waits for the original physical session loop", RootOfflineQueuedClose);
         await Case("ordinary offline requires exact root Native provenance before any write", RootOfflineGuards);
         await RunModeBridge();
+    }
+
+    private static async Task MigrateRetainedOffline()
+    {
+        using var f = new LocalAccountStopTests.Fixture(sampling: true);
+        var mode = await RootMode(f);
+        await using var native = new NativeAccountRuntimeBinding(f.Runtime);
+        var offline = await mode.ApplyRootOfflineAsync(0, Op(), f.Host.Generation, native);
+        Require(offline.State == "offline", "Legacy manual offline intent persisted");
+        using (var publicWork = mode.PublicNetwork.Enter())
+        using (var accountWork = mode.DeviceNetwork.Enter())
+            Require(publicWork is not null && accountWork is null, "Internal offline admits public traffic while blocking account work");
+        FirstUseModeStore.MigrateRetainedOfflineAtStartup(f.Root);
+        var migrated = new FirstUseModeStore(f.Root).Read();
+        Require(migrated.Phase == "online" && migrated.Revision == offline.Revision + 1 &&
+            !migrated.BlocksAutomaticAccountStartup && !f.Vault.Deleted, "Migration preserves the retained session");
+        FirstUseModeStore.MigrateRetainedOfflineAtStartup(f.Root);
+        Require(new FirstUseModeStore(f.Root).Read() == migrated, "Migration is idempotent");
+        var startups = 0;
+        using var restarted = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(f.Root, _ =>
+        {
+            startups++;
+            return Task.FromResult(new AccountBridgeRuntime(
+                new StarBridge.HostRuntime.Account.EnvironmentLockedAccountBridgeHost("synthetic")));
+        });
+        using var publicOnline = restarted.PublicNetwork.Enter();
+        using var accountOnline = restarted.DeviceNetwork.Enter();
+        Require(restarted.FirstUseMode!.Current.State == "online" && startups == 1 &&
+            publicOnline is not null && accountOnline is not null, "Cold startup after migration uses online admission");
     }
 
     private static async Task OfflineAccountDisplay()

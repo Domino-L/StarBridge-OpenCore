@@ -35,7 +35,10 @@ class PlayerActivityValue {
     final scope = b['scope'],
         position = b['position'],
         revision = b['revision'];
-    if (b.length != 12 ||
+    final hasFleet = b.containsKey('notifyOfficialFleetActivity');
+    final fleet = b['notifyOfficialFleetActivity'];
+    if (b.length != (hasFleet ? 13 : 12) ||
+        (hasFleet && fleet is! bool) ||
         b['schemaVersion'] != 1 ||
         flags.any((k) => b[k] is! bool) ||
         scope is! int ||
@@ -52,8 +55,8 @@ class PlayerActivityValue {
     return PlayerActivityValue(
       PlayerActivityNotificationSettings(
         enabled: b['enabled'] as bool,
-        // Legacy presentation slot: WPF bit 2 is COMMUNITY membership, not RSI affiliation.
-        includeOfficialFleet: scope & 2 != 0,
+        includeOrganization: scope & 2 != 0,
+        includeOfficialFleet: fleet as bool?,
         includeFriends: scope & 4 != 0,
         includeCurrentRoom: scope & 1 != 0,
         notifyOnline: b['online'] as bool,
@@ -72,16 +75,26 @@ class PlayerActivityValue {
 
 /// Dialog lifetime only. No poller, account bootstrap, optimistic persistence or retry of writes.
 class PlayerActivityController extends ChangeNotifier {
-  PlayerActivityController(this._request, {required this.generation});
+  PlayerActivityController(
+    this._request, {
+    required this.generation,
+    this.supportsOfficialFleet,
+  });
   factory PlayerActivityController.bridge(BridgeClientSession session) =>
-      PlayerActivityController((name, payload) async {
-        if (!session.hostCapabilities.contains(name)) {
-          throw StateError('Player activity capability unavailable');
-        }
-        return (await session.request(name, payload: payload)).payload;
-      }, generation: () => session.activeGeneration);
+      PlayerActivityController(
+        (name, payload) async {
+          if (!session.hostCapabilities.contains(name)) {
+            throw StateError('Player activity capability unavailable');
+          }
+          return (await session.request(name, payload: payload)).payload;
+        },
+        generation: () => session.activeGeneration,
+        supportsOfficialFleet: () =>
+            session.hostCapabilities.contains('playerActivity.officialFleet'),
+      );
   final PlayerActivityRequest _request;
   final int Function() generation;
+  final bool Function()? supportsOfficialFleet;
   PlayerActivityValue? current;
   bool busy = false, failed = false, _disposed = false;
   String? testResult;
@@ -91,8 +104,11 @@ class PlayerActivityController extends ChangeNotifier {
       !failed &&
       current?.writable == true &&
       _readGeneration == generation();
-  Future<bool> refresh() =>
-      _run('playerActivity.read', const {'schemaVersion': 1});
+  Future<bool> refresh() => _run('playerActivity.read', {
+    'schemaVersion': 1,
+    if (supportsOfficialFleet?.call() == true)
+      'includeOfficialFleetActivity': true,
+  });
   Future<bool> save(PlayerActivityNotificationSettings settings, int position) {
     if (!canEdit) return Future.value(false);
     return _run('playerActivity.save', {
@@ -100,9 +116,12 @@ class PlayerActivityController extends ChangeNotifier {
       'expectedRevision': current!.revision,
       'enabled': settings.enabled,
       'scope':
-          (settings.includeOfficialFleet ? 2 : 0) |
+          (settings.includeOrganization ? 2 : 0) |
           (settings.includeFriends ? 4 : 0) |
           (settings.includeCurrentRoom ? 1 : 0),
+      if (current!.settings.includeOfficialFleet case final bool oldValue)
+        'notifyOfficialFleetActivity':
+            settings.includeOfficialFleet ?? oldValue,
       'position': position,
       'online': settings.notifyOnline,
       'offline': settings.notifyOffline,

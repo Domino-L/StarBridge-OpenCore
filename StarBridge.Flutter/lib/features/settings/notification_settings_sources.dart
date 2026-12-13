@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../common/organization_settings_surface.dart';
+
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/interaction/starbridge_segmented_control.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -64,8 +66,6 @@ class NotificationSourceRulesPanel extends StatelessWidget {
                       ),
                     ),
                   ),
-                SizedBox(height: tokens.space.sm),
-                const _NoGlobalDndNote(),
               ],
             ),
     );
@@ -78,8 +78,12 @@ class NotificationSourceRuleRow extends StatelessWidget {
     required this.rule,
     required this.enabled,
     required this.onChanged,
+    this.mainFleet = false,
+    this.selectedMode,
   });
 
+  final bool mainFleet;
+  final NotificationSourceMode? selectedMode;
   final NotificationSourceRule rule;
   final bool enabled;
   final Future<bool> Function(NotificationSourceMode mode) onChanged;
@@ -88,6 +92,23 @@ class NotificationSourceRuleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
+    if (mainFleet) {
+      return OrganizationSettingsSurface(
+        child: OrganizationSettingsFieldRow(
+          title: strings.text('settings.notification.sources.mode'),
+          control: SizedBox(
+            width: 160,
+            child: _SourceModeSelector(
+              sourceRef: rule.sourceRef,
+              value: selectedMode ?? rule.mode,
+              enabled: enabled,
+              onChanged: onChanged,
+              mainFleet: true,
+            ),
+          ),
+        ),
+      );
+    }
     final color = _sourceColor(context, rule.kind);
     return Container(
       padding: EdgeInsets.all(tokens.space.sm),
@@ -182,8 +203,10 @@ class _SourceModeSelector extends StatelessWidget {
     required this.value,
     required this.enabled,
     required this.onChanged,
+    this.mainFleet = false,
   });
 
+  final bool mainFleet;
   final String sourceRef;
   final NotificationSourceMode value;
   final bool enabled;
@@ -195,15 +218,19 @@ class _SourceModeSelector extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth < 390) {
-          return StarBridgeSelectFormField<NotificationSourceMode>(
+          final select = StarBridgeSelectFormField<NotificationSourceMode>(
             identity: ('notification-source-mode', sourceRef, value),
             controlKey: ValueKey('notification-source-mode-$sourceRef-control'),
             key: ValueKey(('notification-source-mode-$sourceRef', value)),
             initialValue: value,
             isExpanded: true,
-            decoration: InputDecoration(
-              labelText: strings.text('settings.notification.sources.mode'),
-            ),
+            decoration: mainFleet
+                ? organizationSettingsSelectDecoration
+                : InputDecoration(
+                    labelText: strings.text(
+                      'settings.notification.sources.mode',
+                    ),
+                  ),
             items: [
               for (final mode in NotificationSourceMode.values)
                 DropdownMenuItem(
@@ -219,6 +246,9 @@ class _SourceModeSelector extends StatelessWidget {
                   }
                 : null,
           );
+          return mainFleet
+              ? OrganizationSettingsSurface(child: select)
+              : select;
         }
         return StarBridgeSegmentedControl<NotificationSourceMode>(
           controlKey: Key('notification-source-mode-$sourceRef'),
@@ -276,44 +306,6 @@ class _SourceCount extends StatelessWidget {
             .text('settings.notification.sources.count')
             .replaceAll('{count}', count.toString()),
         style: Theme.of(context).textTheme.labelSmall,
-      ),
-    );
-  }
-}
-
-class _NoGlobalDndNote extends StatelessWidget {
-  const _NoGlobalDndNote();
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Container(
-      padding: EdgeInsets.all(tokens.space.sm),
-      decoration: BoxDecoration(
-        color: tokens.colors.warningSoft.withValues(alpha: 0.5),
-        border: Border.all(
-          color: tokens.colors.warning.withValues(alpha: 0.45),
-          width: tokens.stroke.hairline,
-        ),
-        borderRadius: tokens.shape.small,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          StarBridgeIcon(
-            StarBridgeIconSemantic.warning,
-            size: tokens.icons.medium,
-            color: tokens.colors.warning,
-          ),
-          SizedBox(width: tokens.space.sm),
-          Expanded(
-            child: Text(
-              strings.text('settings.notification.sources.noGlobalDnd'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        ],
       ),
     );
   }

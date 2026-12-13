@@ -18,7 +18,8 @@ import '../../design_system/interaction/interaction_batch3i_test.dart'
 import '../friends/social_layout_test.dart' show size;
 
 class _OrdersPort extends TradesPort {
-  bool failOverview = false;
+  bool failOverview = false, failResults = false;
+  int resultReads = 0, overviewReads = 0;
   @override
   Future<MarketRead> read(
     String operation, {
@@ -30,6 +31,11 @@ class _OrdersPort extends TradesPort {
     String language = 'CN',
     Map<String, String> options = const {},
   }) {
+    if (operation == 'latest') overviewReads++;
+    if (operation == 'marketOrders' && options.containsKey('sortType')) {
+      resultReads++;
+      if (failResults) return Future.error(StateError('fixture'));
+    }
     if (operation == 'latest' && failOverview) {
       return Future.error(StateError('fixture'));
     }
@@ -98,6 +104,27 @@ Future<(MarketplaceController, _OrdersPort)> _page(
 }
 
 void main() {
+  testWidgets('market names and retries overview and listing results separately', (tester) async {
+    final (c, port) = await _page(tester, InteractionSuite.standard, failOverview: true);
+    addTearDown(c.dispose);
+    port.failResults = true;
+    await c.browser.reload();
+    await tester.pumpAndSettle();
+
+    port.failOverview = false;
+    final beforeOverview = port.overviewReads;
+    final beforeResults = port.resultReads;
+    await tester.tap(find.text('重试市场概览'));
+    await tester.pumpAndSettle();
+    final overviewRetry = (port.overviewReads - beforeOverview, port.resultReads - beforeResults);
+
+    port.failResults = false;
+    await tester.tap(find.text('重试挂单结果'));
+    await tester.pumpAndSettle();
+    expect((overviewRetry, port.resultReads - beforeResults), ((3, 0), 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('standard suite keeps the measured native geometry', (
     tester,
   ) async {
@@ -254,7 +281,7 @@ void main() {
       try {
         expect(_retry, findsOneWidget);
         port.failOverview = false;
-        activate(tester, namedButton(tester, '重试'));
+        activate(tester, namedButton(tester, '重试市场概览'));
         await tester.pumpAndSettle();
         expect(_retry, findsNothing);
         activate(tester, namedButton(tester, '分类与筛选'));

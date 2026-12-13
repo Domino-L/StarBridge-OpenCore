@@ -12,6 +12,7 @@ import '../../features/common/social_read_activity.dart';
 import '../../features/communities/community_chat_composer.dart';
 import '../../features/communities/community_local_message_tile.dart';
 import 'menu_chat_widgets.dart';
+import 'menu_chat_marks.dart';
 import 'menu_inline_avatar.dart';
 import 'menu_avatar_actions.dart';
 import 'menu_loading.dart';
@@ -506,7 +507,10 @@ class _MenuChannelPanelState extends State<MenuChannelPanel> {
                                           ),
                                         if (meta.role.isNotEmpty)
                                           const SizedBox(height: 4),
-                                        SelectableText(row.detail),
+                                        MenuChatMarkedText(
+                                          text: row.detail,
+                                          marks: chat.marks[index],
+                                        ),
                                       ],
                                     ),
                                   ),

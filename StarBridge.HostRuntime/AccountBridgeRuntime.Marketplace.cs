@@ -7,6 +7,7 @@ namespace StarBridge.HostRuntime;
 public sealed partial class AccountBridgeRuntime
 {
     private ScmMarketplaceReader? _marketplace;
+    internal bool HasSignedInAccount => _host.CurrentContext is not null;
     private MarketplacePreferencesStore? _marketplacePreferences;
     private async ValueTask<BridgeDispatchBatch> DispatchMarketplaceAsync(BridgeEnvelope request, CancellationToken token)
     {
@@ -67,7 +68,10 @@ public sealed partial class AccountBridgeRuntime
             else if (request.Name == "marketplace.records")
             {
                 if (owner is null || request.AccountContext != owner) return MarketError(request, "marketplace.sign_in_required");
-                result = await _host.MarketplaceRecordsAsync(owner, body, token);
+                result = MarketplaceTradePolicy.Text(body, "operation") == "reviews" &&
+                    _host is Account.IMarketplaceTraderProfileTargets targets
+                    ? await targets.ReadMarketplaceReviewsAsync(owner, generation, body, token)
+                    : await _host.MarketplaceRecordsAsync(owner, body, token);
             }
             else if (request.Name == "marketplace.trade")
             {
@@ -78,43 +82,27 @@ public sealed partial class AccountBridgeRuntime
             {
                 if (_marketplacePreferences is null || body.EnumerateObject().Any(p => p.Name is not ("schemaVersion" or "value")))
                     return MarketError(request, "marketplace.unavailable");
-                result = body.TryGetProperty("value", out var value)
-                    ? _marketplacePreferences.Save(owner, MarketplacePreferencesStore.Parse(value), Current)
-                    : _marketplacePreferences.Read(owner);
+                if (body.TryGetProperty("value", out var value))
+                {
+                    result = _marketplacePreferences.Save(owner, MarketplacePreferencesStore.Parse(value), Current);
+                    // The main window and the in-game menu each keep a copy: tell both it moved (signal only);
+                    // they reread it locally, no SCM read.
+                    _dispatcher.PublishDomainInvalidation("marketplace.preferencesChanged", generation);
+                }
+                else result = _marketplacePreferences.Read(owner);
             }
             else
             {
                 if (_marketplace is null) return MarketError(request, "marketplace.unavailable");
-                if (body.EnumerateObject().Any(p => p.Name is not ("schemaVersion" or "operation" or "id" or "keyword" or "category" or "side" or "page" or "language" or "options")))
+                if (MarketplacePublicRead.Parse(body) is not { } read)
                     return MarketError(request, "marketplace.invalid_request");
-                var operation = body.GetProperty("operation").GetString() ?? "";
-                var keyword = body.TryGetProperty("keyword", out var k) ? k.GetString() ?? "" : "";
-                var language = body.TryGetProperty("language", out var lang) ? lang.GetString() : "CN";
-                long Numeric(string key, long fallback) => body.TryGetProperty(key, out var v) ? v.GetInt64() : fallback;
-                var id = Numeric("id", 0); var category = Numeric("category", 0);
-                var side = Numeric("side", 1); var page = Numeric("page", 1);
-                // side 3 = every listing type, only for the hall's latest listings (user 10-29: the filter can be cleared).
-                if (language is not ("CN" or "EN") || id < 0 || category < 0 || side is < 0 or > 3 || side == 3 && operation != "latest" ||
-                    page is < 1 or > 10000 ||
-                    keyword.Length > 100 || keyword.Any(char.IsControl) ||
-                    operation is not ("reputation" or "categories" or "trending" or "latest" or "search" or "hotWords" or "item" or "offers" or "trend" or "acquisition" or "blueprints" or "attachments" or "marketItems" or "marketOrders" or "locations" or "timezones" or "categoryListings" or "bestPrices" or "qualityTiers" or "order") ||
-                    operation is "item" or "offers" or "trend" or "acquisition" or "blueprints" or "attachments" && id <= 0 ||
-                    operation == "order" && string.IsNullOrWhiteSpace(keyword) ||
-                    operation == "offers" && side > 1)
-                    return MarketError(request, "marketplace.invalid_request");
-                var options = body.TryGetProperty("options", out var supplied) ? supplied : default;
-                if (options.ValueKind != JsonValueKind.Undefined)
-                {
-                    if (operation is not ("marketItems" or "marketOrders" or "offers")) return MarketError(request, "marketplace.invalid_request");
-                    ScmMarketplaceReader.BrowseOptions(options);
-                }
-                var traderReference = owner is not null && operation is "latest" or "offers" or "marketOrders" or "order" &&
+                var traderReference = owner is not null && read.Operation is "latest" or "offers" or "marketOrders" or "order" &&
                     _host is Account.IMarketplaceTraderProfileTargets targets
                     ? await targets.PrepareMarketTraderReferencesAsync(owner, generation, token) : null;
-                result = operation == "reputation"
+                result = read.Operation == "reputation"
                     ? owner is null ? new { schemaVersion = 1, readAt = DateTimeOffset.UtcNow, data = new { point = (long?)null } }
                         : await _host.ReadMarketplaceReputationAsync(owner, token)
-                    : await _marketplace.ReadAsync(operation, id, keyword, category, (int)side, (int)page, token, language, options, traderReference);
+                    : await read.ExecuteAsync(_marketplace, token, traderReference);
             }
             if (!Current()) return MarketError(request, "marketplace.context_changed");
             return new(BridgeEnvelope.Response(request, result), []);

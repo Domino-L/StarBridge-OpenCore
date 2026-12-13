@@ -7,6 +7,7 @@ internal static class HangarScanSessionTests
     public static void RunAll()
     {
         StableScanPreservesInstances();
+        OfficialNameIsValidatedButDoesNotGatePageAgreement();
         RejectsIncompleteAndChangedPages();
         KeepsUnknownAndEmptySeparate();
         BoundsCancellationAndCopies();
@@ -39,6 +40,24 @@ internal static class HangarScanSessionTests
     private static HangarScanSnapshot Twice(HangarScanSession scan, HangarPageObservation page, ref ulong sequence)
     { scan.Observe(++sequence, page); return scan.Observe(++sequence, page); }
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+
+    private static void OfficialNameIsValidatedButDoesNotGatePageAgreement()
+    {
+        var named = Page(1, 1, null, Pledge("fixture", Ship() with { OfficialName = "示例号" }));
+        var unnamed = Page(1, 1, null, Pledge("fixture", Ship()));
+        var scan = new HangarScanSession();
+        scan.Observe(1, unnamed);
+        var completed = scan.Observe(2, named);
+        Require(completed.IsComplete && completed.Ships.Single().OfficialName == "示例号",
+            "An optional name must reach the collected ship without changing page agreement.");
+
+        foreach (var invalid in new[] { new string('名', 65), "Example\u0085Name", " " })
+        {
+            var malformed = Page(1, 1, null, Pledge("fixture", Ship() with { OfficialName = invalid }));
+            Require(new HangarScanSession().Observe(1, malformed).Issue == HangarScanIssue.InvalidObservation,
+                "A present name must be nonblank, bounded and free of control characters.");
+        }
+    }
 
     private static void StableScanPreservesInstances()
     {

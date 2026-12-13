@@ -1,3 +1,4 @@
+import 'marketplace_context_menus.dart';
 import 'marketplace_hall_helpers.dart';
 import 'marketplace_prefetch.dart';
 import 'package:flutter/material.dart';
@@ -190,6 +191,14 @@ Widget marketCatalogView(BuildContext context, MarketplaceController c, Widget F
                                   ),
                               itemBuilder: (_, i) => MarketCatalogCard(
                                 value.rows[i],
+                                menu: marketItemId(value.rows[i]) == null
+                                    ? const []
+                                    : marketItemMenu(
+                                        context,
+                                        c,
+                                        value.rows[i],
+                                        marketItemId(value.rows[i])!,
+                                      ),
                                 open: () =>
                                     c.openItem(marketItemId(value.rows[i])!),
                                 drawer: (drawer) => marketCatalogDrawer(

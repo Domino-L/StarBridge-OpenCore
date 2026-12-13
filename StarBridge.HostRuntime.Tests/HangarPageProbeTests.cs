@@ -16,6 +16,14 @@ internal static class HangarPageProbeTests
             ["missing-root"] = "unsupported", ["long-title"] = "unsupported", ["missing-key"] = "unsupported",
             ["unknown-empty-layout"] = "unsupported", ["row-limit"] = "unsupported", ["single-page-unproven"] = "ready"
         };
+        var names = new Dictionary<string, string?[]>(StringComparer.Ordinal) {
+            ["name-single"] = ["示例号", null], ["name-multiple"] = ["示例号", "Example Name"],
+            ["name-unmatched"] = [null, null], ["name-ambiguous"] = [null, null],
+            ["name-null"] = [null], ["name-malformed"] = [null], ["name-unknown"] = [null],
+            ["name-empty"] = [null],
+            ["name-long"] = [string.Concat(Enumerable.Repeat("远航者之歌·第二代纪念号", 8))[..64]]
+        };
+        foreach (var id in names.Keys) expected.Add(id, "ready");
         var pages = new Dictionary<string, HangarPageObservation>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in results.EnumerateArray())
@@ -30,8 +38,20 @@ internal static class HangarPageProbeTests
             foreach (var pledge in item.GetProperty("pledges").EnumerateArray())
             {
                 Require(pledge.EnumerateObject().Count() == 3, "Unexpected pledge fields");
-                foreach (var child in pledge.GetProperty("items").EnumerateArray())
-                    Require(child.EnumerateObject().Count() == 3, "Unexpected item fields");
+                var items = pledge.GetProperty("items").EnumerateArray().ToArray();
+                names.TryGetValue(id, out var expectedNames);
+                if (expectedNames is not null) Require(items.Length == expectedNames.Length, "Fixture item count");
+                for (var index = 0; index < items.Length; index++)
+                {
+                    var child = items[index];
+                    var name = expectedNames?[index];
+                    var keys = new HashSet<string>(["title", "kind", "liner"], StringComparer.Ordinal);
+                    if (name is not null) keys.Add("officialName");
+                    Require(keys.SetEquals(child.EnumerateObject().Select(property => property.Name)),
+                        $"{id}: unexpected item fields or leaked source name metadata");
+                    if (name is not null) Require(child.GetProperty("officialName").GetString() == name,
+                        $"{id}: official name did not attach or normalize as expected");
+                }
             }
             if (expected[id] != "ready")
                 Require(item.GetProperty("pledges").GetArrayLength() == 0, "Partial parse must not expose a ready inventory");

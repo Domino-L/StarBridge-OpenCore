@@ -33,7 +33,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                     lock (_gate) return !_disposed && request.SessionGeneration == generation() && _sampleRallyId == id &&
                         _rallyTime.GetElapsedTime(started) < TimeSpan.FromSeconds(8);
                 }
-                notice = new(id, "", _rallyTime.GetUtcNow().AddMinutes(30), settings.Preview, Current) { Sample = true };
+                notice = new(id, "", _rallyTime.GetUtcNow().AddMinutes(30), settings.Preview, Current) { Sample = true, AcceptBinding = RallyKeysNow(settings).Accept, DeclineBinding = RallyKeysNow(settings).Decline };
                 ClearRallyBanner(ref _sampleRallyId);
                 _sampleRallyId = id;
             }

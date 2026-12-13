@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_rally_compose.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/presence/account_presence_scope.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
@@ -14,10 +16,15 @@ import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
+import 'package:starbridge_flutter/features/common/organization_communication.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_activity_section.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_models.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_rally.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_rally_views.dart';
 
 import '../../_support/visual_output_dir.dart';
+import '../../_support/official_fleet_motion_helpers.dart' show scopedApp, size;
+
 import '../friends/social_layout_test.dart' show loadFonts;
 
 const _source = 'officialFleet:7';
@@ -150,11 +157,17 @@ Future<void> _openCompose(
   double width = 800,
   int remaining = 2,
   GlobalKey? capture,
+  double textScale = 1,
+  bool accountScope = true,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 720);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
+  if (textScale != 1) {
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
   final port = _Port(canStart: true, remaining: remaining, onlineCount: 12)
     ..rally = null;
   final owner = (await tester.runAsync(() => _bound(port)))!;
@@ -168,17 +181,22 @@ Future<void> _openCompose(
     ),
   );
   addTearDown(account.dispose);
+  final page = _app(
+    OfficialFleetRallyStartButton(controller: owner),
+    locale: locale,
+  );
   await tester.pumpWidget(
     RepaintBoundary(
       key: capture,
-      child: AccountPresenceScope(
-        account: account,
-        connection: null,
-        child: _app(
-          OfficialFleetRallyStartButton(controller: owner),
-          locale: locale,
-        ),
-      ),
+      // Without the account scope (as in the game menu) the preview names
+      // the sender "you".
+      child: accountScope
+          ? AccountPresenceScope(
+              account: account,
+              connection: null,
+              child: page,
+            )
+          : page,
     ),
   );
   // Let MaterialApp finish loading its localizations before looking up the
@@ -236,6 +254,120 @@ Future<void> _saveComposeImage(GlobalKey capture, String state) async {
 }
 
 void main() {
+  for (final suite in [
+    InteractionSuite.rail,
+    InteractionSuite.scan,
+    InteractionSuite.glow,
+  ]) {
+    testWidgets('review rally notice labels render at 18 in ${suite.name}', (
+      tester,
+    ) async {
+      size(tester, const Size(1600, 900));
+      final controller = (await tester.runAsync(() => _bound(_Port())))!;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        scopedApp(OfficialFleetRallyNotice(controller: controller), suite),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      for (final name in ['coming', 'cannot', 'later']) {
+        final button = find.byKey(
+          ValueKey('official-fleet-rally-notice-$name'),
+        );
+        expect(button, findsOneWidget);
+        final label = find.descendant(
+          of: button,
+          matching: find.byType(RichText),
+        );
+        expect(label, findsOneWidget);
+        final paragraph = tester.renderObject<RenderParagraph>(label);
+        expect(
+          paragraph.text.style!.fontSize,
+          18,
+          reason: '$name in ${suite.name}',
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  for (final expires in [false, true]) {
+    testWidgets(
+      'the activity stage retains final rally counts after ${expires ? 'expiry' : 'ending'}',
+      (tester) async {
+        final port = _Port(canStart: true);
+        var now = _now.add(const Duration(minutes: 29));
+        final controller = OfficialFleetRallyController(
+          port,
+          countedOnline: () => true,
+          now: () => now,
+          interval: const Duration(days: 1),
+        )..bind(_source);
+        final communication = OrganizationCommunication(null);
+        addTearDown(communication.dispose);
+        await tester.pumpWidget(
+          _app(
+            OfficialFleetActivitySection(
+              rally: controller,
+              communication: communication,
+              fleet: const OfficialFleetSummary(
+                sourceRef: _source,
+                sid: 'FLEET',
+                name: 'Fixture',
+                officialRankName: null,
+                officialRankValue: null,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final end = find.byKey(const Key('official-fleet-rally-end'));
+        expect(end, findsOneWidget);
+        expect(find.byKey(const Key('activity-create-poll')), findsNothing);
+        expect(find.byKey(const Key('poll-reminder')), findsNothing);
+        if (expires) {
+          now = _now.add(const Duration(minutes: 30));
+          await tester.pump(const Duration(minutes: 1));
+        } else {
+          await tester.ensureVisible(end);
+          await tester.tap(end);
+          await tester.pump();
+          await tester.pump();
+        }
+        expect(find.text('召集已结束'), findsOneWidget);
+        expect(find.text('这个组织还没有活动'), findsNothing);
+        expect(find.text('9 马上到', findRichText: true), findsOneWidget);
+        expect(find.text('3 来不了', findRichText: true), findsOneWidget);
+        expect(end, findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        // The controller's refresh timer runs on the test clock, so it must
+        // stop before the test ends rather than in a later tear-down.
+        controller.dispose();
+      },
+    );
+  }
+
+  testWidgets('an unanswered stage rally uses the primary coming button', (
+    tester,
+  ) async {
+    final controller = (await tester.runAsync(() => _bound(_Port())))!;
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _app(
+        OfficialFleetRallyStrip(controller: controller, activityStage: true),
+      ),
+    );
+    await tester.pump();
+    final coming = tester.widget<StarBridgeActionButton>(
+      find.byType(StarBridgeActionButton).first,
+    );
+    final cannot = tester.widget<StarBridgeActionButton>(
+      find.byType(StarBridgeActionButton).last,
+    );
+    expect(coming.kind, StarBridgeActionKind.primary);
+    expect(cannot.kind, StarBridgeActionKind.secondary);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test(
     'a member is prompted once; invisible clients are not counted',
     () async {
@@ -523,9 +655,19 @@ void main() {
       (tester) async {
         await _openCompose(tester, width: 390, locale: locale);
         final duration = tester.getRect(_compose('duration-track'));
+        final choices = tester.widgetList<RallyChoice>(
+          find.descendant(
+            of: _compose('duration-track'),
+            matching: find.byType(RallyChoice),
+          ),
+        );
+        expect(choices, hasLength(3));
+        expect(choices.map((choice) => choice.square), everyElement(isFalse));
         final target = tester.getRect(_compose('target'));
         expect(duration.bottom, lessThan(target.top));
-        final bounds = tester.getRect(_compose('dialog'));
+        // The content box, not the whole dialog route (TODO 30): a control
+        // that crosses the content padding is already out of place.
+        final bounds = tester.getRect(_compose('content'));
         for (final inside in [
           'text',
           'preview',
@@ -540,6 +682,65 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  }
+
+  // TODO 30: at 125% text a ~640 px window already fits duration and
+  // audience side by side (AlertDialog shrinks its own padding as text grows).
+  for (final (width, scale, sideBySide) in [
+    (640.0, 1.25, true),
+    (630.0, 1.25, false),
+    (640.0, 1.0, false),
+    (656.0, 1.0, true),
+  ]) {
+    testWidgets('at $scale text a $width px window puts duration and audience '
+        '${sideBySide ? 'side by side' : 'one above the other'}', (
+      tester,
+    ) async {
+      await _openCompose(tester, width: width, textScale: scale);
+      final duration = tester.getRect(_compose('duration-track'));
+      final target = tester.getRect(_compose('target'));
+      if (sideBySide) {
+        // Same row: the audience count is centred in a control-height box,
+        // so its top need not match the track's; the two overlap instead.
+        expect(target.top, lessThan(duration.bottom));
+        expect(duration.top, lessThan(target.bottom));
+        expect(duration.right, lessThanOrEqualTo(target.left));
+      } else {
+        expect(duration.bottom, lessThan(target.top));
+      }
+      final bounds = tester.getRect(_compose('content'));
+      for (final inside in ['duration-track', 'target', 'send']) {
+        final rect = tester.getRect(_compose(inside));
+        expect(rect.left, greaterThanOrEqualTo(bounds.left), reason: inside);
+        expect(rect.right, lessThanOrEqualTo(bounds.right), reason: inside);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // TODO 30: without the account scope (the game menu) the preview says
+  // "you" until the name is known (user decision, behaviour unchanged).
+  for (final (locale, you) in const [
+    (Locale('zh', 'CN'), '你'),
+    (Locale('zh', 'TW'), '你'),
+    (Locale('en'), 'you'),
+  ]) {
+    testWidgets('without an account scope the $locale preview says $you', (
+      tester,
+    ) async {
+      await _openCompose(tester, locale: locale, accountScope: false);
+      final strings = AppStrings.resolve(locale);
+      expect(
+        find.textContaining(
+          strings
+              .text('officialFleet.rally.titleBy')
+              .replaceAll('{fleet}', 'Test Squadron')
+              .replaceAll('{name}', you),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Test Leader'), findsNothing);
+    });
   }
 
   testWidgets('Chinese preview adds exactly one pair of corner quotes', (

@@ -49,11 +49,16 @@ class ExecHangarMotionButton extends StatelessWidget {
         ? kMinInteractiveDimension
         : 0.0;
     final foreground = style.foregroundColor?.resolve(states);
+    // Compact density (desktop) can push both bases below zero: the theme's
+    // minimum width is 0 and a shrink-wrapped target adds nothing.
     return ConstrainedBox(
       constraints: BoxConstraints(
         minWidth: math.max(
-          style.minimumSize!.resolve(states)!.width + density.dx,
-          target + density.dx,
+          0.0,
+          math.max(
+            style.minimumSize!.resolve(states)!.width + density.dx,
+            target + density.dx,
+          ),
         ),
       ),
       child: StarBridgeActionButton(
@@ -61,8 +66,11 @@ class ExecHangarMotionButton extends StatelessWidget {
         kind: kind,
         nativeStyle: style,
         minHeight: math.max(
-          style.minimumSize!.resolve(states)!.height + density.dy,
-          target + density.dy,
+          0.0,
+          math.max(
+            style.minimumSize!.resolve(states)!.height + density.dy,
+            target + density.dy,
+          ),
         ),
         onActivate: button.onPressed == null
             ? null

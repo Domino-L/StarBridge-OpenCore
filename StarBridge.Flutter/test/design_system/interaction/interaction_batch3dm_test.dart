@@ -9,7 +9,6 @@ import 'package:starbridge_flutter/app/routing/open_destination_intent.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
-import 'package:starbridge_flutter/features/tools/exec_hangar_motion_controls.dart';
 import 'package:starbridge_flutter/features/tools/exec_hangar_page.dart';
 import 'package:starbridge_flutter/features/tools/exec_hangar_save_bar.dart';
 import 'package:starbridge_flutter/features/tools/tools_page.dart';
@@ -99,9 +98,10 @@ void main() {
             ),
             suite,
           );
+          final saveControl = find.byKey(const Key('exec-save'));
           await t.pumpWidget(page());
           await t.pumpAndSettle();
-          await act(t, find.byKey(const Key('exec-save')), source, '保存提醒设置');
+          await act(t, saveControl, source, '保存提醒设置');
           await t.pumpAndSettle();
           expect(received, [
             source == 'pointer'
@@ -110,7 +110,7 @@ void main() {
           ]);
           if (source == 'pointer') {
             for (var i = 0; i < 4; i++) {
-              await t.tap(find.byKey(const Key('exec-save')));
+              await t.tap(saveControl);
               await t.pump(const Duration(milliseconds: 40));
             }
             expect(received.length, 5);
@@ -118,7 +118,7 @@ void main() {
           await t.pumpWidget(page(conflict: true));
           await t.pumpAndSettle();
           final save = find.ancestor(
-            of: find.byKey(const Key('exec-save')),
+            of: saveControl,
             matching: find.byType(StarBridgeActionButton),
           );
           expect(t.widget<StarBridgeActionButton>(save).onActivate, isNull);
@@ -127,10 +127,12 @@ void main() {
           expect(resets, 1);
           await t.pumpWidget(page(busy: true));
           await t.pumpAndSettle();
-          expect(find.byType(ExecHangarMotionButton), findsNWidgets(2));
-          for (final action in t.widgetList<StarBridgeActionButton>(
-            find.byType(StarBridgeActionButton),
-          )) {
+          final actions = find.descendant(
+            of: find.byType(ExecHangarSaveBar),
+            matching: find.byType(StarBridgeActionButton),
+          );
+          expect(actions, findsNWidgets(2));
+          for (final action in t.widgetList<StarBridgeActionButton>(actions)) {
             expect(action.onActivate, isNull);
           }
           await t.pumpWidget(const SizedBox());
@@ -209,7 +211,7 @@ void main() {
           );
           final stay = find.ancestor(
             of: find.text('继续编辑'),
-            matching: find.byType(ExecHangarMotionButton),
+            matching: find.byType(StarBridgeActionButton),
           );
           await act(t, stay, source, '继续编辑');
           await t.pumpAndSettle();
@@ -224,7 +226,7 @@ void main() {
           await t.pumpAndSettle();
           final discard = find.ancestor(
             of: find.text('放弃并离开'),
-            matching: find.byType(ExecHangarMotionButton),
+            matching: find.byType(StarBridgeActionButton),
           );
           await act(t, discard, source, '放弃并离开');
           await t.pumpAndSettle();

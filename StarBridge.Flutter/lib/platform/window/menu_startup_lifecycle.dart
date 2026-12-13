@@ -58,10 +58,7 @@ final class MenuStartupLifecycle {
   bool get protectsLayout => mode != 'normal';
   MenuWindowPreferences presentation(MenuWindowPreferences value) =>
       protectsLayout
-      ? MenuWindowPreferences(value.revision, {
-          ...value.layout,
-          'open': <String>[],
-        }, value.settings)
+      ? value.withLayout({...value.layout, 'open': <String>[]})
       : value;
   MenuWindowPreferences changes(
     MenuWindowPreferences current,

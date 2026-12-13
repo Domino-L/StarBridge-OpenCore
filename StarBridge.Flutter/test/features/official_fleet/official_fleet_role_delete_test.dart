@@ -57,7 +57,13 @@ void main() {
         final original = port.writes.single;
         await tester.tap(find.text('放弃修改'));
         await tester.pumpAndSettle();
-        expect(find.text('召集员'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('fleet-role-list')),
+            matching: find.text('召集员'),
+          ),
+          findsOneWidget,
+        );
         expect(port.writes, hasLength(1), reason: 'No automatic retry');
         await tester.tap(find.text('编辑'));
         await tester.pumpAndSettle();
@@ -200,6 +206,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(port.writes, isEmpty, reason: 'Nothing goes out before confirming');
     expect(find.textContaining('不能恢复'), findsOneWidget);
+    expect(find.textContaining('读不到影响范围'), findsOneWidget);
     await tester.tap(find.byKey(const Key('role-delete-confirm')));
     await tester.pumpAndSettle();
     final (command, intent) = port.writes.single;

@@ -15,8 +15,12 @@ import 'package:starbridge_flutter/features/achievements/achievements_page.dart'
 import 'package:starbridge_flutter/shared/diagnostics/loading_content_probe.dart';
 import 'package:starbridge_flutter/shared/diagnostics/loading_metrics.dart';
 
+import 'achievement_hall_test_helpers.dart';
+
 import 'achievement_collection_controller_test.dart'
     show achievementTestAccount, DeferredAchievementPort;
+
+import 'achievement_page_test_support.dart' show settleAchievementHall;
 
 void main() {
   for (final locale in AppStrings.supportedLocales) {
@@ -36,23 +40,28 @@ void main() {
         await tester.pumpAndSettle();
         port.requests.single.completion.complete(_ready());
         await tester.pumpAndSettle();
+        await settleAchievementHall(tester);
         final summary = tester
             .widget<Text>(find.byKey(const Key('achievement-summary')))
-            .data;
+            .textSpan!
+            .toPlainText();
         final refresh = find.byKey(const Key('achievement-refresh'));
         await tester.tap(refresh);
         await tester.pump();
         expect(session.collection.value.isRefreshing, isTrue);
         expect(tester.widget<IconButton>(refresh).onPressed, isNull);
         expect(
-          find.byType(LinearProgressIndicator),
+          find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.value == null,
+          ),
           findsNothing,
           reason: 'Reduced motion must use a static sync indication.',
         );
         expect(
           tester
               .widget<Text>(find.byKey(const Key('achievement-summary')))
-              .data,
+              .textSpan!
+              .toPlainText(),
           summary,
         );
         port.requests.last.completion.completeError(
@@ -70,7 +79,8 @@ void main() {
         expect(
           tester
               .widget<Text>(find.byKey(const Key('achievement-summary')))
-              .data,
+              .textSpan!
+              .toPlainText(),
           summary,
         );
         expect(
@@ -102,7 +112,8 @@ void main() {
     await tester.pumpAndSettle();
     port.requests.single.completion.complete(_ready());
     await tester.pumpAndSettle();
-    final entry = find.byKey(const Key('achievement-entry-first-entry'));
+    await settleAchievementHall(tester);
+    final entry = hallCard('first-entry');
     await tester.ensureVisible(entry);
     await tester.tap(entry);
     await tester.pumpAndSettle();

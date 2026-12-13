@@ -10,15 +10,18 @@ import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_slider.dart';
 
 import 'menu_bridge_style.dart';
+import 'menu_browser_settings_section.dart';
 import 'menu_workspace_controller.dart';
 
 import 'menu_local_call.dart';
 import 'menu_image_edit.dart';
 import '../../platform/window/menu_shortcut_settings.dart';
+import '../../platform/window/menu_external_browser_preferences.dart';
 import '../../platform/window/menu_screenshot_directory.dart';
 import '../../features/overlay_settings/menu_screenshot_directory_card.dart';
 import '../../features/overlay_settings/menu_shortcut_settings_card.dart';
-import '../../features/overlay_settings/menu_toolbar_editor.dart';
+import 'menu_toolbar_compact_editor.dart';
+import 'tools/menu_tool_descriptor.dart';
 import '../../platform/window/menu_toolbar_preferences.dart';
 import '../../platform/window/menu_display_preferences.dart';
 import '../../platform/window/menu_social_preferences.dart';
@@ -27,13 +30,14 @@ import '../../features/overlay_settings/menu_display_editor.dart';
 import '../../features/overlay_settings/menu_restore_editor.dart';
 import '../../platform/window/menu_restore_preferences.dart';
 import '../../platform/window/menu_browser_preferences.dart';
+import '../../platform/window/menu_browser_favorites.dart';
 import '../../platform/window/menu_image_preferences.dart';
 import '../../platform/window/menu_screenshot_preferences.dart';
 import '../../features/overlay_settings/menu_screenshot_editor.dart';
 import '../../features/overlay_settings/menu_image_editor.dart';
-import '../../features/overlay_settings/menu_browser_editor.dart';
 import '../../features/overlay_settings/menu_browser_resume_card.dart';
 import '../../features/overlay_settings/menu_browser_resume_controller.dart';
+import 'menu_browser_citizen.dart';
 export 'menu_local_call.dart';
 export 'menu_browser_tool.dart';
 export 'menu_image_editor.dart';
@@ -126,6 +130,13 @@ class MenuLocalToolsController extends ChangeNotifier {
   double dimming = 133 / 255;
   MenuToolbarPreferences toolbar = const MenuToolbarPreferences();
   MenuBrowserPreferences browser = const MenuBrowserPreferences();
+  MenuBrowserFavorites browserFavorites = const MenuBrowserFavorites();
+
+  /// D402: read-only, from the host; SCM favourites open on this root.
+  String? scmWebsiteRoot;
+
+  /// D163: RSI citizen pages asked for by profile windows.
+  final citizenPages = MenuBrowserCitizenPages();
   MenuImagePreferences imagePreferences = const MenuImagePreferences();
   MenuScreenshotPreferences screenshotPreferences =
       const MenuScreenshotPreferences();
@@ -582,6 +593,7 @@ class MenuLocalToolsController extends ChangeNotifier {
     MenuDisplayPreferences? display,
     MenuSocialPreferences? social,
     MenuBrowserPreferences? browser,
+    MenuBrowserFavorites? favorites,
     MenuImagePreferences? image,
     MenuScreenshotPreferences? screenshot,
   }) {
@@ -597,6 +609,7 @@ class MenuLocalToolsController extends ChangeNotifier {
     snapWindows = snap ?? snapWindows;
     this.toolbar = toolbar ?? this.toolbar;
     this.browser = browser ?? this.browser;
+    browserFavorites = favorites ?? browserFavorites;
     if (image?.rememberAdjustments == false) _referenceAdjustments.clear();
     imagePreferences = image ?? imagePreferences;
     screenshotPreferences = screenshot ?? screenshotPreferences;
@@ -606,6 +619,7 @@ class MenuLocalToolsController extends ChangeNotifier {
   @override
   void dispose() {
     closed = true;
+    citizenPages.dispose();
     imageFeedbackSource = InteractionSource.programmatic;
     notice = referenceNoticeKey = screenshotNoticeKey = '';
     reference = referencePreview = screenshot = screenshotPreview = null;
@@ -627,12 +641,20 @@ class MenuLocalSettings extends StatelessWidget {
     this.shortcutSettings,
     this.browserResume,
     this.screenshotDirectory,
+    this.externalBrowser,
+    this.hangarWidgetShown,
+    this.onHangarWidget,
+    this.capabilities = const MenuToolCapabilities(localTools: true),
   });
   final MenuLocalToolsController tools;
+  final MenuToolCapabilities capabilities;
+  final bool? hangarWidgetShown;
+  final ValueChanged<bool>? onHangarWidget;
   final MenuWorkspaceController workspace;
   final MenuShortcutSettingsPort? shortcutSettings;
   final MenuBrowserResumeController? browserResume;
   final MenuScreenshotDirectoryPort? screenshotDirectory;
+  final MenuExternalBrowserPreferencesPort? externalBrowser;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: tools,
@@ -688,14 +710,17 @@ class MenuLocalSettings extends StatelessWidget {
             ),
             BridgeCaption(menuText(context, 'menu.overlay.window.menuOnly')),
             const SizedBox(height: 16),
-            MenuToolbarEditor(
+            MenuToolbarCompactEditor(
               value: tools.toolbar,
               onChanged: (value) => tools.settings(toolbar: value),
+              capabilities: capabilities,
+              hangarWidgetShown: hangarWidgetShown,
+              onHangarWidget: onHangarWidget,
             ),
             const SizedBox(height: 16),
-            MenuBrowserEditor(
-              value: tools.browser,
-              onChanged: (value) => tools.settings(browser: value),
+            MenuBrowserSettingsSection(
+              tools: tools,
+              externalBrowser: externalBrowser,
             ),
             const SizedBox(height: 16),
             MenuImageEditor(

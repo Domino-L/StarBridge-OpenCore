@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -20,6 +21,7 @@ VoidCallback showStarBridgeNotificationToast(
   required String message,
   Duration duration = const Duration(seconds: 4),
   InteractionSource? source,
+  ({String label, ValueChanged<InteractionSource> activate})? action,
 }) {
   final overlay = Overlay.of(context, rootOverlay: true);
   final link = InteractionScope.linkOf(context);
@@ -48,6 +50,7 @@ VoidCallback showStarBridgeNotificationToast(
         duration: duration,
         source: origin,
         onDismissed: remove,
+        action: action,
       );
       return link == null
           ? InteractionScope(data: data, child: child)
@@ -66,6 +69,7 @@ class _StarBridgeNotificationOverlay extends StatefulWidget {
     required this.duration,
     required this.source,
     required this.onDismissed,
+    this.action,
   });
 
   final Alignment alignment;
@@ -74,6 +78,7 @@ class _StarBridgeNotificationOverlay extends StatefulWidget {
   final Duration duration;
   final InteractionSource source;
   final VoidCallback onDismissed;
+  final ({String label, ValueChanged<InteractionSource> activate})? action;
 
   @override
   State<_StarBridgeNotificationOverlay> createState() =>
@@ -212,6 +217,7 @@ class _StarBridgeNotificationOverlayState
                     title: widget.title,
                     message: widget.message,
                     onDismiss: _dismiss,
+                    action: widget.action,
                   ),
                 ),
               ),
@@ -228,11 +234,13 @@ class _StarBridgeNotificationCard extends StatelessWidget {
     required this.title,
     required this.message,
     required this.onDismiss,
+    this.action,
   });
 
   final String title;
   final String message;
   final ValueChanged<InteractionSource> onDismiss;
+  final ({String label, ValueChanged<InteractionSource> activate})? action;
 
   @override
   Widget build(BuildContext context) {
@@ -292,6 +300,16 @@ class _StarBridgeNotificationCard extends StatelessWidget {
                                         color: tokens.colors.textSecondary,
                                       ),
                                 ),
+                                if (action case final command?)
+                                  StarBridgeActionButton(
+                                    kind: StarBridgeActionKind.quiet,
+                                    controlKey: const Key('notification-toast-action'),
+                                    onActivate: (source) {
+                                      command.activate(source);
+                                      onDismiss(source);
+                                    },
+                                    child: Text(command.label),
+                                  ),
                               ],
                             ),
                           ),

@@ -283,6 +283,7 @@ class _PartyRoomsPageState extends State<PartyRoomsPage> {
                                 labelText: tagCopy(context, 'search'),
                               ),
                               onChanged: (_) => setState(() {}),
+                              contextMenuBuilder: starBridgeTextContextMenu,
                             ),
                           ),
                         ),

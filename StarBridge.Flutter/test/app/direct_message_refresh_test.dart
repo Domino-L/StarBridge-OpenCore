@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/composition/direct_message_refresh.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
+import 'package:starbridge_flutter/platform/window/taskbar_attention_binding.dart';
 
 final class InboxPort implements DirectMessagesPort, DirectMessageActivityPort {
   final activity = StreamController<void>.broadcast();
@@ -34,6 +35,126 @@ final class InboxPort implements DirectMessagesPort, DirectMessageActivityPort {
 void main() {
   final signedOut = const AccountProjection.loading().copyWith(sessionState: AccountSessionState.signedOut);
   final signedIn = signedOut.copyWith(sessionState: AccountSessionState.legacySignedIn);
+  testWidgets('a directory reply within five seconds only updates the baseline', (
+    tester,
+  ) async {
+    final account = ValueNotifier(signedIn);
+    final port = InboxPort();
+    final quiet = ValueNotifier(false);
+    final source = DirectMessageRefresh(port, account);
+    var elapsed = const Duration(seconds: 5);
+    final publications = <Map<String, Object?>>[];
+    var chatFlashes = 0;
+    final attention = TaskbarAttentionBinding(
+      scope: TaskbarAttentionScope(),
+      changes: [quiet, source.unread],
+      pending: () => source.unread.value > 0,
+      reduceMotion: () => false,
+      chatFlash: TaskbarChatFlash(
+        flashPending: () => false,
+        messagesPending: () => source.unread.value > 0,
+        mode: () => 'always',
+        arrivals: source.arrivals,
+        quiet: () => quiet.value,
+        postQuietBaselineActive: () => elapsed < const Duration(seconds: 5),
+      ),
+      publish: (value) async => publications.add(value),
+      publishArrival: () async { chatFlashes++; },
+    );
+    addTearDown(() {
+      attention.dispose();
+      source.dispose();
+      quiet.dispose();
+      account.dispose();
+    });
+    Future<Completer<List<Conversation>>> startRead() async {
+      final read = port.pending = Completer<List<Conversation>>();
+      port.activity.add(null);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1));
+      return read;
+    }
+    List<Conversation> directory(int unread) => [
+      Conversation('peer', 'Peer', '', DateTime.utc(2026), unread, 'friend'),
+    ];
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(port.reads, 1);
+    quiet.value = true;
+    final quietRead = await startRead();
+    expect(port.reads, 2);
+    elapsed = const Duration(seconds: 4);
+    quiet.value = false;
+    quietRead.complete(directory(2));
+    await tester.pump();
+    expect(source.unread.value, 2);
+    expect(publications.last['pending'], isTrue);
+    expect(publications.last['messagesPending'], isFalse);
+    expect(chatFlashes, 0);
+
+    elapsed += const Duration(seconds: 1);
+    final freshRead = await startRead();
+    expect(port.reads, 3);
+    freshRead.complete(directory(3));
+    await tester.pump();
+    expect(source.unread.value, 3);
+    expect(publications.last['messagesPending'], isTrue);
+    expect(chatFlashes, 1);
+    attention.dispose();
+    source.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('first unread after an idle five-second window flashes', (tester) async {
+    final account = ValueNotifier(signedIn);
+    final port = InboxPort();
+    final quiet = ValueNotifier(true);
+    final source = DirectMessageRefresh(port, account);
+    var elapsed = Duration.zero;
+    final publications = <Map<String, Object?>>[];
+    var chatFlashes = 0;
+    final attention = TaskbarAttentionBinding(
+      scope: TaskbarAttentionScope(),
+      changes: [quiet, source.unread],
+      pending: () => source.unread.value > 0,
+      reduceMotion: () => false,
+      chatFlash: TaskbarChatFlash(
+        flashPending: () => false,
+        messagesPending: () => source.unread.value > 0,
+        mode: () => 'always',
+        arrivals: source.arrivals,
+        quiet: () => quiet.value,
+        postQuietBaselineActive: () => elapsed < const Duration(seconds: 5),
+      ),
+      publish: (value) async => publications.add(value),
+      publishArrival: () async {
+        chatFlashes++;
+      },
+    );
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(port.reads, 1);
+    expect(source.unread.value, 0);
+    quiet.value = false;
+    elapsed += const Duration(seconds: 5, milliseconds: 1);
+    final read = port.pending = Completer<List<Conversation>>();
+    port.activity.add(null);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(port.reads, 2);
+    read.complete([
+      Conversation('peer', 'Peer', '', DateTime.utc(2026), 1, 'friend'),
+    ]);
+    await tester.pump();
+    expect(source.unread.value, 1);
+    expect(publications.last['pending'], isTrue);
+    expect(publications.last['messagesPending'], isTrue);
+    expect(chatFlashes, 1);
+    attention.dispose();
+    source.dispose();
+    quiet.dispose();
+    account.dispose();
+    await tester.pump();
+  });
+
   testWidgets('invalidated pending directory cannot restore former account unread', (tester) async {
     final account = ValueNotifier(signedIn);
     final port = InboxPort()..pending = Completer();

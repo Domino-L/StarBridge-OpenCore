@@ -11,7 +11,10 @@ namespace StarBridge.HostRuntime.Communities;
 internal sealed partial class CommunityClient
 {
     private sealed record OfficialAnnouncementIntent(string SourceRef, string EditRef, string RequestId, string Action,
-        string? AnnouncementRef, string? Title, string? Content);
+        string? AnnouncementRef, string? Title, string? Content,
+        bool UpdateDays = false, RelatedDayDates? Days = null);
+    private sealed record OfficialWriteOutcome(string Status, string? Error = null, long? Revision = null,
+        string? AnnouncementId = null, string? ItemRevision = null);
     private static string OfficialBridgeFingerprint(OfficialAnnouncementIntent intent) => Convert.ToHexString(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -24,10 +27,19 @@ internal sealed partial class CommunityClient
             intent.Content
         }, AnnouncementJson))).ToLowerInvariant();
 
+    private static string OfficialBridgeIntentFingerprint(OfficialAnnouncementIntent intent)
+    {
+        var original = OfficialBridgeFingerprint(intent);
+        return !intent.UpdateDays ? original : Convert.ToHexString(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new { original, relatedDays = intent.Days }, AnnouncementJson))).ToLowerInvariant();
+    }
+
     internal async Task<object> ManageOfficialAnnouncementsAsync(string bearer, JsonElement body, string accountKey,
         string accountScope, Action current, CancellationToken token)
     {
         var intent = ParseOfficialAnnouncementIntent(body);
+        var native = ActivityResourceBaseUri is not null;
+        var dayStatus = "unchanged";
         object Receipt(AnnouncementWriteResult result) => new
         {
             schemaVersion = 1,
@@ -37,7 +49,8 @@ internal sealed partial class CommunityClient
             intent.Action,
             status = result.Status,
             error = result.Error,
-            revision = result.Revision
+            revision = result.Revision,
+            relatedDays = dayStatus
         };
         if (!await _write.WaitAsync(0, token)) return Receipt(new("rejected", "busy"));
         var started = false;
@@ -48,11 +61,14 @@ internal sealed partial class CommunityClient
             var result = await _announcementJournal.Value.RunAsync(accountKey, _origin, async journal =>
             {
                 current(); deadline.Token.ThrowIfCancellationRequested();
-                var bridgeHash = OfficialBridgeFingerprint(intent);
+                var bridgeHash = OfficialBridgeIntentFingerprint(intent);
                 if (journal.Find(intent.RequestId) is { } prior)
                 {
                     started = prior.Phase is "sendStarted" or "unknown" or "accepted";
-                    return prior.BridgeFingerprint == bridgeHash ? OfficialAnnouncementResult(prior) : new AnnouncementWriteResult("rejected", "intentConflict");
+                    if (prior.BridgeFingerprint != bridgeHash) return new AnnouncementWriteResult("rejected", "intentConflict");
+                    // The days' result is not journaled (0.7.3 rejects unknown journal
+                    // fields after a rollback), so a replay reports them unchanged.
+                    return OfficialAnnouncementResult(prior);
                 }
                 if (!_officialAnnouncementEdits.TryGetValue(intent.EditRef, out var edit) || edit.AccountScope != accountScope ||
                     edit.SourceRef != intent.SourceRef || edit.Expires <= _targetClock.GetUtcNow()) return new AnnouncementWriteResult("rejected", "refreshRequired");
@@ -105,11 +121,28 @@ internal sealed partial class CommunityClient
                     "rejected" => record with { Phase = "rejected", Error = outcome.Error },
                     _ => record with { Phase = "unknown", Error = "outcomeUnknown" }
                 };
+                if (saved.Phase == "accepted") Interlocked.Increment(ref _announcementVerificationEpoch);
                 await journal.SaveAsync(saved);
-                if (saved.Phase == "accepted") _officialAnnouncementEdits.TryRemove(intent.EditRef, out _);
+                if (saved.Phase == "accepted")
+                {
+                    _officialAnnouncementEdits.TryRemove(intent.EditRef, out _);
+                    if (native && (intent.UpdateDays || intent.Action == "withdraw"))
+                    {
+                        var status = await UpdateOfficialAnnouncementDaysAsync(bearer, intent, fresh, outcome, current, token);
+                        if (intent.Action == "withdraw")
+                        {
+                            if (status == "failed") System.Diagnostics.Trace.TraceWarning("Official announcement days clear failed after withdrawal.");
+                        }
+                        else
+                        {
+                            dayStatus = status;
+                        }
+                    }
+                }
                 return OfficialAnnouncementResult(saved);
             }, current, deadline.Token);
-            current(); deadline.Token.ThrowIfCancellationRequested();
+            current();
+            if (result.Status != "accepted") deadline.Token.ThrowIfCancellationRequested();
             return Receipt(result);
         }
         catch (Exception error) when (OfficialAnnouncementFailure(error))
@@ -149,7 +182,7 @@ internal sealed partial class CommunityClient
         return body;
     }
 
-    private static async Task<AnnouncementWriteResult> DecodeOfficialAnnouncementWriteAsync(HttpResponseMessage response,
+    private static async Task<OfficialWriteOutcome> DecodeOfficialAnnouncementWriteAsync(HttpResponseMessage response,
         AnnouncementJournalRecord row, CancellationToken token)
     {
         try
@@ -157,7 +190,8 @@ internal sealed partial class CommunityClient
             var root = await ReadOfficialHangarJson(response, token, 4096);
             if (response.StatusCode == HttpStatusCode.OK)
             {
-                RequireOfficialAnnouncementObject(root, "schemaVersion", "state", "operationId", "policyRevision", "timelineRevision", "auditSequence");
+                RequireActivityFields(root, ["schemaVersion", "state", "operationId", "policyRevision", "timelineRevision", "auditSequence"],
+                    ["announcementId", "itemRevision"]);
                 if (Number(root, "schemaVersion", 1, 1) != 1 || Text(root, "operationId", 128) != row.OperationId ||
                     Text(root, "state", 32) is not ("accepted" or "duplicate")) throw Invalid();
                 var policy = OfficialAnnouncementRevision(root, "policyRevision");
@@ -165,7 +199,12 @@ internal sealed partial class CommunityClient
                 if (row.Intent.PolicyRevision == long.MaxValue || row.Intent.TimelineRevision == long.MaxValue ||
                     policy != row.Intent.PolicyRevision + 1 || timeline != row.Intent.TimelineRevision + 1 ||
                     OfficialAnnouncementRevision(root, "auditSequence") != policy) throw Invalid();
-                return new("accepted", Revision: timeline);
+                var id = root.TryGetProperty("announcementId", out var itemId) ? DayText(itemId, 128) : null;
+                string? revision = null;
+                if (root.TryGetProperty("itemRevision", out var itemRevision))
+                    revision = itemRevision.ValueKind == JsonValueKind.Number && itemRevision.TryGetInt32(out var number) && number > 0
+                        ? number.ToString(System.Globalization.CultureInfo.InvariantCulture) : DayText(itemRevision, 64);
+                return new("accepted", Revision: timeline, AnnouncementId: id, ItemRevision: revision);
             }
             RequireOfficialAnnouncementObject(root, "schemaVersion", "state", "operationId");
             if (Number(root, "schemaVersion", 1, 1) != 1 || Text(root, "operationId", 128) != row.OperationId) throw Invalid();
@@ -185,7 +224,7 @@ internal sealed partial class CommunityClient
 
     private static OfficialAnnouncementIntent ParseOfficialAnnouncementIntent(JsonElement body)
     {
-        Validate(body, "sourceRef", "editRef", "requestId", "action", "announcementRef", "title", "content");
+        Validate(body, "sourceRef", "editRef", "requestId", "action", "announcementRef", "title", "content", "relatedDays");
         var source = Text(body, "sourceRef", 64); var edit = Text(body, "editRef", 32);
         var id = Text(body, "requestId", 32); var action = Text(body, "action", 16);
         if (!OfficialAnnouncementSource(source) || !LowerHex(edit, 32) || !LowerHex(id, 32) ||
@@ -193,12 +232,21 @@ internal sealed partial class CommunityClient
         var reference = Optional(body, "announcementRef", 32);
         if (action == "publish" && body.TryGetProperty("announcementRef", out _) ||
             action != "publish" && (reference is null || !LowerHex(reference, 32))) throw Invalid();
+        var updateDays = body.TryGetProperty("relatedDays", out var value);
         if (action == "withdraw")
         {
-            if (body.TryGetProperty("title", out _) || body.TryGetProperty("content", out _)) throw Invalid();
+            if (body.TryGetProperty("title", out _) || body.TryGetProperty("content", out _) || updateDays) throw Invalid();
             return new(source, edit, id, action, reference, null, null);
         }
+        RelatedDayDates? days = null;
+        if (updateDays && (action != "edit" || value.ValueKind != JsonValueKind.Null))
+        {
+            RequireOfficialAnnouncementObject(value, "startsOn", "endsOn", "label");
+            if (!TryRelatedDayDates(value, out days)) throw Invalid();
+        }
         var normalized = FleetAnnouncementPolicy.Normalize(Text(body, "title", 48), Text(body, "content", 1200, true));
-        return normalized.Error is null ? new(source, edit, id, action, reference, normalized.Title, normalized.Content) : throw Invalid();
+        return normalized.Error is null
+            ? new(source, edit, id, action, reference, normalized.Title, normalized.Content, updateDays, days)
+            : throw Invalid();
     }
 }

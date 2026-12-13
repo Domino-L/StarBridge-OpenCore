@@ -4,15 +4,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/feature_registry.dart';
+import 'package:starbridge_flutter/app/presence/manual_presence.dart';
 import 'package:starbridge_flutter/app/shell/widgets/account_menu.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/platform/window/native_viewport_visibility.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts;
-import 'interaction_batch3by_test.dart' show MenuFixture;
+import 'interaction_batch3by_test.dart'
+    show
+        MenuFixture,
+        accountFocus,
+        focusPresenceHeader,
+        invisibleNote,
+        invisibleSegment,
+        press,
+        selectInvisible;
 import 'interaction_batch3ct_geometry_test.dart' show pixels;
-import 'interaction_batch3cz_actions_test.dart' show fire;
 import 'interaction_batch3cz_presence_test.dart' show menuSurface;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
@@ -32,7 +40,7 @@ void main() {
   for (final suite in InteractionSuite.values) {
     for (final light in [false, true]) {
       testWidgets(
-        '$suite light=$light actual account menu dynamic rows and nested reduced feedback',
+        '$suite light=$light actual account menu dynamic rows and reduced feedback',
         (t) async {
           final h = MenuFixture()..pending = Completer<void>();
           final stage = ValueNotifier(0);
@@ -81,10 +89,11 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
-            await fire(t, 'keyboard', 'account-identity-command');
+            await press(t, LogicalKeyboardKey.tab);
+            await press(t, LogicalKeyboardKey.enter);
             await t.pumpAndSettle();
             expect(nativeViewportMenus.value, 1);
-            final press = await t.startGesture(
+            final gesture = await t.startGesture(
               t.getCenter(find.byKey(const Key('account-menu-b'))),
             );
             await t.pump();
@@ -96,7 +105,7 @@ void main() {
             stage.value = 2;
             await t.pump();
             await t.pump();
-            await press.up();
+            await gesture.up();
             await t.pump();
             await t.pump();
             expect(
@@ -107,10 +116,14 @@ void main() {
             );
             expect(h.writes, isEmpty);
             expect(find.byKey(const Key('account-menu-b')), findsOneWidget);
-            await fire(t, 'keyboard', 'account-presence-menu');
-            await t.pump();
-            await t.pump();
-            expect(menuSurface(), findsNWidgets(2));
+            // D589: the menu header contains the presence switch.
+            expect(menuSurface(), findsOneWidget);
+            expect(invisibleSegment.hitTestable(), findsOneWidget);
+            await focusPresenceHeader(t);
+            // Sample a row-to-row move: the reduced-feedback rule here is
+            // for menu rows, not the header segment's own focus fade.
+            await press(t, LogicalKeyboardKey.arrowDown);
+            await t.pumpAndSettle();
             final before = await pixels(t, boundary);
             await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
             await t.pump();
@@ -121,17 +134,27 @@ void main() {
             expect(await pixels(t, boundary), orderedEquals(changed));
             expect(h.actions, isEmpty);
             expect(h.writes, isEmpty);
-            await fire(t, 'keyboard', 'manual-presence-invisible');
+            await selectInvisible(t, 'keyboard');
             await t.pump();
             await t.pump();
             expect(h.writes, hasLength(1));
             expect(h.controller.busy, isTrue);
-            expect(menuSurface(), findsNWidgets(2));
+            expect(menuSurface(), findsOneWidget);
+            h.pending!.complete();
+            h.pending = null;
+            await t.pumpAndSettle();
+            expect(
+              h.controller.snapshot.confirmedMode,
+              PresenceVisibility.invisible,
+            );
+            expect(find.text(invisibleNote), findsOneWidget);
+            await focusPresenceHeader(t);
             await t.sendKeyEvent(LogicalKeyboardKey.escape);
             await t.pump();
             await t.pump();
             expect(menuSurface(), findsNothing);
             expect(nativeViewportMenus.value, 0);
+            expect(accountFocus(t).hasPrimaryFocus, isTrue);
             expect(h.actions, isEmpty);
             expect(t.takeException(), isNull);
           } finally {

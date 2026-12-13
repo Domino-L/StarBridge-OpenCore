@@ -7,6 +7,8 @@ namespace StarBridge.HostRuntime.Presence;
 // Shared read-only Windows mechanics. Scope and budgets remain the caller's job.
 internal static class CheckedGameLogAccess
 {
+    internal sealed class WriteSharingConflict : IOException;
+
     internal sealed class PinnedDirectories : IDisposable
     {
         private readonly List<SafeFileHandle> _handles = [];
@@ -33,15 +35,27 @@ internal static class CheckedGameLogAccess
         }
     }
 
-    internal static SafeFileHandle OpenChecked(string path, bool directory, bool readContent)
+    internal static SafeFileHandle OpenChecked(string path, bool directory, bool readContent, bool denyWrites = false)
+        => OpenChecked(path, directory, readContent, out _, denyWrites);
+
+    internal static SafeFileHandle OpenChecked(string path, bool directory, bool readContent, out int openError,
+        bool denyWrites = false)
     {
         // OPEN_EXISTING + OPEN_REPARSE_POINT; no DELETE sharing pins checked nodes.
         var handle = CreateFile(path, readContent ? 0x80000000u : 0u,
-            directory ? FileShare.Read : FileShare.ReadWrite,
+            directory || denyWrites ? FileShare.Read : FileShare.ReadWrite,
             IntPtr.Zero, 3, 0x00200000u | (directory ? 0x02000000u : 0x08000000u), IntPtr.Zero);
+        openError = handle.IsInvalid ? Marshal.GetLastWin32Error() : 0;
         try
         {
-            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) throw new IOException();
+            if (denyWrites && openError == 32) // ERROR_SHARING_VIOLATION
+                throw new WriteSharingConflict();
+            if (handle.IsInvalid) throw new IOException();
+            if (!GetFileInformationByHandle(handle, out var info))
+            {
+                openError = Marshal.GetLastWin32Error();
+                throw new IOException();
+            }
             if ((info.Attributes & FileAttributes.ReparsePoint) != 0 ||
                 ((info.Attributes & FileAttributes.Directory) != 0) != directory)
                 throw new GameplayTimeException("gameplay.history_path");

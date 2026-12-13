@@ -26,6 +26,12 @@
   <ItemGroup>
     <AssemblyMetadata Include="StarBridgeFlutterInstallerManifestUrl" Value="$(StarBridgeFlutterInstallerManifestUrl)" />
     <AssemblyMetadata Include="StarBridgeFlutterInstallerManifestUrlsV2" Value="$(StarBridgeFlutterInstallerManifestUrlsV2)" />
+    <AssemblyMetadata Include="StarBridgeFlutterInstallerManifestUrlsV3" Value="$(StarBridgeFlutterInstallerManifestUrlsV3)" />
+    <AssemblyMetadata Include="StarBridgeProfileWallpaperManifestUrls" Value="$(StarBridgeProfileWallpaperManifestUrls)"
+                      Condition="'$(StarBridgeProfileWallpaperManifestUrls)' != ''" />
+    <AssemblyMetadata Include="StarBridgeProfileWallpaperManifestUrls"
+                      Value="{&quot;jp&quot;:&quot;https://wallpapers-jp.invalid/downloads/profile-wallpapers/manifest.json&quot;,&quot;hk&quot;:&quot;https://wallpapers-hk.invalid/downloads/profile-wallpapers/manifest.json&quot;}"
+                      Condition="'$(StarBridgeProfileWallpaperManifestUrls)' == ''" />
     <AssemblyMetadata Include="StarBridgeEnableInstalledUpdates" Value="$(StarBridgeEnableInstalledUpdates)" />
     <AssemblyMetadata Include="StarBridgeEnableLegacyCleanup" Value="$(StarBridgeEnableLegacyCleanup)" />
     <AssemblyMetadata Include="StarBridgeEnableFirstUse" Value="$(StarBridgeEnableFirstUse)" />

@@ -48,8 +48,8 @@ void main() {
                   update = setState;
                   return host(
                     BridgePreviewDock(
-                      selected: BridgePreviewPanel.execHangar,
-                      openPanels: const {BridgePreviewPanel.execHangar},
+                      selected: 'execHangar',
+                      openPanels: const {'execHangar'},
                       execHangarEnabled: enabled,
                       onToggle: (_) => primary++,
                       onRecover: (_) => recovered++,

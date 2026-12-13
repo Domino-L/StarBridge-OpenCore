@@ -131,6 +131,17 @@ internal sealed partial class LocalFirstUseStore
             throw new LocalFirstUseException("firstUse.write_failed");
     }
 
+    private bool CommitResetDeferred(LocalFirstUseSnapshot next, byte[] mainBytes)
+    {
+        try { CommitDeferred(); }
+        catch (Exception error) when (StorageError(error) || error is LocalFirstUseException)
+        {
+            // Main is already committed. Report pending only if reads can recover this exact extension.
+            return ReadDeferredFile(next, mainBytes, "pending.bin") is not null;
+        }
+        return false;
+    }
+
     private void StabilizeDeferred(LocalFirstUseSnapshot main)
     {
         // If a previous process exited after committing main but before the

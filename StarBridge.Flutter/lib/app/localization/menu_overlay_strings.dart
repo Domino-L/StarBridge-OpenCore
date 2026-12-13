@@ -1,7 +1,9 @@
+import 'menu_external_browser_strings.dart';
 import 'menu_overlay_social_strings.dart';
 
 const menuOverlayZhCn = <String, String>{
   ...menuOverlaySocialZhCn,
+  ...menuExternalBrowserZhCn,
   'menu.overlay.errors.retry': '暂时无法完成，请刷新后重试。',
   'menu.overlay.window.cancel': '取消',
   'menu.overlay.window.recover': '移回当前屏幕',
@@ -80,6 +82,7 @@ const menuOverlayZhCn = <String, String>{
   'menu.overlay.image.busy': '正在处理图片',
   'menu.overlay.window.avatarMenu': '{name} · 头像菜单',
   'menu.overlay.window.viewProfile': '查看个人页面',
+  'menu.overlay.window.openProfileHint': '查看资料 · 右键更多',
   'menu.overlay.window.profileLimit': '最多同时打开 4 个个人页面，请先关闭一个。',
   'menu.overlay.window.settingsTemporary': '菜单设置未保存或未读取成功；本次调整仅在当前运行中生效。',
   'menu.overlay.image.invalid': '图片无法读取，请选择 PNG、JPEG 或 BMP 图片（不超过 32 MB）。',
@@ -123,6 +126,9 @@ const menuOverlayZhCn = <String, String>{
   'menu.overlay.rooms.sharePreset': '分享浮层方案',
   'menu.overlay.rooms.removeAttachment': '移除附件',
   'menu.overlay.rooms.chat': '房间聊天',
+  'menu.overlay.rooms.movedToMain': '群和房间已移到客户端主窗口的「房间」页，请在那里使用。',
+  'menu.overlay.comms.tabDirect': '私信',
+  'menu.overlay.comms.tabGroups': '群',
   'menu.overlay.rooms.joinFirst': '尚未加入房间。请先在房间窗口加入，再回到这里聊天。',
   'menu.overlay.rooms.reviewed': '已核对当前结果',
   'menu.overlay.rooms.reviewConfirm': '请先核对房间状态。继续不会重复执行上次操作。',
@@ -171,6 +177,7 @@ const menuOverlayZhCn = <String, String>{
 
 const menuOverlayZhTw = <String, String>{
   ...menuOverlaySocialZhTw,
+  ...menuExternalBrowserZhTw,
   'menu.overlay.errors.retry': '暫時無法完成，請重新整理後再試。',
   'menu.overlay.window.cancel': '取消',
   'menu.overlay.window.recover': '移回目前螢幕',
@@ -250,6 +257,7 @@ const menuOverlayZhTw = <String, String>{
   'menu.overlay.image.busy': '正在處理圖片',
   'menu.overlay.window.avatarMenu': '{name} · 頭像選單',
   'menu.overlay.window.viewProfile': '查看個人頁面',
+  'menu.overlay.window.openProfileHint': '查看資料 · 右鍵更多',
   'menu.overlay.window.profileLimit': '最多同時開啟 4 個個人頁面，請先關閉一個。',
   'menu.overlay.window.settingsTemporary': '選單設定未儲存或讀取失敗；本次調整僅在本次執行期間生效。',
   'menu.overlay.image.invalid': '無法讀取圖片，請選擇 PNG、JPEG 或 BMP 圖片（不超過 32 MB）。',
@@ -293,6 +301,9 @@ const menuOverlayZhTw = <String, String>{
   'menu.overlay.rooms.sharePreset': '分享浮層配置',
   'menu.overlay.rooms.removeAttachment': '移除附件',
   'menu.overlay.rooms.chat': '房間聊天',
+  'menu.overlay.rooms.movedToMain': '群組和房間已移到用戶端主視窗的「房間」頁，請在那裡使用。',
+  'menu.overlay.comms.tabDirect': '私訊',
+  'menu.overlay.comms.tabGroups': '群組',
   'menu.overlay.rooms.joinFirst': '尚未加入房間。請先在房間視窗加入，再回到這裡聊天。',
   'menu.overlay.rooms.reviewed': '已核對目前結果',
   'menu.overlay.rooms.reviewConfirm': '請先核對房間狀態。繼續不會重複執行上次操作。',
@@ -341,6 +352,7 @@ const menuOverlayZhTw = <String, String>{
 
 const menuOverlayEn = <String, String>{
   ...menuOverlaySocialEn,
+  ...menuExternalBrowserEn,
   'menu.overlay.errors.retry': 'Couldn\'t finish. Refresh and try again.',
   'menu.overlay.window.cancel': 'Cancel',
   'menu.overlay.window.recover': 'Move to this screen',
@@ -434,6 +446,7 @@ const menuOverlayEn = <String, String>{
   'menu.overlay.image.busy': 'Processing image',
   'menu.overlay.window.avatarMenu': '{name} · Avatar menu',
   'menu.overlay.window.viewProfile': 'View profile',
+  'menu.overlay.window.openProfileHint': 'View profile · right-click for more',
   'menu.overlay.window.profileLimit':
       'Up to 4 profiles can be open at once. Close one first.',
   'menu.overlay.window.settingsTemporary': 'Menu settings weren\'t saved or loaded. These changes apply only until you close the app.',
@@ -491,6 +504,9 @@ const menuOverlayEn = <String, String>{
   'menu.overlay.rooms.sharePreset': 'Share overlay preset',
   'menu.overlay.rooms.removeAttachment': 'Remove attachment',
   'menu.overlay.rooms.chat': 'Room chat',
+  'menu.overlay.rooms.movedToMain': 'Groups and rooms are now on the Rooms page in the main window.',
+  'menu.overlay.comms.tabDirect': 'Direct',
+  'menu.overlay.comms.tabGroups': 'Groups',
   'menu.overlay.rooms.joinFirst':
       'Join a room in the Rooms window, then return here to chat.',
   'menu.overlay.rooms.reviewed': 'I\'ve checked the result',

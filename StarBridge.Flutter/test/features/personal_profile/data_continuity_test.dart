@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/controls/semantic_action_style.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_module.dart';
 import 'package:starbridge_flutter/features/personal_profile/bridge_personal_profile_adapter.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_page.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_presentation.dart';
 
+import '../../design_system/interaction/snack_bar_test_support.dart';
 import 'local_personal_profile_test.dart' as support;
 import '../gameplay_time/gameplay_time_test.dart' as gameplay;
 
@@ -157,6 +159,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('profile-editor-panel')), findsNothing);
       expect(find.text('这些改动只保存在这台电脑上，换电脑后看不到。'), findsOneWidget);
+      await expectTimedReadout(tester, tone: ActionTone.info);
       await tester.pumpWidget(const SizedBox());
       module.dispose();
       await tester.runAsync(h.close);

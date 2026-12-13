@@ -15,8 +15,14 @@ internal static class OverlayCommunitySourceTests
     {
         var reader = new Reader();
         using var source = new OverlayCommunitySource(() => (Owner, 1), reader, false, () => Start);
+        reader.Targets = [new("B", "Same name", "b"), .. reader.Targets];
         await source.RefreshAsync();
-        Check(source.Read()?.Code == "A", "Automatic selection has deterministic ordering.");
+        Check(source.Read() is null && reader.ContentReads == 0,
+            "Automatic does not choose arbitrarily among several organizations.");
+        reader.Targets = [new("A", "Same name", "a")];
+        await source.RefreshAsync();
+        Check(source.Read()?.Code == "A" && reader.ContentReads == 1,
+            "The refresh that discovers the only joined organization also reads its content.");
         var beforeRename = source.Read()!;
         source.Rename(Owner, 1, "A", "新名称");
         Check(source.Read()?.Name == "新名称", "Confirmed rename updates the native overlay immediately.");
@@ -25,13 +31,12 @@ internal static class OverlayCommunitySourceTests
         source.Rename(Owner, 2, "A", "Wrong session");
         Check(source.Read()?.Name == "新名称", "Another session cannot rename the displayed content.");
         reader.Read = code => Task.FromResult(Content(code, code == "A" ? "新名称" : "Organization"));
-        reader.Targets = [new("B", "Same name", "b"), new("A", "Same name", "a")];
         var previous = source.Read();
         await source.RefreshAsync();
         Check(ReferenceEquals(previous, source.Read()), "Unchanged reads retain the exact snapshot, no mass reload.");
-        reader.Targets = [new("0", "Earlier", "0"), .. reader.Targets];
+        reader.Targets = [new("0", "Earlier", "0"), new("B", "Same name", "b"), .. reader.Targets];
         await source.RefreshAsync();
-        Check(source.Read()?.Code == "A", "Joining another organization does not reshuffle the current source.");
+        Check(source.Read() is null, "A former only organization is no longer an automatic candidate once more are joined.");
         source.Select("B");
         Check(source.Read() is null, "Changing target clears old roster immediately.");
         await source.RefreshAsync();
@@ -77,6 +82,7 @@ internal static class OverlayCommunitySourceTests
         Check(source.Read()!.ContinuityId != beforeReconnect && source.Read()!.Messages.Count == 0,
             "A genuinely restarted stream still resets Native sequence state without replaying history.");
         source.Select("B");
+        reader.Targets = [.. reader.Targets, new("B", "Same name", "b")];
         reader.Read = _ => Task.FromResult(Snapshot(30, "Other") with { Code = "B" });
         await source.RefreshAsync();
         Check(source.Read()!.Messages.Count == 0, "Source switches establish a fresh history baseline.");
@@ -112,6 +118,7 @@ internal static class OverlayCommunitySourceTests
         using var source = new OverlayCommunitySource(() => owner, reader, false, () => Start);
         var refresh = source.RefreshAsync();
         source.Select("B");
+        reader.Targets = [.. reader.Targets, new("B", "Same name", "b")];
         pending.SetResult(Content("A"));
         await refresh;
         Check(source.Read() is null, "Late A response cannot populate explicit B.");
@@ -119,6 +126,7 @@ internal static class OverlayCommunitySourceTests
         await source.RefreshAsync();
         Check(source.Read()?.Code == "B", "New selection can recover.");
         owner = (Owner with { Subject = "synthetic-other" }, 2);
+        reader.Targets = [new("A", "Same name", "a")];
         Check(source.Read() is null, "Account switch clears cached content synchronously.");
         await source.RefreshAsync();
         Check(source.Read()?.Code == "A", "New account does not inherit previous account selection.");
@@ -182,7 +190,7 @@ internal static class OverlayCommunitySourceTests
 
     private sealed class Reader : IOverlayCommunityReader
     {
-        internal IReadOnlyList<OverlayCommunityTarget> Targets = [new("B", "Same name", "b"), new("A", "Same name", "a")];
+        internal IReadOnlyList<OverlayCommunityTarget> Targets = [new("A", "Same name", "a")];
         internal Func<string, Task<InformationOverlayCommunityContent>> Read = code => Task.FromResult(Content(code));
         internal int ContentReads;
         public Task<IReadOnlyList<OverlayCommunityTarget>> ReadTargetsAsync(BridgeAccountContext owner, CancellationToken token) => Task.FromResult(Targets);

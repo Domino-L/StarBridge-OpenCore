@@ -173,7 +173,7 @@ internal static class ScmCommunityWireClient
             editRef = sharing.GetProperty("editRef").GetString(), selectedRefs = new[] { selection }, inventoryMode = "local", includeImages = true }),
             scope, () => { }, deadline.Token,
             () => [new StarBridge.HostRuntime.Hangar.CommunityPublishedShip(new string('f', 32), "ANVL_Arrow", "Synthetic Arrow", DateTimeOffset.UtcNow.AddDays(-1))],
-            (inventory, _) => Task.FromResult(inventory.Select(ship => ship with {
+            (inventory, _, _) => Task.FromResult(inventory.Select(ship => ship with {
                 ImageMediaId = uploaded.MediaId }).ToArray()));
         if (published.Status != "accepted") throw new InvalidOperationException("Actual Host inventory publication failed: " + published.Error);
         var ships = Body(await client.ReadShipsAsync(bearer, Body(new { schemaVersion = 1, targetRef = selection, offset = 0 }), scope, () => { }, deadline.Token));

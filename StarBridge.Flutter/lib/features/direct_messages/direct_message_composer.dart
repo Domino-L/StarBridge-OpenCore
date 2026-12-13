@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/draft_save_notice.dart';
+import 'direct_message_draft_persistence.dart';
+
+import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 
@@ -15,10 +19,14 @@ class DirectMessageComposer extends StatefulWidget {
     this.module, {
     this.onSend,
     this.connection,
+    this.reply,
     super.key,
   });
   final DirectMessagesModule module;
   final VoidCallback? onSend;
+
+  /// Todo 60: the "replying to" strip shown above the field.
+  final Widget? reply;
 
   /// B1 status line owner; null keeps the previous composer.
   final ChatConnectionNotice? connection;
@@ -49,19 +57,26 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
     final onSend = widget.onSend;
     String t(String key) => AppStrings.of(context).text('direct.$key');
     if (!module.supportsSending) return const SizedBox.shrink();
+    final sendStatus = module.authorizationExpired
+        ? 'expired'
+        : module.identityRefused
+        ? 'recovering'
+        : module.sendStatus == 'identity_unavailable'
+        ? null
+        : module.sendStatus;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          DraftSaveNotice(
+            module.selected == null ? null : directDraftKey(module.selected!),
+          ),
           if (widget.connection case final connection?)
             ChatConnectionStatus(connection),
-          if (module.sendStatus != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(t('send.${module.sendStatus}')),
-            ),
-          if (!module.canSend && !module.busy && module.error == null)
+          if (sendStatus != null)
+            Semantics(liveRegion: true, child: Text(t('send.$sendStatus'))),
+          if (!module.allowsCompose && !module.busy && module.error == null)
             Text(
               t(
                 module.state == 'request_outgoing'
@@ -71,6 +86,20 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           const SizedBox(height: 6),
+          if (!module.authorizationExpired) ?widget.reply,
+          if (module.pendingOrder case final order?
+              when !module.authorizationExpired)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: InputChip(
+                avatar: const MarketplaceIcon(
+                  MarketplaceGlyph.orderReceipt,
+                  size: 16,
+                ),
+                label: Text(order.summary),
+                onDeleted: () => module.setOrderContext(null),
+              ),
+            ),
           ChatSendShortcuts(
             controller: _controller,
             onSend: () {
@@ -78,7 +107,7 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
             },
             child: StarBridgeFieldFrame(
               // A2: typing continues while earlier messages are sending.
-              enabled: true,
+              enabled: !module.authorizationExpired,
               error: module.draft.trim().length > 1000,
               builder: (_, focus) => TextFormField(
                 focusNode: focus,
@@ -86,6 +115,7 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
                   '${module.selected?.ref}:${module.draftRevision}',
                 ),
                 controller: _controller,
+                readOnly: module.authorizationExpired,
                 minLines: 3,
                 maxLines: 4,
                 maxLength: 1000,
@@ -102,6 +132,7 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
                       ? t('send.tooLong')
                       : null,
                 ),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ),
           ),

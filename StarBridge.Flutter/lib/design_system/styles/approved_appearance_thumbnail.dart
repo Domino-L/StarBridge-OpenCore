@@ -109,8 +109,6 @@ class ApprovedAppearancePainter extends CustomPainter {
   final String skinId;
   static const regions = <String, Rect>{
     'Default': Rect.fromLTWH(106, 128, 464, 464),
-    'NightShadow': Rect.fromLTWH(652, 128, 464, 464),
-    'Verdict': Rect.fromLTWH(1203, 128, 464, 464),
   };
 
   @override

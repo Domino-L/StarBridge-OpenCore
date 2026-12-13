@@ -245,6 +245,8 @@ void main() {
             earnedAt: {
               'first-entry': DateTime.utc(2026, 8, 1),
               'journey-area18': DateTime.utc(2026, 9, 21),
+              'hangar-home-1': DateTime.utc(2026, 9, 30),
+              'hangar-home-2': DateTime.utc(2026, 10, 1),
               'hangar-home-3': DateTime.utc(2026, 10, 2),
             },
           );
@@ -265,8 +267,8 @@ void main() {
         ),
       );
       await show(owner: true);
-      // One per earned achievement; a series counts once whatever its rank.
-      expect(find.text('3'), findsOneWidget);
+      // Each earned level counts in the owner's local projection.
+      expect(find.text('5'), findsOneWidget);
       expect(find.text('13'), findsNothing);
       await show(owner: false);
       expect(find.text('13'), findsOneWidget);

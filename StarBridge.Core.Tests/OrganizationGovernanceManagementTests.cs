@@ -35,8 +35,9 @@ internal static class OrganizationGovernanceManagementTests
             var ranked = context with { Root = proof with { RankValue = rank, State = OrganizationRootEligibilityState.Ineligible } };
             foreach (var capability in OrganizationCapabilityCatalog.Implemented)
                 Check((OrganizationAuthorizationPolicy.EvaluateUse(ranked, capability).Outcome == OrganizationAuthorizationOutcome.Allowed) ==
-                    (rank <= 3 && capability is OrganizationCapabilityCatalog.ManageAnnouncements or OrganizationCapabilityCatalog.ViewAudit),
-                    "unchanged default for verified rank " + rank + " / " + capability);
+                    (rank <= 3 && capability is OrganizationCapabilityCatalog.ManageAnnouncements or OrganizationCapabilityCatalog.ViewAudit
+                        or OrganizationCapabilityCatalog.CreatePolls or OrganizationCapabilityCatalog.CreateEvents),
+                    "default for verified rank " + rank + " / " + capability);
             Check(OrganizationAuthorizationPolicy.EvaluateManagement(ranked).Outcome == OrganizationAuthorizationOutcome.Denied,
                 "lower rank cannot write governance");
             Check(OrganizationAuthorizationPolicy.EvaluateDelegation(ranked, member, [new(OrganizationCapabilityCatalog.ViewAudit, true, false)]).Outcome !=
@@ -49,7 +50,7 @@ internal static class OrganizationGovernanceManagementTests
             "rank table grants rally use without delegation");
         Check(OrganizationAuthorizationPolicy.EvaluateUse(ordinary with { Root = ordinary.Root with { ValidUntil = now } },
             OrganizationCapabilityCatalog.ManageRally).Outcome != OrganizationAuthorizationOutcome.Allowed, "expired rank never uses the table");
-        Check(!OrganizationRankPermissions.Valid([.. table.Take(3), new(1, true, true, true)]), "rank one is fixed and cannot enter the editable table");
+        Check(!OrganizationRankPermissions.Valid([.. table.Take(3), new(1, true, true, true)]), "the leader row cannot replace a lower-rank row or change non-activity rights");
         Check(!OrganizationRankPermissions.Valid([.. table.Take(3), table[0]]), "duplicate and incomplete ranks are invalid");
         Check(OrganizationRankPermissions.Valid(null), "old snapshots load with default rank permissions");
         LeaderRevocation();

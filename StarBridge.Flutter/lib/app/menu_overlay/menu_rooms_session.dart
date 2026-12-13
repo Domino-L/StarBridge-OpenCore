@@ -23,6 +23,7 @@ final class MenuRoomsSession extends MenuFeatureSession {
     this.port,
     void Function(Map<String, Object?>) publish, {
     super.locale,
+    super.accountAvailable,
     this.chatOnly = false,
   }) : super(publish, port.invalidations) {
     if (chatOnly) _tab = 'chat';

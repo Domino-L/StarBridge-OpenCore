@@ -9,6 +9,7 @@ import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'party_rooms_module.dart';
+import 'room_inviter_label.dart';
 
 /// Reminder surface only: no chat bodies or duplicated membership actions.
 class RoomActivityPage extends StatelessWidget {
@@ -71,7 +72,10 @@ class RoomActivityPage extends StatelessWidget {
                         invitation.title,
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      subtitle: Text('${t('invitedBy')}${invitation.inviter}'),
+                      subtitle: RoomInviterLabel(
+                        prefix: t('invitedBy'),
+                        invitation: invitation,
+                      ),
                     ),
                     _openAction(context, 'invite-${invitation.id}', t('open')),
                   ],

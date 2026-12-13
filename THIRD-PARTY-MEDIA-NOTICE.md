@@ -12,7 +12,7 @@ StarBridge 的 Apache-2.0 开放源码包不包含舰船缩略图、舰船详情
 
 ## 0.7.3 官方安装包
 
-0.7.3 官方安装包另外带有来自 Star Citizen Fan Kit 的制造商标志（`assets/ships/catalog-maker-*.png`），未改动形状和颜色，按 Fan Kit 协议使用并显示其声明。公开源码不包含这些文件，公开版用文字显示制造商。
+0.7.3 官方安装包另外带有来自 Star Citizen Fan Kit 的制造商标志，并显示 Fan Kit 声明。0.7.4 候选素材（`assets/ships/catalog-maker-*-mono.png`）所用的 18 家厂商标志均取自 RSI 官网公开活动页，保留原图轮廓并统一处理为单色，均不在 Fan Kit 素材包内。商标归各自权利人。公开源码不包含这些文件，公开版用文字显示制造商。
 
 0.7.3 官方安装包另外带有舰船轮廓（`assets/ships/catalog-silhouettes.bin`）。这些轮廓由 StarBridge 根据舰船 3D 模型生成，轮廓本身对应 Cloud Imperium 的舰船设计。这是维护者为非商业版本自行作出的决定，不代表已获权利人授权。轮廓不在公开源码中，公开源码继续使用分类图标；3D 模型文件不进入任何仓库或安装包。如果权利人提出异议，我们会下架这些轮廓，客户端退回分类图标。
 

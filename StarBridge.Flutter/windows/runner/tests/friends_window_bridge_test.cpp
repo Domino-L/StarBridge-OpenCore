@@ -1,9 +1,11 @@
+#include "social_read_admission.h"
 #include "friends_window_bridge.h"
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include <cstdio>
 #include <map>
 #include <chrono>
+#include <functional>
 
 using Value = flutter::EncodableValue;
 using Map = flutter::EncodableMap;
@@ -17,7 +19,11 @@ class Messenger : public flutter::BinaryMessenger {
   Value reply;
   bool answered = false;
   std::string kind = "friends";
-  void Send(const std::string&, const uint8_t*, size_t, flutter::BinaryReply callback) const override {
+  mutable std::map<std::string, int> events;
+  std::map<std::string, int> replies;
+  void Send(const std::string&, const uint8_t* data, size_t size, flutter::BinaryReply callback) const override {
+    const auto call = flutter::StandardMethodCodec::GetInstance().DecodeMethodCall(data, size);
+    if (call) ++events[call->method_name()];
     if (callback) callback(nullptr, 0);
   }
   void SetMessageHandler(const std::string& name, flutter::BinaryMessageHandler handler) override {
@@ -28,7 +34,8 @@ class Messenger : public flutter::BinaryMessenger {
     const auto& codec = flutter::StandardMethodCodec::GetInstance();
     auto bytes = codec.EncodeMethodCall(flutter::MethodCall<Value>(method, std::make_unique<Value>(args)));
     handlers.at("starbridge/" + kind + "-primary")(bytes->data(), bytes->size(),
-      [this](const uint8_t* data, size_t count) {
+      [this, method = std::string(method)](const uint8_t* data, size_t count) {
+        ++replies[method];
         if (!data || count == 0) {
           answered = true; reply = Value("notImplemented"); return;
         }
@@ -48,9 +55,12 @@ class Messenger : public flutter::BinaryMessenger {
   }
 };
 
-// Never shows a window, bootstraps account/Host, sends social commands or reads
-// user settings. Uses the real friendsMain entry point with synthetic labels.
+// Isolated fixture only; never bootstraps account/Host or reads user settings.
+// The opening checks briefly show the fixture's native frame, not the product.
 int wmain(int argc, wchar_t** argv) {
+  // The runner is per-monitor DPI aware (manifest); without this, GetDpiForWindow
+  // reports 96 and window sizes are virtualized at other scales.
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   if (argc != 2 && argc != 3) return 2;
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   HWND owner = CreateWindowExW(0, L"STATIC", L"Fixture", WS_OVERLAPPEDWINDOW,
@@ -65,6 +75,12 @@ int wmain(int argc, wchar_t** argv) {
     if (kind != L"messages" && kind != L"notifications") return 2;
     messenger.kind = kind == L"messages" ? "messages" : "notifications";
   }
+  const Map frame{{Value("background"), Value(int64_t{0xff202020})},
+                  {Value("border"), Value(int64_t{0xff505050})},
+                  {Value("caption"), Value(int64_t{0xff303030})},
+                  {Value("captionLine"), Value(int64_t{0xff606060})},
+                  {Value("titleColor"), Value(int64_t{0xffeeeeee})},
+                  {Value("title"), Value("Fixture")}};
   {
     FriendsWindowBridge bridge(owner, &messenger, argv[1], messenger.kind);
     Map health{{Value("opening"), Value(1)}, {Value("scope"), Value("fixture")},
@@ -86,6 +102,16 @@ int wmain(int argc, wchar_t** argv) {
       messenger.Call("activityHealth", Value(health));
       check(messenger.reply == Value("notImplemented"), "health is scoped to messages kind");
     }
+    // D561 idle warm-up: build hidden, never show or activate, then reuse.
+    messenger.Call("prepare");
+    check(messenger.answered && messenger.reply == Value(true), "idle prepare builds the auxiliary engine");
+    const HWND prepared = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+    check(prepared && !IsWindowVisible(prepared), "prepared window stays hidden");
+    check(GetForegroundWindow() != prepared, "prepare does not activate the window");
+    messenger.Call("prepare");
+    check(messenger.reply == Value(true) &&
+          FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr) == prepared,
+          "second prepare reuses the prepared window");
     messenger.Call("show");
     check(messenger.answered && messenger.reply == Value("friends.invalid_snapshot"), "reject invalid snapshot");
     Map snapshot{{Value("opening"), Value(1)}, {Value("revision"), Value(1)},
@@ -93,7 +119,20 @@ int wmain(int argc, wchar_t** argv) {
     if (messenger.kind == "messages") snapshot[Value("activityScope")] = Value("fixture");
     messenger.Call("show", Value(snapshot));
     HWND window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+    check(window == prepared, "first opening reuses the prepared engine");
     check(window && !IsWindowVisible(window), "first opening waits for rendered presentation");
+    {
+      const auto refusal = [window](Map request) {
+        const char* text = SocialReadRefusal(window, request);
+        return std::string(text ? text : "");
+      };
+      check(refusal({{Value("op"), Value("trade")}, {Value("operation"), Value("read")}}) == "window.inactive",
+            "trade chat read is refused while the window is hidden and not foreground");
+      check(refusal({{Value("op"), Value("markRead")}}) == "window.inactive",
+            "markRead is still refused while the window is inactive");
+      check(refusal({{Value("op"), Value("trade")}, {Value("operation"), Value("history")}}).empty(),
+            "trade chat history is not gated by the read viewport");
+    }
     check(window && SendMessageW(window, WM_NCACTIVATE, TRUE, 0) == TRUE,
           "custom social frame suppresses native activation border paint");
     SendMessageW(window, WM_CLOSE, 0, 0);
@@ -126,8 +165,31 @@ int wmain(int argc, wchar_t** argv) {
     check(!IsChild(window, foreground), "hidden Flutter child is not foreground");
     check(IsWindow(owner) != FALSE, "friends close preserves main window");
     const auto style = GetWindowLongPtrW(window, GWL_STYLE);
+    const bool maximizable = messenger.kind == "messages";
+    check((style & WS_MINIMIZEBOX) != 0, "social window retains minimize box");
+    check(((style & WS_MAXIMIZEBOX) != 0) == maximizable,
+          "only messages retains maximize box");
+    check(GetClassLongPtrW(window, GCLP_HBRBACKGROUND) == 0,
+          "social window class has no background brush");
+    const HDC erase_dc = CreateCompatibleDC(nullptr);
+    check(erase_dc && SendMessageW(window, WM_ERASEBKGND, reinterpret_cast<WPARAM>(erase_dc), 0) == 0,
+          "erase without a known surface colour keeps default handling");
+    if (erase_dc) DeleteDC(erase_dc);
+    if (!maximizable) {
+      SendMessageW(window, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+      check(!IsZoomed(window), "system maximize is ignored");
+      SendMessageW(window, WM_NCLBUTTONDBLCLK, HTCAPTION, 0);
+      check(!IsZoomed(window), "caption double click cannot maximize");
+    }
     check((style & WS_THICKFRAME) && !(style & WS_CAPTION) && (style & WS_SYSMENU), "integrated frame retains native resizing and system menu");
     check(GetWindow(window, GW_OWNER) == nullptr && !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST), "independent ordinary desktop window");
+    if (!maximizable) {
+      // 12-03 plan: friends 300 and notifications 340 DIP wide on first open.
+      RECT first{}; GetWindowRect(window, &first);
+      const int open_width = messenger.kind == "notifications" ? 340 : 300;
+      check(first.right - first.left == MulDiv(open_width, GetDpiForWindow(window), 96),
+            "first open width matches kind in DIP");
+    }
     SetWindowPos(window, nullptr, 0, 0, 520, 760, SWP_NOACTIVATE | SWP_NOZORDER);
     RECT client{}, child{};
     GetClientRect(window, &client); GetClientRect(GetWindow(window, GW_CHILD), &child);
@@ -139,13 +201,31 @@ int wmain(int argc, wchar_t** argv) {
     auto point = [&](int x, int y) { return MAKELPARAM(outer.left + MulDiv(x, dpi, 96),
                                                      outer.top + MulDiv(y, dpi, 96)); };
     check(SendMessageW(window, WM_NCHITTEST, 0, point(80, 18)) == HTCAPTION, "integrated header is a native drag target");
+    check(SendMessageW(window, WM_SETCURSOR, reinterpret_cast<WPARAM>(window), MAKELPARAM(HTCAPTION, WM_MOUSEMOVE)) == TRUE &&
+          GetCursor() == LoadCursor(nullptr, IDC_SIZEALL), "drag strip shows the move cursor");
     check(SendMessageW(GetWindow(window, GW_CHILD), WM_NCHITTEST, 0, point(80, 18)) == HTTRANSPARENT,
           "Flutter child passes caption dragging to native parent");
     check(SendMessageW(window, WM_NCHITTEST, 0, point(1, 1)) == HTTOPLEFT, "corner still resizes");
     check(SendMessageW(window, WM_NCHITTEST, 0, MAKELPARAM(outer.right - MulDiv(22, dpi, 96), outer.top + MulDiv(18, dpi, 96))) == HTCLIENT,
           "caption button area remains interactive Flutter content");
+    const int buttons_width = messenger.kind == "messages" ? 132 : 88;
+    auto hit = [&](LPARAM at) { return SendMessageW(window, WM_NCHITTEST, 0, at); };
+    auto caption_point = [&](int from_right) {
+      return MAKELPARAM(outer.right - MulDiv(from_right, dpi, 96),
+                        outer.top + MulDiv(18, dpi, 96));
+    };
+    check(hit(caption_point(buttons_width + 1)) == HTCAPTION,
+          "drag strip reaches the kind-specific button boundary (friends/notifications 88, messages 132 DIP)");
+    check(hit(caption_point(buttons_width)) == HTCLIENT,
+          "kind-specific button boundary stays interactive Flutter content");
+    check(hit(caption_point(110)) ==
+              (messenger.kind == "messages" ? HTCLIENT : HTCAPTION),
+          "blank third-button space is draggable only in friends and notifications");
     check(SendMessageW(window, WM_NCHITTEST, 0, point(80, 100)) == HTCLIENT, "roster is not draggable caption");
     MINMAXINFO limits{}; SendMessageW(window, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&limits));
+    const int min_width = maximizable ? 600 : messenger.kind == "notifications" ? 340 : 300;
+    check(limits.ptMinTrackSize.x == MulDiv(min_width, dpi, 96),
+          "minimum tracking width matches kind in DIP");
     MONITORINFO monitor{sizeof(monitor)};
     GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
     check(limits.ptMaxSize.x == monitor.rcWork.right - monitor.rcWork.left &&
@@ -153,6 +233,17 @@ int wmain(int argc, wchar_t** argv) {
     snapshot[Value("opening")] = Value(2);
     messenger.Call("show", Value(snapshot));
     check(FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr) == window, "reopening reuses native window");
+    if (messenger.kind != "friends") {
+      RECT viewport{}; GetClientRect(window, &viewport);
+      const LPARAM size = MAKELPARAM(viewport.right, viewport.bottom);
+      SendMessageW(window, WM_SIZE, SIZE_RESTORED, size);
+      const int events_before = messenger.events["viewportActive"];
+      check(events_before > 0, "primary observes viewport activity before deduplication probe");
+      for (int repeat = 0; repeat < 4; ++repeat)
+        SendMessageW(window, WM_SIZE, SIZE_RESTORED, size);
+      check(messenger.events["viewportActive"] == events_before,
+            "unchanged size state does not repeat primary viewport activity");
+    }
     if (messenger.kind == "messages") {
       health[Value("opening")] = Value(2);
       health[Value("sentAtUtcMilliseconds")] = Value(UtcMilliseconds());
@@ -173,9 +264,283 @@ int wmain(int argc, wchar_t** argv) {
       check(messenger.reply == Value(false), "future clock health is conservatively ignored");
     }
     SendMessageW(window, WM_CLOSE, 0, 0);
+    // Deterministic opening handshake, without pumping the real engine's
+    // paint acknowledgement. Exercise the production Reveal and timeout paths.
+    snapshot[Value("opening")] = Value(3);
+    snapshot[Value("frame")] = Value(frame);
+    messenger.Call("show", Value(snapshot));
+    check(messenger.answered && messenger.reply == Value(true) && IsWindowVisible(window),
+          "valid frame is visible and show succeeds before paint");
+    check(!(GetWindowLongPtrW(GetWindow(window, GW_CHILD), GWL_STYLE) & WS_VISIBLE),
+          "Flutter child stays hidden before this opening paints");
+    SendMessageW(window, WM_TIMER, 0x5346, 0);
+    check(!IsWindowVisible(window), "ready timeout hides the native frame");
+    check(messenger.events["openingFailed"] == 1, "timeout notifies page fallback after early show reply");
+    auto invalid_frame = frame; invalid_frame[Value("titleColor")] = Value("invalid");
+    snapshot[Value("frame")] = Value(invalid_frame);
+    messenger.Call("show", Value(snapshot));
+    check(!messenger.answered && !IsWindowVisible(window), "invalid frame preserves wait for paint");
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    snapshot[Value("frame")] = Value(frame);
+    snapshot[Value("opening")] = Value(4);
+    messenger.Call("show", Value(snapshot));
+    const auto paint_start = GetTickCount64();
+    while (!IsWindowVisible(GetWindow(window, GW_CHILD)) && GetTickCount64() - paint_start < 10000) {
+      MSG message{};
+      while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message); DispatchMessageW(&message);
+      }
+      Sleep(10);
+    }
+    check(IsWindowVisible(GetWindow(window, GW_CHILD)), "painted acknowledgement shows the Flutter child");
+    {
+      // Edge drags expose client area before Flutter's next frame: it must
+      // be the surface colour from the frame map, not black.
+      const HDC screen = GetDC(nullptr);
+      const HDC paint_dc = CreateCompatibleDC(screen);
+      const HBITMAP bitmap = CreateCompatibleBitmap(screen, 8, 8);
+      const HGDIOBJ previous = SelectObject(paint_dc, bitmap);
+      check(SendMessageW(window, WM_ERASEBKGND, reinterpret_cast<WPARAM>(paint_dc), 0) == 1 &&
+            GetPixel(paint_dc, 2, 2) == RGB(0x20, 0x20, 0x20),
+            "content erase fills the surface colour");
+      SelectObject(paint_dc, previous); DeleteObject(bitmap); DeleteDC(paint_dc); ReleaseDC(nullptr, screen);
+    }
+    check(messenger.events["contentShown"] == 1, "content handoff emits a distinct loading diagnostic");
+    check(GetFocus() == GetWindow(window, GW_CHILD), "painted content receives keyboard focus");
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    snapshot[Value("opening")] = Value(5);
+    messenger.Call("show", Value(snapshot));
+    check(messenger.answered && messenger.reply == Value(true) &&
+          IsWindowVisible(GetWindow(window, GW_CHILD)), "painted window reopens without empty frame flash");
+    messenger.Call("fixturePainted");
+    SendMessageW(window, WM_TIMER, 0x5346, 0);
+    check(IsWindowVisible(window), "painted opening disarms ready timeout");
+    SendMessageW(window, WM_CLOSE, 0, 0);
     messenger.Call("detach");
     check(!IsWindowVisible(window), "detach hides and revokes surface");
+    snapshot[Value("opening")] = Value(6);
+    messenger.Call("show", Value(snapshot));
+    check(IsWindowVisible(window) && !IsWindowVisible(GetWindow(window, GW_CHILD)),
+          "new primary lease cannot reuse detached content pixels");
+    ShowWindow(window, SW_MINIMIZE);
+    messenger.Call("fixturePainted");
+    check(IsIconic(window), "content handoff preserves user minimization");
+    // Minimizing hands activation to whatever window the system picks, and
+    // other desktop windows may take the foreground at any time; what the
+    // bridge must guarantee is that the handoff does not take it back.
+    {
+      const HWND after_handoff = GetForegroundWindow();
+      check(after_handoff != window && !IsChild(window, after_handoff),
+            "minimized handoff preserves foreground window");
+    }
+    messenger.Call("detach");
+    snapshot[Value("opening")] = Value(7);
+    messenger.Call("show", Value(snapshot));
+    ShowWindow(owner, SW_SHOW);
+    SetForegroundWindow(owner); SetFocus(owner);
+    check(GetFocus() == owner, "fixture focus switches away while empty frame waits");
+    const HWND switched_foreground = GetForegroundWindow();
+    messenger.Call("fixturePainted");
+    check(GetForegroundWindow() == switched_foreground && GetFocus() == owner,
+          "content handoff preserves user focus switch");
+    check(IsWindowVisible(GetWindow(window, GW_CHILD)),
+          "unfocused content handoff still reveals Flutter child");
+    messenger.Call("detach");
+    snapshot[Value("opening")] = Value(8);
+    const int shown_before_reopen = messenger.events["contentShown"];
+    messenger.Call("show", Value(snapshot));
+    check(IsWindowVisible(window) && !IsWindowVisible(GetWindow(window, GW_CHILD)),
+          "detached reopening waits on a native frame for new content");
+    // All three windows: D622 removed the friends/notifications auto-hide that
+    // closed them when a test process could not take the foreground.
+    {
+      // Exercise the real secondary engine's painted callback after detach;
+      // fixturePainted would bypass the missing-frame regression.
+      const auto reopen_start = GetTickCount64();
+      while (!IsWindowVisible(GetWindow(window, GW_CHILD)) && GetTickCount64() - reopen_start < 10000) {
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+          TranslateMessage(&message); DispatchMessageW(&message);
+        }
+        Sleep(10);
+      }
+      check(IsWindowVisible(GetWindow(window, GW_CHILD)),
+            "detached reopening paints and reveals real Flutter content");
+      check(messenger.events["contentShown"] == shown_before_reopen + 1,
+            "detached reopening reports content handoff exactly once");
+    }
+    messenger.Call("detach");
   }
   check(FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr) == nullptr, "primary shutdown destroys auxiliary window");
+  for (const bool prepare_first : {false, true}) {
+    // CX-FNUX-CLICKH: the old cold fixture kept the primary HWND hidden.
+    // Start from the reported maximized main window and a live mouse press;
+    // speculative engine creation must not cancel that press or take focus.
+    ShowWindow(owner, SW_SHOWMAXIMIZED);
+    SetForegroundWindow(owner);
+    SetFocus(owner);
+    const HWND foreground_before = GetForegroundWindow();
+    const HWND focus_before = GetFocus();
+    const HWND active_before = GetActiveWindow();
+    FriendsWindowBridge cold(owner, &messenger, argv[1], messenger.kind);
+    if (prepare_first) {
+      SetCapture(owner);
+      messenger.Call("prepare");
+      const HWND prepared = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+      check(messenger.answered && messenger.reply == Value(true) &&
+            prepared && !IsWindowVisible(prepared),
+            "cold prepare keeps auxiliary HWND hidden with maximized main");
+      check(GetCapture() == owner, "cold prepare preserves primary mouse capture");
+      check(GetFocus() == focus_before && GetActiveWindow() == active_before,
+            "cold prepare preserves primary focus and active window");
+      check(GetForegroundWindow() == foreground_before,
+            "cold prepare preserves foreground during primary press");
+      // Release only the capture acquired by this fixture.
+      if (GetCapture() == owner) ReleaseCapture();
+    }
+    Map snapshot{{Value("opening"), Value(1)}, {Value("revision"), Value(1)},
+                 {Value("frame"), Value(frame)},
+                 {Value("view"), Value("{\"state\":\"loading\",\"scope\":\"fixture\",\"targetVersion\":0}")}};
+    messenger.Call("show", Value(snapshot));
+    check(messenger.answered && messenger.reply == Value(true), "cold opening answers after frame is visible");
+    messenger.Call("fixtureStatus");
+    check(std::get<Map>(messenger.reply).at(Value("frameBeforeEngine")) == Value(!prepare_first),
+          "only unprepared cold opening constructs engine after native frame");
+    const HWND window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+    check(IsWindowVisible(window) && !IsWindowVisible(GetWindow(window, GW_CHILD)),
+          "cold opening keeps child hidden until content paint");
+    check(GetActiveWindow() == window && GetFocus() == window,
+          "first cold show activates auxiliary frame above maximized main");
+    if (foreground_before == owner) {
+      check(GetForegroundWindow() == window,
+            "first cold click transfers foreground from main to auxiliary window");
+    }
+    messenger.Call("show", Value(snapshot));
+    check(messenger.answered && messenger.reply == Value(true) &&
+          FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr) == window,
+          "second cold show focuses the same HWND without a duplicate window");
+    messenger.Call("prepare");
+    check(IsWindowVisible(window) && GetActiveWindow() == window,
+          "late prepare cannot hide or deactivate an explicitly shown window");
+    messenger.Call("detach");
+  }
+  ShowWindow(owner, SW_HIDE);
+  {
+    FriendsWindowBridge reclaimable(owner, &messenger, argv[1], messenger.kind);
+    Map snapshot{{Value("opening"), Value(1)}, {Value("revision"), Value(1)},
+                 {Value("frame"), Value(frame)},
+                 {Value("view"), Value("{\"state\":\"loading\",\"scope\":\"fixture\",\"targetVersion\":0}")}};
+    auto pump = [](const std::function<bool()>& done) {
+      const auto start = GetTickCount64();
+      while (!done() && GetTickCount64() - start < 10000) {
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+          TranslateMessage(&message); DispatchMessageW(&message);
+        }
+        Sleep(10);
+      }
+    };
+    auto capture_reclaim = []() {
+      MSG message{};
+      const auto start = GetTickCount64();
+      while (GetTickCount64() - start < 10000) {
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+          if (message.message == WM_APP + 0x75) return message;
+          TranslateMessage(&message); DispatchMessageW(&message);
+        }
+        Sleep(10);
+      }
+      return MSG{};
+    };
+    messenger.Call("show", Value(snapshot));
+    HWND window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+    pump([&]() { return IsWindowVisible(GetWindow(window, GW_CHILD)) != FALSE; });
+    messenger.Call("reclaim");
+    check(messenger.answered && messenger.reply == Value(false), "reclaim refuses shown window");
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    messenger.Call("reclaim");
+    check(messenger.reply == Value(false), "visible HWND blocks reclaim even without wanted flag");
+    ShowWindow(window, SW_MINIMIZE);
+    ShowWindow(window, SW_HIDE);
+    check(IsIconic(window) && !IsWindowVisible(window), "fixture has hidden iconic HWND");
+    messenger.Call("reclaim");
+    check(messenger.answered && messenger.reply == Value(false), "reclaim refuses iconic window");
+    ShowWindow(window, SW_RESTORE);
+    MONITORINFO monitor{sizeof(monitor)};
+    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
+    SetWindowPos(window, nullptr, monitor.rcWork.left + 35, monitor.rcWork.top + 45,
+        650, 500, SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT saved{}; GetWindowRect(window, &saved);
+    const HWND child = GetWindow(window, GW_CHILD);
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    const int before_prepare_race = messenger.replies["reclaim"];
+    messenger.Call("reclaim");
+    auto canceled_message = capture_reclaim();
+    check(canceled_message.message == WM_APP + 0x75, "capture waits for final epoch decision");
+    messenger.Call("prepare");
+    if (canceled_message.message == WM_APP + 0x75) DispatchMessageW(&canceled_message);
+    pump([&]() { return messenger.replies["reclaim"] > before_prepare_race; });
+    check(messenger.reply == Value(false) && IsWindow(window) && IsWindow(child),
+          "prepare cancels an in-flight reclaim without destroying its engine");
+    messenger.Call("reclaim");
+    // Stop between captureIdleState's response and the private reclaim message.
+    // Placement must be read only when that final message commits the reclaim.
+    MSG reclaim_message = capture_reclaim();
+    check(reclaim_message.message == WM_APP + 0x75, "capture stages a deferred reclaim");
+    SetWindowPos(window, nullptr, monitor.rcWork.left + 65, monitor.rcWork.top + 75,
+        660, 510, SWP_NOZORDER | SWP_NOACTIVATE);
+    GetWindowRect(window, &saved);
+    if (reclaim_message.message == WM_APP + 0x75) DispatchMessageW(&reclaim_message);
+    pump([&]() { return messenger.answered; });
+    check(messenger.answered && messenger.reply == Value(true), "hidden reclaim answers after engine teardown");
+    check(!IsWindow(window) && !IsWindow(child), "reclaim destroys top-level HWND and engine view HWND");
+    messenger.Call("fixtureStatus");
+    check(std::get<Map>(messenger.reply).at(Value("engineAlive")) == Value(false), "reclaim releases engine controller");
+    snapshot[Value("opening")] = Value(2);
+    messenger.Call("show", Value(snapshot));
+    window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+    RECT restored{}; GetWindowRect(window, &restored);
+    check(IsWindow(window) && IsWindow(GetWindow(window, GW_CHILD)), "show after reclaim recreates HWND and engine");
+    check(EqualRect(&saved, &restored), "show after reclaim restores saved position and size");
+    pump([&]() { return IsWindowVisible(GetWindow(window, GW_CHILD)) != FALSE; });
+    if (messenger.kind == "messages") {
+      ShowWindow(window, SW_MAXIMIZE);
+      SendMessageW(window, WM_CLOSE, 0, 0);
+      messenger.Call("reclaim");
+      pump([&]() { return messenger.answered; });
+      check(messenger.reply == Value(true), "hidden maximized chat can reclaim");
+      snapshot[Value("opening")] = Value(3);
+      messenger.Call("show", Value(snapshot));
+      window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+      check(IsZoomed(window), "rebuilt chat restores maximized state");
+      ShowWindow(window, SW_RESTORE);
+      GetWindowRect(window, &restored);
+      check(EqualRect(&saved, &restored), "maximized chat also retains normal restore rectangle");
+      // The rebuilt engine must be ready before a reclaim can be asked of it.
+      pump([&]() { return IsWindowVisible(GetWindow(window, GW_CHILD)) != FALSE; });
+    }
+    // A retired Dart binding has no timer left; the native lease owns this one.
+    messenger.Call("detach");
+    SendMessageW(window, WM_TIMER, 0x5347, 0);
+    pump([&]() { return !IsWindow(window); });
+    check(!IsWindow(window), "detach one-shot releases retired engine");
+    messenger.Call("fixtureStatus");
+    check(std::get<Map>(messenger.reply).at(Value("engineAlive")) == Value(false),
+          "retired timer destroys the engine controller");
+
+    messenger.Call("prepare");
+    window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+    messenger.Call("fixturePainted");
+    messenger.Call("detach");
+    messenger.Call("prepare");
+    SendMessageW(window, WM_TIMER, 0x5347, 0);
+    // Draining queued messages must not reclaim a newly prepared lease.
+    MSG queued{};
+    while (PeekMessageW(&queued, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&queued); DispatchMessageW(&queued);
+    }
+    check(IsWindow(window), "prepare disarms retired timer including queued WM_TIMER");
+  }
   DestroyWindow(owner); CoUninitialize(); return failed ? 1 : 0;
 }

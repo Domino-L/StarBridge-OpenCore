@@ -4,7 +4,12 @@
 #include <limits>
 
 namespace {
-constexpr UINT_PTR kAttentionTimer = 0x5344;
+using taskbar_attention_detail::kAttentionTimer;
+HWND g_chat_window = nullptr;
+TaskbarAttention* g_attention = nullptr;
+bool ChatShown() {
+  return g_chat_window && IsWindow(g_chat_window) && IsWindowVisible(g_chat_window);
+}
 }
 namespace taskbar_attention_detail {
 HICON MakeUnreadIcon() {
@@ -43,20 +48,53 @@ HICON MakeUnreadIcon() {
 }
 class TaskbarAttention::Impl {
  public:
-  explicit Impl(HWND window) : window_(window),
+  explicit Impl(HWND window, OverlayWriter overlay) : window_(window),
+      overlay_(std::move(overlay)),
       button_created_(RegisterWindowMessageW(L"TaskbarButtonCreated")),
       state_([this](bool pending) { Mark(pending); },
              [this](TaskbarAttentionState::Flash flash) { Flash(flash); }) {}
   ~Impl() {
-    KillTimer(window_, kAttentionTimer);
     state_.Set(false, true, false, true);
+    KillTimer(window_, kAttentionTimer);
     if (icon_) DestroyIcon(icon_);
   }
   void Set(bool pending, bool reduce) {
-    pending_ = pending; reduce_ = reduce;
-    if (pending_) SetTimer(window_, kAttentionTimer, 1000, nullptr);
-    else KillTimer(window_, kAttentionTimer);
-    Update();
+    TaskbarAttentionInput input;
+    input.pending = input.flash_pending = pending;
+    input.reduce = reduce;
+    Set(input);
+  }
+  void Set(const TaskbarAttentionInput& input) {
+    if (input.quiet && !input_.quiet && ChatShown()) {
+      FLASHWINFO info{sizeof(info), g_chat_window, FLASHW_STOP, 0, 0};
+      FlashWindowEx(&info);
+    }
+    input_ = input;
+    reduce_ = input.reduce;
+    if (!suspended_) Update();
+  }
+  void SetSuspended(bool suspended) {
+    if (suspended_ == suspended) return;
+    suspended_ = suspended;
+    if (!suspended_) Update(true);
+  }
+  void MessageArrived() {
+    if (!ShouldFlashChatWindow(input_.mode, input_.quiet, ChatShown(),
+            GetForegroundWindow() == g_chat_window,
+            g_chat_window && IsIconic(g_chat_window) != FALSE)) {
+      return;
+    }
+    // Flash the chat window until it comes to the foreground (or once with
+    // reduced motion); the system stops it there. No focus or restore.
+    FLASHWINFO info{sizeof(info), g_chat_window, FLASHW_TRAY, 1, 0};
+    if (!Reduced()) { info.dwFlags |= FLASHW_TIMERNOFG; info.uCount = 0; }
+    FlashWindowEx(&info);
+  }
+  void ChatChanged() {
+    // The badge belongs to the whole application: mirror it on the chat
+    // window too, so the merged taskbar button shows it either way.
+    // Never stop the startup flash or clear its badge from here (R1 P2-1).
+    if (!suspended_) Update(true);
   }
   bool Message(UINT message, WPARAM wparam) {
     if (message == button_created_) { taskbar_.Reset(); Update(true); return true; }
@@ -65,25 +103,58 @@ class TaskbarAttention::Impl {
     return false;
   }
  private:
+  bool Reduced() const {
+    BOOL animations = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+    return reduce_ || !animations;
+  }
   void Update(bool force = false) {
     DWORD foreground = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
-    BOOL animations = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
-    state_.Set(pending_, reduce_ || !animations, foreground != GetCurrentProcessId(), force);
-    if (pending_ && !marked_) Mark(true); // Retry a temporarily unavailable shell.
+    const bool mark = input_.ShowBadge();
+    const bool flash = input_.FlashMain(ChatShown(), IsIconic(window_) != FALSE);
+    const bool retry = overlay_dirty_;
+    overlay_attempted_ = false;
+    state_.Set(mark, flash, Reduced(), foreground != GetCurrentProcessId(), force);
+    if (retry && !overlay_attempted_) Mark(mark);
+    const bool needs_timer = mark || overlay_dirty_;
+    if (needs_timer && !timer_running_) {
+      timer_running_ = SetTimer(window_, kAttentionTimer, 1000, nullptr) != 0;
+    } else if (!needs_timer && timer_running_) {
+      KillTimer(window_, kAttentionTimer);
+      timer_running_ = false;
+    }
   }
   void Mark(bool pending) {
+    overlay_attempted_ = true;
+    if (pending && !icon_) icon_ = taskbar_attention_detail::MakeUnreadIcon();
+    if (pending && !icon_) { overlay_dirty_ = true; return; }
+    const HWND target = pending && ChatShown() ? g_chat_window : nullptr;
+    overlay_dirty_ = !WriteOverlay(window_, pending ? icon_ : nullptr);
+    if (chat_marked_ && chat_marked_ != target) {
+      if (!IsWindow(chat_marked_) || WriteOverlay(chat_marked_, nullptr)) {
+        chat_marked_ = nullptr;
+      } else {
+        overlay_dirty_ = true;
+        return;
+      }
+    }
+    if (target) {
+      chat_marked_ = target;
+      if (!WriteOverlay(target, icon_)) overlay_dirty_ = true;
+    }
+  }
+  bool WriteOverlay(HWND window, HICON icon) {
+    if (overlay_) return overlay_(window, icon);
     if (!taskbar_) {
       if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
           IID_PPV_ARGS(taskbar_.GetAddressOf()))) || FAILED(taskbar_->HrInit())) {
-        taskbar_.Reset(); return;
+        taskbar_.Reset();
+        return false;
       }
     }
-    if (pending && !icon_) icon_ = taskbar_attention_detail::MakeUnreadIcon();
-    if (pending && !icon_) { marked_ = false; return; }
-    marked_ = SUCCEEDED(taskbar_->SetOverlayIcon(window_, pending ? icon_ : nullptr,
-        pending ? L"Unread messages or pending tasks" : L""));
+    return SUCCEEDED(taskbar_->SetOverlayIcon(
+        window, icon, icon ? L"Unread messages or pending tasks" : L""));
   }
   void Flash(TaskbarAttentionState::Flash state) {
     FLASHWINFO info{sizeof(info), window_, FLASHW_STOP, 0, 0};
@@ -96,14 +167,30 @@ class TaskbarAttention::Impl {
     FlashWindowEx(&info); // No focus/restore; return value describes prior state.
   }
   HWND window_;
+  OverlayWriter overlay_;
+  HWND chat_marked_ = nullptr;
+  TaskbarAttentionInput input_;
   UINT button_created_;
-  bool pending_ = false, reduce_ = false;
-  bool marked_ = false;
+  bool reduce_ = false, suspended_ = false;
+  bool overlay_dirty_ = false, overlay_attempted_ = false, timer_running_ = false;
   HICON icon_ = nullptr;
   Microsoft::WRL::ComPtr<ITaskbarList3> taskbar_;
   TaskbarAttentionState state_;
 };
-TaskbarAttention::TaskbarAttention(HWND window) : impl_(std::make_unique<Impl>(window)) {}
-TaskbarAttention::~TaskbarAttention() = default;
+TaskbarAttention::TaskbarAttention(HWND window, OverlayWriter overlay)
+    : impl_(std::make_unique<Impl>(window, std::move(overlay))) {
+  g_attention = this;
+}
+TaskbarAttention::~TaskbarAttention() {
+  if (g_attention == this) g_attention = nullptr;
+}
 void TaskbarAttention::Set(bool pending, bool reduce) { impl_->Set(pending, reduce); }
+void TaskbarAttention::Set(const TaskbarAttentionInput& input) { impl_->Set(input); }
+void TaskbarAttention::MessageArrived() { impl_->MessageArrived(); }
+void TaskbarAttention::SetSuspended(bool suspended) { impl_->SetSuspended(suspended); }
+void TaskbarAttention::SetChatWindow(HWND window) {
+  if (g_chat_window == window) return;
+  g_chat_window = window;
+  if (g_attention) g_attention->impl_->ChatChanged();
+}
 bool TaskbarAttention::HandleMessage(UINT message, WPARAM wparam) { return impl_->Message(message, wparam); }

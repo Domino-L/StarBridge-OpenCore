@@ -34,13 +34,12 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
     private Dictionary<string, string>? _pendingOpacityWrites, _pendingBackgroundWrites;
     private const string DesktopConfigFile = "desktop.config";
     private const string BackupDirectory = "overlay.workspace-backup-v1";
-    private const string RegisteredHotkeyFile = "desktop.registered-hotkey.json";
     private const string DefaultHotkey = "Alt+O";
     private static readonly IReadOnlySet<string> LayoutKeys = new HashSet<string>(
         ["Notice", "Squads", "Members", "Chat"],
         StringComparer.OrdinalIgnoreCase);
 
-    // _dataRoot holds the overlay files; _sharedRoot holds desktop.config and the registered-hotkey file, which
+    // _dataRoot holds the overlay files; _sharedRoot holds desktop.config, which
     // other parts of the app share. Overlay v2 keeps its files in their own folder (V2Folder) under the shared
     // root, so the earlier overlay files are never read, written or deleted.
     private readonly string _dataRoot;
@@ -59,11 +58,18 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
     // 0.7.3 m102 (11-18 user: "0.7.3 做甲"): the visor size a preset the user never saved starts with, from the screen
     // (OverlayScreenProbe in the product; medium when none is given). Saved presets keep their size.
     private readonly Func<OverlayVisorSize> _autoVisorSize;
+    private readonly Func<OverlaySkin, bool> _hasLegacyAppearance;
 
     internal OverlayWorkspaceStore(string dataRoot, string? fallbackRoot = null, bool enableSourcePresets = false,
-        string? overlayFolder = null, Func<OverlayVisorSize>? autoVisorSize = null)
+        string? overlayFolder = null, Func<OverlayVisorSize>? autoVisorSize = null, Func<bool>? hasLegacyNightShadow = null, Func<bool>? hasLegacyVerdict = null, Func<OverlaySkin, bool>? hasLegacyAppearance = null)
     {
         _autoVisorSize = autoVisorSize ?? (() => OverlayVisorSize.Medium);
+        _hasLegacyAppearance = hasLegacyAppearance ?? (skin => skin switch
+        {
+            OverlaySkin.NightShadow => hasLegacyNightShadow?.Invoke() ?? false,
+            OverlaySkin.Verdict => hasLegacyVerdict?.Invoke() ?? false,
+            _ => false
+        });
         if (string.IsNullOrWhiteSpace(dataRoot))
         {
             throw new ArgumentException("Overlay workspace data root is required.", nameof(dataRoot));
@@ -259,7 +265,7 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 }
 
                 var settings = settingsPayload is null
-                    ? InformationOverlayDefaults.CreateSettings(entry.Id)
+                    ? InformationOverlayDefaults.CreateSettings(entry.Id) with { EventNotificationBackgroundOpacity = LegacyDefaultBackground("events") }
                     : OverlayDisplaySettings.Parse(settingsPayload);
                 anyStored |= settingsPayload is not null;
                 // where this preset's settings and layout were read from (its own file, or the global one it fell back to)
@@ -285,8 +291,8 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                     isActive && ReferenceEquals(settingsPayload, globalSettings) && observed.ContainsKey($"primary/{SettingsFile}");
                 var namesSize = settingsPayload is not null && settingsPayload.Split(',').Length > 81;
                 settings = Carry(Visor(settings, savedByUser, namesSize), carried, entry.Id, isActive);
-                var parsedLayout = layoutPayload is null
-                    ? InformationOverlayDefaults.CreateLayout(entry.Id)
+                IReadOnlyList<InformationOverlayLayoutItem> parsedLayout = layoutPayload is null
+                    ? InformationOverlayDefaults.CreateLayout(entry.Id).Select(item => WithBackground(item, LegacyDefaultBackground(BackgroundModule(item.Key)))).ToArray()
                     : InformationOverlayLayoutItem.ParseMany(layoutPayload).ToArray();
                 if (layoutPayload is not null && ScaleBackground(layoutFile))
                 {
@@ -296,6 +302,17 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 }
                 if (settingsScaled && !backgroundScaled && observed.ContainsKey($"primary/{settingsFile}"))
                     backgroundWrites[settingsFile] = NormalizeSettings(fileSettings).Serialize();
+                if (V2Mode && layoutPayload is not null && !observed.ContainsKey($"primary/{layoutFile}"))
+                {
+                    // The packaged geometry predates background columns. In v2 those
+                    // missing values are factory defaults, even when reusing its geometry.
+                    var missingBackground = layoutPayload.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(row => row.Split(',', StringSplitOptions.TrimEntries))
+                        .Where(fields => fields.Length < 10)
+                        .Select(fields => fields[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    parsedLayout = parsedLayout.Select(item => LayoutKeys.Contains(item.Key) && missingBackground.Contains(item.Key)
+                        ? WithBackground(item, LegacyDefaultBackground(BackgroundModule(item.Key))) : item).ToArray();
+                }
                 var layoutRecovered = layoutPayload is not null &&
                     (parsedLayout.Count != LayoutKeys.Count ||
                      parsedLayout.Select(item => item.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != LayoutKeys.Count ||
@@ -371,6 +388,9 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 }
             }
 
+            var nightShadowNotice = ApplyVisorAppearances(presets, observed);
+            var verdictNotice = ApplyVerdictAppearance(presets, observed);
+            ApplyBackground074(presets, observed);
             var current = presets.First(preset => preset.IsActive);
             var storedRenderMode = ReadOptional(RenderModeFile, observed)?.Trim();
             const string renderMode = "DirectComposition";
@@ -391,7 +411,8 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 current.Layout,
                 presets,
                 SourcePresetsEnabled: _enableSourcePresets,
-                VisorSwitchNotice: UpgradeNoticePending());
+                VisorSwitchNotice: UpgradeNoticePending(),
+                NightShadowNotice: nightShadowNotice, VerdictNotice: verdictNotice);
         }
         catch (OverlaySettingsException)
         {
@@ -462,6 +483,10 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 }
             }
 
+            _writingForUser = true;
+            _keptWritten.Clear();
+            try
+            {
             switch (mutation.Kind)
             {
                 case OverlayWorkspaceMutationKind.SaveActive:
@@ -497,10 +522,19 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                     throw new OverlaySettingsException("overlay.workspace_invalid_action");
             }
 
+            if (mutation.Kind != OverlayWorkspaceMutationKind.ConfigurePresetSources) PrepareBackground074Csv(current, entries, writes);
             if (_enableSourcePresets) PrepareVersionedWrites(current, mutation, entries, writes, deletes);
+            }
+            finally { _writingForUser = false; }
             PrepareAppearanceWrites(current, mutation, entries, writes, deletes);
             AddCarriedWrite(writes);
+            if (mutation.Kind == OverlayWorkspaceMutationKind.DeletePreset) RemoveKeptAppearance(writes, targetId);
+            AddSwitchWrite(writes);
+            AddVerdictSwitchWrite(writes);
+            _keptWritten.Clear();
+            StageBackground074(entries, writes);
             EnsureFirstWriteBackup();
+            if (!File.Exists(FilePath(Background074File))) EnsureFirstWriteBackup("overlay.workspace-backup-background-074");
             // the first write after 0.7.3 also writes the moved old defaults (the user's own change wins) and the marker;
             // from then on nothing is moved, so what the user chooses stays
             if (!File.Exists(FilePath(MigrationMarkerFile)))
@@ -563,7 +597,7 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 _ => null
             };
             // Omission means preserve, explicit Empty means clear. Same atomic transaction and revision as layout/settings.
-            if (options is not null) writes[PresetFile(entry.Id, "appearance.json")] = options.Json;
+            if (options is not null) writes[PresetFile(entry.Id, "appearance.json")] = options.NormalizeNightfall().Json;
         }
     }
 
@@ -592,7 +626,7 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
         return null;
     }
 
-    private static void PrepareVersionedWrites(
+    private void PrepareVersionedWrites(
         OverlayWorkspaceReadResult current,
         OverlayWorkspaceMutation mutation,
         IReadOnlyList<InformationOverlayPresetEntry> entries,
@@ -647,7 +681,7 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
         }
     }
 
-    private static void ConfigureSources(OverlayWorkspaceReadResult current, OverlayWorkspaceMutation mutation,
+    private void ConfigureSources(OverlayWorkspaceReadResult current, OverlayWorkspaceMutation mutation,
         IDictionary<string, string> writes)
     {
         var target = RequiredPreset(current, mutation.PresetId);
@@ -661,14 +695,20 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
         {
             var prior = conflicts[0];
             var disabled = new OverlayPresetSources(prior.Sources!.Binding, false, prior.Sources.Modules, prior.Sources.ChatSources);
-            AddPresetDocument(writes, prior.Id, new OverlayPresetDocument(prior.Settings, prior.Layout, disabled,
+            var saved = BackgroundForStorage(prior.Id, prior.Settings, prior.Layout);
+            AddPresetDocument(writes, prior.Id, new OverlayPresetDocument(saved.Settings, saved.Layout, disabled,
                 prior.StorageState == "recoveredDefaults"));
         }
         var compatible = target.Settings with
         { ScenePreference = sources.Binding.Mode == OverlaySourceMode.Room ? OverlayScenePreference.PartyRoom : OverlayScenePreference.Auto };
-        AddPresetDocument(writes, target.Id, new OverlayPresetDocument(compatible, target.Layout, sources,
+        var stored = BackgroundForStorage(target.Id, compatible, target.Layout);
+        AddPresetDocument(writes, target.Id, new OverlayPresetDocument(stored.Settings, stored.Layout, sources,
             target.StorageState == "recoveredDefaults"));
-        if (target.IsActive) writes[SettingsFile] = compatible.Serialize();
+        if (target.IsActive)
+        {
+            writes[SettingsFile] = stored.Settings.Serialize();
+            writes[LayoutFile] = InformationOverlayLayoutItem.SerializeMany(stored.Layout);
+        }
     }
 
     private void SaveActive(
@@ -695,7 +735,6 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
         writes[ActivePresetFile] = current.ActivePresetId;
         writes[PresetManifestFile] = InformationOverlayPresetCodec.SerializeManifest(entries);
         writes[DesktopConfigFile] = BuildDesktopConfig(hotkey);
-        writes[RegisteredHotkeyFile] = JsonSerializer.Serialize(new { registerHotKey = hotkey.UseRegisteredHotkey ?? current.Hotkey.UseRegisteredHotkey ?? false });
     }
 
     private static void Activate(
@@ -977,7 +1016,6 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 .Concat(File.Exists(FilePath(DesktopConfigFile))
                     ? [FilePath(DesktopConfigFile)]
                     : [])
-                .Concat(File.Exists(FilePath(RegisteredHotkeyFile)) ? [FilePath(RegisteredHotkeyFile)] : [])
                 .Where(path => !Path.GetFileName(path).Contains(".tmp", StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -1114,9 +1152,9 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
         }
     }
 
-    /// <summary>Where a stored file lives: desktop.config and the registered-hotkey file are shared, the rest are overlay files.</summary>
+    /// <summary>The shared root holds desktop.config. The overlay root holds the workspace files.</summary>
     private string FilePath(string name) =>
-        name.Equals(DesktopConfigFile, StringComparison.OrdinalIgnoreCase) || name.Equals(RegisteredHotkeyFile, StringComparison.OrdinalIgnoreCase)
+        name.Equals(DesktopConfigFile, StringComparison.OrdinalIgnoreCase)
             ? Path.Combine(_sharedRoot, name)
             : Path.Combine(_dataRoot, name);
 
@@ -1136,15 +1174,16 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
         var result = source.Where(item => LayoutKeys.Contains(item.Key))
             .GroupBy(item => item.Key, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).ToList();
         foreach (var fallback in InformationOverlayDefaults.CreateLayout(presetId))
-            if (!result.Any(item => item.Key.Equals(fallback.Key, StringComparison.OrdinalIgnoreCase))) result.Add(fallback);
+            if (!result.Any(item => item.Key.Equals(fallback.Key, StringComparison.OrdinalIgnoreCase))) result.Add(WithBackground(fallback, LegacyDefaultBackground(BackgroundModule(fallback.Key))));
         return result;
     }
 
-    private string? ReadOptional(string fileName, IDictionary<string, string> observed)
+    private string? ReadOptional(string fileName, IDictionary<string, string> observed, int? maxBytes = null)
     {
         var primary = FilePath(fileName);
         if (File.Exists(primary))
         {
+            if (maxBytes is { } limit && new FileInfo(primary).Length > limit) return null;
             var value = File.ReadAllText(primary);
             observed[$"primary/{fileName}"] = value;
             return EmptyToNull(value);
@@ -1161,37 +1200,25 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
             return null;
         }
 
+        if (maxBytes is { } fallbackLimit && new FileInfo(fallback).Length > fallbackLimit) return null;
         var fallbackValue = File.ReadAllText(fallback);
         observed[$"fallback/{fileName}"] = fallbackValue;
         return EmptyToNull(fallbackValue);
     }
 
-    // Anything but an explicit true means off: a damaged file must not block the
-    // workspace or turn a registration on.
-    private bool ReadRegisterHotKey(IDictionary<string, string> observed)
-    {
-        var payload = ReadOptional(RegisteredHotkeyFile, observed);
-        if (payload is null) return false;
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("registerHotKey", out var value) &&
-                value.ValueKind == JsonValueKind.True;
-        }
-        catch (JsonException) { return false; }
-    }
+    internal static string ReadInformationHotkeyBinding(string dataRoot) =>
+        new OverlayWorkspaceStore(dataRoot, Path.Combine(AppContext.BaseDirectory, "config"))
+            .ReadHotkey(new Dictionary<string, string>()).Binding;
 
     private OverlayWorkspaceHotkeySnapshot ReadHotkey(IDictionary<string, string> observed)
     {
-        var registered = ReadRegisterHotKey(observed);
         var primary = Path.Combine(_sharedRoot, DesktopConfigFile);
         var source = File.Exists(primary)
             ? primary
             : _fallbackRoot is null ? null : Path.Combine(_fallbackRoot, DesktopConfigFile);
         if (source is null || !File.Exists(source))
         {
-            return new OverlayWorkspaceHotkeySnapshot(DefaultHotkey, true, "unavailable", registered);
+            return new OverlayWorkspaceHotkeySnapshot(DefaultHotkey, true, "unavailable");
         }
 
         var lines = File.ReadAllLines(source);
@@ -1203,7 +1230,7 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
         var prefix = source.Equals(primary, StringComparison.OrdinalIgnoreCase) ? "primary" : "fallback";
         observed[$"{prefix}/{DesktopConfigFile}#overlayHotkey"] = binding;
         observed[$"{prefix}/{DesktopConfigFile}#enableOverlayGlobalHotkey"] = enabled.ToString();
-        return new OverlayWorkspaceHotkeySnapshot(binding, enabled, "unavailable", registered);
+        return new OverlayWorkspaceHotkeySnapshot(binding, enabled, "unavailable");
     }
 
     private static string PresetFile(string presetId, string kind) =>

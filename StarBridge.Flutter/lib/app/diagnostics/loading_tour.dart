@@ -155,8 +155,10 @@ final class LoadingTour {
         final window = _windows[kind];
         if (!current()) return false;
         if (window == null) break;
-        final route = '/$kind', round = 2 + opening;
+        final route = LoadingAuxiliarySurface.values.byName(kind).route, round = 2 + opening;
         metrics.tour(LoadingTourPhase.navigate, route: route, round: round);
+        final surface = LoadingAuxiliarySurface.values.byName(kind);
+        final previousOpening = metrics.auxiliaryRequestFor(surface);
         bool shown;
         try {
           shown = await window.open().timeout(const Duration(seconds: 15));
@@ -164,10 +166,23 @@ final class LoadingTour {
           shown = false;
         }
         if (!current()) return false;
-        if (shown) await _wait(windowDwell);
+        final requestedOpening = metrics.auxiliaryRequestFor(surface);
+        var painted = false;
+        final deadline = metrics.nowUs() + 15000000;
+        while (shown && current() && metrics.nowUs() < deadline) {
+          if (requestedOpening != null &&
+              requestedOpening != previousOpening &&
+              metrics.auxiliaryRequestFor(surface) == requestedOpening &&
+              metrics.auxiliaryPaintedFor(surface, requestedOpening)) {
+            painted = true;
+            break;
+          }
+          await _wait(const Duration(milliseconds: 250));
+        }
+        if (painted) await _wait(windowDwell);
         if (!current()) return false;
         metrics.tour(
-          shown ? LoadingTourPhase.settled : LoadingTourPhase.timeout,
+          painted ? LoadingTourPhase.settled : LoadingTourPhase.timeout,
           route: route,
           round: round,
         );

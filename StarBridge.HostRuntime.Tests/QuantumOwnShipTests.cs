@@ -503,8 +503,14 @@ internal static class QuantumOwnShipTests
                     f.Observe(Driving((10101 + i).ToString()), i * 2);
                     f.Observe(Inventory, i * 2 + 1);
                 }
-                f.Observe($"<Failed to get starmap route data!> | NOT AUTH | {Ship}_{OwnId}[1]|CSCItemNavigation::GetStarmapRouteSegmentData", count * 2);
             });
+            // Since 11-27 a location confirmation keeps the Core display ship, so
+            // the display is cleared here to isolate the tracker's revocation list,
+            // as the pre-11-27 inventory clear did.
+            var player = f.Fleet.Players.Single();
+            player.Ship = "Unknown";
+            player.ShipInstanceId = null;
+            f.Read(() => f.Observe($"<Failed to get starmap route data!> | NOT AUTH | {Ship}_{OwnId}[1]|CSCItemNavigation::GetStarmapRouteSegmentData", count * 2));
             Check(f.Fleet.Players.Single().ShipInstanceId == OwnId,
                 "Weak signal re-establishes Core display state so rejection must come from revocation");
             f.Reject(Arrived(), count * 2 + 1);

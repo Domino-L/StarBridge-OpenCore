@@ -12,7 +12,8 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts;
 import 'interaction_batch3ct_test.dart' show host, detach;
-import 'interaction_batch3cx_test.dart' show fixture, target;
+import 'interaction_batch3cx_test.dart'
+    show fixture, target, friendsFirstToolbar;
 
 FocusNode bridgeFocus(WidgetTester t, Finder target) {
   final actual = find
@@ -183,14 +184,15 @@ void main() {
         (t) async {
           t.view.devicePixelRatio = 1;
           t.view.physicalSize = const Size(1200, 900);
-          final recovered = <BridgePreviewPanel>[];
-          final toggled = <BridgePreviewPanel>[];
+          final recovered = <String>[];
+          final toggled = <String>[];
           try {
             await t.pumpWidget(
               host(
                 BridgePreviewDock(
-                  selected: BridgePreviewPanel.friends,
-                  openPanels: const {BridgePreviewPanel.friends},
+                  preferences: friendsFirstToolbar,
+                  selected: 'friends',
+                  openPanels: const {'friends'},
                   onToggle: toggled.add,
                   onRecover: recovered.add,
                 ),
@@ -209,7 +211,7 @@ void main() {
               await t.sendKeyEvent(LogicalKeyboardKey.escape);
             }
             await t.pumpAndSettle();
-            expect(recovered, select ? [BridgePreviewPanel.friends] : isEmpty);
+            expect(recovered, select ? ['friends'] : isEmpty);
             expect(toggled, isEmpty);
             expect(t.takeException(), isNull);
           } finally {

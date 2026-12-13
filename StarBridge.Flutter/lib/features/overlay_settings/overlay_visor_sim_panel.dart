@@ -142,13 +142,13 @@ class OverlayVisorSimPainter extends CustomPainter {
     if (!bare) {
       final w = math.min(group.width, box.width);
       final plate = Rect.fromLTWH(right ? box.width - w : 0, 0, w, box.height);
-      // the background opacity is the plate's real opacity (11-13 user,
-      // "背景可以"), as the visor draws it: up to 15% the faint tint it always
-      // had, above it the decoration colour's own dark plate (m102b) that is solid
-      // at 100%, the tint on top
+      // the background opacity is the plate's real opacity (D361), as the
+      // visor draws it: the decoration tint reaches full strength at the 35%
+      // default, the decoration colour's own dark plate (m102b) under it makes
+      // up the rest so the two together cover exactly the slider value
       final v = backgroundOpacity.clamp(0.0, 1.0);
-      const legacy = 0.15;
-      final dark = math.max(0.0, (v - legacy) / (1 - legacy));
+      final tint = 0.16 * math.min(1.0, v / 0.35);
+      final dark = math.max(0.0, (v - tint) / (1 - tint));
       if (dark > 0) {
         canvas.drawRect(
           plate,
@@ -161,7 +161,7 @@ class OverlayVisorSimPainter extends CustomPainter {
         plate,
         Paint()
           ..color = decoration.withValues(
-            alpha: 0.16 * math.min(1.0, v / legacy),
+            alpha: tint,
           ),
       );
       canvas.drawRect(

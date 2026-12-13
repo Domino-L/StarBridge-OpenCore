@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +9,113 @@ import 'package:starbridge_flutter/features/official_fleet/official_fleet_member
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_port.dart';
 
 void main() {
+  testWidgets(
+    'BUILD128 self leaves InGame in the directory and realtime summary with applied sharing',
+    (tester) async {
+      final port = _PendingMembersPort();
+      final module = createOfficialFleetMembersModule(port);
+      final status = ValueNotifier('presence.inGame');
+      addTearDown(status.dispose);
+      addTearDown(module.dispose);
+      module.bindSelfPresence(
+        status,
+        (_) =>
+            OfficialFleetSelfPresence(key: status.value, sharingAllowed: true),
+      );
+      const unknown = OfficialFleetMemberField(
+        OfficialFleetMemberFieldState.unknown,
+      );
+      const self = OfficialFleetMember(
+        memberRef: 'self',
+        callsign: 'Self',
+        gameId: '',
+        officialRankName: null,
+        officialRankValue: null,
+        presence: OfficialFleetMemberPresence.inGame,
+        server: unknown,
+        ship: unknown,
+        location: unknown,
+        starBridgeConnected: true,
+        identityState: OfficialFleetMemberIdentityState.starBridge,
+        isSelf: true,
+      );
+      final open = module.open('fleet');
+      final snapshot = OfficialFleetMemberDirectorySnapshot.available(
+        query: port.queries.single,
+        members: const [self],
+        totalCount: 1,
+        onlineCount: null,
+        inGameCount: null,
+        totalPages: 1,
+        runtimeCapabilities: const OfficialFleetMemberRuntimeCapabilities.all(),
+      );
+      port.reads.single.complete(snapshot);
+      await open;
+      await tester.pump();
+      expect(
+        module.projection.value.members.single.presence,
+        OfficialFleetMemberPresence.inGame,
+      );
+      status.value = 'presence.online';
+      expect(
+        module.projection.value.members.single.presence,
+        OfficialFleetMemberPresence.online,
+      );
+      expect(
+        module.realtimeSummary.value.members.single.presence,
+        OfficialFleetMemberPresence.online,
+      );
+      await tester.pump();
+      expect(port.reads, hasLength(2));
+      port.reads.last.complete(snapshot);
+      await tester.pump();
+
+      final offline = self.withPresence(OfficialFleetMemberPresence.offline);
+      expect(
+        const OfficialFleetSelfPresence(key: 'presence.inGame')
+            .project(offline),
+        same(offline),
+      );
+      // BUILD128 FIX3: Applied sharing alone cannot promote the Relay row.
+      const playing = OfficialFleetSelfPresence(
+        key: 'presence.inGame',
+        sharingAllowed: true,
+      );
+      final online = self.withPresence(OfficialFleetMemberPresence.online);
+      expect(playing.project(offline), same(offline));
+      expect(playing.project(online), same(online));
+      // BUILD128 FIX6: local online and away require applied sharing.
+      expect(
+        const OfficialFleetSelfPresence(key: 'presence.online')
+            .project(offline),
+        same(offline),
+      );
+      expect(
+        const OfficialFleetSelfPresence(key: 'presence.away').project(online),
+        same(online),
+      );
+      expect(
+        const OfficialFleetSelfPresence(
+          key: 'presence.online',
+          sharingAllowed: true,
+        ).project(offline).presence,
+        OfficialFleetMemberPresence.online,
+      );
+      expect(
+        const OfficialFleetSelfPresence(
+          key: 'presence.away',
+          sharingAllowed: true,
+        ).project(online).presence,
+        OfficialFleetMemberPresence.away,
+      );
+      expect(
+        const OfficialFleetSelfPresence(key: 'presence.invisible')
+            .project(online)
+            .presence,
+        OfficialFleetMemberPresence.offline,
+      );
+    },
+  );
   test(
     'invalid searches cannot replace or dispatch the current query',
     () async {
@@ -235,9 +344,7 @@ void main() {
       final module = createOfficialFleetMembersModule(port);
       unawaited(module.open('officialFleet:7'));
       await tester.pump();
-      port.reads.last.complete(
-        failed('officialFleet.members.error.transient'),
-      );
+      port.reads.last.complete(failed('officialFleet.members.error.transient'));
       await tester.pump();
       unawaited(module.refresh(silent: true));
       await tester.pump();

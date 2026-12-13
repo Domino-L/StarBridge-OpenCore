@@ -15,7 +15,7 @@ internal static class FirstUseCompositionTests
         await Case("bound Native composition retains account and device routes and drains before disposal", BoundNative);
         await Case("local cold composition preserves device and local statistics routing without account consumers", LocalCold);
         await Case("waiting and cold pending modes never construct account business consumers", Pending);
-        await Case("unknown mode cannot become an account configuration grant", Unknown);
+        await Case("unreadable mode quarantines and starts signed out without restore", Unreadable);
         await Case("environment-locked device shells never construct unavailable account consumers", LockedShell);
         await Case("the actual SCM deferral cannot be bypassed with a noncandidate runtime label", DeferredOwner);
         await Case("actual account retirement waits for an admitted configuration callback", Drain);
@@ -119,18 +119,52 @@ internal static class FirstUseCompositionTests
             f.Transport.Requests == 0 && f.Clock.Timers == 0, "Pending isn't installed online business, even with a trusted local origin.");
         f.Local.RequireLocalStateUnchanged();
     }
-    private static async Task Unknown()
+    private static async Task Unreadable()
     {
-        using var f = new FirstUseOnlineReturnTests.Fixture(); await f.Prepare();
-        var path = Path.Combine(f.Local.Root, "first-use-mode-v1", "state.bin");
-        File.WriteAllBytes(path, [1, 2, 3]); // Only checked synthetic GUID fixture.
-        using var cold = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(f.Local.Root,
-            _ => throw new InvalidOperationException("Unknown mode cannot authorize online construction."));
-        var calls = 0;
-        Check(!cold.TryConfigureAccountBusiness(_ => calls++) && calls == 0 && !cold.FirstUseMode!.LocalMode().Active &&
-            f.Transport.Requests == 0 && File.ReadAllBytes(path).SequenceEqual(new byte[] { 1, 2, 3 }),
-            "Unknown mode keeps the device shell but neither erases intent nor grants local/online business readiness.");
-        f.Local.RequireLocalStateUnchanged();
+        foreach (var holdLock in new[] { false, true })
+        {
+            using var f = new LocalAccountStopTests.Fixture(initialSession: false);
+            var directory = Path.Combine(f.Root, "first-use-mode-v1");
+            var path = Path.Combine(directory, "state.bin");
+            Directory.CreateDirectory(directory);
+            byte[] bytes = [1, 2, 3];
+            File.WriteAllBytes(path, bytes); // Only checked synthetic GUID fixture.
+            var calls = 0;
+            using (var locked = holdLock ? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
+            using (var cold = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(f.Root, _ => {
+                calls++; return Task.FromResult(f.Runtime);
+            }))
+            {
+                var quarantines = Directory.GetDirectories(f.Root, "first-use-mode-v1.unreadable-*");
+                if (holdLock)
+                {
+                    Check(calls == 0 && cold.FirstUseMode!.Current.State == "unavailable" &&
+                        Directory.Exists(directory) && quarantines.Length == 0,
+                        "A sharing violation keeps the original directory and never calls the account factory.");
+                    var configurations = 0;
+                    Check(!cold.TryConfigureAccountBusiness(_ => configurations++) && configurations == 0,
+                        "A locked mode cannot grant account configuration readiness.");
+                }
+                else
+                {
+                    Check(calls == 1 && ReferenceEquals(cold, f.Runtime) && !File.Exists(path) &&
+                        quarantines.Length == 1 && File.ReadAllBytes(Path.Combine(quarantines[0], "state.bin")).SequenceEqual(bytes),
+                        "Unreadable mode calls the signed-out factory once and quarantines the original bytes.");
+                    var current = await cold.DispatchAsync(BridgeEnvelope.Request("account.getCurrent", Id(),
+                        cold.Generation, new { schemaVersion = 1 }));
+                    Check(current.Response.Status == BridgeResponseStatuses.Ok &&
+                        current.Response.Payload.GetProperty("state").GetString() == "signedOut" &&
+                        current.Response.AccountContext is null,
+                        "Recovered composition exposes a signed-out account without an automatic restore.");
+                }
+                Check(!cold.FirstUseMode!.LocalMode().Active && f.Transport.AllRequests == 0 &&
+                    f.Host.CurrentContext is null && f.Vault.Loads == 0,
+                    "Neither unreadable nor locked mode restores an account or grants local-mode readiness.");
+            }
+            if (holdLock)
+                Check(File.ReadAllBytes(path).SequenceEqual(bytes), "A sharing violation preserves the original bytes.");
+            f.RequireLocalStateUnchanged();
+        }
     }
     private static async Task Drain()
     {

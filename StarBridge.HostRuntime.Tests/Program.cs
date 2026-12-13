@@ -4,10 +4,11 @@ using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.LegacyRelay;
 using StarBridge.NativeBridge;
 using StarBridge.Core.Profiles;
-
-
 using System.Net;
 using System.Net.Http.Json;
+if (args is ["--hold-authority-lock", var authorityLockRoot])
+    return await FirstUseUnreadableModeTests.HoldAuthorityLockChild(authorityLockRoot);
+
 // A failing group must report FAIL and exit non-zero, never crash: an unhandled
 // crash leaves a topmost "Application Error" dialog on the user's desktop.
 // Process-local only; no system or error-reporting settings.
@@ -22,10 +23,84 @@ args = args.Where(a => a is not ("-nodeReuse:false" or "-p:UseSharedCompilation=
 if (!HostDataRoot.IsIsolatedTestProcess || !Path.GetFullPath(HostDataRoot.CurrentRoot).StartsWith(
     Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
 { Console.Error.WriteLine("Host test data root is outside TEMP; refusing to run."); return 97; }
+if (args is ["--verify-flutter-manifest-v3", var manifestV3, var publicKeyV3, var payloadV3])
+{
+    try
+    {
+        FlutterInstallerManifestV3Tests.VerifyScriptOutput(manifestV3, publicKeyV3, payloadV3);
+        return 0;
+    }
+    catch
+    {
+        Console.Error.WriteLine("FAIL Flutter manifest v3 verification.");
+        return 1;
+    }
+}
+if (args is ["--flutter-manifest-v3-only"]) { await FlutterInstallerManifestV3Tests.Verify(); return 0; }
+if (args.Contains("--activities-only", StringComparer.Ordinal))
+{
+    if (args is not ["--activities-only"]) { Console.Error.WriteLine("Unexpected argument with --activities-only."); return 1; }
+    return await OrganizationActivitiesBridgeTests.RunAsync();
+}
+if (args is ["--export-activities-rollback", var rollbackSamplePath])
+{
+    await OrganizationActivitiesBridgeTests.ExportActivitiesRollbackRequestsAsync(rollbackSamplePath);
+    return 0;
+}
+if (args is ["--wallpaper-downloads-only"]) { await WallpaperDownloadTests.Run(report: true); return 0; }
 if (args is ["--profile-account-facts-only"]) { await ProfileAccountFactsTests.Run(); return 0; }
 if (args is ["--overlay-rows-only"]) { await OverlayRowsCompatibilityTests.Run(); return 0; }
+if (args is ["--oauth-callback-only"])
+{
+    var callbackTests = new (string Name, Func<Task> Run)[]
+    {
+        ("closed connection", LoopbackCallbackListenerTests.ClosedEmptyConnection),
+        ("silent connection", LoopbackCallbackListenerTests.SilentOpenConnection),
+        ("favicon", LoopbackCallbackListenerTests.FaviconBeforeCallback),
+        ("non-GET", LoopbackCallbackListenerTests.NonGetBeforeCallback),
+        ("malformed", LoopbackCallbackListenerTests.MalformedBeforeCallback),
+        ("state mismatch", LoopbackCallbackListenerTests.StateMismatch),
+        ("cancel accepting", LoopbackCallbackListenerTests.CancelWhileAccepting),
+        ("cancel reading", LoopbackCallbackListenerTests.CancelWhileReading),
+        ("Loopback missing code keeps waiting", LoopbackCallbackListenerTests.MissingCodeBeforeCallback),
+        ("Loopback wrong-state code is rejected", LoopbackCallbackListenerTests.WrongStateCodeBeforeCallback),
+        ("Loopback HEAD keeps waiting", LoopbackCallbackListenerTests.HeadBeforeCallback),
+        ("Loopback missing state keeps waiting", LoopbackCallbackListenerTests.MissingStateBeforeCallback),
+        ("OAuth HTTP 400 maps to expired login", OAuthCallbackFailureTests.ExpiredLogin),
+        ("OAuth expired exception preserves HTTP status", OAuthCallbackFailureTests.ExpiredStatusCode),
+        ("OAuth incomplete callback timeout", OAuthCallbackFailureTests.IncompleteTimeout),
+        ("OAuth incomplete result maps to incomplete login", OAuthCallbackFailureTests.IncompleteLogin),
+        ("OAuth denied result maps to cancelled login", OAuthCallbackFailureTests.DeniedLogin),
+        ("OAuth empty callback timeout stays cancelled", OAuthCallbackFailureTests.EmptyTimeout),
+        ("OAuth caller cancellation stays cancelled", OAuthCallbackFailureTests.CallerCancellation),
+    };
+    var failed = 0;
+    foreach (var (name, run) in callbackTests)
+    {
+        try { await run(); Console.WriteLine("PASS " + name); }
+        catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error.GetType().Name + " " + error.Message); }
+    }
+    Console.WriteLine($"SUMMARY oauth-callback passed={callbackTests.Length - failed} failed={failed}");
+    return failed == 0 ? 0 : 1;
+}
 if (args is ["--catalog-only"]) { await ScmCatalogReaderTests.Run(); return 0; }
+if (args is ["--unasked-consent-only"]) { await UnaskedSharingConsentTests.Run(); UnaskedSharingConsentTests.FriendOnlineScopeDefault(); Console.WriteLine("PASS unasked consent + activity scope"); return 0; }
+if (args is ["--public-organization-r3-only"]) { await PublicOrganizationBridgeTests.Run(); return 0; }
+if (args is ["--public-account-r4-only"])
+{
+    await PublicR4Tests.Images();
+    await PublicR4Tests.Retirement();
+    await PublicR4Tests.Citizen();
+    await RemoteImageCacheBridgeTests.PrivateAccountIsolation();
+    Console.WriteLine("R4 public reads and private isolation: 4 passed.");
+    return 0;
+}
 if (args is ["--visitor-gameplay-time-only"]) { await VisitorGameplayTimeTests.Run(); return 0; }
+if (args.Contains("--daily-sign-only", StringComparer.Ordinal))
+{
+    if (args is not ["--daily-sign-only"]) { Console.Error.WriteLine("Unexpected argument with --daily-sign-only."); return 1; }
+    return await DailySignBridgeTests.RunAsync();
+}
 if (args is ["--gameplay-owner-only"])
 {
     // Gameplay owner-continuity groups, run directly so a failure keeps its stack trace.
@@ -93,8 +168,24 @@ if (args is ["--cx-mission-accept-only"]) {
 }
 if (args is ["--application-preferences-only"]) { await ApplicationPreferencesTests.PreviewGuidePersistsIndependently(); await ApplicationPreferencesTests.HolidayAppearancePersistsIndependently(); await ApplicationPreferencesTests.HolidayAppearanceRejectsInvalidPatches(); await ApplicationPreferencesTests.PerformanceModeDefaultsOffAndPersists(); return 0; }
 if (args is ["--help-support-only"]) { await HelpSupportTests.RunAll(); return 0; }
+if (args is ["--old-feedback-group-only"])
+{
+    try
+    {
+        await OldFeedbackGroupTests.Verify();
+        Console.WriteLine("PASS old feedback group is absent");
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine("FAIL old feedback group: " + error.Message);
+        return 1;
+    }
+}
 if (args is ["--marketplace-listing-only"]) { await MarketplaceListingTests.Run(); return 0; }
 if (args is ["--visor-cards-only"]) { await NotificationCardPreferencesTests.Run(); return 0; }
+if (args is ["--appearance-options-only"]) { await OverlayAppearanceOptionsTests.Run(); return 0; }
+if (args is ["--points-shop-tab-only"]) { await PointsShopTabStoreTests.RunAll(); return 0; }
 if (args is ["--hud-health-only"])
 {
     await HudHealthTests.Run();
@@ -103,11 +194,13 @@ if (args is ["--hud-health-only"])
     await ApplicationPreferencesTests.ReadOwnHealthInBackgroundIsOffByDefaultAndPersists();
     return 0;
 }
-if (args is ["--visor-switch-only"]) { await OverlayVisorSwitchTests.Run(); await OverlayVisorRollbackTests.Run(); await OverlaySettingsTests.SavesWorkspaceLoadedFromLegacyExperimentalRenderMode(); await OverlaySettingsTests.WritesFullWorkspaceWithBackupAndRevisionGuard(); await PlayerActivityGroupTests.Run(); return 0; }
+if (args is ["--activity-settle-only"]) { await PlayerActivityOfflineSettleTests.Run(); return 0; }
+if (args is ["--visor-switch-only"]) { await OverlayVisorSwitchTests.Run(); await OverlayVisorAppearanceStoreTests.Run(); await OverlayVisorRollbackTests.Run(); await OverlaySettingsTests.SavesWorkspaceLoadedFromLegacyExperimentalRenderMode(); await OverlaySettingsTests.WritesFullWorkspaceWithBackupAndRevisionGuard(); await PlayerActivityGroupTests.Run(); return 0; }
 if (args is ["--cx-announce-cold-worker", var coldRoot, var phase]) return await AnnouncementPersistenceTests.ColdWorker(coldRoot, phase);
 if (args is ["--cx-announce-default-follow-only"]) {
     var groups = new (string Name, Func<Task> Run)[] {
         ("default follow policy and persistence", AnnouncementDefaultFollowTests.Run),
+        ("notification repair d218 runs once", NotificationRepairD218Tests.Run),
         ("notification reconciliation writes", AnnouncementDefaultFollowTests.Reconciliation),
         ("announcement alerts", AnnouncementNotificationTests.Run),
         ("announcement summaries", AnnouncementSummaryTests.Run),
@@ -164,9 +257,32 @@ if (args is ["--cx-polish-b-only"]) { await PolishRsiRefreshTests.Run(); return 
 if (args is ["--cx-onboard-r4-only"]) { await FirstUseBusinessOwnerTests.RunReturningUsageMode(); await FirstUseStartupTests.Run(); return 0; }
 if (args is ["--cx-onboard-r3-only"]) { await FirstUseLogSearchTests.Run(); return 0; }
 if (args.Length == 0) await FirstUseLogSearchTests.Run();
+if (args is ["--points-credit-only"])
+{
+    (string Name, Func<Task> Run)[] cases =
+    [
+        ("ledger", PointsCreditNoticesTests.Ledger),
+        ("isolation and recovery", PointsCreditNoticesTests.IsolationAndRecovery),
+        ("polling and retention", PointsCreditNoticesTests.PollAndRetention),
+        ("inbox shape", PointsCreditNoticesTests.InboxShape),
+        ("realtime", PointsCreditNoticesTests.Realtime)
+    ];
+    var pointsCreditFailures = 0;
+    foreach (var test in cases)
+    {
+        try { await test.Run(); Console.WriteLine("PASS points credit " + test.Name); }
+        catch (Exception error) { pointsCreditFailures++; Console.WriteLine("FAIL points credit " + test.Name + ": " + error); }
+    }
+    Console.WriteLine($"Points credit Host groups: {cases.Length - pointsCreditFailures} passed, {pointsCreditFailures} failed");
+    return pointsCreditFailures == 0 ? 0 : 1;
+}
+if (args is ["--first-use-log-failures-only"]) { FirstUseLogFailureTests.Run(); return 0; }
+if (args.Length == 0) FirstUseLogFailureTests.Run();
 if (args.Length == 0) await PolishRsiRefreshTests.Run();
 if (args.Length == 0) await GameplayRecordingGateTests.Run();
 if (args is ["--gameplay-recording-gate-only"]) { await GameplayRecordingGateTests.Run(); return 0; }
+if (args is ["--hall-realtime-only"]) { await ScmHallRealtimeTests.Protocol(); await ScmHallRealtimeTests.TicketFailures(); await ScmHallRealtimeTests.RefusalBackoff(); await ScmHallRealtimeTests.Projection(); await ScmHallRealtimeTests.HostInbox(); Console.WriteLine("PASS SCM hall realtime tests"); return 0; }
+if (args is ["--chat-mentions-only"]) { await ChatMentionsTests.Verify(); return 0; }
 if (args is ["--data-continuity-new-only"]) { await DataContinuityTests.Run(); return 0; }
 if (args is ["--data-continuity-only"]) {
     var groups = new (string Name, Func<Task> Run)[] {
@@ -198,6 +314,9 @@ if (args is ["--data-continuity-only"]) {
 }
 if (args is ["--cx-owner-gate-073-contract"]) return await ContractAchievementTests.OwnerGate073Contracts() == 0 ? 0 : 1;
 if (args.Length == 0 && await ContractAchievementTests.OwnerGate073Contracts() != 0) return 1;
+if (args is ["--contract-collaboration-only"]) { await ContractCollaborationNoticeTests.VerifyAsync(); Console.WriteLine("PASS contract collaboration records (D650)"); return 0; }
+if (args is ["--contract-outcomes-only"]) { await ContractOutcomeNoticeTests.VerifyAsync(); Console.WriteLine("PASS contract outcome records"); return 0; }
+if (args is ["--contract-prerequisites-only"]) { await ContractAchievementTests.GauntletObservation(); return 0; }
 if (args is ["--contract-host-only"]) {
     try { await ContractAchievementTests.Run(); return 0; }
     catch (Exception e) { Console.WriteLine("FAIL CONTRACT HOST " + e.Message); return 1; }
@@ -214,6 +333,53 @@ if (args is ["--leaderboard-only"]) { await LeaderboardTests.Run(); return 0; }
 if (args is ["--achievement-rarity-record-only"]) { await AchievementRarityRecordTests.Run(); return 0; }
 if (args is ["--official-fleet-realtime-text-only"]) { await OfficialFleetRealtimeTextParsingTests.Run(); return 0; }
 if (args is ["--cx-gov-3-only"]) { await ActivityWaitLaneTests.RunAsync(); await AccountDispatchConcurrencyTests.VerifyOfficialActivityLane(); return 0; }
+if (args is ["--stalled-read-only"])
+{
+    await AccountPreferenceActionTests.StalledCurrentPipeCancellationReleasesAccountGate();
+    Console.WriteLine("PASS stalled account current pipe cancellation and account gate release");
+    foreach (var row in new[] { 1, 2, 3 })
+    {
+        await AccountSessionRestoreTests.StalledRestoreDisplayPipeCancellationReleasesAccountGate(row);
+        Console.WriteLine($"PASS stalled restore state-table row {row}");
+    }
+    await AccountSessionRestoreTests.LoginWaitsForMutationGate(timeoutExpected: false);
+    Console.WriteLine("PASS login enters after a short account write");
+    await AccountSessionRestoreTests.LoginWaitsForMutationGate(timeoutExpected: true);
+    Console.WriteLine("PASS login reports busy at the mutation admission deadline");
+    await AccountSessionRestoreTests.LoginSupersedesHeldRestore(failCommit: false);
+    Console.WriteLine("PASS stalled restore rows 4, 7: login and both readers finish before held refresh");
+    await AccountSessionRestoreTests.LoginSupersedesHeldRestore(failCommit: false, sameOwner: true);
+    Console.WriteLine("PASS stalled restore row 7: same-account login replaces the credential version");
+    await AccountSessionRestoreTests.HeldRestoreExpiresAtIo(holdIdentity: false);
+    Console.WriteLine("PASS stalled restore rows 6, 7: deadline at refresh I/O");
+    await AccountSessionRestoreTests.HeldRestoreExpiresAtIo(holdIdentity: true);
+    Console.WriteLine("PASS stalled restore rows 6, 7: deadline at identity I/O");
+    await AccountSessionRestoreTests.AbandonedRotationSavesLateSuccess(retryFirst: false);
+    Console.WriteLine("PASS an abandoned refresh saves a late success without installing a session");
+    await AccountSessionRestoreTests.RotationDeadlineDefersReleaseDuringCommit();
+    Console.WriteLine("PASS the rotation deadline keeps the reservation during a vault commit");
+    await AccountSessionRestoreTests.AbandonedRotationSavesLateSuccess(retryFirst: true);
+    Console.WriteLine("PASS a late success leaves the vault bytes from a newer rotation intact");
+    await AccountSessionRestoreTests.FirstUseResumeWaitsForAnotherClientsRotation();
+    Console.WriteLine("PASS first-use resume waits for the pending rotation in the same vault");
+    await AccountSessionRestoreTests.CancelledFirstUseResumeSettlesRotation(replacementLogin: false);
+    Console.WriteLine("PASS cancelled first-use resume saves a late rotation for the next restore");
+    await AccountSessionRestoreTests.CancelledFirstUseResumeSettlesRotation(replacementLogin: true);
+    Console.WriteLine("PASS cancelled first-use resume preserves a newer same-owner login");
+    await AccountSessionRestoreTests.AbandonedRotationSavesLateSuccess(retryFirst: false, rejectTakeover: true);
+    Console.WriteLine("PASS takeover invalid_grant preserves the credential until the expired rotation saves");
+    await AccountSessionRestoreTests.ExpiredRotationStopsDeferringRejectionAtCleanupDeadline();
+    Console.WriteLine("PASS takeover invalid_grant retires the credential after the expired rotation record is cleaned up");
+    await AccountSessionRestoreTests.LoginSupersedesHeldRestore(failCommit: true);
+    Console.WriteLine("PASS stalled restore rows 7, 11: vault failure preserves the late rotation");
+    await AccountSessionRestoreTests.LoginSupersedesHeldRestore(failCommit: true, holdIdentity: true);
+    Console.WriteLine("PASS stalled restore rows 7, 11: vault failure preserves the already saved rotation");
+    await AccountSessionRestoreTests.LoginSupersedesHeldRestore(failCommit: true, retryWhileHeld: true);
+    Console.WriteLine("PASS stalled restore row 11: an early retry waits for the pending rotation");
+    await AccountSessionRestoreTests.LoginStopsRestoreBeforeTokenSend();
+    Console.WriteLine("PASS stalled restore rows 4, 11: login stops restore before it sends a refresh");
+    return 0;
+}
 if (args is ["--cx-gov-3-read-cancel-only"]) {
     await AccountPreferenceActionTests.StagedPipeCancellationReachesHttp();
     Console.WriteLine("PASS GOV3 read: active profile HTTP cancellation");
@@ -228,25 +394,69 @@ if (args is ["--cx-gov-2-only"]) { await OfficialFleetGov2ClientTests.RunAsync()
 if (args.Length == 0) await OfficialFleetGov2ClientTests.RunAsync();
 if (args is ["--official-fleet-governance-management-only"]) { await OfficialFleetGovernanceManagementClientTests.RunAsync(); return 0; }
 if (args.Length == 0) await OfficialFleetGovernanceManagementClientTests.RunAsync();
+if (args.Length == 0)
+{
+    OfficialFleetIdentityObservationTests.NegotiatedBlockedEntries();
+    OfficialFleetIdentityObservationTests.NegotiatedUnavailableRows();
+    await OverlayFleetReaderTests.RunExpiredEarlierPage();
+    await OverlayFleetReaderTests.RunCrossPagePresenceRevoked();
+    await OverlayFleetReaderTests.RunRosterDeadlineTolerance();
+    await OverlayFleetReaderTests.RunExpiredViewerPageClearsSameServerProof();
+    await OverlayFleetReaderTests.RunRosterExpiresDuringChatMerge();
+    await OverlayFleetReaderTests.RunModeratedWithoutSharing();
+    await OverlayFleetReaderTests.RunBlockedRuntimeIdentity();
+    await OverlayFleetReaderTests.RunRallyPrivacy();
+    await OverlayFleetReaderTests.RunRallyConsentRevoked();
+    await OverlayFleetReaderTests.RunRallyVisibilityBeforeSend();
+    await OverlayFleetReaderTests.RunRallyVisibilityDuringRead();
+    await OverlayFleetReaderTests.RunRallyOnlineResumes();
+    await OfficialFleetPreviewAuthorTests.NegotiatedBlockedAuthor();
+}
 if (args is ["--achfu-only"]) { await FirstUseBusinessOwnerTests.RunAchievementConcurrencyRegression(); return 0; }
 if (args is ["--cx-announce-f4-only"]) {
     try { await AccountRuntimeSubscriptionTests.Run(); return 0; }
     catch (Exception error) { Console.Error.WriteLine(error); return 1; }
 }
+if (args is ["--cx-074-mainfleet-chat-author-only"])
+{
+    (string Name, Func<Task> Run)[] authorTests =
+    [
+        ("Main fleet overlay author display, proof, and Host logout", OfficialFleetPreviewAuthorTests.OverlayChatAuthorDisplay),
+        ("Author capability withdrawn before overlay publication", OfficialFleetPreviewAuthorTests.OverlayChatAuthorRevokedBeforePublication),
+        ("Hidden chat detail fences earlier visible reads", OfficialFleetPreviewAuthorTests.OverlayChatAuthorHiddenInDetail)
+    ];
+    var authorFailures = 0;
+    foreach (var (authorName, runAuthorTest) in authorTests)
+    {
+        try { await runAuthorTest(); Console.WriteLine($"PASS {authorName}"); }
+        catch (Exception error) { authorFailures++; Console.WriteLine($"FAIL {authorName}: {error}"); }
+    }
+    Console.WriteLine($"CX-074 main fleet chat author: {authorTests.Length - authorFailures} passed, {authorFailures} failed");
+    return authorFailures == 0 ? 0 : 1;
+}
 if (args is ["--overlay-fleet-only"]) { await OverlayFleetSourceTests.Run(); return 0; }
+if (args.Length == 0) await OverlayFleetSourceTests.Run();
 if (args is ["--overlay-fleet-affected-only"])
 {
     await OverlaySceneChoiceTests.BridgeAndPersistence();
     await OverlaySceneChoiceTests.StoreGuards();
     await OverlaySceneChoiceTests.ClosedOverlayKeepsOrganizationSources();
     await OverlaySceneChoiceTests.LocalChoiceBypassesSlowCatalog();
+    await OverlaySceneChoiceTests.LaterFocusWinsOverSlowEarlierFocus();
+    await OverlaySceneChoiceTests.ArrivalOrderBeatsDispatchOrder();
     await OverlayModuleFrameTests.Run();
     await OverlayPresetSourceBridgeTests.Run();
     await OverlayTemporarySourceBridgeTests.Run();
     await OverlayPresetMigrationTests.Run();
     await OverlaySettingsTests.PassesSavedModuleSourcesToRuntime();
     await OfficialFleetReadTests.Run();
-    Console.WriteLine("PASS overlay fleet affected: 10 groups, 0 failed");
+    await OverlayFleetSourceTests.RecentFleetPageSurvivesRestart();
+    await OverlayFleetSourceTests.AutomaticWithoutPresets();
+    await OverlayFleetSourceTests.AutomaticFleetMembershipRecheck();
+    await OverlayFleetSourceTests.AutomaticPresetWaitsForFleetLease();
+    await OverlayFleetSourceTests.AutomaticOrganizationFailureEndsLoading();
+    await OverlayFleetSourceTests.AutomaticPresetReportsLoading();
+    Console.WriteLine("PASS overlay fleet affected: 16 groups, 0 failed");
     return 0;
 }
 #if STARBRIDGE_LOCATION_CATALOG
@@ -272,9 +482,20 @@ if (args.Length == 0) { await CityAchievementTests.Run(); await CityAchievementT
 #endif
 if (args is ["--scm-achievement-unlocks-only"]) { await ScmAchievementUnlockTests.Run(); return 0; }
 if (args is ["--achievement-celebration-delivery-only"]) { AchievementCelebrationTests.Run(); return 0; }
+if (args is ["--own-achievement-seen-only"]) { await OwnAchievementSeenTests.Run(); return 0; }
 if (args is ["--scm-achievement-composition-only"]) { await ScmAchievementCompositionTests.Run(); return 0; }
 if (args is ["--achcel-first-use-only"]) { await FirstUseBusinessOwnerTests.RunAchievementRefreshRegression(); return 0; }
+if (args is ["--first-use-401-events-only"])
+{
+    try { await FirstUseBusinessOwnerTests.InstallationUnauthorizedKeepsAccountChanged(); }
+    catch (Exception failure) { Console.WriteLine("FAIL First-use installation 401 keeps the current account.changed (TODO 119): " + failure.Message); return 1; }
+    Console.WriteLine("PASS First-use installation 401 keeps the current account.changed (TODO 119)");
+    return 0;
+}
 if (args is ["--celebration-audio-queue-only"]) { await CelebrationNotificationAudioTests.Run(); return 0; }
+if (args is ["--notify-cues-only"]) { await NotificationCueRoutingTests.Run(); return 0; }
+if (args is ["--space-hints-only"]) { await SocialChatHintCoalescerTests.Run(); return 0; }
+if (args is ["--space-messages-only"]) { await SocialChatHintCoalescerTests.Run(); await SpaceMessageTests.Run(); await NotificationPolicyBridgeTests.Run(); return 0; }
 if (args is ["--achcel-only"])
 {
     var cases = new (string Name, Func<Task> Run)[] {
@@ -306,6 +527,7 @@ if (args is ["--achcel-only"])
 if (args.Contains("--market-trader-profile-only", StringComparer.Ordinal)) return await MarketTraderProfileTests.Run();
 if (args.Contains("--marketplace-only", StringComparer.Ordinal)) args = ["--marketplace-only"];
 if (args is ["--app-stats-heartbeat-only"]) args = ["--filter", "App stats heartbeat"];
+if (args is ["--official-fleet-connected-only"]) args = ["--filter", "Official fleet connected members (r54)"];
 if (args is ["--inbox-push-only"]) { await NotificationInboxPushTests.Run(); await NotificationInboxScmMessagesTests.Run(); return 0; }
 if (args is ["--trade-notifications-only"]) { await TradeNotificationTests.Run(); return 0; }
 if (args is ["--lane-recovery-only"]) { await PrivacyLaneRecoveryTests.Isolation(); await PrivacyLaneRecoveryTests.OwnerRecovery(); await PrivacyLaneRecoveryTests.FailureAndPrivacy(); await PrivacyLaneRecoveryTests.ExplicitResume(); return 0; }
@@ -373,6 +595,11 @@ if (args.Contains("--sharing-auto-resume-only", StringComparer.Ordinal))
         ("SharingReviewRegressionTests.M04h", () => SharingReviewRegressionTests.M04h()),
         ("FriendSharingPublicationTests.Verify", () => FriendSharingPublicationTests.Verify()),
         ("FriendSharingRuntimeTests.Run", () => FriendSharingRuntimeTests.Run()),
+        ("FriendSharingRuntimeTests.VerifyVisibilityStops", FriendSharingRuntimeTests.VerifyVisibilityStops),
+        ("FriendSharingRuntimeTests.VerifyExceptionalPublishWithdrawal", FriendSharingRuntimeTests.VerifyExceptionalPublishWithdrawal),
+        ("FriendSharingRuntimeTests.VerifyStopGrace", FriendSharingRuntimeTests.VerifyStopGrace),
+        ("FriendSharingRuntimeTests.VerifyExplicitVisibilityStops", FriendSharingRuntimeTests.VerifyExplicitVisibilityStops),
+        ("SharingDefaultsTests.Run", () => SharingDefaultsTests.Run()),
         ("EventSharingRuntimeTests.Run", () => EventSharingRuntimeTests.Run()),
         ("EventSharingTransportTests.Run", () => EventSharingTransportTests.Run()),
         ("SharingReviewRegressionTests.M04g", () => SharingReviewRegressionTests.M04g()),
@@ -618,6 +845,10 @@ if (args is ["--page-presentation-only"])
 {
     await PagePresentationClientTests.Verify();
     await LegacyPasswordLoginTests.ScmPagePresentationWrite();
+    await LegacyPasswordLoginTests.ScmPagePresentationTimeZone();
+    await LegacyPasswordLoginTests.ScmPagePresentationCanonicalReadback();
+    await LegacyPasswordLoginTests.ScmPagePresentationLossyFailure();
+    await LocalPersonalProfileTests.TimeZones();
     Console.WriteLine("PASS page presentation transport, authorization and readback");
     return 0;
 }
@@ -645,7 +876,13 @@ if (args is ["--first-use-cold-online-recovery-only"]) { await FirstUseColdOnlin
 if (args is ["--first-use-online-recovery-child", var coldOnlineRoot]) { await FirstUseColdOnlineRecoveryTests.Child(coldOnlineRoot); return 0; }
 if (args is ["--first-use-identity-discovery-only"]) { LocalIdentityDiscoveryTests.Run(); return 0; }
 if (args is ["--first-use-evidence-owner-only"]) { LocalLogEvidenceOwnerTests.Run(); return 0; }
-if (args is ["--first-use-local-game-only"]) { LocalGameLogRuntimeTests.Run(); return 0; }
+if (args is ["--local-game-status-only"])
+{
+    LocalGameLogRuntimeTests.StatusIdentityConfirmation();
+    await LocalGameStatusProtocolTests.IdentityConfirmation();
+    return 0;
+}
+if (args is ["--first-use-local-game-only"]) { LocalGameLogRuntimeTests.Run(); LocalGameLogRuntimeTests.StatusIdentityConfirmation(); return 0; }
 if (args is ["--first-use-device-setup-only"]) { await LocalDeviceSetupReaderTests.Run(); return 0; }
 if (args is ["--first-use-device-review-only"]) { await LocalDeviceSetupReviewTests.Run(); return 0; }
 if (args is ["--first-use-device-review-bridge-only"]) { await LocalDeviceReviewBridgeTests.Run(); return 0; }
@@ -688,6 +925,8 @@ if (args is ["--first-use-local-overlay-only"]) { await LocalOverlaySourceTests.
 if (args is ["--first-use-disabled-host-only"]) { await FirstUseDisabledHostTests.Run(); return 0; }
 if (args is ["--first-use-existing-user-only"]) { await FirstUseExistingUserUpgradeTests.Run(); return 0; }
 if (args is ["--first-use-mode-only"]) { await FirstUseModeTests.Run(); return 0; }
+if (args is ["--first-use-unreadable-only"]) { await FirstUseUnreadableModeTests.Run(); return 0; }
+if (args is ["--cx-account-public-default-on-only"]) { await FirstUsePublicDefaultOnTests.Run(); return 0; }
 if (args is ["--offline-account-only"]) { await FirstUseModeTests.RunRootOffline(); return 0; }
 if (args is ["--offline-avatar-wire"]) { Console.WriteLine(await FirstUseModeTests.OfflineAvatarWire()); return 0; }
 if (args is ["--offline-community-wire"]) { Console.WriteLine(await FirstUseModeTests.OfflineCommunityWire()); return 0; }
@@ -807,6 +1046,7 @@ if (args is ["--regional-fallback-only"])
     {
         ("routing", ScmRegionFallbackTests.Verify),
         ("websites", ScmWebsiteRoutingTests.Verify),
+        ("runtime environment", ScmRegionalRoutePreservesStableEnvironment),
         ("login", ScmRouteStateTests.LoginFailures),
         ("bridge", ScmRouteStateTests.PreferencesAndBridge)
     };
@@ -822,6 +1062,7 @@ if (args is ["--regional-fallback-only"])
 }
 
 if (args is ["--friends-read-probe-only"]) { await FriendsReadProbeTests.Verify(); return 0; }
+if (args is ["--build128-fix3-friends-only"]) { await FriendsReadProbeTests.Build128Fix3AllIdentitiesTransient(); return 0; }
 if (args is ["--friends-read-probe-disabled-only"]) { await FriendsReadProbeTests.VerifyDisabled(); return 0; }
 
 if (args is ["--exec-hangar-game-overlay-only"]) { await ExecHangarGameOverlayTests.Run(); return 0; }
@@ -889,6 +1130,17 @@ if (args is ["--compatibility-gameplay-time-only"])
     return 0;
 }
 
+if (args is ["--cx-074-presence-owner-grace-only"])
+{
+    var failed = 0;
+    foreach (var (name, run) in GameLogRuntimeTests.OwnerGraceCases)
+    {
+        try { await run(); Console.WriteLine($"PASS {name}"); }
+        catch (Exception error) { failed++; Console.WriteLine($"FAIL {name}: {error}"); }
+    }
+    Console.WriteLine($"SUMMARY CX074 passed={GameLogRuntimeTests.OwnerGraceCases.Length - failed} failed={failed}");
+    return failed == 0 ? 0 : 1;
+}
 if (args is ["--compatibility-game-log-only"])
 {
     await GameLogRuntimeTests.PublicationWake();
@@ -899,6 +1151,7 @@ if (args is ["--compatibility-game-log-only"])
     await GameLogRuntimeTests.SessionContext();
     await GameLogRuntimeTests.OwnershipAndFailures();
     await GameLogRuntimeTests.DiagnosticsSelection();
+    foreach (var (_, run) in GameLogRuntimeTests.OwnerGraceCases) await run();
     Console.WriteLine("PASS game log recognition, stopped choices, ownership and lifecycle");
     return 0;
 }
@@ -1025,6 +1278,15 @@ if (args is ["--location-compatibility-only", var expectedCompatibility])
 if (args is ["--navigation-stations-only"])
 {
     await NavigationStationDisplayTests.Run();
+    return 0;
+}
+if (args is ["--location-catalog-only"])
+{
+    await GameLogLocationCatalogTests.SyntheticAndAbsentCatalog();
+    await GameLogLocationCatalogTests.KingaQuantumTarget();
+    await GameLogLocationCatalogTests.SupplementAliases();
+    await GameLogLocationCatalogTests.StationAliasesWithCompatibilityNames();
+    Console.WriteLine("PASS location catalog display names");
     return 0;
 }
 
@@ -1175,6 +1437,78 @@ if (args is ["--local-self-source-only"])
     return 0;
 }
 
+if (args is ["--production-core-only"])
+{
+    ScmOAuthProductionCoreTests.Verify();
+    Console.WriteLine("PASS Production SCM options always use Core chat; the retired TEST variables change nothing");
+    return 0;
+}
+
+if (args is ["--others-chat-bubbles-only"])
+{
+    await AccountSessionRestoreTests.OthersChatBubblesTests.Run();
+    Console.WriteLine("PASS Others' chat bubbles: refs resolve in the Host, five-minute answers per account, failures never kept");
+    return 0;
+}
+
+if (args is ["--friend-identity-cache-only"])
+{
+    await FriendIdentityCacheTests.Run();
+    Console.WriteLine("PASS Friends identity cache: one Hong Kong read per friend in two minutes, emptied with the owner");
+    return 0;
+}
+
+if (args is ["--room-lobby-only"])
+{
+    await RoomLobbyTests.Verify();
+    return 0;
+}
+
+if (args is ["--core-room-reminders-only"])
+{
+    await CoreSpaceReminderTests.Run();
+    Console.WriteLine("PASS Core room invitations and join requests reach the room sound and reminder card");
+    return 0;
+}
+if (args is ["--core-friend-chat-only"])
+{
+    await CoreFriendChatTests.Verify();
+    Console.WriteLine("PASS Core chat: a Relay friend row opens the same Core peer and keeps its profile avatar");
+    return 0;
+}
+if (args is ["--unified-direct-only"])
+{
+    await UnifiedDirectTests.Verify();
+    Console.WriteLine("PASS local unified Direct chat through StarBridge Java (HTTP fixture)");
+    return 0;
+}
+if (args is ["--unified-direct-real-only"])
+{
+    var fixture = Environment.GetEnvironmentVariable("STARBRIDGE_SCM_UNIFIED_DIRECT_SMOKE_FIXTURE");
+    if (string.IsNullOrWhiteSpace(fixture)) { Console.Error.WriteLine("Missing private synthetic TEST fixture."); return 1; }
+    try
+    {
+        await UnifiedDirectRealTests.Verify(fixture);
+        Console.WriteLine("PASS native unified Direct REST, Web roundtrip, Java WS hint and offline cursor; zero Relay attempts");
+        return 0;
+    }
+    catch (UnifiedDirectRealTests.AcceptanceException error) { Console.Error.WriteLine(error.Message); return 1; }
+    catch (Exception error) { Console.Error.WriteLine($"Native unified Direct acceptance failed ({error.GetType().Name})."); return 1; }
+}
+if (args is ["--core-spaces-only"])
+{
+    await CoreSpacesTests.Verify();
+    Console.WriteLine("PASS local Core GROUP and PARTY chat, lifecycle and no Relay fallback");
+    return 0;
+}
+if (args is ["--core-spaces-real-only"])
+{
+    var fixture = Environment.GetEnvironmentVariable("STARBRIDGE_SCM_CORE_SPACES_SMOKE_FIXTURE");
+    if (string.IsNullOrWhiteSpace(fixture)) { Console.Error.WriteLine("Missing private synthetic TEST fixture."); return 1; }
+    await CoreSpacesTests.VerifyReal(fixture);
+    Console.WriteLine("PASS native GROUP and PARTY via real Core OAuth; zero Relay attempts");
+    return 0;
+}
 if (args is ["--direct-overlay-only"])
 {
     await DirectMessageOverlayTests.Run();
@@ -1297,6 +1631,7 @@ if (args is ["--menu-preferences-only"])
     await MenuStartupTests.Verify();
     await MenuRecoveryTests.Verify();
     await MenuBrowserResumeTests.Verify();
+    await MenuExternalBrowserTests.Verify();
     await MenuScreenshotDirectoryTests.Verify();
     return 0;
 }
@@ -1606,20 +1941,58 @@ if (args is ["--privacy-wire-only"])
     Console.WriteLine("PASS privacy Bridge wire preserves required nullable fields");
     return 0;
 }
+if (args is ["--event-widening-probe-only"])
+{
+    var checks = new (string Name, Func<Task> Run)[] {
+        ("EventWideningProbeTests.Run", EventWideningProbeTests.Run),
+        ("EventSharingBasisTests.H1", EventSharingBasisTests.H1),
+        ("EventSharingBasisTests.H2", EventSharingBasisTests.H2),
+        ("EventSharingBasisTests.H3", EventSharingBasisTests.H3),
+        ("EventSharingBasisTests.H4", EventSharingBasisTests.H4),
+        ("EventSharingBasisTests.H5", EventSharingBasisTests.H5),
+        ("EventSharingBasisTests.H6", EventSharingBasisTests.H6),
+        ("EventSharingBasisTests.H7", EventSharingBasisTests.H7),
+        ("SharingDefaultsTests.Run", SharingDefaultsTests.Run),
+        ("EventSharingRuntimeTests.AutomaticCommunityEventSaveRechecksPublication", EventSharingRuntimeTests.AutomaticCommunityEventSaveRechecksPublication),
+        ("EventSharingRuntimeTests.CloseSettingsWhenStopFails", EventSharingRuntimeTests.CloseSettingsWhenStopFails),
+        ("EventSharingRuntimeTests.MixedSettingsNarrowWhenStopFails", EventSharingRuntimeTests.MixedSettingsNarrowWhenStopFails)
+    };
+    foreach (var check in checks) {
+        Console.WriteLine("RUN " + check.Name);
+        await check.Run();
+        Console.WriteLine("PASS " + check.Name);
+    }
+    Console.WriteLine($"SUMMARY event-widening-probe passed={checks.Length} failed=0 (groups)");
+    return 0;
+}
 if (args is ["--event-preferences-only"])
 {
-    await SharedActivityEventSourceTests.Run();
-    await EventSharingRuntimeTests.Run();
-    await SharedActivityReceiverTests.Run();
-    await GameLogJournalSourceTests.WarmupThenRealEvents();
-    await GameLogJournalSourceTests.InvalidIdentityAndAccountDoNotCommit();
-    await EventSharingTransportTests.Run();
-    await SharedEventPreferencesStoreTests.Run();
-    await LocalPrivacyTests.Storage();
-    await LocalPrivacyTests.FailClosed();
-    await LocalPrivacyTests.Contract();
-    Console.WriteLine("PASS event preferences and existing local privacy storage/contract");
-    return 0;
+    var checks = new (string Name, Func<Task> Run)[] {
+        ("SharedActivityEventSourceTests.Run", SharedActivityEventSourceTests.Run),
+        ("EventSharingRuntimeTests.Run", EventSharingRuntimeTests.Run),
+        ("SharedActivityReceiverTests.Run", SharedActivityReceiverTests.Run),
+        ("GameLogJournalSourceTests.WarmupThenRealEvents", GameLogJournalSourceTests.WarmupThenRealEvents),
+        ("GameLogJournalSourceTests.InvalidIdentityAndAccountDoNotCommit", GameLogJournalSourceTests.InvalidIdentityAndAccountDoNotCommit),
+        ("EventSharingTransportTests.Run", EventSharingTransportTests.Run),
+        ("SharedEventPreferencesStoreTests.Run", SharedEventPreferencesStoreTests.Run),
+        ("LocalPrivacyTests.Storage", LocalPrivacyTests.Storage),
+        ("LocalPrivacyTests.FailClosed", LocalPrivacyTests.FailClosed),
+        ("LocalPrivacyTests.Contract", LocalPrivacyTests.Contract)
+    };
+    var failed = 0;
+    foreach (var check in checks) {
+        Console.WriteLine("RUN " + check.Name);
+        try {
+            await check.Run();
+            Console.WriteLine("PASS " + check.Name);
+        }
+        catch (Exception error) {
+            failed++;
+            Console.WriteLine("FAIL " + check.Name + ": " + error);
+        }
+    }
+    Console.WriteLine($"SUMMARY event-preferences passed={checks.Length - failed} failed={failed} (groups)");
+    return failed == 0 ? 0 : 1;
 }
 if (args is ["--isolated-storage-helper", var storageHelper, var storageFixture])
 {
@@ -1659,14 +2032,30 @@ if (args is ["--gameplay-history-only"])
 }
 if (args is ["--storage-migration-only"])
 {
-    await StorageMigrationDestinationTests.ValidateWithoutMutation();
-    await StorageMigrationDestinationTests.VerifiedCopyPreservesSource();
-    await StorageMigrationTransactionTests.Verify();
-    await StorageMigrationCompletedRecoveryTests.Verify();
-    await StorageMigrationSelectionTests.Verify();
-    await StorageMigrationProtocolTests.Verify();
-    Console.WriteLine("PASS storage destination, verified copy, handoff protocol, locator switch and interrupted migration recovery");
-    return 0;
+    var storageGroups = new (string Name, Func<Task> Run)[] {
+        ("Storage top-down ancestors", StorageStartupPreflightTests.AncestorsAreTopDown),
+        ("Storage abandon during blocked publish", StorageStartupPreflightTests.AbandonDuringBlockedPublish),
+        ("Storage attribute timeout", StorageStartupPreflightTests.AttributeTimeout),
+        ("Storage write probe timeout", StorageStartupPreflightTests.WriteProbeTimeout),
+        ("Storage recovery locator timeout", StorageStartupPreflightTests.RecoveryLocatorTimeout),
+        ("Storage recovery journal timeout", StorageStartupPreflightTests.RecoveryJournalTimeout),
+        ("Storage successful startup", StorageStartupPreflightTests.SuccessfulStartup),
+        ("HostDataRoot pending", HostDataRootPendingTests.Verify),
+        ("Storage destination", StorageMigrationDestinationTests.ValidateWithoutMutation),
+        ("Storage verified copy", StorageMigrationDestinationTests.VerifiedCopyPreservesSource),
+        ("Storage transaction", StorageMigrationTransactionTests.Verify),
+        ("Storage completed recovery", StorageMigrationCompletedRecoveryTests.Verify),
+        ("Storage selection", StorageMigrationSelectionTests.Verify),
+        ("Storage protocol", StorageMigrationProtocolTests.Verify),
+    };
+    var failed = 0;
+    foreach (var group in storageGroups)
+    {
+        try { await group.Run(); Console.WriteLine("PASS " + group.Name); }
+        catch (Exception error) { failed++; Console.Error.WriteLine("FAIL " + group.Name + ": " + error); }
+    }
+    Console.WriteLine($"Storage regression groups: {storageGroups.Length - failed} passed, {failed} failed");
+    return failed == 0 ? 0 : 1;
 }
 
 if (args is ["--isolated-update-helper", var helperPath, var fixturePath])
@@ -1683,10 +2072,16 @@ if (args is ["--update-hero-only"])
 }
 if (args is ["--flutter-updates-only"])
 {
+    await InstalledUpdateTransactionTests.VerifyOriginalVersionReinstall();
+    await InstalledUpdateTransactionTests.VerifyReinstallRecoveryGuards();
     await InstalledUpdateTransactionTests.Verify();
     await FlutterInstallerUpdateTests.Verify();
     await FlutterUpdateMirrorTests.Verify();
+    await FlutterInstallerManifestV3Tests.Verify();
+    await AutoUpdateBackgroundTests.Verify();
     await FlutterInstallerDownloadTests.Verify();
+    await FlutterInstallerDownloadTests.VerifyPreparationDiagnostics();
+    await UpdatePrepareCancellationTests.Verify();
     await FlutterUpdateTests.Verify();
     await FlutterUpdateTransactionTests.Verify();
     await FlutterUpdateBridgeTests.Verify();
@@ -1903,6 +2298,7 @@ if (args is ["--player-activity-transition-reliability-only"])
     await PlayerActivityTransitionReliabilityTests.Run();
     await PlayerActivityPolicyTests.Run();
     await PlayerActivityGroupTests.Run();
+    await PlayerActivityOfficialFleetTests.Run();
     Console.WriteLine("PASS Player activity transitions and audience policy gates");
     return 0;
 }
@@ -1968,44 +2364,90 @@ if (args.Length == 2 && args[0] == "--java-personal-profile-wire")
 {
     return await JavaPersonalProfileWireCheck.RunAsync(args[1]);
 }
-
 if (args.Length == 1 && args[0] == "--hangar-sandbox-probe")
 {
     await HangarSandboxTests.LiveProbe();
     return 0;
 }
-
 if (args.Length == 1 && args[0] == "--hangar-locked-scan")
 {
     await HangarLockedScanTests.Verify();
     return 0;
 }
-
 if (args.Length == 1 && args[0] == "--hangar-ship-presentation")
 {
     await HangarShipNameTests.Verify();
     await HangarShipNameTests.FullRsiTitles();
     return 0;
 }
-
 if (args.Length == 2 && args[0] == "--hangar-reader-probe")
 {
     return await HangarIdentityGuardTests.RunNativeProbe(args[1]);
 }
-
 if (args.Length == 2 && args[0] is "--hangar-interaction-probe" or "--hangar-interaction-window")
 {
     return await HangarInteractionProbe.RunAsync(args[1], args[0] == "--hangar-interaction-window");
 }
-
 if (args.Length == 2 && args[0] == "--hangar-catalog-bundle")
 {
     HangarCatalogTests.Bundle(args[1]);
     return 0;
 }
-
+if (args is ["--idle-wakeups-only"]) args = ["--filter", "Idle wakeups:"];
 var tests = new (string Name, Func<Task> Test)[]
 {
+    ("CX0742 relogin owner recovery", ReloginOwnerTests.Run),
+    ("CX-074 H8 Event pruned last grant closes publication and blocks defaults", LocalPrivacyPublicationGuardTests.EventPrunedLastGrantClosesPublication),
+    ("CONSENT-STATE #26 events basis H1 split writes", EventSharingBasisTests.H1),
+    ("CONSENT-STATE #28 events basis H2 legacy downgrade", EventSharingBasisTests.H2),
+    ("CONSENT-STATE #28 events basis H3 no other downgrade", EventSharingBasisTests.H3),
+    ("CONSENT-STATE #28 events basis H4 widening never downgrades", EventSharingBasisTests.H4),
+    ("CONSENT-STATE #28 events basis H5 authoritative reduction downgrades", EventSharingBasisTests.H5),
+    ("CONSENT-STATE #28 events basis H6 defaults carry zero basis", EventSharingBasisTests.H6),
+    ("CONSENT-STATE #28 events basis H7 uncertain snapshot never downgrades", EventSharingBasisTests.H7),
+    ("Idle wakeups: historical log does not reopen", IdleWakeupTests.HistoricalLogDoesNotReopen),
+    ("Idle wakeups: pending files do not reparse", IdleWakeupTests.PendingFilesDoNotReparse),
+    ("Idle wakeups: privacy round reads one snapshot", IdleWakeupTests.PrivacyRoundReadsOneSnapshot),
+    ("Idle wakeups: unpinned hangar has no timer", IdleHostDemandTests.HangarUnpinnedHasNoTimer),
+    ("Idle wakeups: empty wallpaper queue has no timer", IdleHostDemandTests.EmptyWallpaperQueueHasNoTimer),
+    ("Idle wakeups: heartbeat deadline and subscription wake", IdleHeartbeatTests.DeadlineAndSubscriptionWake),
+    ("Idle wakeups: heartbeat acknowledgement timeout unchanged", IdleHeartbeatTests.AcknowledgementTimeoutUnchanged),
+    ("Idle wakeups: pending module batch does not poll", IdleModuleBatchTests.PendingBatchDoesNotPoll),
+    ("Idle wakeups: rejected module retries are bounded", IdleModuleBatchTests.RepeatedDenialIsBounded),
+    ("Idle wakeups: invalid module retries are bounded", IdleModuleBatchTests.RepeatedInvalidDataIsBounded),
+    ("Global quiet: Peek leaves the delivery summary unchanged", GlobalQuietDeliveryTests.PeekDoesNotCount),
+    ("Global quiet: desktop fallback suppresses unguarded cards", GlobalQuietDeliveryTests.DesktopFallback),
+    ("Global quiet: startup hint does not replay", GlobalQuietDeliveryTests.StartupHintDoesNotReplay),
+    ("Global quiet: continuous play pauses across boundaries", GlobalQuietDeliveryTests.ContinuousPlayPause),
+    ("Global quiet: automatic audio is silent while preview plays", GlobalQuietDeliveryTests.AudioAndPreview),
+    ("Global quiet: friend and trade reminders are consumed once", GlobalQuietDeliveryTests.FriendAndTradeDoNotReplay),
+    ("Global quiet: direct and room delivery are consumed and the unread badge is restored", GlobalQuietDeliveryTests.DirectRoomAndUnread),
+    ("Global quiet: rally exception preserves banner and hotkeys", GlobalQuietDeliveryTests.RallyException),
+    ("Global quiet: stale rally never enters the new session summary", GlobalQuietDeliveryTests.StaleRallyDoesNotEnterNewSessionSummary),
+    ("Global quiet: deferred audio does not replay after quiet", GlobalQuietDeliveryTests.DeferredAudioDoesNotReplayAfterQuiet),
+    ("Global quiet: queued overlay chat does not replay after quiet", GlobalQuietDeliveryTests.QueuedOverlayChatDoesNotReplayAfterQuiet),
+    ("Global quiet: continuous play excludes no quiet time before game start", GlobalQuietDeliveryTests.ContinuousPlayDoesNotExcludeQuietBeforeGameStart),
+    ("Global quiet: business cards are held at source", GlobalQuietDeliveryTests.BusinessCards),
+    ("Global quiet: presence keeps its baseline through suppression", GlobalQuietDeliveryTests.PresenceKeepsItsBaseline),
+    ("Global quiet: achievement receipts are consumed and counted once", GlobalQuietDeliveryTests.AchievementReceiptsAreConsumed),
+    ("Global quiet: shared activity consumes suppressed entries", GlobalQuietDeliveryTests.SharedActivityDoesNotReplay),
+    ("Global quiet: evaluate schedules and boundaries", GlobalQuietTests.Evaluate),
+    ("Global quiet: validate and save operations", GlobalQuietTests.Operations),
+    ("Global quiet: persist and reload device state", GlobalQuietTests.Store),
+    ("Global quiet: refresh on timer and wall-clock reads", GlobalQuietTests.Runtime),
+    ("Global quiet: admit every notification kind", GlobalQuietTests.Admission),
+    ("Global quiet: P3 deliver the held summary and consume its activation", GlobalQuietTests.Summary),
+    ("Global quiet: dispatch device bridge requests and events", GlobalQuietTests.Bridge),
+    ("Global quiet: P1-1 skip overlapping occurrences", GlobalQuietTests.OverlappingOccurrences),
+    ("Global quiet: P1-2 isolate account summaries", GlobalQuietTests.AccountSummaryIsolation),
+    ("Global quiet: P2-1 close a period across a sleep gap", GlobalQuietTests.SleepAcrossScheduleGap),
+    ("Global quiet: P2-3 retain a queued summary across fullscreen", GlobalQuietTests.QueuedSummarySurvivesFullscreen),
+    ("Global quiet: P2-5 stop callbacks during disposal", GlobalQuietTests.DisposeDuringChanged),
+    ("Global quiet: P3 admit directly after a wall-clock jump", GlobalQuietTests.AdmitRefreshesWallClock),
+    ("Global quiet: P3 advertise DND in NativeHost", GlobalQuietTests.NativeHostCapabilities),
+    ("Global quiet: switched summaries never call Show", GlobalQuietTests.SummarySwitchBeforeShow),
+    ("Global quiet: current summary shows once", GlobalQuietTests.CurrentSummaryShowsOnce),
+    ("Global quiet: account switch clears the visible summary", GlobalQuietTests.VisibleSummaryClearedOnAccountSwitch),
     ("Present malformed restricted sample fails JSON parsing", RestrictedSamplesTests.MalformedSampleFails),
     ("TOKEN-BACKOFF 404AndConcurrency", AccountSessionRestoreTests.Backoff404AndConcurrency),
     ("TOKEN-BACKOFF DoublingAndCap", AccountSessionRestoreTests.BackoffDoublingAndCap),
@@ -2026,6 +2468,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("CX-POLL-NAV-F2 equivalent TTL refresh survives G1 self relay and activity stages", OfficialFleetNavigationTests.EquivalentRefreshAtLaterStages),
     ("CX-POLL-NAV-F2 revoked 401 cannot refresh or retry later requests", OfficialFleetNavigationTests.RevokedAuthenticationDoesNotRefresh),
     ("CX-POLL-NAV-F1 cached source cannot restore announcement or overlay membership", OfficialFleetNavigationTests.ObservationOrder),
+    ("0.7.4 main fleet activity source: whole-fleet reads only, viewer excluded, opaque keys", OfficialFleetNavigationTests.MainFleetActivitySource),
     ("CX-POLL-NAV-F1 bootstrap response keeps its actual session version", OfficialFleetNavigationTests.BootstrapSessionRotation),
     ("CX-POLL-NAV-F1 equivalent TTL refresh preserves in-flight public page", OfficialFleetNavigationTests.EquivalentRefresh),
     ("CX-POLL-NAV-F1 failed old read only clears its own navigation entry", OfficialFleetNavigationTests.FailureOwnsOnlyItsEntry),
@@ -2034,7 +2477,10 @@ var tests = new (string Name, Func<Task> Test)[]
     ("CX-POLL-NAV-F1 activity waits refresh G1 and preserve replacement owner", OfficialFleetNavigationTests.ActivityWaitRefreshAndOwner),
     ("CX-POLL-MEMBER-NAV one-hour navigation read budget", OfficialFleetNavigationTests.Hour),
     ("CX-POLL-MEMBER-NAV account generation session fleet retirement boundaries", OfficialFleetNavigationTests.Boundaries),
-    ("CX-POLL-MEMBER-NAV page and G1 failures invalidate navigation", OfficialFleetNavigationTests.Failures),
+    ("CX-POLL-MEMBER-NAV only authority failures invalidate navigation", OfficialFleetNavigationTests.Failures),
+    ("CX-POLL-MEMBER-NAV equivalent refresh cannot shield an explicit revocation", OfficialFleetNavigationTests.EquivalentRefreshCannotShieldRevocation),
+    ("Fleet runtime waits keep a concurrent member read on transient failure", OfficialFleetNavigationTests.TransientWaitKeepsMemberRead),
+    ("Fleet visitor targets follow navigation revocation", OfficialFleetNavigationTests.ProfileTargetFollowsNavigation),
     ("CX-POLL-MEMBER-NAV TTL expiry and refresh boundaries", OfficialFleetNavigationTests.Lifetime),
     ("CX-POLL-MEMBER-NAV runtime one-hour independent authorization", OfficialFleetNavigationTests.RuntimeHour),
     ("CX-POLL-MEMBER-NAV notification overlay and concurrent invalidation", OfficialFleetNavigationTests.NotificationsAndRaces),
@@ -2047,13 +2493,48 @@ var tests = new (string Name, Func<Task> Test)[]
     ("CX78 account diagnostic aggregation", HostIdleTests.Diagnostics),
     ("SCM inbox push acknowledgements and reconnect", NotificationInboxPushTests.Run),
     ("SCM messages merge into notification inbox with isolated leases", NotificationInboxScmMessagesTests.Run),
+    ("BUILD128 friend identity failure is row-local and release diagnostics are redacted", FriendsReadProbeTests.VerifyBuild128),
+    ("BUILD128 FIX3 all transient friend identities still recheck relationships", FriendsReadProbeTests.Build128Fix3AllIdentitiesTransient),
     ("Current projection diagnostics are bounded and private", AccountDispatchConcurrencyTests.CurrentDiagnostics),
     ("One failing bridge request answers alone and keeps the pipe session", PipeRequestGuardTests.Run),
     ("Trading hall trader references read a visitor page without exposing an identity", async () => { if (await MarketTraderProfileTests.Run() != 0) throw new InvalidOperationException("market trader profile failed"); }),
+    ("D566 market profile refs for hall trade patches", MarketTraderProfileTests.HallTradeReferences),
+    ("D566 hall blocked counterparty gets no profile ref", MarketTraderProfileTests.HallBlockedCounterpartyReference),
+    ("D566 market profile refs for trade chat conversations", MarketTraderProfileTests.ChatConversationReferences),
+    ("D566 activity profile refs for native fleet authors", OrganizationActivitiesBridgeTests.NativeActivityProfileReferencesAsync),
+    ("D566 activity profile refs are absent on the relay", OrganizationActivitiesBridgeTests.RelayActivityProfileReferencesAsync),
+    ("D566 activity read source native", OrganizationActivitiesBridgeTests.NativeActivityReadSourceAsync),
+    ("D566 activity read source relay", OrganizationActivitiesBridgeTests.RelayActivityReadSourceAsync),
+    ("D566 oversized activity read keeps pipe open", OrganizationActivitiesBridgeTests.OversizedActivityReadKeepsPipeOpenAsync),
+    ("D566 oversized activity write refresh keeps pipe open", OrganizationActivitiesBridgeTests.OversizedActivityWriteRefreshKeepsPipeOpenAsync),
     ("Marketplace write wire contracts and failure matrix", MarketplaceWriteTests.Run),
     ("Trade profile privacy, merge, permissions and authoritative read-back", TradeProfileTests.Run),
     ("Composed Native Host routes every marketplace request to the account owner", CompositeBridgeDispatcherTests.RoutesMarketplaceRequests),
     ("Profile writes reuse refreshable daily login without temporary grants", ProfileWriteSessionTests.Run),
+    ("Browser launch failure publishes ephemeral link and keeps callback waiting", AuthorizationScopeUpgradeTests.BrowserFallbackWaitsAndClears),
+    ("Browser fallback listener exceptions preserve login and sibling deliveries", AuthorizationScopeUpgradeTests.BrowserFallbackListenerExceptions),
+    ("Account preference network failure is retryable and preserves cache", AccountPreferenceActionTests.NetworkSaveFailureKeepsCacheAndCanRetry),
+    ("Loopback missing code keeps waiting", LoopbackCallbackListenerTests.MissingCodeBeforeCallback),
+    ("Loopback wrong-state code is rejected", LoopbackCallbackListenerTests.WrongStateCodeBeforeCallback),
+    ("Loopback HEAD keeps waiting", LoopbackCallbackListenerTests.HeadBeforeCallback),
+    ("Loopback missing state keeps waiting", LoopbackCallbackListenerTests.MissingStateBeforeCallback),
+    ("OAuth HTTP 400 maps to expired login", OAuthCallbackFailureTests.ExpiredLogin),
+    ("OAuth expired exception preserves HTTP status", OAuthCallbackFailureTests.ExpiredStatusCode),
+    ("OAuth incomplete callback timeout", OAuthCallbackFailureTests.IncompleteTimeout),
+    ("OAuth incomplete result maps to incomplete login", OAuthCallbackFailureTests.IncompleteLogin),
+    ("OAuth denied result maps to cancelled login", OAuthCallbackFailureTests.DeniedLogin),
+    ("OAuth empty callback timeout stays cancelled", OAuthCallbackFailureTests.EmptyTimeout),
+    ("OAuth caller cancellation stays cancelled", OAuthCallbackFailureTests.CallerCancellation),
+    ("Loopback callback ignores a closed empty connection", LoopbackCallbackListenerTests.ClosedEmptyConnection),
+    ("Loopback callback bounds a silent open connection", LoopbackCallbackListenerTests.SilentOpenConnection),
+    ("Loopback callback ignores favicon requests", LoopbackCallbackListenerTests.FaviconBeforeCallback),
+    ("Loopback callback ignores non-GET requests", LoopbackCallbackListenerTests.NonGetBeforeCallback),
+    ("Loopback callback ignores malformed requests", LoopbackCallbackListenerTests.MalformedBeforeCallback),
+    ("Loopback callback state mismatch keeps waiting", LoopbackCallbackListenerTests.StateMismatch),
+    ("Loopback callback cancellation while accepting", LoopbackCallbackListenerTests.CancelWhileAccepting),
+    ("Loopback callback cancellation while reading", LoopbackCallbackListenerTests.CancelWhileReading),
+    ("SCM scopes project after restore, refresh and login", AuthorizationScopeUpgradeTests.RestoreRefreshAndLogin),
+    ("Missing profile scope rejects layout write without HTTP", AuthorizationScopeUpgradeTests.PageWriteMissingScopeDoesNotSendHttp),
     ("Friends command paging preserves accepted ACK and bounded complete directory with one POST", AccountSessionRestoreTests.FriendsCommandPagingFrame),
     ("Friends command paging preserves small legacy shapes and bounds large legacy acknowledgements", AccountSessionRestoreTests.FriendsCommandPagingCompatibility),
     ("Friends command paging rejects nonboolean options before POST", AccountSessionRestoreTests.FriendsCommandPagingValidation),
@@ -2094,6 +2575,8 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Publication owners retain physical callback and timer retirement receipts", PublicationRetirementTests.Run),
     ("First-use identity discovery requires complete consistent bounded log scope", () => { LocalIdentityDiscoveryTests.Run(); return Task.CompletedTask; }),
     ("First-use source gates survive reopening and require real session evidence before profile confirmation", () => { LocalLogEvidenceOwnerTests.Run(); return Task.CompletedTask; }),
+    ("Local game status reports explicit identity confirmation", () => { LocalGameLogRuntimeTests.StatusIdentityConfirmation(); return Task.CompletedTask; }),
+    ("Local gameLog.read reports source identity confirmation", LocalGameStatusProtocolTests.IdentityConfirmation),
     ("First-use local game recognition shares one sampler without account authority or implicit collection", () => { LocalGameLogRuntimeTests.Run(); return Task.CompletedTask; }),
     ("First-use local device setup inspects real settings without applying or granting completion", LocalDeviceSetupReaderTests.Run),
     ("First-use device review requires explicit current choices without granting functional readiness", LocalDeviceSetupReviewTests.Run),
@@ -2129,6 +2612,29 @@ var tests = new (string Name, Func<Task> Test)[]
     ("An upgrading existing user meets no automatic setup and keeps account startup", FirstUseExistingUserUpgradeTests.Run),
     ("First-use cold recovery requires durable real retirement and actual process exit", FirstUseModeRecoveryTests.Run),
     ("Missing original mode is unknown and cannot restore account startup", FirstUseMissingModeTests.Run),
+    ("CX-ACCOUNT-PUBLIC-DEFAULT-ON: public admission is open in every startup state", FirstUsePublicDefaultOnTests.Run),
+    ("First-use unreadable authority lock Relay survives SCM cancellation and cold start", FirstUseUnreadableModeTests.AuthorityLockRelayWins),
+    ("First-use unreadable authority lock initial contention preserves disk", FirstUseUnreadableModeTests.AuthorityLockInitialContention),
+    ("First-use unreadable authority lock older cancellation preserves newer pending", FirstUseUnreadableModeTests.AuthorityLockNewPendingWins),
+    ("First-use unreadable authority lock rollback contention retains pending", FirstUseUnreadableModeTests.AuthorityLockRollbackContention),
+    ("First-use unreadable authority lock logout contention and normal logout", FirstUseUnreadableModeTests.AuthorityLockLogout),
+    ("First-use unreadable authority lock is released when the holder process is killed", FirstUseUnreadableModeTests.AuthorityLockHolderKilled),
+    ("First-use unreadable switch pending final write blocks both restores", FirstUseUnreadableModeTests.SwitchPendingFinalWrite),
+    ("First-use unreadable switch pending write failure preserves stores", FirstUseUnreadableModeTests.SwitchPendingWriteFailure),
+    ("First-use unreadable switch pending cancelled and failed login restores previous selection", FirstUseUnreadableModeTests.SwitchPendingCancellation),
+    ("First-use unreadable switch pending normal SCM and Relay restore", FirstUseUnreadableModeTests.SwitchPendingNormal),
+    ("First-use unreadable switch pending rollback failure stays signed out", FirstUseUnreadableModeTests.SwitchPendingRollbackFailure),
+    ("First-use unreadable clock preserves temporarily unavailable mode", FirstUseUnreadableModeTests.FutureClock),
+    ("First-use unreadable clock corrected during startup keeps signed-out start", FirstUseUnreadableModeTests.ClockCorrectedDuringStartup),
+    ("First-use unreadable clock startup rejects replacement with identical choice", FirstUseUnreadableModeTests.ClockStartupReplacement),
+    ("Signed-out heartbeat stops as soon as logout starts", SignedOutHeartbeatTests.LogoutStarts),
+    ("First-use unreadable manual login publishes while mode writer is busy", FirstUseUnreadableModeTests.ManualWriterBusy),
+    ("First-use unreadable manual login publishes after unexpected mode phase", FirstUseUnreadableModeTests.ManualUnexpectedPhase),
+    ("First-use unreadable SCM and Relay login contain notification failures", FirstUseUnreadableModeTests.ManualNotificationFailure),
+    ("First-use unreadable newer SCM login wins cold restore after Relay forget failure", FirstUseUnreadableModeTests.RelayForgetColdRestore),
+    ("First-use unreadable recovered history is consumed after fresh write", FirstUseUnreadableModeTests.RecoveredHistoryConsumed),
+    ("First-use unreadable quarantine re-reads valid state under writer locks", FirstUseUnreadableModeTests.QuarantineLockedReread),
+    ("First-use unreadable mode quarantines content failures and requires manual sign-in", FirstUseUnreadableModeTests.Run),
     ("The actual guide recovers only an explicitly chosen originally stopped local owner", FirstUseRecoveryGuideTests.Run),
         ("SCM public ship specifications preserve exact model identity", ShipSpecificationTests.Run),
         ("Polish SCM ship thumbnails preserve exact model identity", PolishShipThumbnailTests.Run),
@@ -2149,6 +2655,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("SCM achievement composed startup and native sink delivery", ScmAchievementCompositionTests.Run),
     ("Celebration queues private and rally audio until complete", CelebrationNotificationAudioTests.Run),
     ("Achievement new-grant delivery, deduplication and account expiry", () => { AchievementCelebrationTests.Run(); return Task.CompletedTask; }),
+    ("Own achievement durable presentation and confirmed reconciliation", OwnAchievementSeenTests.Run),
     ("Achievement sound bypasses DND but preserves explicit mute and verified gain", () => { AchievementCelebrationAudioTests.Run(); return Task.CompletedTask; }),
     ("Achievement composed route preserves account authority", CompositeBridgeDispatcherTests.RoutesAchievementRequests),
     ("Achievement confirmed cache survives refresh without locked-image flash", AchievementRuntimeTests.ConfirmedCacheNeverFlashesLocked),
@@ -2160,7 +2667,9 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Achievement account transition and read-only Bridge protocol", AchievementRuntimeTests.AccountChangeDuringReadAndProtocol),
     ("Achievement pending storage corruption and owner isolation", AchievementRuntimeTests.CorruptOutboxAndIsolation),
     ("Achievement short game entry survives exit and respects retry backoff", AchievementRuntimeTests.ShortEntryAndRetryBackoff),
+    ("Menu preferences keep versioned tool data and the 0.7.3 layout", MenuPreferencesTests.Verify),
     ("Browser resume has encrypted explicit consent and current account isolation", MenuBrowserResumeTests.Verify),
+    ("Default-browser window choice is device-local and invisible to 0.7.3", MenuExternalBrowserTests.Verify),
     ("Screenshot directory uses native selection, encrypted local persistence and current-generation CAS", MenuScreenshotDirectoryTests.Verify),
     ("Menu hotkey lease lifecycle", MenuHotkeyBridgeTests.Run),
     ("Game startup shortcut hint", GameStartupHintTests.Run),
@@ -2175,7 +2684,10 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Independent account reads retain mutation barriers and session isolation", AccountDispatchConcurrencyTests.Verify),
     ("Account timing separates queued roots without changing admission", AccountDispatchConcurrencyTests.ReadTiming),
     ("Help support history and public endpoints", HelpSupportTests.RunAll),
+    ("Old feedback group is absent from product text", OldFeedbackGroupTests.Verify),
+    ("Help support opens the public RSI citizen page", HelpSupportTests.OpenRsiCitizen),
     ("Mission and blueprint catalogue reads (27 synthetic cases)", ScmCatalogReaderTests.Run),
+    ("R3 anonymous public organization profile boundary", PublicOrganizationBridgeTests.Run),
     ("Public profile header reads the shared sample and visitor facts", ProfilePublicHeaderTests.Run),
     ("Legacy visitor profile with callsign matches the shared sample",
         () => ProfilePublicHeaderTests.LegacyVisitorFoundMatchesTheHongKongSample("visitor-legacy-found.json", "Old Pilot")),
@@ -2192,8 +2704,17 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Independent event transport confirms one write without fallback or replay", EventSharingTransportTests.Run),
     ("Live event source excludes history and discards withdrawn session events", SharedActivityEventSourceTests.Run),
     ("Independent event runtime sends new events and confirms withdrawal before recovery", EventSharingRuntimeTests.Run),
+    ("Automatic organization event save rechecks publication authority after feed withdrawal", EventSharingRuntimeTests.AutomaticCommunityEventSaveRechecksPublication),
     ("Event receiver baselines and revokes queued notifications", SharedActivityReceiverTests.Run),
+    ("Storage startup ancestors are top-down", StorageStartupPreflightTests.AncestorsAreTopDown),
+    ("Storage startup abandon during blocked publish", StorageStartupPreflightTests.AbandonDuringBlockedPublish),
+    ("Storage startup attribute timeout", StorageStartupPreflightTests.AttributeTimeout),
+    ("Storage startup write probe timeout", StorageStartupPreflightTests.WriteProbeTimeout),
+    ("Storage startup recovery locator timeout", StorageStartupPreflightTests.RecoveryLocatorTimeout),
+    ("Storage startup recovery journal timeout", StorageStartupPreflightTests.RecoveryJournalTimeout),
+    ("Storage startup successful preflight", StorageStartupPreflightTests.SuccessfulStartup),
     ("Storage migration destination preflight is non-mutating", StorageMigrationDestinationTests.ValidateWithoutMutation),
+    ("HostDataRoot applies installer pending path before stores open", HostDataRootPendingTests.Verify),
     ("Storage migration switches locator only after verified copy and recovers interruptions", StorageMigrationTransactionTests.Verify),
     ("Storage completed recovery is read-only while retiring writers hold shared activity", StorageMigrationCompletedRecoveryTests.Verify),
     ("Storage selection confirms exact source and destination once without mutating data", StorageMigrationSelectionTests.Verify),
@@ -2203,9 +2724,92 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Flutter startup receipt rejects incomplete or mismatched evidence", FlutterStartupReceiptTests.Verify),
     ("Flutter updates isolate package identity, signatures and staging", FlutterUpdateTests.Verify),
     ("Installed updates retain registry, uninstaller and recoverable startup", InstalledUpdateTransactionTests.Verify),
+    ("Installed updates archive committed transactions after reinstalling the original version", InstalledUpdateTransactionTests.VerifyOriginalVersionReinstall),
+    ("Installed updates retain unresolved or damaged recovery records", InstalledUpdateTransactionTests.VerifyReinstallRecoveryGuards),
+    ("Wallpaper packs verify, download and manage signed originals", WallpaperDownloadTests.Run),
+    ("Wallpaper manifest without a verified manifest omits result on the wire", WallpaperDownloadTests.NullResultIsOmittedOnTheWire),
+    ("Wallpaper manifest says when the build has no download sites", WallpaperDownloadTests.UnconfiguredSitesAreSaidOnTheWire),
+    ("Wallpaper settings list the configured download lines", WallpaperDownloadTests.SettingsListConfiguredLines),
+    ("Bridge null fields stay on the wire for local statistics, data location and presence", BridgeNullFieldWireTests.Verify),
+    ("Bridge null fields stay on the wire for community log rows", BridgeNullFieldWireTests.VerifyCommunities),
+    ("Profile unlocks response and 404 downgrade", AccountSessionRestoreTests.ProfileUnlocksResponseAndDowngrade),
+    ("Profile unlocks 401 preserves login with a rejecting refresh endpoint", AccountSessionRestoreTests.ProfileUnlocksUnauthorizedWithRejectedRefresh),
+    ("Profile unlocks 401 preserves login with an unavailable refresh endpoint", AccountSessionRestoreTests.ProfileUnlocksUnauthorizedWithUnavailableRefresh),
+    ("Profile unlocks refresh an expired session before reading", AccountSessionRestoreTests.ProfileUnlocksExpiredSessionRefreshesBeforeRead),
+    ("Appearance read projects equipped and default slots", AccountSessionRestoreTests.AppearanceBridgeTests.ReadProjectsSlotsAndDefault),
+    ("Appearance read classifies HTTP status and invalid replies", AccountSessionRestoreTests.AppearanceBridgeTests.ReadClassifiesStatusAndInvalidReplies),
+    ("Appearance equip projects success and publishes a changed event", AccountSessionRestoreTests.AppearanceBridgeTests.EquipProjectsAndPublishesChange),
+    ("Appearance equip classifies rejections and invalid replies", AccountSessionRestoreTests.AppearanceBridgeTests.EquipClassifiesRejectionsAndInvalidReplies),
+    ("Appearance equip rejects invalid input before HTTP", AccountSessionRestoreTests.AppearanceBridgeTests.InvalidEquipNeverSendsHttp),
+    ("Appearance dispatcher handshake and routing follow session scopes", AccountSessionRestoreTests.AppearanceBridgeTests.ScopedCapabilitiesAndDispatcherHandshake),
+    ("Appearance equip retry limit preserves the refreshed session", AccountSessionRestoreTests.AppearanceBridgeTests.EquipRetryLimitPreservesRefreshedSession),
+    ("Appearance equip second 401 preserves the account and refresh credential", AccountSessionRestoreTests.AppearanceBridgeTests.EquipSecondUnauthorizedKeepsAccount),
+    ("Appearance read discards a reply after the account generation retires", AccountSessionRestoreTests.AppearanceBridgeTests.ReadRejectsReplyAfterGenerationRetires),
+    ("Appearance read discards errors after the account generation retires", AccountSessionRestoreTests.AppearanceBridgeTests.ReadRejectsErrorsAfterGenerationRetires),
+    ("Appearance reads return reauthorization after a shared 401 refresh rejection", AccountSessionRestoreTests.AppearanceBridgeTests.ReadsReturnReauthorizationAfterSharedRefreshRejection),
+    ("Appearance queued equip follows dispatcher stale generation handling", AccountSessionRestoreTests.AppearanceBridgeTests.QueuedEquipUsesDispatcherStaleGeneration),
+    ("First-use Appearance handshake follows installation admission", FirstUseBusinessOwnerTests.FirstUseAppearanceCapabilitiesFollowInstallation),
+    ("Points Appearance catalog projects bundles and bubble motion", AccountSessionRestoreTests.AppearanceBridgeTests.PointsCatalogProjectsBundlesAndBubbleMotion),
+    ("Profile unlocks capability follows SCM session scope", AccountSessionRestoreTests.ProfileUnlocksCapabilityFollowsScmSession),
+    ("Points credits baseline, whitelist and balance update", PointsCreditNoticesTests.Ledger),
+    ("Points credit accounts and corrupt file recovery", PointsCreditNoticesTests.IsolationAndRecovery),
+    ("Points credit poll serialization and retention", PointsCreditNoticesTests.PollAndRetention),
+    ("Points credit notification inbox wire shape", PointsCreditNoticesTests.InboxShape),
+    ("Realtime points.changed triggers a points credit refresh", PointsCreditNoticesTests.Realtime),
+    ("Points summary classifies HTTP responses and projects the reply", AccountSessionRestoreTests.PointsBridgeTests.StatusAndProjection),
+    ("Points catalog, owned items, entries and SCM sync use the documented routes", AccountSessionRestoreTests.PointsBridgeTests.RoutesAndChanges),
+    ("Points owned projects both legacy entitlements and preserves ledger rows", AccountSessionRestoreTests.PointsBridgeTests.OwnedProjectsBothLegacyEntitlements),
+    ("Points owned omits legacy entitlements for an empty SCM snapshot", AccountSessionRestoreTests.PointsBridgeTests.OwnedOmitsMissingLegacyEntitlements),
+    ("Points owned canonicalizes individual legacy entitlements and ignores expired grants", AccountSessionRestoreTests.PointsBridgeTests.OwnedProjectsIndividualLegacyEntitlements),
+    ("Points owned ignores unrelated and remote legacy entitlements", AccountSessionRestoreTests.PointsBridgeTests.OwnedIgnoresUnrelatedAndRemoteLegacyEntitlements),
+    ("Points only projects legacy entitlements on successful owned reads", AccountSessionRestoreTests.PointsBridgeTests.LegacyEntitlementsAreOwnedOnly),
+    ("Points owned discards legacy entitlements after its account generation retires", AccountSessionRestoreTests.PointsBridgeTests.OwnedRetiredWhenGenerationChanges),
+    ("Points owned projection deduplicates active grants", () => { AccountSessionRestoreTests.PointsBridgeTests.OwnedProjectionDeduplicatesActiveGrants(); return Task.CompletedTask; }),
+    ("Points owned projection rechecks generation after reading grants", () => { AccountSessionRestoreTests.PointsBridgeTests.OwnedProjectionRejectsGenerationChangeAfterReadingGrants(); return Task.CompletedTask; }),
+    ("Points catalog projects optional test-period pricing", AccountSessionRestoreTests.PointsBridgeTests.CatalogProjectsOptionalTestPeriodPricing),
+    ("Points zero-point claim reply succeeds without a redemption ID", AccountSessionRestoreTests.PointsBridgeTests.ZeroPointClaimReplyWithoutRedemptionId),
+    ("Points redemption rejects a negative expected price before HTTP", AccountSessionRestoreTests.PointsBridgeTests.NegativeExpectedPriceIsRejectedBeforeHttp),
+    ("Points redemption validates fields and classifies rejections", AccountSessionRestoreTests.PointsBridgeTests.RedemptionValidationAndRejections),
+    ("Points redemption replays the same request once after authorization refresh", AccountSessionRestoreTests.PointsBridgeTests.RedemptionReplayedAfterRefreshingAuthorization),
+    ("Points redemption retry limit preserves the superseding session", AccountSessionRestoreTests.PointsBridgeTests.RedemptionRetryLimitKeepsSupersedingSession),
+    ("Points SCM sync replays the same empty POST once after authorization refresh", AccountSessionRestoreTests.PointsBridgeTests.ScmSyncReplayedAfterRefreshingAuthorization),
+    ("Points duplicate redemption returns the original successful redemption", AccountSessionRestoreTests.PointsBridgeTests.DuplicateRedemptionReturnsOriginalSuccess),
+    ("Points read forbidden does not refresh authorization", AccountSessionRestoreTests.PointsBridgeTests.ReadForbiddenDoesNotRefresh),
+    ("Points write forbidden does not refresh authorization", AccountSessionRestoreTests.PointsBridgeTests.WriteForbiddenDoesNotRefresh),
+    ("Points summary discards a reply after its account generation retires", AccountSessionRestoreTests.PointsBridgeTests.ReadRetiredWhenGenerationChanges),
+    ("Points capabilities are scoped and included in the host handshake", AccountSessionRestoreTests.PointsBridgeTests.ConditionalCapabilities),
+    ("First-use Points handshake follows installation and admits summary reads", FirstUseBusinessOwnerTests.FirstUsePointsCapabilitiesFollowInstallation),
+    ("First-use Points writes reach transport only while installed", FirstUseBusinessOwnerTests.FirstUsePointsWritesFollowInstallation),
+    ("Points ownership publishes only changed ledger snapshots and isolates subscribers", AccountSessionRestoreTests.PointsBridgeTests.OwnershipUsesLedgerSnapshot),
+    ("Points ownership preserves the last read on failure and clears on 404", AccountSessionRestoreTests.PointsBridgeTests.OwnershipReadFailuresAndNotLive),
+    ("Points ownership refreshes after paid and zero-point redemptions", AccountSessionRestoreTests.PointsBridgeTests.OwnershipRefreshesAfterRedemption),
+    ("Points ownership waits for a reader before any HTTP", AccountSessionRestoreTests.PointsBridgeTests.OwnershipWaitsForAReader),
+    ("Points ownership reads a ready session once asked and notifies", AccountSessionRestoreTests.PointsBridgeTests.OwnershipReadsWhenSessionIsReady),
+    ("First-use activation reads Points ownership once and notifies", FirstUseBusinessOwnerTests.InstallationReadsPointsOwnershipOnce),
+    ("First-use installation 401 keeps the current account.changed (TODO 119)", FirstUseBusinessOwnerTests.InstallationUnauthorizedKeepsAccountChanged),
+    ("Points ownership startup 401 during a same-generation refresh preserves authorization", AccountSessionRestoreTests.PointsBridgeTests.OwnershipStartupUnauthorizedDuringRefresh),
+    ("Points ownership reads once when read capability appears", AccountSessionRestoreTests.PointsBridgeTests.OwnershipReadsOnceWhenCapabilityAppears),
+    ("Points ownership automatic read leaves handshake, requests and account switch unblocked", AccountSessionRestoreTests.PointsBridgeTests.OwnershipAutoReadDoesNotBlockHandshakeRequestsOrSwitch),
+    ("Points ownership automatic read is cancelled by host disposal", AccountSessionRestoreTests.PointsBridgeTests.OwnershipAutoReadCancelsOnDispose),
+    ("Points ownership background reads discard out-of-order and retired replies", AccountSessionRestoreTests.PointsBridgeTests.OwnershipBackgroundRejectsOutOfOrderAndRetiredReplies),
+    ("Points ownership refresh outlives its redemption caller and stops with the host", AccountSessionRestoreTests.PointsBridgeTests.OwnershipRefreshOutlivesRedemptionCaller),
+    ("Points ownership clears when read scope is revoked until a fresh read succeeds", AccountSessionRestoreTests.PointsBridgeTests.OwnershipClearsWhenReadScopeIsRevoked),
+    ("Points ownership rejects a larger read sequence from a retired generation", AccountSessionRestoreTests.PointsBridgeTests.OwnershipRejectsHigherReadFromRetiredGeneration),
+    ("Points ownership late invalidation notification observes the new generation", AccountSessionRestoreTests.PointsBridgeTests.OwnershipLateInvalidationNotificationReadsNewSnapshot),
+    ("Points ownership preserves the latest read when replies finish out of order", AccountSessionRestoreTests.PointsBridgeTests.OwnershipPublishesLatestReadWhenRepliesFinishOutOfOrder),
+    ("Profile locked wallpaper saves preserve ordinary conflict mappings", LegacyPasswordLoginTests.ProfileUnlocksSaveErrors),
+    ("Profile favourite showcase limit maps to a stable save error", LegacyPasswordLoginTests.FavoriteShowcaseLimitSaveError),
+    ("Profile unlocks queue new packs and publish owner-generation events", WallpaperDownloadTests.ProfileUnlocksQueueAndEvent),
+    ("Profile unlocks first list leaves historical packs unqueued", WallpaperDownloadTests.ProfileUnlocksFirstListLeavesHistoryUnqueued),
+    ("Profile unlocks observation retries transient reads with bounded backoff", WallpaperDownloadTests.ProfileUnlocksObservationRetriesWithBackoff),
+    ("Profile unlocks save conflicts preserve response transport failures", LegacyPasswordLoginTests.ProfileUnlocksSaveConflictBodyReadFails),
     ("Flutter installer update checks preserve release identity and trust", FlutterInstallerUpdateTests.Verify),
     ("Flutter update mirrors preserve signed regional fallback and cleanup", FlutterUpdateMirrorTests.Verify),
+    ("Flutter installer manifest v3 signing, mirrors and decisions", FlutterInstallerManifestV3Tests.Verify),
+    ("Automatic updates check and prepare in the background", AutoUpdateBackgroundTests.Verify),
     ("Flutter installer downloads preserve integrity, cancellation and publisher gates", FlutterInstallerDownloadTests.Verify),
+    ("Flutter update preparation logs safe failure steps once per request", FlutterInstallerDownloadTests.VerifyPreparationDiagnostics),
+    ("Flutter update preparation is cancellable from the dialog; installation is not", UpdatePrepareCancellationTests.Verify),
     ("Flutter update transaction preserves rollback and recovers interrupted renames", FlutterUpdateTransactionTests.Verify),
     ("Flutter update checks enforce strict generation and read-only contracts", FlutterUpdateBridgeTests.Verify),
     ("Storage verified copy preserves source and rejects unsafe publication", StorageMigrationDestinationTests.VerifiedCopyPreservesSource),
@@ -2272,6 +2876,9 @@ var tests = new (string Name, Func<Task> Test)[]
     ("GameLog journal InvalidIdentityAndAccountDoNotCommit", GameLogJournalSourceTests.InvalidIdentityAndAccountDoNotCommit),
     ("GameLog journal PauseResetAndPartialLines", GameLogJournalSourceTests.PauseResetAndPartialLines),
     ("GameLog catalog synthetic and absent data", GameLogLocationCatalogTests.SyntheticAndAbsentCatalog),
+    ("GameLog catalog Kinga quantum target", GameLogLocationCatalogTests.KingaQuantumTarget),
+    ("GameLog catalog supplement aliases", GameLogLocationCatalogTests.SupplementAliases),
+    ("GameLog catalog Stanton relay names with legacy list", GameLogLocationCatalogTests.StationAliasesWithCompatibilityNames),
     ("GameLog journal ServerNavigationAndPrivateProjection", GameLogJournalSourceTests.ServerNavigationAndPrivateProjection),
     ("GameLog journal ClearAndAccountRace", GameLogJournalSourceTests.ClearAndAccountRace),
     ("GameLog journal RecoveryAndBoundedQueue", GameLogJournalSourceTests.RecoveryAndBoundedQueue),
@@ -2298,6 +2905,49 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Local journal preserves identity dedup and bounded history", LocalEventJournalReaderTests.IdentityDedupAndBoundedLatestHistory),
     ("Local journal rejects untrusted and oversized data", LocalEventJournalReaderTests.LargeOrUntrustedDataDoesNotBecomeExportable),
     ("Local mission records storage, live, import and bridge", LocalMissionRecordsTests.Run),
+    ("Local detailed records replay corrupt UTF-8 and rotated logs through the live reader and archive scanner", LocalDetailedGameplayRecordsTests.RawReaderReplay),
+    ("Local detailed records preserve LF delivery for existing live consumers", LocalDetailedGameplayRecordsTests.LegacyLfDelivery),
+    ("Local detailed records keep the file fingerprint across a game quit", LocalDetailedGameplayRecordsTests.QuitKeepsFileFingerprint),
+    ("Local detailed records reject oversized and invalid archive evidence before any write", LocalDetailedGameplayRecordsTests.InvalidArchiveEvidence),
+    ("Local detailed records unassign former ships after a partial hangar scan", LocalDetailedGameplayRecordsTests.PartialHangarUnassign),
+    ("Local detailed records report archives held open by a writer", LocalDetailedGameplayRecordsTests.ArchiveWriteSharing),
+    ("Local detailed records defer ship labels while archive batches are running", LocalDetailedGameplayRecordsTests.ImportLabelBoundary),
+    ("Local detailed records retain pending legs after an unrelated channel exit", LocalDetailedGameplayRecordsTests.UnrelatedExit),
+    ("Local detailed records serialize ship bridge requests and fixture responses", LocalDetailedGameplayRecordsTests.SerializedBridgeFixture),
+    ("Local detailed records recheck hangar changes and preserve removed and cleared bindings", LocalDetailedGameplayRecordsTests.InventoryCommit),
+    ("Local detailed records isolate W1 saves and backfill from W2 faults and repair projections", LocalDetailedGameplayRecordsTests.FileIsolationAndRecovery),
+    ("Local detailed records keep driver dates without channels and persist canonical locations", LocalDetailedGameplayRecordsTests.NoChannelAndCanonicalPlaces),
+    ("Local detailed records retain labels after eviction and compact expired receipts", LocalDetailedGameplayRecordsTests.StableLabelsAndRetention),
+    ("Local detailed records batch backfills and reject late commits after stop switch or disable", LocalDetailedGameplayRecordsTests.LateCommitAndBatchBoundaries),
+    ("Local detailed records parse modern and legacy gameplay formats", LocalDetailedGameplayRecordsTests.Formats),
+    ("Local detailed records discard interrupted flight legs", LocalDetailedGameplayRecordsTests.InterruptedLegs),
+    ("Local detailed records deduplicate verified archive replays", LocalDetailedGameplayRecordsTests.ArchiveReplay),
+    ("Local detailed records match the shared flight bridge fixture", LocalDetailedGameplayRecordsTests.BridgeFixture),
+    ("Local detailed records and account isolation", LocalDetailedRecordsTests.Run),
+    ("Local detailed records inherit local onboarding opt-out after online installation", FirstUseBusinessOwnerTests.LocalDetailedRecordsLocalFinish),
+    ("Local detailed records inherit offline onboarding opt-in without notice", FirstUseBusinessOwnerTests.LocalDetailedRecordsOfflineFinish),
+    ("Local detailed records save online onboarding choice to the installed account", FirstUseBusinessOwnerTests.LocalDetailedRecordsOnlineFinish),
+    ("Local detailed records online opt-out survives a failed device completion", FirstUseBusinessOwnerTests.LocalDetailedRecordsAfterFailedCompletion),
+    ("Local detailed records online write failure leaves no completion and resumes onboarding", FirstUseBusinessOwnerTests.LocalDetailedRecordsWriteFailure),
+    ("Local detailed records online opt-out resolves an unconfirmed account choice", FirstUseBusinessOwnerTests.LocalDetailedRecordsRepairUnconfirmed),
+    ("Local detailed records online finish and later account inheritance without a records module", FirstUseBusinessOwnerTests.LocalDetailedRecordsFinishWithoutModule),
+    ("Local detailed records device choice write failure without a records module leaves no receipt", FirstUseBusinessOwnerTests.LocalDetailedRecordsDeviceWriteFailureWithoutModule),
+    ("Local detailed records online finish rejects a read-only account choice", FirstUseBusinessOwnerTests.LocalDetailedRecordsReadOnly),
+    ("Local detailed records online finish preserves an explicit settings opt-in", FirstUseBusinessOwnerTests.LocalDetailedRecordsPreserveExplicitOn),
+    ("Local detailed records accepted choice survives restart before activation", FirstUseLocalRecordsChoiceTests.AcceptedChoiceBeforeActivation),
+    ("Local detailed records online opt-out replaces inherited on", FirstUseBusinessOwnerTests.LocalDetailedRecordsReplaceInheritance),
+    ("Local detailed records online opt-out replaces inherited on after restart", FirstUseBusinessOwnerTests.LocalDetailedRecordsReplaceInheritanceAfterRestart),
+    ("Local detailed records returning startup preserves explicit on", FirstUseBusinessOwnerTests.LocalDetailedRecordsReturningStartupOn),
+    ("Local detailed records returning startup preserves explicit off", FirstUseBusinessOwnerTests.LocalDetailedRecordsReturningStartupOff),
+    ("Local detailed records returning online finish without a choice preserves inheritance", FirstUseBusinessOwnerTests.LocalDetailedRecordsReturningFinishWithoutChoice),
+    ("Local detailed records preserve existing choices and keep account edits separate", FirstUseLocalRecordsChoiceTests.AccountIsolation),
+    ("Local detailed records pause for corrupt or unknown device choices", FirstUseLocalRecordsChoiceTests.UnconfirmedDeviceChoice),
+    ("Local detailed records pause after losing the first device choice", FirstUseLocalRecordsChoiceTests.MissingFirstDeviceChoice),
+    ("Local detailed records persist the upgrade receipt after a write failure", FirstUseLocalRecordsChoiceTests.NoticeReceiptRecovery),
+    ("Local detailed records retain ship instances across assignment and replacement", LocalDetailedShipRecordsTests.Assignment),
+    ("Local detailed records persist opaque ship references by account", LocalDetailedShipRecordsTests.ShipStorage),
+    ("Contract collaboration records stay in log recognition outside the inbox", ContractCollaborationNoticeTests.VerifyAsync),
+    ("Contract outcome notices: completion time, record, failure and merge", ContractOutcomeNoticeTests.VerifyAsync),
     ("Contract history clear invalidates objective text", LocalContractHistoryTests.ClearInvalidatesObjectiveText),
     ("Contract history continuation clear invalidates objective text", LocalContractHistoryTests.ContinuationClearInvalidatesObjectiveText),
     ("Contract history missing contracts preserves unavailable legacy read", LocalContractHistoryTests.MissingContractsPreserveUnavailableLegacyRead),
@@ -2340,22 +2990,47 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Play reminder WPF file compatibility", ContinuousPlayReminderTests.WpfSettingsCompatibilityAndCorruption),
     ("Device audio preferences, integrity, gain and scoped preview", NotificationAudioTests.Run),
     ("Room audio observes authenticated fresh events without replay", RoomAudioTests.Run),
+    ("Core room invitations and join requests reach the room sound and reminder card", CoreSpaceReminderTests.Run),
     ("Trade Windows notifications use live pushes with privacy and account fencing", TradeNotificationTests.Run),
     ("Direct message notice source suppresses history, own sends and stale accounts", DirectMessageNotificationObserverTests.Run),
     ("Local notification settings persist and gate authenticated room reminders", NotificationSettingsTests.Run),
     ("0.7.3 card preferences keep a separate file and switch Windows cards on once", NotificationCardPreferencesTests.Run),
     ("0.7.3 activity cards: the third member onward within a minute shares one card", PlayerActivityGroupTests.Run),
+    ("0.7.4 main fleet activity cards: own key default on, 2-person groups, 5-minute grouped cap", PlayerActivityOfficialFleetTests.Run),
+    ("CX-074 fleet cards: subscription and fallback", OfficialFleetConnectedActivityTests.SubscriptionAndFallback),
+    ("CX-074 fleet cards: complete snapshots and cards", OfficialFleetConnectedActivityTests.CompleteSnapshotsAndCards),
+    ("CX-074 fleet cards: friend priority", OfficialFleetConnectedActivityTests.FriendsKeepPriority),
+    ("CX-074 fleet cards: friend offline before fleet drop", OfficialFleetConnectedActivityTests.FriendOfflineBeforeFleetDrop),
+    ("CX-074 fleet cards: fleet drop before friend offline", OfficialFleetConnectedActivityTests.FleetDropBeforeFriendOffline),
+    ("CX-074 fleet cards: failed lookup keeps budget", OfficialFleetConnectedActivityTests.FailedLookupKeepsBudget),
+    ("CX-074 fleet cards: bounded identity lookups", OfficialFleetConnectedActivityTests.BoundedIdentityLookups),
+    ("CX-074 fleet cards: identity revocation and expiry", OfficialFleetConnectedActivityTests.IdentityRevocationAndExpiry),
+    ("CX-074 fleet cards: in-flight authorization cannot undo revocation", OfficialFleetConnectedActivityTests.InFlightAuthorizationCannotUndoRevocation),
+    ("CX-074 fleet cards: forward UTC expiry survives rollback", OfficialFleetConnectedActivityTests.ForwardUtcExpirySurvivesRollback),
+    ("CX-074 fleet cards: account and generation fences", OfficialFleetConnectedActivityTests.AccountAndGenerationFences),
+    ("CX-074 fleet cards: real member page fallback and takeover", OfficialFleetReadTests.ConnectedActivityTakesOverRealMemberPage),
     ("0.7.3 overlay v2 storage: own folder from defaults, earlier files untouched", OverlayVisorSwitchTests.Run),
+    ("0.7.4 W5 visor appearance storage: 夜影 kept through a 0.7.3 save, earlier 夜影 switched once", OverlayVisorAppearanceStoreTests.Run),
     ("0.7.3 visor rollback: v2 documents stay 0.7.2.1-readable", OverlayVisorRollbackTests.Run),
     ("Desktop notification tickets enforce privacy, expiry and single delivery", DesktopNotificationTests.Run),
     ("Friend publication gates consent and retires uncertain sessions", FriendSharingPublicationTests.Verify),
     ("Friend sharing runtime binds real source lifecycle and remote policy", FriendSharingRuntimeTests.Run),
+    ("FriendSharing privacy withdraws immediately and restarts when visible", FriendSharingRuntimeTests.VerifyVisibilityStops),
+    ("FriendSharing privacy withdraws in the same tick when publish fails", FriendSharingRuntimeTests.VerifyExceptionalPublishWithdrawal),
+    ("FriendSharing privacy withdraws stopped sessions during relay grace", FriendSharingRuntimeTests.VerifyStopGrace),
+    ("FriendSharing privacy sends offline on explicit stop and after narrowing", FriendSharingRuntimeTests.VerifyExplicitVisibilityStops),
+    ("Sharing defaults save absent policies and preserve publication consent", SharingDefaultsTests.Run),
+    ("Community roster handle source preserves SCM spelling", CommunityWpfS2RosterOrderTests.VerifyScmRosterHandle),
+    ("Community roster handle source falls back to relay spelling", CommunityWpfS2RosterOrderTests.VerifyRelayOnlyHandle),
+    ("Community roster preserves the visible RSI handle casing", CommunityWpfS2RosterOrderTests.VerifyDisplayHandle),
+    ("Community roster handle casing uses pinned later pages without revealing hidden handles", CommunityWpfS2RosterOrderTests.VerifyLaterPageHandle),
     ("Game ID settings reuse guarded profile transport without unrelated writes", GameIdSettingsTests.Run),
     ("SCM Handle privacy uses Java consent and preserves account authority", LegacyPasswordLoginTests.ScmHandlePrivacy),
     ("Room pause without policy persists and retries failed storage", SharingReviewRegressionTests.M04k),
     ("Room pause restart and admission timeout retry", SharingReviewRegressionTests.M04j),
     ("Privacy visibility observations persist across every read boundary", SharingReviewRegressionTests.M04f),
     ("Privacy publication projects independent realtime axes without inventory writes", PrivacyPublicationTests.Projection),
+    ("Queued friend and organization writes recheck game evidence", PrivacyPublicationTests.QueuedGameEvidenceIsRechecked),
     ("Privacy publication requires explicit consent and retries withdrawal only", PrivacyPublicationTests.Lifecycle),
     ("Privacy publication serializes stop after in-flight writes", PrivacyPublicationTests.Ordering),
     ("Privacy publication validates S2 group ownership and policy acknowledgement", PrivacyPublicationTests.Wire),
@@ -2369,6 +3044,11 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Background social activity observes friends without a page", LegacyPasswordLoginTests.VerifyBackgroundPlayerActivity),
     ("Manual presence shares publication gate and preserves consent", ManualPresenceIntegrationTests.Verify),
     ("SCM realtime Host lifecycle and authority observation", ScmRealtimeLifecycleTests.Verify),
+    ("SCM hall realtime wire protocol and heartbeat", ScmHallRealtimeTests.Protocol),
+    ("SCM hall realtime ticket backoff and authorization refusal", ScmHallRealtimeTests.TicketFailures),
+    ("SCM hall realtime refusal retries slowly and names its reason", ScmHallRealtimeTests.RefusalBackoff),
+    ("SCM hall realtime projection privacy", ScmHallRealtimeTests.Projection),
+    ("SCM hall realtime station dispatch and disconnect", ScmHallRealtimeTests.HostInbox),
     ("Windows token vault lease and commit under concurrency", WindowsTokenVaultConcurrencyTests.Verify),
     ("Store commits under lease-free readers", StoreFileCommitTests.Verify),
     ("Realtime client retries after an unexpected attempt failure", RealtimeClientRecoveryTests.Verify),
@@ -2407,18 +3087,27 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Community disband preserves credential authority and single-attempt confirmation", CommunityDisbandClientTests.Verify),
     ("Official chat archive keeps identities out of durable display", OfficialFleetChatArchiveTests.RunIsolated),
     ("Community chat preserves scoped pages and bounded original details", CommunityChatClientTests.Verify),
+    ("Community chat polling renews only current scoped message references", CommunityChatClientTests.VerifyReadLeaseRenewal),
     ("Community announcements preserve scoped history and bounded original avatars", CommunityAnnouncementsClientTests.Verify),
     ("Community ships preserve private scoped instances and coherent pages", CommunityShipsClientTests.Verify),
     ("Official announcement native codec rejects uncorrelated outcomes", OfficialFleetAnnouncementManagementClientTests.RunAsync),
+    ("Official announcement days are advertised only with the native resource",
+        OrganizationActivitiesBridgeTests.AnnouncementDaysCapabilitiesAsync),
     ("Official fleet rally bridge keeps the counts-only projection", OfficialFleetRallyClientTests.RunAsync),
     ("Official fleet governance activation and account boundaries", OfficialFleetActivationClientTests.RunAsync),
     ("Official fleet projection negotiation preserves legacy Flutter shapes", OfficialFleetProjectionNegotiationTests.RunAsync),
     ("Official announcement durable recovery is protected bounded and non-replayed", OfficialFleetAnnouncementRecoveryTests.RunAsync),
     ("Community announcement writes bind intent and never replay uncertain operations", CommunityAnnouncementWriteClientTests.Verify),
     ("Community chat sending binds intent and reconciles lost replies without reposting", CommunityChatSendTests.Verify),
+    ("Chat mentions and replies resolve leases, drop silently and keep account IDs in the Host", ChatMentionsTests.Verify),
     ("Community profile preserves WPF fields and protects scoped editing intents", CommunityProfileClientTests.Verify),
     ("Community hangar sharing preserves scoped explicit choices and verifies saves", CommunityHangarSharingClientTests.Verify),
+    ("Community hangar sharing rejects a replaced membership before PUT", CommunityHangarSharingClientTests.VerifyMembershipChanged),
     ("Official own-sharing protects scoped inventory and one-shot grants", OfficialFleetHangarSharingClientTests.Run),
+    ("Hangar sharing defaults preserve choices and publish once", HangarSharingDefaultsAndInventoryTests.DefaultsPreserveChoicesAndPublishOnce),
+    ("Official hangar inventory uses published keys and a read-only cache", HangarSharingDefaultsAndInventoryTests.OfficialInventoryUsesPublishedKeysAndCachedObservation),
+    ("Hangar sharing defaults never replace another route's published list", HangarSharingDefaultsAndInventoryTests.DefaultsNeverReplaceAnotherRoutesPublishedList),
+    ("Official hangar sharing page keeps a null name for a missing ship", OfficialHangarBridgeWireTests.MissingShipKeepsNullName),
     ("Official public ships preserve typed source, identity deadlines and complete query semantics", OfficialFleetSharedShipsClientTests.Run),
     ("Official ships read failures clear presentation without claiming identity changes", OfficialFleetShipsReadFailureTests.Run),
     ("Hangar background publication retries only safe failures and cancels obsolete work", HangarAutoSyncTests.Verify),
@@ -2454,17 +3143,81 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Privacy publication recovery preserves consent and security boundaries", PrivacyPublicationRecoveryTests.Guards),
     ("CX-CONSENT-FIX organization saves preserve consent and durable pause", LocalPrivacyConsentSaveTests.OrganizationSave),
     ("CX-CONSENT-FIX global off transition revokes consent and preserves pause", LocalPrivacyConsentSaveTests.GlobalTransitions),
+            ("CONSENT-STATE #5: Guarded local privacy save accepts matching publication", LocalPrivacyPublicationGuardTests.MatchingPublicationSaves),
+            ("CONSENT-STATE #5: Guarded local privacy save rejects a late pause or withdrawal", LocalPrivacyPublicationGuardTests.PauseOrWithdrawalBeforeCommitRejects),
+            ("CONSENT-STATE #5: Guarded local privacy save rejects a different publication revision", LocalPrivacyPublicationGuardTests.DifferentPublicationRevisionRejects),
+            ("CONSENT-STATE #23: Manual local privacy save does not read publication", LocalPrivacyPublicationGuardTests.ManualSaveIgnoresPublication),
+            ("CONSENT-STATE #6: Invisible observation fences guarded file replacement retries", LocalPrivacyPublicationGuardTests.InvisibleObservationFencesReplacement),
+            ("CONSENT-STATE #6: realtime invisible observed after final recheck blocks the guarded default", LocalPrivacyPublicationGuardTests.RealtimeInvisibleAfterFinalRecheckRejects),
+            ("CONSENT-STATE #22: Privacy withdrawal while invisible cancels a queued D93 default", LocalPrivacyPublicationGuardTests.WithdrawWhileInvisibleDoesNotReleaseQueuedDefault),
+            ("CONSENT-STATE #26: Hangar expansion rechecks consent while closing still sends", LocalPrivacyPublicationGuardTests.HangarConsentAtSend),
+            ("CONSENT-STATE #26: Hangar image upload rechecks consent after preparation", LocalPrivacyPublicationGuardTests.HangarImageUploadChecksConsentAtSend),
+            ("CONSENT-STATE #28: Hangar explicit save rechecks the editor membership", LocalPrivacyPublicationGuardTests.HangarExplicitSaveChecksMembership),
+            ("CONSENT-STATE #28: Event explicit save rechecks the submitted membership", LocalPrivacyPublicationGuardTests.EventExplicitSaveChecksMembership),
+            ("CONSENT-STATE #35: Blocked automatic hangar save never sends or retries", LocalPrivacyPublicationGuardTests.AutoHangarSaveConsent),
+            ("CONSENT-STATE #36: Official hangar image save rechecks consent and allows clearing", LocalPrivacyPublicationGuardTests.OfficialImageSaveConsent),
+            ("CONSENT-STATE #43: Official hangar removes A before rejecting C", LocalPrivacyPublicationGuardTests.OfficialMixedSelectionConsent),
+            ("CONSENT-STATE #43: Official hangar removes A before rejecting images", LocalPrivacyPublicationGuardTests.OfficialMixedImagesConsent),
+            ("CONSENT-STATE #43: Official hangar mixed save reduces then publishes when allowed", LocalPrivacyPublicationGuardTests.OfficialMixedSelectionAllowed),
+            ("CONSENT-STATE #26: OfficialFleet mixed selection commits removal before send-time pause", LocalPrivacyPublicationGuardTests.OfficialMixedPauseBeforeSend),
+            ("CONSENT-STATE #26: OfficialFleet mixed images commit removal before send-time pause", LocalPrivacyPublicationGuardTests.OfficialMixedImagesPauseBeforeSend),
+            ("CONSENT-STATE #37: Official hangar expansion rechecks consent and allows closing", LocalPrivacyPublicationGuardTests.OfficialHangarSaveConsent),
+            ("CONSENT-STATE #38: Native hangar media upload rechecks consent and allows deletion", LocalPrivacyPublicationGuardTests.NativeMediaUploadConsent),
+            ("CONSENT-STATE #39: Positive event settings recheck consent and allow refusal", LocalPrivacyPublicationGuardTests.EventSettingsSaveConsent),
+            ("CONSENT-STATE #40: Friend field expansion rechecks consent and allows a subset", LocalPrivacyPublicationGuardTests.FriendSettingsSaveConsent),
+            ("CONSENT-STATE #34: Hangar image rechecks membership after admission", LocalPrivacyPublicationGuardTests.HangarImageChecksMembershipAfterAdmission),
+            ("CONSENT-STATE #26: Hangar closes A before rejecting B after withdrawal", LocalPrivacyPublicationGuardTests.HangarSplitAfterWithdrawal),
+            ("CONSENT-STATE #26: Hangar withdraws A despite expired retained C then shares only B", LocalPrivacyPublicationGuardTests.HangarSplitWithExpiredRetainedMembership),
+            ("CONSENT-STATE #26: Hangar withdrawal rebases membership conflict without expansion", LocalPrivacyPublicationGuardTests.HangarWithdrawalRebasesMembershipConflict),
+            ("CONSENT-STATE #26: Hangar mixed save preserves concurrent withdrawal", LocalPrivacyPublicationGuardTests.HangarMixedKeepsConcurrentWithdrawal),
+            ("CONSENT-STATE #26: Hangar mixed images preserve concurrent withdrawal", LocalPrivacyPublicationGuardTests.HangarMixedImagesKeepConcurrentWithdrawal),
+            ("CONSENT-STATE #26: Hangar mixed save preserves completed withdrawal", LocalPrivacyPublicationGuardTests.HangarMixedKeepsCompletedWithdrawal),
+            ("CONSENT-STATE #26: Hangar mixed images preserve completed withdrawal", LocalPrivacyPublicationGuardTests.HangarMixedImagesKeepCompletedWithdrawal),
+            ("CONSENT-STATE #26: Event room closes despite expired retained C including live mixed save", LocalPrivacyPublicationGuardTests.EventReductionWithExpiredRetainedMembership),
+            ("CONSENT-STATE #26: Event last active scope closes despite unrelated departed B", LocalPrivacyPublicationGuardTests.EventLastScopeClosesWithDepartedMembership),
+            ("CONSENT-STATE #26: Hangar closes A without uploading after withdrawal", LocalPrivacyPublicationGuardTests.HangarImagesAfterWithdrawal),
+            ("CONSENT-STATE #26: Paused hangar closes A before rejecting B", LocalPrivacyPublicationGuardTests.HangarSplitWhilePaused),
+            ("CONSENT-STATE #26: Realtime invisible hangar closes A before rejecting B", LocalPrivacyPublicationGuardTests.HangarSplitWhileInvisible),
+            ("CONSENT-STATE #28: Hangar PUT rechecks membership after admission", LocalPrivacyPublicationGuardTests.HangarPutChecksMembershipAfterAdmission),
+            ("CONSENT-STATE #39: Closing event settings persists when feed stop fails", EventSharingRuntimeTests.CloseSettingsWhenStopFails),
+    ("CONSENT-STATE #39: Mixed event save narrows when feed stop fails", EventSharingRuntimeTests.MixedSettingsNarrowWhenStopFails),
+    ("CONSENT-STATE #40: Friend settings narrow when live stop is cancelled", FriendSharingRuntimeTests.NarrowSettingsWhenStopIsCancelled),
+            ("CONSENT-STATE #39: Mixed event save removes fields before consent rejection", LocalPrivacyPublicationGuardTests.MixedEventSaveAfterWithdrawal),
+            ("CONSENT-STATE #40: Mixed friend save removes fields before consent rejection", LocalPrivacyPublicationGuardTests.MixedFriendSaveAfterWithdrawal),
+            ("CONSENT-STATE #40: Blocked friend default leaves no pending write or history", LocalPrivacyPublicationGuardTests.BlockedFriendDefaultLeavesNoPendingWrite),
+            ("CONSENT-STATE #37: Official hangar default fences an invisible observation", LocalPrivacyPublicationGuardTests.OfficialDefaultInvisibleAfterRecheck),
+            ("CONSENT-STATE #39: Event live send fences an invisible observation", LocalPrivacyPublicationGuardTests.EventLiveInvisibleAfterRecheck),
+            ("CONSENT-STATE #40: Friend live send fences an invisible observation", LocalPrivacyPublicationGuardTests.FriendLiveInvisibleAfterRecheck),
+            ("CONSENT-STATE #5: D93 reads the real host publication status", LocalPrivacyPublicationGuardTests.D93UsesHostPublicationStatus),
+            ("CONSENT-STATE #23: Invisible explicit organization privacy save publishes only after resume", LocalPrivacyPublicationGuardTests.InvisibleExplicitSavePublishesSavedChoiceOnResume),
+            ("CONSENT-STATE #29: Resuming privacy publication requires a fresh guard receipt", LocalPrivacyPublicationGuardTests.ResumingRequiresFreshPublicationReceipt),
     ("CX-CONSENT-FIX2 organization apply rejects concurrent pause", OrganizationApplyConcurrencyTests.ConcurrentPause),
     ("CX-CONSENT-FIX2 organization apply rejects concurrent withdrawal", OrganizationApplyConcurrencyTests.ConcurrentWithdrawal),
     ("CX-CONSENT-FIX2 organization apply without concurrent changes is unchanged", OrganizationApplyConcurrencyTests.NoConcurrentChange),
-    ("CX-CONSENT-B first official defaults consent and protection matrix", OfficialFirstDefaultConsentTests.Run),
+    ("CONSENT-STATE #1: OfficialFleet first defaults never grant consent or open rooms", OfficialFirstDefaultConsentTests.Run),
+    ("CONSENT-STATE #2: first consent creating the file opens the four room defaults", OfficialFleetRoomDefaultTests.FirstConsentCreatesRoomDefaults),
+    ("CONSENT-STATE #7: Event missing-row default rechecks local refusal after admission", LocalPrivacyPublicationGuardTests.EventDefaultRechecksLocalRefusalAfterAdmission),
+    ("CONSENT-STATE #3: OfficialFleet background default commit shares the observation gate", LocalPrivacyPublicationGuardTests.OfficialBackgroundCommitSharesObservationGate),
+    ("CONSENT-STATE #7: Event missing-row default rejects a newer local refusal", LocalPrivacyPublicationGuardTests.EventDefaultRejectsNewLocalRefusal),
+    ("CONSENT-STATE #8: Event missing-row default rechecks consent at send admission", LocalPrivacyPublicationGuardTests.EventDefaultRechecksConsentAtSend),
+    ("OfficialFleet unasked first default leaves rooms off", OfficialFleetRoomDefaultTests.FreshDefaults),
+    ("CONSENT-STATE #4: OfficialFleet first default preserves manual room settings", OfficialFleetRoomDefaultTests.PreservesManualSettings),
+    ("CONSENT-STATE #3: OfficialFleet background default waits for consent", OfficialFleetBackgroundDefaultTests.WaitsForFirstChoiceThenSavesWithoutPage),
+    ("CONSENT-STATE #3: OfficialFleet background default rechecks shared consent", LocalPrivacyPublicationGuardTests.OfficialBackgroundRechecksSharedConsent),
+    ("CONSENT-STATE #21: OfficialFleet background default uses the legacy saved file format", OfficialFleetBackgroundDefaultTests.BackgroundDefaultUsesLegacySavedFileFormat),
+    ("CONSENT-STATE #4: OfficialFleet background default preserves existing choices after a fleet change", OfficialFleetBackgroundDefaultTests.PreservesExistingChoice),
+    ("JOIN-SHARING FIX6: background fleet default requires sign-in and confirmed membership", OfficialFleetBackgroundDefaultTests.RequiresConfirmedMembership),
+    ("JOIN-SHARING FIX6: an in-flight background fleet default preserves the page save", OfficialFleetBackgroundDefaultTests.PageSaveWinsWhileBackgroundReads),
+    ("D563 never-asked sharing consent turns on once; refusal, pause and invisible stay", UnaskedSharingConsentTests.Run),
+    ("D564 friend online reminders default to community + friends when never saved", () => { UnaskedSharingConsentTests.FriendOnlineScopeDefault(); return Task.CompletedTask; }),
     ("CX-CONSENT-B2 organization apply requires first default intent", OfficialDefaultIntentTests.MissingIntent),
     ("CX-CONSENT-B2 explicit first default protects both publication lanes", OfficialDefaultIntentTests.ExplicitIntent),
-    ("CX-CONSENT-B3 first default rejects invisible observation during admission", FirstDefaultAdmissionObservationTests.InvisibleObservation),
-    ("CX-CONSENT-B3 first default rejects pause observation during admission", FirstDefaultAdmissionObservationTests.PauseObservation),
-    ("CX-CONSENT-B3 first default rechecks current visibility during admission", FirstDefaultAdmissionObservationTests.CurrentVisibility),
-    ("CX-CONSENT-B3 first default without observation is unchanged", FirstDefaultAdmissionObservationTests.NoObservation),
-    ("CX-CONSENT-B3 first default ignores observations for other owners or generations", FirstDefaultAdmissionObservationTests.UnrelatedObservation),
+    // CONSENT-STATE #1: grant observation coverage now uses the explicit D563 path.
+    ("CX-CONSENT-B3 D563 grant rejects invisible observation during admission", FirstDefaultAdmissionObservationTests.InvisibleObservation),
+    ("CX-CONSENT-B3 D563 grant rejects pause observation during admission", FirstDefaultAdmissionObservationTests.PauseObservation),
+    ("CX-CONSENT-B3 D563 grant rechecks current visibility during admission", FirstDefaultAdmissionObservationTests.CurrentVisibility),
+    ("CX-CONSENT-B3 D563 grant without observation is unchanged", FirstDefaultAdmissionObservationTests.NoObservation),
+    ("CX-CONSENT-B3 D563 grant ignores observations for other owners or generations", FirstDefaultAdmissionObservationTests.UnrelatedObservation),
     ("Local privacy isolates owners and persists independent WPF axes", LocalPrivacyTests.Storage),
     ("Local privacy preserves corrupt records and rejects invalid audiences", LocalPrivacyTests.FailClosed),
     ("Local privacy bridge rejects stale consent without publication", LocalPrivacyTests.Contract),
@@ -2486,7 +3239,18 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Optional WPF location display overrides preserve English and independent canonical locations", LocationDisplayCompatibilityTests.Run),
     ("Navigation targets use actual station names across the Host and Flutter bridge", NavigationStationDisplayTests.Run),
     ("Overlay scene choice bridge persistence and account isolation", OverlaySceneChoiceTests.BridgeAndPersistence),
+    ("Overlay runtime reader verifies viewer identity", OverlayFleetReaderTests.Run),
+    ("Overlay runtime reader deduplicates a same-page account", OverlayFleetReaderTests.RunDuplicateAccount),
+    ("Overlay runtime reader keeps roster after viewer identity timeout", OverlayFleetReaderTests.RunViewerTimeout),
+    ("Overlay automatic fleet page persists across restarts", OverlayFleetSourceTests.RecentFleetPageSurvivesRestart),
+    ("Overlay automatic without source presets", OverlayFleetSourceTests.AutomaticWithoutPresets),
+    ("Overlay automatic rechecks negative fleet membership", OverlayFleetSourceTests.AutomaticFleetMembershipRecheck),
+    ("Overlay automatic preset waits for a fleet lease", OverlayFleetSourceTests.AutomaticPresetWaitsForFleetLease),
+    ("Overlay failed automatic organization read ends loading", OverlayFleetSourceTests.AutomaticOrganizationFailureEndsLoading),
+    ("Overlay automatic source preset reports loading", OverlayFleetSourceTests.AutomaticPresetReportsLoading),
     ("Overlay local choice bypasses slow catalog", OverlaySceneChoiceTests.LocalChoiceBypassesSlowCatalog),
+    ("Overlay later page focus wins over a slow earlier focus", OverlaySceneChoiceTests.LaterFocusWinsOverSlowEarlierFocus),
+    ("Overlay page focus follows pipe arrival order", OverlaySceneChoiceTests.ArrivalOrderBeatsDispatchOrder),
     ("Overlay closed overlay keeps organization sources", OverlaySceneChoiceTests.ClosedOverlayKeepsOrganizationSources),
     ("Overlay F8C journal matches current session", GameLogJournalSourceTests.CurrentF8CMatchesJournal),
     ("Overlay scene choice store guards corruption and late writes", OverlaySceneChoiceTests.StoreGuards),
@@ -2495,6 +3259,8 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Transient room reads preserve only the original valid overlay lease", LegacyPasswordLoginTests.RoomOverlayTransientReadPipeline),
     ("Game log ship names and cross-format release share catalog identity", GameLogJournalSourceTests.ShipNamesAndRelease),
     ("Party rooms actual Host peer avatar pipeline", LegacyPasswordLoginTests.RoomAvatarPipeline),
+    ("D566 SCM inviter profile rejects expiry during decoration", LegacyPasswordLoginTests.ScmInviterProfileExpiredDuringDecoration),
+    ("D566 legacy inviter profile rejects removal during read", LegacyPasswordLoginTests.LegacyInviterProfileRemovedDuringRead),
     ("Party rooms overlay only accepts current authorized membership", RoomOverlaySessionTests.Membership),
     ("Party rooms overlay clears revoked stale and expired content", RoomOverlaySessionTests.Revocation),
     ("Party rooms overlay chat baselines history and bounds live messages", RoomOverlaySessionTests.Chat),
@@ -2517,6 +3283,9 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Interaction style persists; 0.7.3 moves a never-chosen standard to scan once", ApplicationInteractionPreferencesTests.Run),
     ("Friends read projection bounds data and hides private fields", FriendsReaderTests.Projection),
     ("SCM participant discovery and friend action preflight respect identity and privacy", LegacyPasswordLoginTests.ScmFriendDiscovery),
+    ("Friend search avatars (D590)", FriendSearchAvatarTests.Run),
+    ("Friends identity cache: one Hong Kong read per friend in two minutes, emptied with the owner", FriendIdentityCacheTests.Run),
+    ("Others' chat bubbles: refs resolve in the Host, five-minute answers per account, failures never kept", AccountSessionRestoreTests.OthersChatBubblesTests.Run),
     ("SCM session enrolls only itself without replaying uncertain registration", LegacyPasswordLoginTests.ScmParticipantEnrollment),
     ("SCM participant root read does not wait for background discovery", LegacyPasswordLoginTests.ScmParticipantRootReadDoesNotWaitForDiscovery),
     ("SCM participant root read still waits for verified local owner", LegacyPasswordLoginTests.ScmParticipantRootReadStillWaitsForOwner),
@@ -2527,6 +3296,32 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Friends commands reject stale targets and changed accounts before writing", FriendCommandTests.Guards),
     ("Friends commands never replay uncertain or concurrent writes", FriendCommandTests.FailureAndConcurrency),
     ("Direct messages enforce read-only paging and opaque targets", DirectMessageReadTests.Paging),
+    ("Local TEST directs inbox, listing cards, history and read receipts through StarBridge Java to one Core peer", UnifiedDirectTests.Verify),
+    ("CX-074 users.social gives the Core chat target when unified direct is on", UnifiedDirectTests.UserSocialCoreTarget),
+    ("CX-074 users.social gives no chat target when Core has no such friend", UnifiedDirectTests.UserSocialMissingCoreTarget),
+    ("CX-074 unknown Core chat target reports not_migrated", UnifiedDirectTests.UnknownCoreTarget),
+    ("CX-074 forgotten A target read by B reports target_changed", UnifiedDirectTests.ForgottenTargetAcrossOwners),
+    ("CX-074 previous login generation target reports target_changed", UnifiedDirectTests.ForgottenTargetAcrossGenerations),
+    ("CX-074 A target after B registers reports target_changed", UnifiedDirectTests.ReplacedOwnerTarget),
+    ("CX-074 new owner never-issued target reports not_migrated", UnifiedDirectTests.NewOwnerUnknownTarget),
+    ("CX-074 users.social strips chat targets for none incoming outgoing", UnifiedDirectTests.UserSocialNonFriends),
+    ("Core chat: a Relay friend row opens the same Core peer and keeps its profile avatar", CoreFriendChatTests.Verify),
+    ("Production SCM options always use Core chat; the retired TEST variables change nothing", () => { ScmOAuthProductionCoreTests.Verify(); return Task.CompletedTask; }),
+    ("Local TEST sends GROUP and PARTY lifecycle and chat through Core without Relay", CoreSpacesTests.Verify),
+    ("D566 Core spaces sender and member profile references", CoreSpacesTests.ProfileReferences),
+    ("CX-074 Core space bridge projection", CoreSpacesTests.BridgeProjection),
+    ("CX-074 Core space write reference bindings", CoreSpacesTests.WriteRefBindings),
+    ("CX-074 Core space bubble reference bindings", CoreSpacesTests.BubbleRefBindings),
+    ("CX-074 Core space block after roster revokes old memberRef profile", CoreSpacesTests.BlockAfterRosterRevokesOldMemberRefProfile),
+    ("CX-074 Core space block before profile read", CoreSpacesTests.BlockBeforeProfileRead),
+    ("CX-074 Core space block before profile return", CoreSpacesTests.BlockBeforeProfileReturn),
+    ("CX-074 Core space bubble privacy revocation", CoreSpacesTests.BubblePrivacyRevocation),
+    ("CX-074 Core space blocked member management", CoreSpacesTests.BlockedMemberManagement),
+    ("CX-074 Core space missing profile scope", CoreSpacesTests.MissingSpaceProfileScope),
+    ("D434 room lobby bridges Hong Kong discover, join and listing with strict payloads", RoomLobbyTests.Verify),
+    ("D566 room lobby owner profile references", RoomLobbyTests.OwnerProfileReferences),
+    ("D413 Core chat hints coalesce into socialSpaces.changed", SocialChatHintCoalescerTests.Run),
+    ("D413 Core group and room messages: observer, card and sound", SpaceMessageTests.Run),
     ("Composed inbox reads reach the notification observer", CompositeBridgeDispatcherTests.ObservesDirectMessages),
     ("Private desktop messages honor settings and activation boundaries", DirectMessageDesktopTests.Run),
     ("Private messages reach enabled information overlay without replay or privacy leaks", DirectMessageOverlayTests.Run),
@@ -2541,6 +3336,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Announcement membership persists and output reuses the current read", AnnouncementPersistenceTests.Run),
     ("Announcement quiet recovery, membership revisions and deferred audio revalidation", AnnouncementRevisionTests.Run),
     ("Organization announcements follow the reminder mode by default and persist the choice", AnnouncementDefaultFollowTests.Run),
+    ("Notification repair D218 restores the written triple once", NotificationRepairD218Tests.Run),
     ("Announcement default follow reconciles notification writes", AnnouncementDefaultFollowTests.Reconciliation),
     ("Organization notification reads and source importance are bounded", CommunityNotificationTests.Run),
     ("Organization background delivery honors saved source policy", CommunityNotificationDeliveryTests.Run),
@@ -2595,6 +3391,11 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Overlay runtime carries saved module sources without trusting draft authority", OverlaySettingsTests.PassesSavedModuleSourcesToRuntime),
     ("Overlay settings reject stale writes and unavailable previews", OverlaySettingsTests.RejectsStaleAndUnsupportedRequests),
     ("Game log publication wakes only on meaningful live changes", GameLogRuntimeTests.PublicationWake),
+    ("Gameplay presence stays confirmed during append, rediscovery and watched uncertainty", GameLogRuntimeTests.PresenceCatchUp),
+    ("Gameplay presence invalidates at identity, file, process, slot and age boundaries", GameLogRuntimeTests.PresenceHardBoundaries),
+    ("Gameplay presence rechecks the consumed log tail", GameLogRuntimeTests.PresenceRechecksConsumedTail),
+    ("Gameplay presence cannot republish an old verified handle", GameLogRuntimeTests.PresenceRejectsOldVerifiedHandleAfterCompleteRead),
+    ("Held gameplay presence respects process exit and account lifecycle", GameLogRuntimeTests.HeldPresenceLifecycle),
     ("Game log offline recent identity without starting game", GameLogRuntimeTests.OfflineRecentIdentity),
     ("Game log current-session identity recognition", GameLogRuntimeTests.Recognition),
     ("Game log malformed UTF8 lines recover without false identity", GameLogRuntimeTests.MalformedUtf8Lines),
@@ -2635,7 +3436,52 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Page presentation bounded transport and provenance", PagePresentationClientTests.Verify),
     ("Profile bridge preserves nullable page provenance", ProfilePresentationBridgeResponseTests.Verify),
     ("Page presentation normal authority readback and isolation", LegacyPasswordLoginTests.ScmPagePresentationWrite),
+    ("Page presentation sends the schedule time zone as IANA (TODO 41)", LegacyPasswordLoginTests.ScmPagePresentationTimeZone),
+    ("Page presentation confirms lossless canonical readback", LegacyPasswordLoginTests.ScmPagePresentationCanonicalReadback),
+    ("Page presentation translates only complete lossy refusals", LegacyPasswordLoginTests.ScmPagePresentationLossyFailure),
+    ("Local personal profile lists only supported time zones", LocalPersonalProfileTests.TimeZones),
     ("Hangar media transport preserves ownership and uncertain write outcomes", HangarMediaTransportTests.Verify),
+    ("Catalog image scope persists, removes media, and filters both publications", HangarImageScopeTests.CatalogScopePersistsAndFiltersPublication),
+    ("Own image scope allows the next publication to upload again", HangarImageScopeTests.OwnScopePublishesAgain),
+    ("Unavailable image scope relay and failed deletion retry on inventory save", HangarImageScopeTests.UnavailableRelayAndDeleteRetryOnSave),
+    ("Image scope revision conflict refreshes exactly once", HangarImageScopeTests.RevisionConflictRefreshesExactlyOnce),
+    ("Unset image scope preserves legacy bytes and stays out of public profiles", HangarImageScopeTests.UnsetScopeKeepsLegacyBytesAndPublicProjection),
+    ("Two computers merge their image scope lists", HangarImageScopeTests.TwoComputersMergeTheirLists),
+    ("Unconfirmed image scope merge keeps the latest choice", HangarImageScopeTests.UnconfirmedMergeKeepsTheLatestChoice),
+    ("Lost image scope relay list and missing ship key keep local choices", HangarImageScopeTests.LostRelayListAndMissingKeyKeepLocalChoices),
+    ("Image scope key changes keep catalog choices", HangarImageScopeTests.KeyChangesKeepCatalogChoices),
+    ("Image scope never used leaves the local file untouched", HangarImageScopeTests.NeverUsedSettingLeavesTheFileUntouched),
+    ("Image scope inventory flags support only with a key", HangarImageScopeTests.InventoryFlagsSupportOnlyWithAKey),
+    ("Hong Kong scope and Japanese publication use their own IDs", HangarImageScopeTests.HongKongScopeAndJapanPublicationUseTheirOwnIds),
+    ("Unsupported Hong Kong keys and legacy sign-in allow Japanese publication", HangarImageScopeTests.UnsupportedKeyLeavesPublicationAvailable),
+    ("Stable ship keys match across computers and survive upgrades", HangarStableKeyTests.KeysMatchAcrossComputersAndSurviveUpgrades),
+    ("Japan publishes local IDs and Hong Kong scope uses stable keys", HangarStableKeyTests.PublicationUsesLocalIdAndListUsesStableKey),
+    ("Ship key store keeps only Hong Kong keys", HangarStableKeyTests.KeyStoreKeepsOnlyScmKeys),
+    ("Stable ship key client accepts only the exact reply", HangarStableKeyTests.KeyClientAcceptsOnlyTheExactReply),
+    ("Stable ship key backup written here restores with the 0.7.3 reader", HangarStableKeyTests.BackupWrittenHereRestoresWithThe073Reader),
+    ("Unavailable Hong Kong ship keys do not enable image scope", HangarStableKeyTests.UnavailableKeyDoesNotEnableImageScope),
+    ("Official fleet connected members (r54) request matches the contract sample and never sends invisible", OfficialFleetConnectedTests.RequestMatchesContractAndNeverSendsInvisible),
+    ("Official fleet connected members (r54) withdraw at once and never report after", OfficialFleetConnectedTests.WithdrawsAtOnceAndNeverReportsAfter),
+    ("Official fleet connected members (r54) capability is always on", OfficialFleetConnectedTests.CapabilityIsAlwaysOn),
+    ("Official fleet connected members (r54) HK 404 stays quiet", OfficialFleetConnectedTests.Quiet404),
+    ("Official fleet connected members (r54) send only ticked fields and the saved rank", OfficialFleetConnectedTests.SendsOnlyTickedFieldsAndRank),
+    ("Official fleet connected members (r54) stop on 404 and back off on Retry-After", OfficialFleetConnectedTests.StopsOn404AndBacksOffOnRetryAfter),
+    ("Official fleet connected members (r54) long poll reads the list only when the version moves", OfficialFleetConnectedTests.LongPollReadsListOnlyWhenVersionMoves),
+    ("Official fleet connected members (r54) host withdrawal uses the report bearer", OfficialFleetConnectedTests.HostWithdrawalUsesTheReportBearer),
+    ("Official fleet connected members (r54) closing sharing withdraws at once", OfficialFleetConnectedTests.ClosingSharingWithdrawsAtOnce),
+    ("Official fleet connected members (r54) a PUT on the wire gets one follow-up DELETE", OfficialFleetConnectedTests.PutOnTheWireGetsOneFollowUpDelete),
+    ("Official fleet connected members (r54) pre-send check refuses closed conditions", OfficialFleetConnectedTests.PreSendCheckRefusesClosedConditions),
+    ("Official fleet connected members (r54) exit withdraws even when earlier waits fail", OfficialFleetConnectedTests.ExitWithdrawsEvenWhenEarlierWaitsFail),
+    ("Official fleet connected members (r54) membership epoch gates reporting", OfficialFleetConnectedTests.MembershipEpochGatesReporting),
+    ("Official fleet connected members (r54) a stale choice waits for a new save", OfficialFleetConnectedTests.StaleChoiceWaitsForResave),
+    ("Official fleet connected members (r54) the DELETE seq follows every PUT and a late PUT is superseded", OfficialFleetConnectedTests.DeleteSeqFollowsEveryPutAndLatePutIsSuperseded),
+    ("Official fleet connected members (r54) seq survives a restart and a clock moved back", OfficialFleetConnectedTests.SeqSurvivesRestartAndClockGoingBack),
+    ("Official fleet connected members (r54) a PUT timeout resends with a new seq", OfficialFleetConnectedTests.PutTimeoutResendsWithANewSeq),
+    ("Official fleet connected members (r54) OAuth refresh paths recheck PUT and retry DELETE once", OfficialFleetConnectedTests.OAuthRefreshPathsRecheckAndRetryOnce),
+    ("Official fleet connected members (r54) per-account withdrawal and one follow-up", OfficialFleetConnectedTests.PerAccountWithdrawalAndOneFollowUp),
+    ("Official fleet connected members (r54) real Bridge entries withdraw or not", OfficialFleetConnectedTests.RealBridgeEntriesWithdrawOrNot),
+    ("Official fleet connected members (r54) long poll runs only while a consumer is registered", OfficialFleetConnectedTests.LongPollRunsOnlyWithConsumers),
+    ("Restored image scope reads the relay list and keeps local when unreadable", HangarImageScopeTests.RestoreReadsTheRelayListAndKeepsLocalWhenUnreadable),
     ("Profile visibility and background publication preserve owner boundaries", LegacyPasswordLoginTests.ProfileVisibility),
     ("Gameplay reset legacy transport and owner boundary", LegacyPasswordLoginTests.GameplayResetTransport),
     ("Gameplay history storage failure, cancellation and account guards", GameplayHistoryRuntimeTests.FailureAndOwnership),
@@ -2644,6 +3490,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Local game presence is independent, versioned and confirms process exit", LocalGamePresenceTests.Verify),
     ("Saved hangar catalog and exact-hash bundled images are safe optional display facts", HangarCatalogTests.Verify),
     ("Personal hangar shows the official pledge date, never the import time", HangarAcquiredDateTests.Run),
+    ("Local hangar log filters, resumes and projects without publication", HangarLogTests.Verify),
     ("Local personal profile preserves ownership and atomic saves", LocalPersonalProfileTests.Storage),
     ("Profile hangar presentation preserves explicit inventory and display-only status", ProfileHangarPresentationTests.Verify),
     ("Local favorite modules enforce capacity, global uniqueness and reopen", LocalPersonalProfileTests.FavoriteModules),
@@ -2652,6 +3499,21 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Local personal profile bridge validates current owner and favorite references", LocalPersonalProfileTests.Contract),
     ("Real reader saves a verified local scan and reopens it without leaking source keys", LocalHangarBridgeTests.Verify),
     ("Local hangar storage protects identity, revisions and atomic persistence", LocalHangarStoreTests.Verify),
+    ("CX-074 hangar rollback writes a strict 0.7.3 main file", HangarRollback073Tests.Writes073Format),
+    ("CX-074 hangar rollback migrates inline fields and retries a busy migration", HangarRollback073Tests.MigratesInlineFields),
+    ("CX-074 hangar rollback reapplies ship extensions by ID", HangarRollback073Tests.ReopensAfter073Write),
+    ("CX-074 hangar rollback sends pending sync work until confirmed", HangarRollback073Tests.RetriesPendingWorkAfter073Write),
+    ("CX-074 hangar rollback retired catalog intent becomes pending deletion", HangarRollback073Tests.RetiredCatalogIntent),
+    ("CX-074 hangar rollback retired own intent only removes the list entry", HangarRollback073Tests.RetiredOwnIntent),
+    ("CX-074 hangar rollback retired pending deletion is confirmed independently", HangarRollback073Tests.RetiredPendingDelete),
+    ("CX-074 hangar rollback retired catalog intent without a key stays pending", HangarRollback073Tests.RetiredCatalogWithoutKey),
+    ("CX-074 hangar rollback unmarked withdrawal cannot send stale deletions", HangarRollback073Tests.UnmarkedWithdrawalSurvives073Write),
+    ("CX-074 hangar rollback repairs an unmarked matching commit on locked retry", HangarRollback073Tests.RepairsUnmarkedCommitOnLockedRetry),
+    ("CX-074 hangar rollback stages latest-only ambiguous catalog work for review", HangarRollback073Tests.UnmarkedCatalogKeepsLatestOnlyWork),
+    ("CX-074 hangar rollback retries a mismatched read after two writes", HangarRollback073Tests.RetriesMismatchedReadAfterTwoWrites),
+    ("CX-074 hangar rollback interrupted main commit preserves the previous work", HangarRollback073Tests.InterruptedCommitKeepsPreviousWork),
+    ("CX-074 hangar rollback ignores invalid extension integrity and ownership", HangarRollback073Tests.IgnoresInvalidSidecar),
+    ("Official hangar names stay private through reconciliation, archive and bridge", HangarOfficialNameTests.Verify),
     ("Local hangar read failure separates busy storage from hard rejection", LocalHangarReadFailureTests.Verify),
     ("Hangar sandbox isolates credentials and rejects stale requests", HangarSandboxTests.GuardsAndProjection),
     ("Hangar sandbox folder comes only from the environment and refuses without one", HangarSandboxTests.LocationFromEnvironmentOnly),
@@ -2669,11 +3531,17 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Composite Host routes organization reads, writes and image selection", CompositeBridgeDispatcherTests.RoutesCommunityRequests),
     ("Organization logo bridge rejects paths and stale or concurrent image requests", CommunityLogoBridgeTests.Verify),
     ("Composite Host preserves settings routing and rejects unknown capabilities", CompositeBridgeDispatcherTests.PreservesOtherRoutes),
+    ("CX-074-SURVEY startup sync failure still reads saved preferences", ApplicationPreferencesTests.StartupSyncFailureStillReadsSavedPreferences),
+    ("CX-074-SURVEY startup sync failure still saves language", ApplicationPreferencesTests.StartupSyncFailureStillSavesLanguage),
+    ("CX-074-SURVEY startup sync failure still rejects explicit startup change", ApplicationPreferencesTests.StartupSyncFailureStillRejectsExplicitStartupChange),
+    ("CX-074-SURVEY startup sync failure is attempted only once", ApplicationPreferencesTests.StartupSyncFailureIsAttemptedOnlyOnce),
     ("Application preferences default and persist through the Host", ApplicationPreferencesTests.DefaultsAndPersistence),
     ("Application preferences persist holiday appearance independently", ApplicationPreferencesTests.HolidayAppearancePersistsIndependently),
     ("Application preferences reject invalid holiday values and unknown fields", ApplicationPreferencesTests.HolidayAppearanceRejectsInvalidPatches),
     ("Application preferences performance mode defaults off and persists", ApplicationPreferencesTests.PerformanceModeDefaultsOffAndPersists),
     ("Application preferences keep read own health off by default and persist it", ApplicationPreferencesTests.ReadOwnHealthIsOffByDefaultAndPersists),
+    ("Organization sidebar presence defaults on and persists", ApplicationPreferencesTests.OrganizationSidebarPresenceDefaultsOnAndPersists),
+    ("Sidebar mute projection publishes nothing for a damaged saved policy", SidebarMuteConfirmedReadTests.Run),
     ("Application preferences reject invalid read own health values", ApplicationPreferencesTests.ReadOwnHealthRejectsInvalidPatches),
     ("Application preferences keep read own health in background off by default and persist it", ApplicationPreferencesTests.ReadOwnHealthInBackgroundIsOffByDefaultAndPersists),
     ("Own health reading: display rules, capture lifecycle, model file and privacy", HudHealthTests.Run),
@@ -2837,6 +3705,8 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Regional discovery failures preserve the configured SCM fallback", ScmRegionFallbackTests.Verify),
     ("Regional login failures select overseas on next startup", ScmRouteStateTests.LoginFailures),
     ("Regional preferences and safe bridge projections", ScmRouteStateTests.PreferencesAndBridge),
+    ("Regional redetection preserves mode and forced domestic does not fall back", ScmRouteStateTests.RedetectionAndForcedDomestic),
+    ("SCM login classifies route failures after authorization", ScmRouteStateTests.LoginRouteErrors),
     ("Regional website roots preserve identity and URL paths", ScmWebsiteRoutingTests.Verify),
     ("SCM section 9 offline Host contracts", ScmSpecSection9Tests.Run),
     ("SCM spec H1-H3: stable chat ids, business codes on direct DTOs, no server text in logs", ScmSpecHostTests.Run),
@@ -2871,6 +3741,12 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Account staged profile fresh display does not read auxiliary directory", AccountPreferenceActionTests.StagedLiveDoesNotReadDirectory),
     ("Account staged profile public directory neither blocks account IO nor survives retirement", AccountPreferenceActionTests.StagedDirectoryIsIndependentAndRetired),
     ("Account staged profile cancellation reaches actual pipe HTTP and frees private account queue", AccountPreferenceActionTests.StagedPipeCancellationReachesHttp),
+    ("Stalled account current pipe cancellation releases the account gate", AccountPreferenceActionTests.StalledCurrentPipeCancellationReleasesAccountGate),
+    ("Stalled restore row 1: retry and another read share a pending restore", () => AccountSessionRestoreTests.StalledRestoreDisplayPipeCancellationReleasesAccountGate(1)),
+    ("Stalled restore row 2: login reaches authorization while restore is pending", () => AccountSessionRestoreTests.StalledRestoreDisplayPipeCancellationReleasesAccountGate(2)),
+    ("Stalled restore row 3: a pending retry does not block the login barrier", () => AccountSessionRestoreTests.StalledRestoreDisplayPipeCancellationReleasesAccountGate(3)),
+    ("Login waits for a short account mutation", () => AccountSessionRestoreTests.LoginWaitsForMutationGate(timeoutExpected: false)),
+    ("Login reports busy when the mutation gate wait expires", () => AccountSessionRestoreTests.LoginWaitsForMutationGate(timeoutExpected: true)),
     ("Account staged profile cancellation prevents queued private IO before worker admission", AccountPreferenceActionTests.StagedPipeCancelsBeforeQueueAdmission),
     ("Account staged profile bounded local display retains capacity with every ordinary pipe worker held", AccountPreferenceActionTests.StagedPipeLocalDisplayHasCapacity),
     ("Account staged profile canceled work still delivers independent real account retirement", AccountPreferenceActionTests.StagedPipePreservesIndependentRootRetirement),
@@ -2891,6 +3767,9 @@ var tests = new (string Name, Func<Task> Test)[]
     ("CX-CHAT-COST surfaces, bounds, references and old relay compatibility", OfficialFleetPreviewAuthorTests.ChatRenewalContract),
     ("CX-CHAT-COST archive and uncertain send confirmation", OfficialFleetPreviewAuthorTests.ChatRenewalArchiveAndConfirmation),
     ("CX-CHAT-COST exact brake fallback and unavailable renewal", OfficialFleetPreviewAuthorTests.ChatAuthorsBrakeFallback),
+    ("CX-074 main fleet overlay chat author display and proof", OfficialFleetPreviewAuthorTests.OverlayChatAuthorDisplay),
+    ("CX-074 author capability withdrawn before overlay publication", OfficialFleetPreviewAuthorTests.OverlayChatAuthorRevokedBeforePublication),
+    ("CX-074 hidden chat detail fences earlier visible reads", OfficialFleetPreviewAuthorTests.OverlayChatAuthorHiddenInDetail),
     ("CX-CHAT-LAPSED announcements expired remain unavailable", () => CommunityMemberReferenceAuthorTests.LapsedAnnouncementAuthors(-16)),
     ("CX-CHAT-LAPSED announcements future remain unavailable", () => CommunityMemberReferenceAuthorTests.LapsedAnnouncementAuthors(11)),
     ("Official fleet projection preserves SCM authority and rejects invalid ranks", OfficialFleetProjectionPreservesAuthority),
@@ -2904,20 +3783,28 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Legacy Relay lease uses SCM bearer and reads the owner profile", LegacyRelayLeaseReadsOwnerProfile),
     ("Legacy Relay lease rejects a mismatched linked account", LegacyRelayLeaseRejectsAccountMismatch),
     ("Final Host layers remain independent from Desktop and WPF", HostLayersRemainWpfIndependent)
-};
+}.Concat(OrganizationActivitiesBridgeTests.Cases).ToArray();
 
-tests = tests.Concat(PrivacyIdentityLoopTests.Cases).Concat(AppStatsHeartbeatTests.Cases).Concat(SharingReviewRegressionTests.VisibilityResumeCases)
+tests = tests.Concat(LocalDetailedRecordsFixTests.Cases).Concat(FirstUseBusinessOwnerTests.LocalRecordsMatrixCases)
+    .Concat(PrivacyIdentityLoopTests.Cases).Concat(AppStatsHeartbeatTests.Cases).Concat(SignedOutHeartbeatTests.Cases).Concat(SharingReviewRegressionTests.VisibilityResumeCases)
     .Concat(OfficialHangarDiagnosticTests.Cases).Concat(PublicationReceiptDiagnosticTests.Cases)
     .Concat(OfficialFleetReadTests.MemberDiagnosticCases())
     .Concat(OfficialFleetEntryDiagnosticTests.Cases()).Concat(OfficialFleetActivationDiagnosticTests.Cases())
     .Concat(OfficialHangarShapeDiagnosticTests.Cases()).Concat(OfficialAnnouncementDiagnosticTests.Cases())
     .Concat(OfficialChatAuthorDiagnosticTests.Cases()).Concat(new (string, Func<Task>)[] { ("CX-CLOCK-SKEW ten-second identity grace and bounded fields", OfficialFleetServerClockTests.Run), ("CX-CLOCK-SKEW Host display text parsing", OfficialFleetRealtimeTextParsingTests.Run) }).ToArray();
 
+tests = tests.Concat(DailySignBridgeTests.Cases).ToArray();
+tests = tests.Concat(PointsShopTabStoreTests.Cases).ToArray();
+tests = tests.Append(("First-use installed activities reach Hong Kong and recover writes", FirstUseBusinessOwnerTests.ActivitiesInstalled)).ToArray();
+tests = tests.Concat(GameLogRuntimeTests.OwnerGraceCases).ToArray();
+tests = tests.Concat(OwnerUnavailableCodeTests.Cases).ToArray();
+
 var failures = new List<string>();
 var executed = 0;
 var skipped = 0;
 foreach (var (name, test) in tests)
 {
+    if (args is ["--global-quiet-only"] && !name.StartsWith("Global quiet: ", StringComparison.Ordinal)) continue;
     if (args is ["--token-backoff-only"] && !name.StartsWith("TOKEN-BACKOFF ", StringComparison.Ordinal)) continue;
     if (args.Length == 2 && args[0] == "--filter" &&
         !name.Contains(args[1], StringComparison.OrdinalIgnoreCase))
@@ -3251,9 +4138,13 @@ static async Task PartyRoomsBridgeScope()
     var host = new LifecycleAccountHost();
     await host.LoginAsync(default);
     using var runtime = new AccountBridgeRuntime(host);
-    AssertEqual(true, AccountBridgeRuntime.AdvertisedCapabilities.Contains("partyRooms.read"), "room capability advertised");
-    AssertEqual(true, AccountBridgeRuntime.AdvertisedCapabilities.Contains("partyRooms.commands"), "room commands advertised");
-    AssertEqual(true, AccountBridgeRuntime.AdvertisedCapabilities.Contains("partyRooms.manage"), "room management advertised separately");
+    // 0.7.4 (D371 B): rooms are SCM Core; the Relay room capabilities are no
+    // longer advertised. The retired Relay request routes still dispatch to the
+    // account owner (test hosts) until 0.8.0 removes them.
+    AssertEqual(true, AccountBridgeRuntime.AdvertisedCapabilities.Contains("socialSpaces.core"), "Core spaces advertised");
+    AssertEqual(false, AccountBridgeRuntime.AdvertisedCapabilities.Contains("partyRooms.read"), "Relay room read not advertised");
+    AssertEqual(false, AccountBridgeRuntime.AdvertisedCapabilities.Contains("partyRooms.commands"), "Relay room commands not advertised");
+    AssertEqual(false, AccountBridgeRuntime.AdvertisedCapabilities.Contains("partyRooms.manage"), "Relay room management not advertised");
     var ok = await runtime.DispatchAsync(BridgeEnvelope.Request("partyRooms.getDirectory", "room-read", host.Generation,
         new { schemaVersion = 1 }, host.CurrentContext));
     AssertEqual(BridgeResponseStatuses.Ok, ok.Response.Status, "room read routed");
@@ -3319,7 +4210,7 @@ static async Task EmptyVaultProjectsSignedOut()
 static async Task TransientRestoreProjectsRecoverableState()
 {
     var settings = CreateEnvironmentSettings("development");
-    var options = ScmOAuthOptions.Create(settings);
+    var options = RelayTestOptions.From(settings);
     var accountKey = $"{options.AuthorityId}:subject-1";
     var vault = new MemoryTokenVault();
     vault.SaveRefreshToken(accountKey, "refresh-offline");
@@ -3412,11 +4303,11 @@ static Task UnconfiguredHostUsesProductionDefaults()
         AssertEqual(true, settings.RegionDiscoveryEnabled, "region discovery defaults on with guarded domestic routing");
         AssertEqual("scms.flowcld.com", settings.RegionApiUri?.Host, "region endpoint");
         AssertEqual(new Uri("https://flowcld.xyz/app-api/region"), settings.RegionFallbackApiUri, "built-in secondary region endpoint");
-        AssertEqual("scmk.flowcld.com", settings.EffectiveWebSocketBaseUri.Host, "default WS host");
+        AssertEqual("scm.flowcld.com", settings.EffectiveWebSocketBaseUri.Host, "default WS host");
         AssertEqual(true, settings.TrustedRegionHosts.Contains("ws.flowcld.xyz"), "approved domestic WS trusted by default");
         AssertEqual("scm.flowcld.com", settings.WebBaseUri.Host, "SCM web endpoint");
-        AssertEqual("scmk.flowcld.com", settings.ApiBaseUri.Host, "SCM API fallback endpoint");
-        AssertEqual("scmk.flowcld.com", settings.ResourceBaseUri.Host, "SCM resource fallback endpoint");
+        AssertEqual("scm.flowcld.com", settings.ApiBaseUri.Host, "SCM API fallback endpoint");
+        AssertEqual("scm.flowcld.com", settings.ResourceBaseUri.Host, "SCM resource fallback endpoint");
         AssertEqual("api.scstarbridge.com", settings.RelayBaseUri.Host, "legacy relay endpoint");
         Environment.SetEnvironmentVariable("STARBRIDGE_ENVIRONMENT", "development");
         var development = ScmEnvironmentSettings.Load();
@@ -3424,7 +4315,7 @@ static Task UnconfiguredHostUsesProductionDefaults()
         AssertEqual<Uri?>(null, development.RegionFallbackApiUri, "development secondary discovery default");
         AssertEqual("127.0.0.1", development.EffectiveWebSocketBaseUri.Host, "development WS host");
         AssertEqual(18081, development.EffectiveWebSocketBaseUri.Port, "development WS port");
-        AssertEqual("ws", ScmOAuthOptions.Create(development).WebSocketEndpoint.Scheme, "development WS scheme");
+        AssertEqual("ws", RelayTestOptions.From(development).WebSocketEndpoint.Scheme, "development WS scheme");
     }
     finally
     {
@@ -3610,7 +4501,7 @@ static async Task ScmRegionalRoutePreservesStableEnvironment()
 {
     var root = Path.Combine(Path.GetTempPath(), $"starbridge-runtime-route-{Guid.NewGuid():N}");
     var settings = CreateEnvironmentSettings("production");
-    var regionalApi = new Uri("https://scmk.flowcld.com/");
+    var regionalApi = new Uri("https://scm.flowcld.com/");
     var configuration = await ScmRuntimeConfiguration.ResolveAsync(
         settings,
         root,
@@ -3629,7 +4520,7 @@ static async Task ScmRegionalRoutePreservesStableEnvironment()
     AssertEqual("ws.flowcld.xyz", configuration.OAuthOptions.WebSocketEndpoint.Host,
         "headless Host regional WS endpoint");
     AssertEqual("wss", configuration.OAuthOptions.WebSocketEndpoint.Scheme, "headless Host WS scheme");
-    AssertEqual("scmk.flowcld.com", configuration.OAuthOptions.WebSocketTicketEndpoint.Host,
+    AssertEqual("scm.flowcld.com", configuration.OAuthOptions.WebSocketTicketEndpoint.Host,
         "headless Host HTTP ticket endpoint");
     AssertEqual(settings.WebBaseUri, configuration.OAuthOptions.WebBaseUri, "stable web UI endpoint");
     AssertEqual(settings.RelayBaseUri, configuration.LegacyRelayBaseUri, "stable legacy relay endpoint");
@@ -3656,7 +4547,7 @@ static ScmEnvironmentSettings CreateEnvironmentSettings(string environment) => n
     TrustedRegionHosts: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         environment == "production" ? "flowcld.xyz" : "127.0.0.1",
-        "scmk.flowcld.com"
+        "scm.flowcld.com"
     },
     RegionRequestTimeout: TimeSpan.FromSeconds(1),
     RegionCacheDuration: TimeSpan.FromHours(1));
@@ -3729,6 +4620,7 @@ static async Task AccountLifecycleIsEnabled()
                 "account.lifecycle",
                 "account.scmRouteRead",
                 "account.scmRouteSave",
+                "account.scmRouteRedetect",
                 "account.preferences.write",
                 "account.profileCache.clear",
                 "profile.stagedRead",
@@ -3746,7 +4638,8 @@ static async Task AccountLifecycleIsEnabled()
                 "officialFleet.hangarSharing",
                 "officialFleet.hangarSharingPage",
                 "officialFleet.saveHangarSharing",
-                "partyRooms.read",
+                "socialSpaces.core",
+                "roomLobby.core",
                 "friends.read",
                 "friends.readDisplay",
                 "friends.readPages",
@@ -3757,8 +4650,28 @@ static async Task AccountLifecycleIsEnabled()
                 "account.achievementIdeaSubmit",
                 "notificationInbox.read",
                 "notificationInbox.markRead",
+                "organizationActivities.setScope",
+                "organizationActivities.read",
+                "organizationActivities.createPoll",
+                "organizationActivities.submitBallot",
+                "organizationActivities.endPoll",
+                "organizationActivities.deletePoll",
+                "organizationActivities.readReminder",
+                "organizationActivities.setReminder",
+                "notificationInbox.resolveActivity",
+                "communities.readActivityPermissions",
+                "communities.saveActivityPermissions",
+                "organizationActivities.createEvent",
+                "organizationActivities.signupEvent",
+                "organizationActivities.updateEvent",
+                "organizationActivities.cancelEvent",
+                "organizationActivities.deleteEvent",
+                "organizationActivities.events",
+                "officialFleet.activityPermissions",
+                // officialFleet.announcementDays is conditional and exercised by the live hello test.
                 "accountSafety.appeal",
                 "communities.read",
+                "communities.sidebarMuteChanged",
                 "communities.commands",
                 "communities.create",
                 "communities.workspace",
@@ -3805,6 +4718,7 @@ static async Task AccountLifecycleIsEnabled()
                 "officialFleet.rally",
                 "officialFleet.rallyStarter",
                 "communities.sendChat",
+                "communities.chatFeatures",
                 "communities.disband",
                 "communities.media",
                 "communities.profile",
@@ -3824,6 +4738,7 @@ static async Task AccountLifecycleIsEnabled()
                 "communities.manageAdmissions",
                 "friends.commands",
                 "directMessages.read",
+                "directMessages.core",
                 "social.wait",
                 "communities.wait",
                 "directMessages.send",
@@ -3834,11 +4749,6 @@ static async Task AccountLifecycleIsEnabled()
                 "friendRequests.privacyWrite",
                 "recentlyPlayed.privacyRead",
                 "recentlyPlayed.privacyWrite",
-                "partyRooms.commands",
-                "partyRooms.manage",
-                "partyRooms.invitations",
-                "partyRooms.chat",
-                "partyRooms.chatAttachments",
                 "hangarReader.preview",
                 "hangar.local",
                 "hangar.localImages",
@@ -3846,10 +4756,8 @@ static async Task AccountLifecycleIsEnabled()
                 "hangar.localReconciliation",
                 "hangar.localPersonalData",
                 "hangar.cloud",
-                "ships.specifications",
+                // Ship specifications and catalog moved to public dispatchers (D537).
                 "marketplace.read",
-                "catalog.read",
-                "catalog.openScm",
                 "marketplace.trade",
                 "marketplace.records",
                 "marketplace.notices",
@@ -3864,6 +4772,7 @@ static async Task AccountLifecycleIsEnabled()
                 "privacy.local",
                 "eventSharing.settings",
                 "friendSharing.settings",
+                "privacy.sharingDefaultsNotice",
                 "gameIdVisibility.settings",
                 "gameIdVisibility.callsign",
                 "privacy.publication",
@@ -3879,12 +4788,21 @@ static async Task AccountLifecycleIsEnabled()
                 "gameplayTime.reset",
                 "missionRecords.read",
                 "missionRecords.import",
+                "localRecords.settings",
+                "localRecords.ship.read",
+                "localRecords.ship.assign",
+                "localRecords.ship.unassign",
+                "localRecords.setEnabled",
+                "localRecords.noticeShown",
+                "localRecords.summary",
+                "localRecords.import",
                 "gameLog.local",
                 "achievements.read",
                 "achievements.leaderboard.read",
                 "achievements.leaderboard.consent.read",
                 "achievements.leaderboard.consent.write",
                 "scmAchievements.read"
+                , "dailySign.read", "dailySign.detail", "dailySign.draw", "dailySign.probabilities"
             ],
             StringComparer.Ordinal),
         "advertised account capabilities");
@@ -4121,7 +5039,7 @@ static async Task ScmBootstrapProjectsOverlayEntitlements()
     var oauth = new OAuthPkceClient(
         new ScmHttpClient(handler),
         new MemoryTokenVault(),
-        ScmOAuthOptions.Create(settings));
+        RelayTestOptions.From(settings));
 
     var result = await oauth.LoadBootstrapAsync(
         CreateRelaySession("synthetic-scm-bearer"),
@@ -4150,7 +5068,7 @@ static async Task ScmBootstrapProjectsOverlayEntitlements()
     var withoutGrants = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(CreateOverlayBootstrapPayload("legacy-42", now)))!.AsObject();
     withoutGrants.Remove("overlayEntitlements");
     var missingOAuth = new OAuthPkceClient(new ScmHttpClient(new ScriptedHttpMessageHandler(_ => JsonResponse(withoutGrants))),
-        new MemoryTokenVault(), ScmOAuthOptions.Create(settings));
+        new MemoryTokenVault(), RelayTestOptions.From(settings));
     var missing = await missingOAuth.LoadBootstrapAsync(result.ActiveSession, CancellationToken.None);
     AssertEqual(0, missing.ActiveSession.ActiveOverlayEntitlements.Count, "missing fresh grant projection cannot retain previous authorizations");
 
@@ -4159,7 +5077,7 @@ static async Task ScmBootstrapProjectsOverlayEntitlements()
     var mismatchOAuth = new OAuthPkceClient(
         new ScmHttpClient(mismatchHandler),
         new MemoryTokenVault(),
-        ScmOAuthOptions.Create(settings));
+        RelayTestOptions.From(settings));
     try
     {
         _ = await mismatchOAuth.LoadBootstrapAsync(
@@ -4259,7 +5177,7 @@ static async Task JavaPersonalProfileReadsWithoutRelay()
     var oauth = new OAuthPkceClient(
         new ScmHttpClient(handler),
         new MemoryTokenVault(),
-        ScmOAuthOptions.Create(settings));
+        RelayTestOptions.From(settings));
 
     var result = await oauth.LoadPersonalProfileAsync(
         CreateRelaySession(bearer),
@@ -4283,7 +5201,7 @@ static async Task LegacyProfileMigrationWire()
         bodies.Add(request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "");
         return JsonResponse(new LegacyProfileMigrationView("completed", CompletedRevision: 1));
     });
-    var oauth = new OAuthPkceClient(new ScmHttpClient(handler), new MemoryTokenVault(), ScmOAuthOptions.Create(settings));
+    var oauth = new OAuthPkceClient(new ScmHttpClient(handler), new MemoryTokenVault(), RelayTestOptions.From(settings));
     var readSession = CreateRelaySession("synthetic-read-bearer");
     await oauth.ExecuteLegacyProfileMigrationAsync(readSession, "preview", null, false, CancellationToken.None,
         new LegacyProfileCredential("synthetic-old", " synthetic-only "));
@@ -4354,7 +5272,7 @@ static async Task JavaPersonalProfileWritesWithRevision()
     var oauth = new OAuthPkceClient(
         new ScmHttpClient(handler),
         new MemoryTokenVault(),
-        ScmOAuthOptions.Create(settings));
+        RelayTestOptions.From(settings));
     var session = CreateRelaySession("synthetic-scm-bearer") with
     {
         Capabilities = ["profile.write"]
@@ -4890,6 +5808,3 @@ file sealed class TestCompatibilityReader : IAccountCompatibilityCoordinator
         CancellationToken cancellationToken) => throw new InvalidOperationException(
             "Compatibility mutation is outside this read-only host test.");
 }
-
-
-

@@ -51,6 +51,32 @@ internal static class LocalGameLogRuntimeTests
         Require(f.Store.Read().Sources.Single().ListeningEnabled == true, "An inactive/stale mode cannot write preferences.");
     }
 
+    internal static void StatusIdentityConfirmation()
+    {
+        using var f = new Fixture();
+        Require(f.Local.ReadStatus(default) is { State: "unselected", IdentityConfirmed: false },
+            "An unselected source has no confirmed identity.");
+        var selected = f.Select();
+        Require(!f.Local.ReadStatus(default).IdentityConfirmed,
+            "Selecting a log alone does not authorize local recording.");
+        f.Running(); File.WriteAllText(f.Log, Identity());
+        Require(!f.Local.ReadStatus(default).IdentityConfirmed,
+            "Reading current identity evidence does not confirm it.");
+        var candidate = f.Evidence.Refresh(selected.SourceKey!);
+        f.Evidence.Confirm(candidate.SourceKey!, candidate.EvidenceKey!);
+        Require(f.Local.ReadStatus(default).IdentityConfirmed,
+            "Explicit confirmation activates the selected local profile.");
+        f.Process = new("notRunning");
+        Require(f.Local.ReadStatus(default).IdentityConfirmed,
+            "Game exit retains the confirmed source/profile relationship.");
+        f.Local.ApplyListening(selected.SourceKey!, false);
+        Require(f.Local.ReadStatus(default) is { State: "stopped", IdentityConfirmed: true },
+            "Stopping listening retains identity confirmation.");
+        f.Store.InvalidateSourceIdentity(f.Store.Read().Revision, Op(), selected.SourceKey!, () => true);
+        Require(!f.Local.ReadStatus(default).IdentityConfirmed,
+            "Revoking the selected profile immediately clears status confirmation.");
+    }
+
     private static void LocalSession()
     {
         using var f = new Fixture(); f.Confirm(); f.Running();

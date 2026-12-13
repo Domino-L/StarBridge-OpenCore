@@ -11,12 +11,14 @@ import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_trade_copy.dart';
 import 'marketplace_trade_feedback.dart';
+import 'marketplace_recovery.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_trade_style.dart';
 import 'marketplace_port.dart';
 import 'marketplace_trades_controller.dart';
 import 'marketplace_trade_status.dart';
 import 'marketplace_trade_sheet.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 Future<void> tradeDialog(
   BuildContext context,
@@ -53,7 +55,9 @@ class _TradeDialogState extends State<_TradeDialog> {
     final danger = const ['cancel', 'report', 'block'].contains(action);
     return ListenableBuilder(
       listenable: t,
-      builder: (context, _) => PopScope(
+      builder: (context, _) {
+        final checking = t.pendingTrade(r['transactionNumber'] as String?, action);
+        return PopScope(
         canPop: !t.pending,
         child: Dialog(
           backgroundColor: context.tokens.surfaces.floating.fill,
@@ -62,9 +66,10 @@ class _TradeDialogState extends State<_TradeDialog> {
           ),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: 460),
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: SingleChildScrollView(
+            // The inset is inside the scroll view, so a desktop scrollbar sits
+            // on the dialog's edge instead of over the text (user, b109).
+            child: SingleChildScrollView(
+                padding: EdgeInsets.all(20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -263,29 +268,22 @@ class _TradeDialogState extends State<_TradeDialog> {
                           ),
                         ),
                         onChanged: (_) => setState(() {}),
+                        contextMenuBuilder: starBridgeTextContextMenu,
                       ),
-                    if (t.writeUncertain || submitted && t.writeError != null)
-                      Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: TradeFailure(
-                          widget.c,
-                          writing: true,
-                          retry: () async {
-                            if (!t.writeUncertain) return;
-                            // A confirmed readback retires the dialog; the
-                            // trade sheet then shows the real state, so a
-                            // write that did land is never offered again.
-                            final source = StarBridgeActivationOrigin.sourceOf(context);
-                            final route = ModalRoute.of(context);
-                            if (await t.inspectUncertainWrite(
-                                  r['transactionNumber'] as String?,
-                                ) &&
-                                context.mounted && route?.isCurrent == true) {
-                              dismissStarBridgeDialog<void>(context, source: source);
-                            }
-                          },
-                        ),
-                      ),
+                    if (checking != null)
+                      MarketplacePendingActions(
+                        onCheck: t.inspectingWrite || t.pending ? null : () async {
+                          final source = StarBridgeActivationOrigin.sourceOf(context);
+                          final route = ModalRoute.of(context);
+                          if (await t.inspectPendingWrite(checking) &&
+                              context.mounted && route?.isCurrent == true) {
+                            dismissStarBridgeDialog<void>(context, source: source);
+                          }
+                        },
+                        onAbandon: t.pending ? null : () => t.abandonUncertainWrite(checking),
+                      )
+                    else if (submitted && t.writeError != null)
+                      TradeFailure(widget.c, writing: true, retry: () {}, uncertain: false),
                     if (['receive', 'ship'].contains(action) && !received)
                       Text(
                         tradeText(
@@ -312,7 +310,7 @@ class _TradeDialogState extends State<_TradeDialog> {
                           child: Text(tradeText(context, '取消')),
                         ), key: const Key('market-trade-action-cancel')),
                         SizedBox(width: 8),
-                        if (!t.writeUncertain)
+                        if (checking == null)
                           marketButtonAction(FilledButton(
                             style: tradePrimaryStyle(
                               context,
@@ -320,7 +318,6 @@ class _TradeDialogState extends State<_TradeDialog> {
                             ),
                             onPressed:
                                 t.pending ||
-                                    t.writeUncertain ||
                                     contextRevision !=
                                         widget.c.contextRevision ||
                                     ['receive', 'ship'].contains(action) &&
@@ -386,10 +383,10 @@ class _TradeDialogState extends State<_TradeDialog> {
                   ],
                 ),
               ),
-            ),
           ),
         ),
-      ),
+        );
+      },
     );
   }
 }

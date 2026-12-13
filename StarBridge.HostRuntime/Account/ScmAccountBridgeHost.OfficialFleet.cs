@@ -43,7 +43,7 @@ internal sealed partial class ScmAccountBridgeHost
                 () => RequireFleetNavigationCurrent(context, generation, use));
             AccountReadTiming.Checkpoint(MemberReadCheckpoint.OwnerFence);
             RequireFleetNavigationCurrent(context, generation, use);
-            RememberFleetProfileTargets(context, generation, sourceRef, identities);
+            RememberFleetProfileTargets(context, generation, sourceRef, use.Epoch, identities);
             var self = await FindOfficialFleetSelfAsync(context, generation, identities, use, token);
             AccountReadTiming.Checkpoint(MemberReadCheckpoint.OwnerFence);
             RequireFleetNavigationCurrent(context, generation, use);
@@ -93,6 +93,11 @@ internal sealed partial class ScmAccountBridgeHost
     private string OfficialFleetMemberReference(long generation, string sourceRef, long id) =>
         Convert.ToHexString(HMACSHA256.HashData(_fleetReferenceKey,
             Encoding.UTF8.GetBytes($"{generation}:{sourceRef}:{id}"))).ToLowerInvariant();
+
+    // Scoped to this host, signed-in generation and fleet. Never returns the raw subject.
+    private string OfficialFleetRuntimePersonKey(long generation, string sourceRef, string subject) =>
+        Convert.ToHexString(HMACSHA256.HashData(_fleetReferenceKey,
+            Encoding.UTF8.GetBytes($"runtime:{generation}:{sourceRef}:{subject}"))).ToLowerInvariant();
 
     private void RequireFleetReadOwner(BridgeAccountContext context, long generation)
     {

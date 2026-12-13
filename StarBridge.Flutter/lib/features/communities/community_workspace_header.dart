@@ -18,6 +18,7 @@ import 'community_profile_copy.dart';
 import 'community_activity_time.dart';
 import '../../design_system/typography/cjk_line_break.dart';
 import '../../design_system/surfaces/light_visual_text.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// A stable overview: identity/presence first, collaboration information second.
 /// Long-form data stays accessible through details, never through a nested fold.
@@ -167,6 +168,8 @@ class CommunityWorkspaceHeader extends StatelessWidget {
                             alignment: AlignmentDirectional.centerStart,
                             child: StarBridgePassiveCount(
                               value: metric.$2,
+                              // 0.7.4 TODO 42: ▲/▼ never moves the label.
+                              markerOverlay: true,
                               valueKey: ValueKey(
                                 'community-presence-value-${metric.$1}',
                               ),
@@ -288,6 +291,7 @@ class CommunityWorkspaceHeader extends StatelessWidget {
                           ? colors.textSecondary
                           : colors.textPrimary,
                     ),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 ),
               ),

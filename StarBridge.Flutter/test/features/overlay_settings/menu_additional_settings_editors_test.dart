@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_additional_settings_draft.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_additional_settings_editors.dart';
+import 'package:starbridge_flutter/features/overlay_settings/menu_overlay_settings.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_settings_draft.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_hotkey_card.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/window/menu_browser_resume.dart';
 import 'package:starbridge_flutter/platform/window/menu_screenshot_directory.dart';
 import 'package:starbridge_flutter/platform/window/menu_shortcut_settings.dart';
@@ -25,7 +27,47 @@ class _ShortcutPort implements MenuShortcutSettingsPort {
   }
 }
 
+class _RetiredBrowserResume extends MemoryBrowserResume {
+  @override
+  Future<MenuBrowserResume> read() async => throw const BridgeClientException(
+    'menuBrowserResume.session_unavailable',
+  );
+}
+
 void main() {
+  testWidgets('local settings show the actual shortcut state and save', (
+    tester,
+  ) async {
+    size(tester, const Size(1200, 900));
+    final port = Port();
+    final shortcuts = _ShortcutPort();
+    final additional = MenuAdditionalSettingsDraft(
+      shortcutPort: shortcuts,
+      resumePort: _RetiredBrowserResume(),
+    );
+    final draft = MenuSettingsDraft(port)..attachAdditional(additional);
+    await draft.initialize();
+    await additional.reload();
+    await tester.pumpWidget(
+      app(MenuOverlaySettings(preview: null, draft: draft)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('menu-header-shortcut')), findsOneWidget);
+    expect(find.textContaining('等待检查'), findsNothing);
+    expect(find.text('未能确认设置，请重新读取后再试。'), findsNothing);
+
+    draft.change({'showClock': false});
+    additional.changeShortcut(binding: 'F9');
+    expect(await draft.save(), isTrue);
+    expect(port.writes, 1);
+    expect(shortcuts.writes, 1);
+
+    await tester.pumpWidget(app(MenuAdditionalResumeEditor(draft: additional)));
+    await tester.pumpAndSettle();
+    expect(find.text('登录后可用'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    draft.dispose();
+  });
   test(
     'folder opening remains available only for the committed destination',
     () async {

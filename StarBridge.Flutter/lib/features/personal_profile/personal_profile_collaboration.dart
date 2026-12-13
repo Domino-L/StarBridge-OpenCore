@@ -132,14 +132,27 @@ abstract final class ProfileCollaboration {
   static List<String> ids(List<PersonalProfileTagValue> tags, String group) =>
       {for (final tag in tags) _id(tag, group)}.toList();
 
+  /// The catalog id for one stored value: a known localized name becomes its
+  /// id, an id or unknown text stays as it is (TODO 43; used for mainRole).
+  static String canonicalId(String raw, String group) => _id(
+    PersonalProfileTagValue(
+      labelKey: '',
+      displayLabel: raw,
+      // Placeholder only: _id reads labelKey and displayLabel, never the
+      // category. Revisit this if _id ever starts to look at it.
+      category: PersonalProfileTagCategory.ship,
+    ),
+    group,
+  );
+
   /// The stored id of one tag (the same one [ids] writes).
   static String idOf(PersonalProfileTagValue tag, String group) =>
       _id(tag, group);
 
   static String _id(PersonalProfileTagValue tag, String group) {
-    if (tag.labelKey.isEmpty && tag.displayLabel != null) {
-      return tag.displayLabel!;
-    }
+    // A stored localized name (e.g. "驾驶员" next to "pilot") is written back
+    // as its catalog id, so a list holds one id per role (TODO 43). Only text
+    // no catalog entry translates to stays as it was.
     const aliases = {
       'profile.role.expeditionCommander': 'fleet-command',
       'profile.role.pilot': 'pilot',

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using StarBridge.Core.Profiles;
 using StarBridge.HostRuntime.Hangar;
 using StarBridge.NativeBridge;
 
@@ -62,7 +63,10 @@ public sealed class LocalPersonalProfileDispatcher(LocalPersonalProfileStore sto
                 if (!CanCommit()) return Error(request, "profile_local.account_changed");
                 return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, snapshot.Revision,
                     snapshot.SavedAt, snapshot.OperationId, snapshot.Content,
-                    timeZones = TimeZoneInfo.GetSystemTimeZones().Select(zone => new { id = zone.Id, label = zone.DisplayName })
+                    timeZones = TimeZoneInfo.GetSystemTimeZones()
+                        .Where(zone => zone.HasIanaId || zone.Id == ProfileTimeZoneContract.UtcWindowsId ||
+                            ProfileTimeZoneContract.TryConvertWindowsToIana(zone.Id, out _))
+                        .Select(zone => new { id = zone.Id, label = zone.DisplayName })
                 }), []);
             }
             catch (LocalProfileException error) { return Error(request, error.Code); }

@@ -62,6 +62,17 @@ void main() {
               .every((s) => s.onChanged == null),
           true,
         );
+        expect(
+          tester.widgetList<Switch>(find.byType(Switch)).every((s) => !s.value),
+          isTrue,
+        );
+        expect(
+          find.text(
+            AppStrings.of(tester.element(find.byType(EventScopeEditor)))
+                .text('settings.privacy.events.disabledHint'),
+          ),
+          findsOneWidget,
+        );
         final master = find.byType(Checkbox);
         await tester.ensureVisible(master);
         await tester.tap(master);

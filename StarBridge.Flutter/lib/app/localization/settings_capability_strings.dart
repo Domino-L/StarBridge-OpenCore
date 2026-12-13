@@ -25,7 +25,7 @@ const simplifiedSettingsCapabilityStrings = <String, String>{
       '保留版本检查、更新状态和安全修复入口，安装过程继续由 Native Host 管理。',
   'settings.capability.stateSharing.title': '实时状态同步',
   'settings.capability.stateSharing.description':
-      '管理在线、游戏中、飞船、位置与服务器状态；新账号只向好友开放最小默认投影。',
+      '管理在线、游戏中、飞船、位置与服务器状态。好友共享和活动事件共享默认开启，可在「同步与隐私」中关闭。',
   'settings.capability.audience.title': '可见范围与按对象例外',
   'settings.capability.audience.description':
       '按“给谁看、看什么”管理默认范围和单个好友例外，显式拒绝始终优先。',
@@ -99,7 +99,7 @@ const traditionalSettingsCapabilityStrings = <String, String>{
       '保留版本檢查、更新狀態和安全修復入口，安裝流程繼續由 Native Host 管理。',
   'settings.capability.stateSharing.title': '即時狀態同步',
   'settings.capability.stateSharing.description':
-      '管理上線、遊戲中、艦船、位置與伺服器狀態；新帳號只向好友開放最小預設投影。',
+      '管理上線、遊戲中、艦船、位置與伺服器狀態。好友共享和活動事件分享預設開啟，可在「同步與隱私」中關閉。',
   'settings.capability.audience.title': '可見範圍與按對象例外',
   'settings.capability.audience.description':
       '按「給誰看、看什麼」管理預設範圍和單一好友例外，明確拒絕永遠優先。',
@@ -166,7 +166,7 @@ const englishSettingsCapabilityStrings = <String, String>{
   'settings.capability.updates.title': 'Application updates',
   'settings.capability.updates.description': 'Keeps version checks, update state and repair entry points while installation remains owned by the Native Host.',
   'settings.capability.stateSharing.title': 'Realtime state sharing',
-  'settings.capability.stateSharing.description': 'Controls online, in-game, ship, location and server state. New accounts expose only a minimal friend projection by default.',
+  'settings.capability.stateSharing.description': 'Manage online, in-game, ship, location and server status. Friend sharing and activity event sharing are on by default and can be turned off in Sync & Privacy.',
   'settings.capability.audience.title': 'Audience and per-person exceptions',
   'settings.capability.audience.description': 'Organizes privacy by who can see what, with explicit denial always taking priority.',
   'settings.capability.hangarSharing.title': 'Ship sharing',

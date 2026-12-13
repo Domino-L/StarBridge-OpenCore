@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../design_system/brand/brand_lockup.dart';
 import '../../design_system/brand/brand_lockup_spec.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 
 /// Dedicated secondary surface: version masthead, scrollable announcement,
 /// pinned actions. Uses the client's theme, never a separate blue palette.
@@ -58,51 +60,54 @@ class _ApplicationUpdatePanelState extends State<ApplicationUpdatePanel> {
             else
               Container(height: 3, color: colors.primary),
             Flexible(
-              child: Scrollbar(
+              child: SingleChildScrollView(
                 controller: _scroll,
-                thumbVisibility: true,
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          widget.title,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                // The scrollbar lane takes part of the end padding, so the
+                // text stays where it was (D319/D339).
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  24,
+                  24,
+                  24 - StarBridgeEdgeScroll.laneOf(context),
+                  24,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        widget.title,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      if (widget.version != null && !widget.banner) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          widget.version!,
-                          key: const Key('update-announcement-version'),
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontSize: 36,
-                            fontWeight: FontWeight.w700,
-                            color: colors.primary,
-                          ),
+                    ),
+                    if (widget.version != null && !widget.banner) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        widget.version!,
+                        key: const Key('update-announcement-version'),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontSize: 36,
+                          fontWeight: FontWeight.w700,
+                          color: colors.primary,
                         ),
-                      ],
-                      if (widget.current != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          '${widget.currentLabel} · ${widget.current}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-                      const Divider(height: 1),
-                      const SizedBox(height: 20),
-                      widget.body,
+                      ),
                     ],
-                  ),
+                    if (widget.current != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '${widget.currentLabel} · ${widget.current}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    const Divider(height: 1),
+                    const SizedBox(height: 20),
+                    widget.body,
+                  ],
                 ),
               ),
             ),
@@ -221,6 +226,7 @@ class UpdateReleaseNotes extends StatelessWidget {
       );
     }
     return SelectionArea(
+      contextMenuBuilder: starBridgeSelectionContextMenu,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: blocks,

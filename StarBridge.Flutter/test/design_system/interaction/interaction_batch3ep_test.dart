@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_catalog.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_detail.dart';
-import 'package:starbridge_flutter/features/achievements/achievement_entry.dart';
+
+import '../../features/achievements/achievement_hall_test_helpers.dart';
+
 import 'package:starbridge_flutter/features/achievements/achievement_idea_form.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -14,7 +16,7 @@ import '../../features/achievements/achievement_collection_controller_test.dart'
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3i_test.dart' show scopedApp;
 import 'interaction_batch3eo_test.dart'
-    show IdeasProbe, CatalogProbe, activate, key;
+    show IdeasProbe, CatalogProbe, activate, key, settleAchievementHall;
 
 const _catalog = [
   AchievementDefinition(
@@ -55,6 +57,7 @@ void main() {
             scopedApp(AchievementsPage(account: account, ideas: ideas), suite),
           );
           await t.pumpAndSettle();
+          await settleAchievementHall(t);
           await activate(t, key('achievement-contribute'), 'pointer');
           await t.pumpAndSettle();
           final outer = ModalRoute.of(
@@ -110,6 +113,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             await activate(t, key('achievement-contribute'), 'pointer');
             if (confirmation) {
               await t.pumpAndSettle();
@@ -181,6 +185,7 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
+          await settleAchievementHall(t);
           await activate(t, key('achievement-entry-future-0'), 'keyboard');
           await t.pumpAndSettle();
           final dialog = t.getRect(find.byType(Dialog));
@@ -228,13 +233,15 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             final first = key('achievement-entry-future-0');
-            final original = t.widget<AchievementEntry>(first).focusNode;
+            final original = hallFocus(t, first);
             final rect = t.getRect(first);
             final target = source == 'reader'
                 ? find.descendant(
                     of: first,
                     matching: find.byType(SuitePressable),
+                    matchRoot: true,
                   )
                 : first;
             await activate(t, target, source);
@@ -253,12 +260,9 @@ void main() {
               expect(find.byType(AchievementDetail), findsNothing);
             }
             await t.pumpAndSettle();
-            expect(t.widget<AchievementEntry>(first).focusNode, same(original));
+            expect(hallFocus(t, first), same(original));
             expect(
-              t
-                  .widget<AchievementEntry>(key('achievement-entry-future-1'))
-                  .focusNode
-                  .hasFocus,
+              hallFocus(t, key('achievement-entry-future-1')).hasFocus,
               isTrue,
             );
             expect(t.getRect(first), rect);
@@ -286,6 +290,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             await activate(t, key('achievement-contribute'), source);
             final route =
                 ModalRoute.of(t.element(find.byType(AchievementIdeaForm)))!
@@ -360,6 +365,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             await activate(t, key('achievement-entry-future-0'), 'pointer');
             if (duringEntrance) {
               await t.pump(const Duration(milliseconds: 35));

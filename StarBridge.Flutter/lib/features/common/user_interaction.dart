@@ -6,7 +6,8 @@ export '../../app/routing/user_page_navigation.dart';
 import '../friends/friends_module.dart';
 import '../personal_profile/personal_profile_models.dart';
 
-/// References originate in authenticated projections, never in display names.
+/// Account references come from authenticated projections. A public RSI
+/// target takes an explicit handle and carries no relationship reference.
 class UserTarget {
   const UserTarget(
     this.source,
@@ -16,8 +17,10 @@ class UserTarget {
   });
   const UserTarget.community(String context, String member, {String query = ''})
     : this('community', member, contextRef: context, query: query);
+  const UserTarget.publicRsi(String handle) : this('publicRsi', handle);
   final String source, reference, query;
   final String? contextRef;
+  bool get isPublicRsi => source == 'publicRsi';
   Map<String, Object?> get payload => {
     'source': source,
     'reference': reference,
@@ -34,17 +37,25 @@ abstract interface class UserInteractionPort {
   Future<void> close();
 }
 
+abstract interface class RsiCitizenLinkPort {
+  Future<bool> openRsiCitizen(String handle);
+}
+
+abstract interface class PublicRsiProfileEntry {
+  bool get publicRsiProfilesAvailable;
+}
+
 class UserInteractionScope extends InheritedWidget {
   const UserInteractionScope({
     required this.navigation,
     required this.port,
-    required this.messagePage,
+
     required super.child,
     super.key,
   });
   final UserPageNavigation navigation;
   final UserInteractionPort? port;
-  final Widget Function(FriendRow row, VoidCallback back)? messagePage;
+
   static UserInteractionScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<UserInteractionScope>();
   @override

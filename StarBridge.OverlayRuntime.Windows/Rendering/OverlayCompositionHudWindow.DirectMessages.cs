@@ -17,14 +17,17 @@ internal sealed partial class OverlayCompositionHudWindow
         PublishStateToRenderer(forceEventPulse: false);
     }
 
-    // True when the overlay carries it: a barrage line now, or the unread mark in list mode.
+    // True only when a barrage line was handed to the renderer. List mode or a hidden chat shows at most the
+    // unread mark, which is not known to be on screen, so the Host keeps its fallback notice (12-03, D-review P1-2).
     internal bool ShowDirectMessage(Guid id, string title, string detail)
     {
         if (_disposed) return false;
-        if (_viewModel.ChatDisplayMode != OverlayChatDisplayMode.FullScreenBarrage || !_settings.ShowChat) return true;
+        if (_viewModel.ChatDisplayMode != OverlayChatDisplayMode.FullScreenBarrage || !_settings.ShowChat) return false;
         if (!_viewModel.TryShowDirectMessageBarrage(id, title, detail)) return false;
-        PublishStateToRenderer(forceEventPulse: false);
-        return true;
+        if (PublishStateToRenderer(forceEventPulse: false)) return true;
+        // Not handed to the render thread: not shown (12-03 review P1).
+        _viewModel.ClearDirectMessageBarrage(id);
+        return false;
     }
 
     internal void ClearDirectMessage(Guid id)
@@ -50,7 +53,7 @@ internal sealed partial class OverlayCompositionHudWindow
         {
             var rect = state.ChatRect;
             var right = (float)rect.Right - 28;
-            var top = (float)rect.Y + (state.NightShadowStyle ? 18 : 14);
+            var top = (float)rect.Y + 14;
             DrawDirectMessageMark(target, state, chat, right - DirectMessageMarkWidth(chat), top - 2);
         }
         if (state.NoticeUnread is { } notice)

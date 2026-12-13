@@ -1,13 +1,26 @@
+import 'dart:convert';
+
+import '../menu_overlay/menu_holiday.dart';
 import '../../design_system/interaction/faded_name_tip.dart';
+
 import 'package:flutter/material.dart';
 
+import '../../features/account/account_models.dart';
+import '../../features/communities/community_recent_opens.dart';
+import '../../features/settings/notification_settings_common.dart';
+import '../../features/personal_profile/bridge_profile_wallpaper_packs.dart';
+import '../../platform/bridge/bridge_client_session.dart';
+import '../../features/personal_profile/profile_room_invite_scope.dart';
+import '../../features/personal_profile/profile_wallpaper_packs.dart';
+import '../../features/personal_profile/profile_wallpaper_unlock_notice.dart';
+
 import '../../platform/window/menu_notice.dart';
+import '../../design_system/styles/future_restraint_style.dart';
 import '../../design_system/scrolling/starbridge_scroll_behavior.dart';
 
 import '../../features/common/organization_logo_hints.dart';
 import '../../features/common/user_interaction.dart';
-import '../../features/direct_messages/direct_messages_page.dart';
-import '../../features/direct_messages/direct_messages_module.dart';
+import '../routing/chat_window_entry.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -28,13 +41,18 @@ import '../../shared/inline_image_cache.dart';
 import '../../shared/remote_image.dart';
 import '../../shared/ships/scm_ship_thumbnail.dart';
 import '../../shared/release/official_client_profile.dart';
+import '../composition/account_menu_motion.dart';
+import '../composition/chat_bubble_composition.dart';
 import '../composition/app_composition.dart';
+import '../composition/own_profile_card_composition.dart';
 import '../composition/guide_composition.dart';
 import '../../shared/guide/guide_scope.dart';
+import '../composition/message_groups_host.dart';
 import '../composition/trade_chat_composition.dart';
 import '../composition/app_activity_listener.dart';
 import '../composition/room_session_listener.dart';
 import '../composition/session_warmup_listener.dart';
+import '../composition/authorization_upgrade_notice.dart';
 import '../composition/local_notification_listener.dart';
 import '../localization/app_strings.dart';
 import '../runtime/frame_governor.dart';
@@ -112,6 +130,75 @@ class _StarBridgeAppState extends State<StarBridgeApp>
   }
 
   final _userNavigation = UserPageNavigation();
+  // One wallpaper port per Bridge session (review P1): the preferences
+  // rebuild must not hand the scope a new port, or the unlock watcher resets
+  // and drops an in-flight unlock. A new session gets a new port.
+  BridgeProfileWallpaperPacks? _wallpaperPort;
+  BridgeProfileWallpaperPacks? _wallpaperPortFor(BridgeClientSession? session) {
+    if (session == null) return _wallpaperPort = null;
+    final current = _wallpaperPort;
+    if (current != null && identical(current.session, session)) return current;
+    return _wallpaperPort = BridgeProfileWallpaperPacks(session);
+  }
+
+  final _recentOpens = CommunityRecentOpens(CommunityRecentOpens.deviceFile());
+  String? _recentOpensOwner;
+  VoidCallback? _stopRecentOpensGenerationObserver;
+
+  void _watchRecentOpensAccount() {
+    final composition = widget.composition;
+    final presence = composition.manualPresence;
+    final session = presence?.session;
+    composition.account.projection.addListener(_syncRecentOpensAccount);
+    presence?.source.addListener(_syncRecentOpensAccount);
+    presence?.connectionMode.addListener(_syncRecentOpensAccount);
+    if (session != null && !session.isClosed) {
+      session.closedChanged.addListener(_syncRecentOpensAccount);
+      _stopRecentOpensGenerationObserver = session.observeGenerationChanges(
+        (_, _) => _syncRecentOpensAccount(),
+      );
+    }
+    _syncRecentOpensAccount();
+  }
+
+  void _unwatchRecentOpensAccount(AppComposition composition) {
+    final presence = composition.manualPresence;
+    composition.account.projection.removeListener(_syncRecentOpensAccount);
+    presence?.source.removeListener(_syncRecentOpensAccount);
+    presence?.connectionMode.removeListener(_syncRecentOpensAccount);
+    presence?.session.closedChanged.removeListener(_syncRecentOpensAccount);
+    _stopRecentOpensGenerationObserver?.call();
+    _stopRecentOpensGenerationObserver = null;
+  }
+
+  void _syncRecentOpensAccount() {
+    final composition = widget.composition;
+    final account = composition.account.projection.value;
+    final presence = composition.manualPresence;
+    final session = presence?.session;
+    final scope = presence?.source.value.scope;
+    String? owner;
+    if (scope
+        case (
+          int generation,
+          String environment,
+          String authority,
+          String subject,
+        )
+        when session != null &&
+            !session.isClosed &&
+            presence?.connectionMode.allowsOnlineTraffic == true &&
+            account.isSignedIn &&
+            account.operation != AccountOperation.signingOut &&
+            generation == account.generation &&
+            generation == session.activeGeneration) {
+      owner = jsonEncode([environment, authority, subject]);
+    }
+    if (_recentOpensOwner == owner) return;
+    _recentOpensOwner = owner;
+    _recentOpens.bindAccount(owner);
+  }
+
   final _inlineImages = InlineImageCache();
   VoidCallback? _releaseImages;
   void _bindImages() => _releaseImages = widget.composition.imageMaintenance
@@ -198,6 +285,9 @@ class _StarBridgeAppState extends State<StarBridgeApp>
     final forced = widget.initialHolidayPreview;
     if (forced != null && forced.isNotEmpty) {
       _appearance!.previewHoliday(forced);
+      menuHolidayPreview = forced;
+    } else {
+      menuHolidayPreview = null;
     }
   }
 
@@ -206,7 +296,9 @@ class _StarBridgeAppState extends State<StarBridgeApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _bindImages();
-    _prompts = widget.promptQueue ?? StartupPromptQueue();
+    _prompts =
+        widget.promptQueue ??
+        StartupPromptQueue(quiet: widget.composition.globalQuiet);
     _bindAppearance();
     _bindFirstUse();
     _bindGuide();
@@ -215,6 +307,7 @@ class _StarBridgeAppState extends State<StarBridgeApp>
     widget.startupSession?.addListener(_handleMismatch.wake);
     widget.startupSession?.addListener(_wakeFirstUse);
     _forwardDestination();
+    _watchRecentOpensAccount();
     widget.composition.account.projection.addListener(_resetMediaOwner);
     _resetMediaOwner();
     widget.composition.preferences.projection.addListener(_syncPerformanceMode);
@@ -228,12 +321,17 @@ class _StarBridgeAppState extends State<StarBridgeApp>
   @override
   void didUpdateWidget(covariant StarBridgeApp oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.promptQueue == null) {
+      _prompts.quiet = widget.composition.globalQuiet;
+    }
     if (oldWidget.navigationRequests != widget.navigationRequests) {
       oldWidget.navigationRequests?.removeListener(_forwardDestination);
       widget.navigationRequests?.addListener(_forwardDestination);
       _forwardDestination();
     }
     if (oldWidget.composition != widget.composition) {
+      _unwatchRecentOpensAccount(oldWidget.composition);
+      _watchRecentOpensAccount();
       _releaseImages?.call();
       _bindAppearance();
       _bindFirstUse();
@@ -244,10 +342,12 @@ class _StarBridgeAppState extends State<StarBridgeApp>
       widget.startupSession?.addListener(_handleMismatch.wake);
       oldWidget.composition.account.projection.removeListener(_resetMediaOwner);
       widget.composition.account.projection.addListener(_resetMediaOwner);
-      oldWidget.composition.preferences.projection
-          .removeListener(_syncPerformanceMode);
-      widget.composition.preferences.projection
-          .addListener(_syncPerformanceMode);
+      oldWidget.composition.preferences.projection.removeListener(
+        _syncPerformanceMode,
+      );
+      widget.composition.preferences.projection.addListener(
+        _syncPerformanceMode,
+      );
       _syncPerformanceMode();
       _inlineImages.clear();
       _resetMediaOwner();
@@ -268,6 +368,8 @@ class _StarBridgeAppState extends State<StarBridgeApp>
 
   @override
   void dispose() {
+    _unwatchRecentOpensAccount(widget.composition);
+    _recentOpens.dispose();
     widget.navigationRequests?.removeListener(_forwardDestination);
     widget.startupSession?.removeListener(_handleMismatch.wake);
     widget.startupSession?.removeListener(_wakeFirstUse);
@@ -279,8 +381,9 @@ class _StarBridgeAppState extends State<StarBridgeApp>
     if (widget.promptQueue == null) _prompts.dispose();
     _navigationRequests.dispose();
     widget.composition.account.projection.removeListener(_resetMediaOwner);
-    widget.composition.preferences.projection
-        .removeListener(_syncPerformanceMode);
+    widget.composition.preferences.projection.removeListener(
+      _syncPerformanceMode,
+    );
     _releaseImages?.call();
     _inlineImages.dispose();
     widget.composition.dispose();
@@ -316,6 +419,8 @@ class _StarBridgeAppState extends State<StarBridgeApp>
       child: AccountPresenceScope(
         account: widget.composition.account.projection,
         connection: widget.composition.manualPresence,
+        resolveIssue: widget.composition.resolveIssueFromMenu,
+        upgradeAuthorization: widget.composition.updateAuthorizationFromMenu,
         child: MaterialApp(
           scrollBehavior: const StarBridgeScrollBehavior(),
           navigatorKey: widget.navigatorKey,
@@ -348,85 +453,116 @@ class _StarBridgeAppState extends State<StarBridgeApp>
             final resolvedTokens = baseTokens.withReducedMotion(
               systemReduced || userReduced,
             );
-            return widget.composition.features.appScope(FadedNameTip(child: FirstUseSetupEntry(
-              open: _firstUse?.supported == true ? _firstUse!.open : null,
-              child: AppActivityListener(
-                activity: widget.composition.appActivity,
-                child: AnimatedTheme(
-                  key: const Key('starbridge-theme-transition'),
-                  data: buildStarBridgeTheme(
-                    resolvedTokens,
-                    preferences.locale,
-                    interactionSuite: interactionSuiteFromName(
-                      preferences.interactionStyle.name,
-                    ),
-                  ),
-                  duration: resolvedTokens.motion.surfaceEnter,
-                  curve: resolvedTokens.motion.enterCurve,
-                  child: UserInteractionScope(
-                    navigation: _userNavigation,
-                    port: widget.composition.userInteractions,
-                    messagePage: (row, back) => DirectMessagesPage(
-                      createPort: widget.composition.createUserMessages,
-                      onBack: back,
-                      initialConversation: Conversation(
-                        row.chatTargetRef!,
-                        row.name,
-                        '',
-                        row.updatedAt,
-                        0,
-                        row.relationship == 'friend' ? 'friend' : 'none',
-                        avatar: row.avatar,
-                        gameId: row.gameId,
-                        conversationKey: row.conversationKey,
+            final app = widget.composition.features.appScope(
+              FadedNameTip(
+                child: FirstUseSetupEntry(
+                  open: _firstUse?.supported == true ? _firstUse!.open : null,
+                  manualEntryAvailable: _firstUse?.manualEntryAvailable,
+                  child: AppActivityListener(
+                    activity: widget.composition.appActivity,
+                    child: AnimatedTheme(
+                      key: const Key('starbridge-theme-transition'),
+                      data: buildStarBridgeTheme(
+                        resolvedTokens,
+                        preferences.locale,
+                        interactionSuite: interactionSuiteFromName(
+                          preferences.interactionStyle.name,
+                        ),
                       ),
-                    ),
-                    child: InlineImageCacheScope(
-                      cache: _inlineImages,
-                      child: RemoteImageScope(
-                        loader: widget.composition.remoteImages,
-                        child: StarBridgeInteractionConfiguration(
-                          suite: interactionSuiteFromName(
-                            preferences.interactionStyle.name,
-                          ),
-                          reduceMotion: userReduced,
-                          child: OrganizationLogoHints(
-                            notifier:
-                                widget.composition.officialFleet.projection,
-                            resolve: (code) {
-                              final fleet = widget
-                                  .composition
-                                  .officialFleet
-                                  .projection
-                                  .value
-                                  .fleet;
-                              return fleet != null &&
-                                      fleet.sid.toUpperCase() == code
-                                  ? fleet.displayLogoUrl
-                                  : null;
-                            },
-                            child: GuideScope(
-                              hub: _guide?.hub,
-                              child: HolidayExemptThemeScope(
-                                data: layers.holidayActive
-                                    ? buildStarBridgeTheme(
-                                        standardTokens.withReducedMotion(
-                                          systemReduced || userReduced,
-                                        ),
-                                        preferences.locale,
-                                        interactionSuite:
-                                            interactionSuiteFromName(
-                                              preferences
-                                                  .interactionStyle
-                                                  .name,
+                      duration: resolvedTokens.motion.surfaceEnter,
+                      curve: resolvedTokens.motion.enterCurve,
+                      child: ChatWindowScope(
+                        chrome: widget.composition.shellChrome.projection,
+                        openWindow: (intent) async {
+                          await widget.composition.openChatWindow?.call(intent);
+                        },
+                        child: UserInteractionScope(
+                          navigation: _userNavigation,
+                          port: widget.composition.userInteractions,
+                          child: ProfileRoomInviteScope(
+                            module: widget.composition.partyRooms,
+                            child: InlineImageCacheScope(
+                              cache: _inlineImages,
+                              child: RemoteImageScope(
+                                loader: widget.composition.remoteImages,
+                                child: StarBridgeInteractionConfiguration(
+                                  suite: interactionSuiteFromName(
+                                    preferences.interactionStyle.name,
+                                  ),
+                                  reduceMotion: userReduced,
+                                  child: OrganizationLogoHints(
+                                    notifier: widget
+                                        .composition
+                                        .officialFleet
+                                        .projection,
+                                    resolve: (code) {
+                                      final fleet = widget
+                                          .composition
+                                          .officialFleet
+                                          .projection
+                                          .value
+                                          .fleet;
+                                      return fleet != null &&
+                                              fleet.sid.toUpperCase() == code
+                                          ? fleet.displayLogoUrl
+                                          : null;
+                                    },
+                                    child: GuideScope(
+                                      hub: _guide?.hub,
+                                      child: HolidayExemptThemeScope(
+                                        data: layers.holidayActive
+                                            ? buildStarBridgeTheme(
+                                                standardTokens
+                                                    .withReducedMotion(
+                                                      systemReduced ||
+                                                          userReduced,
+                                                    ),
+                                                preferences.locale,
+                                                interactionSuite:
+                                                    interactionSuiteFromName(
+                                                      preferences
+                                                          .interactionStyle
+                                                          .name,
+                                                    ),
+                                              )
+                                            : null,
+                                        child: ProfileWallpaperScope(
+                                          port: _wallpaperPortFor(
+                                            widget.composition.firstUseSession,
+                                          ),
+                                          child: BridgeShipThumbnailScope(
+                                            session: widget
+                                                .composition
+                                                .firstUseSession,
+                                            child: withTradeChat(
+                                              widget.composition.tradeChat,
+                                              RallyHotkeyScope(
+                                                notifier: widget
+                                                    .composition
+                                                    .notificationSettings
+                                                    .projection,
+                                                child: AppChatBubbleSkins(
+                                                  account: widget
+                                                      .composition
+                                                      .account
+                                                      .projection,
+                                                  session: widget
+                                                      .composition
+                                                      .firstUseSession,
+                                                  // C7: Core groups in the messages page.
+                                                  child: MessageGroupsHost(
+                                                    session: widget
+                                                        .composition
+                                                        .firstUseSession,
+                                                    child: child!,
+                                                  ),
+                                                ),
+                                              ),
                                             ),
-                                      )
-                                    : null,
-                                child: BridgeShipThumbnailScope(
-                                  session: widget.composition.firstUseSession,
-                                  child: withTradeChat(
-                                    widget.composition.tradeChat,
-                                    child!,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -438,7 +574,11 @@ class _StarBridgeAppState extends State<StarBridgeApp>
                   ),
                 ),
               ),
-            )));
+            );
+            return CommunityRecentOpensScope(
+              opens: _recentOpens,
+              child: composeOwnProfileCard(widget.composition, app),
+            );
           },
           home: widget.startupSession != null
               ? StartupContentGate(
@@ -446,15 +586,19 @@ class _StarBridgeAppState extends State<StarBridgeApp>
                   account: widget.composition.account.projection,
                   preferencesConfirmed: projection.confirmed != null,
                   shell: (_) => _shell(),
-                  loading: (_) => StartupLoadingPage(
-                    session: widget.startupSession!,
-                    windowChrome: widget.composition.windowChrome,
-                    preferencesConfirmed: projection.confirmed != null,
-                    reduceMotion:
-                        preferences.motionPreference ==
-                        MotionPreference.reduce,
-                    onRetry: widget.onRetryStartup!,
-                  ),
+                  loading: (_) => widget.startupSession!.nativeWindowActive
+                      ? const ColoredBox(
+                          color: FutureRestraintStyle.nativeLoadingBackdrop,
+                        )
+                      : StartupLoadingPage(
+                          session: widget.startupSession!,
+                          windowChrome: widget.composition.windowChrome,
+                          preferencesConfirmed: projection.confirmed != null,
+                          reduceMotion:
+                              preferences.motionPreference ==
+                              MotionPreference.reduce,
+                          onRetry: widget.onRetryStartup!,
+                        ),
                 )
               : projection.isInitialLoading
               ? const _PreferencesBootstrapSurface()
@@ -473,6 +617,7 @@ class _StarBridgeAppState extends State<StarBridgeApp>
             child: LocalNotificationListener(
               events: widget.composition.notificationReminders,
               settings: widget.composition.notificationSettings,
+              quiet: widget.composition.globalQuiet,
               menuOwnsNotices: () =>
                   switch (widget.composition.overlaySettings.menuPreview) {
                     MenuNoticeDeliveryOwner owner =>
@@ -482,14 +627,25 @@ class _StarBridgeAppState extends State<StarBridgeApp>
               desktop: widget.composition.desktopNotifications,
               visibleConversationKey: () =>
                   widget.composition.friends.visibleConversationKey,
-              child: StarBridgeShell(
-                taskbarAttentionScope: widget.taskbarAttentionScope,
-                userNavigation: _userNavigation,
-                navigationRequests: _navigationRequests,
-                onHandleMismatch: _handleMismatch.open,
-                composition: widget.composition,
-                exampleSceneControl: widget.exampleSceneControl,
-                onRetryConnection: widget.onRetryConnection,
+              child: AuthorizationUpgradeNotice(
+                account: widget.composition.account,
+                child: ProfileWallpaperUnlockNotice(
+                  currentWallpaper: () => widget
+                      .composition
+                      .personalProfile
+                      .projection
+                      .value
+                      .wallpaperId,
+                  child: StarBridgeShell(
+                    taskbarAttentionScope: widget.taskbarAttentionScope,
+                    userNavigation: _userNavigation,
+                    navigationRequests: _navigationRequests,
+                    onHandleMismatch: _handleMismatch.open,
+                    composition: widget.composition,
+                    exampleSceneControl: widget.exampleSceneControl,
+                    onRetryConnection: widget.onRetryConnection,
+                  ),
+                ),
               ),
             ),
           ),

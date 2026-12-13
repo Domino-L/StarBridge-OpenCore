@@ -76,6 +76,7 @@ class OverlayPresetNameEditor extends StatelessWidget {
                 ],
               ),
             ),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         );
       },

@@ -4,7 +4,7 @@ using System.Text.Json;
 using StarBridge.NativeBridge;
 using StarBridge.HostRuntime.Settings;
 
-/// <summary>Authenticated primary-to-native lease; no polling or second input
+/// <summary>Generation-scoped primary-to-native lease; no polling or second input
 /// listener. Raw input is only an intent, never authority to open a renderer.</summary>
 public sealed class MenuHotkeyBridgeDispatcher(
     IMenuHotkeyRuntime runtime,
@@ -15,6 +15,8 @@ public sealed class MenuHotkeyBridgeDispatcher(
     Func<long, bool>? menuWindowShown = null) : IBridgeRequestDispatcher
 {
     public const string Capability = "menuHotkey.runtime";
+    // D346 A: the menu's default-browser small window, so Alt+M closes from it.
+    public const string CompanionCapability = "menuHotkey.companion";
     public const string IntentEvent = "menuHotkey.intent";
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Lease? _lease;
@@ -38,10 +40,10 @@ public sealed class MenuHotkeyBridgeDispatcher(
         }
     }
 
-    private sealed class Lease(long client, string owner, long generation, Func<long, bool> windowShown)
+    private sealed class Lease(long client, string? owner, long generation, Func<long, bool> windowShown)
     {
         public readonly long Client = client;
-        public readonly string Owner = owner;
+        public readonly string? Owner = owner;
         public readonly long Generation = generation;
         public MenuHotkeyRegistration Registration = null!;
         public volatile bool Ready;
@@ -66,7 +68,7 @@ public sealed class MenuHotkeyBridgeDispatcher(
             BridgeEnvelopeValidator.ValidateWireShape(request);
             BridgeEnvelopeValidator.RequireCurrentVersion(request);
             var current = scope();
-            if (_disposed || current.OwnerKey is null || request.SessionGeneration != current.Generation)
+            if (_disposed || current.Generation < 0 || request.SessionGeneration != current.Generation)
                 return Error(request, "menuHotkey.session_unavailable");
             var data = request.Payload;
             if (request.MessageType != BridgeMessageTypes.Request || request.AccountContext is not null ||
@@ -135,6 +137,16 @@ public sealed class MenuHotkeyBridgeDispatcher(
                     phase.GetString()!, Number(data, "window"), cancellationToken).ConfigureAwait(false);
                 if (Current(active) && !cancellationToken.IsCancellationRequested)
                     active.Presentation.Observe(opening, state, window);
+            }
+            else if (request.Name == "menuHotkey.companion" &&
+                Fields(data, "schemaVersion", "client", "request", "window") &&
+                Number(data, "request") is > 0 and <= 9007199254740991 &&
+                Number(data, "window") is >= 0 and <= 9007199254740991)
+            {
+                // A window handle only; Desktop accepts it for the current
+                // visible request and checks the window still exists.
+                await runtime.UpdateMenuCompanionAsync(active.Registration, Number(data, "request"),
+                    Number(data, "window"), cancellationToken).ConfigureAwait(false);
             }
             else return Error(request, BridgeErrorCodes.InvalidEnvelope);
             return new(BridgeEnvelope.Response(request, new { schemaVersion = 1 }, preserveRequestAccountContext: false), []);

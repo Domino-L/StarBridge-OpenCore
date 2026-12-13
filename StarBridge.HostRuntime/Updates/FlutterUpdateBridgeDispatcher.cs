@@ -21,19 +21,47 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
     public const string PrepareRequestName = "applicationUpdates.prepare";
     public const string HandoffRequestName = "applicationUpdates.handoff";
     public const string ProgressEventName = "applicationUpdates.progress";
+    public const string AutoStateRequestName = "applicationUpdates.autoState";
+    public const string AutoPreferencesRequestName = "applicationUpdates.setAutoPreferences";
+    public const string AutoChangedEventName = "applicationUpdates.autoChanged";
+    public static IReadOnlyList<string> AutoCapabilities { get; } =
+        [AutoStateRequestName, AutoPreferencesRequestName, AutoChangedEventName];
     public static IReadOnlyList<string> AdvertisedCapabilities { get; } = [RequestName];
-    private bool _disposed;
+    private readonly AutoUpdateScheduler? _autoUpdate;
+    private readonly Func<long, object, BridgeEnvelope>? _autoEvent;
+    private volatile bool _disposed;
+
+    public FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runtime, Func<string?> currentVersion,
+        Func<long> generation, FlutterUpdateStartupReporter? startupReporter, FlutterUpdateInstallation? installation,
+        AutoUpdateScheduler? autoUpdate, Func<long, object, BridgeEnvelope>? autoEvent,
+        Func<long, object, BridgeEnvelope>? progressEvent = null, Action? firstFrameReady = null,
+        Lifecycle.DeviceNetworkAdmission? network = null, Support.TestBuildNoticeStore? terms = null)
+        : this(runtime, currentVersion, generation, startupReporter, installation, progressEvent, firstFrameReady, network, terms)
+    {
+        _autoUpdate = autoUpdate;
+        _autoEvent = autoEvent;
+        if (_autoUpdate is not null) _autoUpdate.Changed += PublishAutoState;
+    }
+
     public event Action<BridgeEnvelope>? EventReady;
     public async ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken cancellationToken = default)
     {
         Lifecycle.DeviceNetworkAdmission.Lease? networkWork = null;
         CancellationTokenSource? networkDeadline = null;
+        var diagnostics = request.Name == PrepareRequestName ? new FlutterUpdatePreparationDiagnostics() : null;
+        BridgeDispatchBatch Reject(string exceptionType = nameof(InvalidOperationException))
+        {
+            diagnostics?.Rejected(exceptionType);
+            return Error(request);
+        }
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             BridgeEnvelopeValidator.ValidateWireShape(request);
             BridgeEnvelopeValidator.RequireCurrentVersion(request);
-            if (_disposed || request.SessionGeneration != generation()) return Error(request);
+            if (_disposed || request.SessionGeneration != generation()) return Reject();
+            if (request.Name is AutoStateRequestName or AutoPreferencesRequestName)
+                return DispatchAuto(request);
             var installing = request.Name is PrepareRequestName or HandoffRequestName;
             var hero = request.Name == HeroReadRequestName;
             var hasAutomatic = request.Payload.ValueKind == JsonValueKind.Object &&
@@ -46,13 +74,17 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
                 request.Payload.EnumerateObject().Count() != (hero ? 3 : installing ? 2 : 1) + (hasAutomatic ? 1 : 0) ||
                 !request.Payload.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number ||
                 !schema.TryGetInt32(out var version) || version != 1)
+            {
+                diagnostics?.Rejected(nameof(ArgumentException));
                 return new(BridgeEnvelope.ErrorResponse(request,
                     new BridgeError(BridgeErrorCodes.InvalidEnvelope, "Invalid update check request.")), []);
+            }
             if (request.Name is RequestName or PrepareRequestName or HeroReadRequestName)
             {
+                if (diagnostics is not null) diagnostics.Step = "admission";
                 var admission = automatic ? network : _manualNetwork;
                 networkWork = admission?.Enter(cancellationToken);
-                if (admission is not null && networkWork is null) return Error(request);
+                if (admission is not null && networkWork is null) return Reject();
                 networkDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, networkWork?.Token ?? CancellationToken.None);
                 cancellationToken = networkDeadline.Token;
             }
@@ -72,14 +104,16 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
             }
             if (installing)
             {
-                if (installation is null) return Error(request);
+                if (diagnostics is not null) diagnostics.Step = "registration";
+                if (installation is null) return Reject();
+                if (diagnostics is not null) diagnostics.Step = "request";
                 var key = request.Name == PrepareRequestName ? "version" : "ticket";
                 if (!request.Payload.TryGetProperty(key, out var field) || field.ValueKind != JsonValueKind.String)
-                    return Error(request);
+                    return Reject(nameof(ArgumentException));
                 var value = field.GetString()!;
                 if (request.Name == PrepareRequestName)
                 {
-                    if (value.Length > 96 || !Version.TryParse(value, out _)) return Error(request);
+                    if (value.Length > 96 || !Version.TryParse(value, out _)) return Reject(nameof(ArgumentException));
                     var active = true;
                     var lastTick = 0L;
                     string? lastPhase = null;
@@ -109,8 +143,9 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
                     try {
                         // This check runs again at handoff, after the request's network lease has
                         // ended; the handoff itself uses no network. The lease is checked below.
+                        diagnostics!.Step = "session";
                         prepared = await installation.PrepareAsync(value,
-                            () => !_disposed && request.SessionGeneration == generation(), cancellationToken, Progress);
+                            () => !_disposed && request.SessionGeneration == generation(), cancellationToken, Progress, diagnostics);
                     }
                     finally { active = false; }
                     networkWork?.RequireCurrent();
@@ -154,17 +189,77 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
                 ["availableVersion"] = result.Version, ["notes"] = result.Notes
             }, preserveRequestAccountContext: false), []);
         }
-        catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
-        catch (InstalledUpdateVersionMismatchException) when (request.Name is PrepareRequestName or HandoffRequestName)
+        catch (OperationCanceledException error)
         {
+            diagnostics?.Failed(error);
+            return new(BridgeEnvelope.CancelledResponse(request), []);
+        }
+        catch (InstalledUpdateVersionMismatchException error) when (request.Name is PrepareRequestName or HandoffRequestName)
+        {
+            diagnostics?.Failed(error);
             if (_disposed || request.SessionGeneration != generation()) return Error(request);
             return new(BridgeEnvelope.ErrorResponse(request,
                 new BridgeError(InstalledUpdateVersionMismatchException.Code, "Installed version verification failed.")), []);
         }
-        catch { return Error(request); }
+        catch (Exception error)
+        {
+            diagnostics?.Failed(error);
+            return Error(request);
+        }
         finally { networkDeadline?.Dispose(); networkWork?.Dispose(); }
     }
+
+    private BridgeDispatchBatch DispatchAuto(BridgeEnvelope request)
+    {
+        if (_autoUpdate is null) return Error(request);
+        if (request.MessageType != BridgeMessageTypes.Request || request.AccountContext is not null ||
+            request.Payload.ValueKind != JsonValueKind.Object) return InvalidAuto(request);
+        var schema = false;
+        bool? enabled = null;
+        bool? testChannel = null;
+        var writing = request.Name == AutoPreferencesRequestName;
+        foreach (var field in request.Payload.EnumerateObject())
+        {
+            switch (field.Name)
+            {
+                case "schemaVersion" when !schema && field.Value.ValueKind == JsonValueKind.Number &&
+                    field.Value.TryGetInt32(out var version) && version == 1:
+                    schema = true;
+                    break;
+                case "enabled" when writing && enabled is null && IsBoolean(field.Value):
+                    enabled = field.Value.GetBoolean();
+                    break;
+                case "testChannel" when writing && testChannel is null && IsBoolean(field.Value):
+                    testChannel = field.Value.GetBoolean();
+                    break;
+                default:
+                    return InvalidAuto(request);
+            }
+        }
+        if (!schema) return InvalidAuto(request);
+        var snapshot = writing ? _autoUpdate.SetPreferences(enabled, testChannel) : _autoUpdate.Snapshot;
+        return new(BridgeEnvelope.Response(request, snapshot, preserveRequestAccountContext: false), []);
+    }
+
+    private static bool IsBoolean(JsonElement field) => field.ValueKind is JsonValueKind.True or JsonValueKind.False;
+
+    private static BridgeDispatchBatch InvalidAuto(BridgeEnvelope request) => new(BridgeEnvelope.ErrorResponse(request,
+        new BridgeError(BridgeErrorCodes.InvalidEnvelope, "Invalid automatic update request.")), []);
+
+    private void PublishAutoState(AutoUpdateSnapshot snapshot)
+    {
+        if (_disposed || _autoEvent is null) return;
+        try { EventReady?.Invoke(_autoEvent(generation(), snapshot)); }
+        catch (OperationCanceledException) { }
+    }
+
     private static BridgeDispatchBatch Error(BridgeEnvelope request) => new(
         BridgeEnvelope.ErrorResponse(request, new BridgeError("applicationUpdates.unavailable", "Update check unavailable.", true)), []);
-    public void Dispose() { _disposed = true; if (terms is not null) _ = _manualNetwork!.RetireAsync(); runtime?.Dispose(); }
+    public void Dispose()
+    {
+        _disposed = true;
+        if (_autoUpdate is not null) _autoUpdate.Changed -= PublishAutoState;
+        if (terms is not null) _ = _manualNetwork!.RetireAsync();
+        runtime?.Dispose();
+    }
 }

@@ -2,6 +2,15 @@ namespace StarBridge.Desktop;
 
 internal sealed partial class OverlayCompositionHudWindow
 {
+    internal IReadOnlyList<OverlayChatMessage> ReadMixedChatPreview(DateTimeOffset now)
+    {
+        var modules = _projectedModules;
+        if (_disposed || !_settings.ShowChat || modules?.Chat.ChatRowSources is not { Count: > 1 } ||
+            modules.NextValidationAt is { } deadline && now >= deadline)
+            return [];
+        return modules.Chat.Chat.Select(message => message.WithoutExpiredAuthor(now)).ToArray();
+    }
+
     /// <summary>
     /// The visor scene for the client's layout editor (NativeInformationOverlayRuntime.EditorPreview): what this window
     /// would draw now, settled (no opening or closing). The window is never shown for it.

@@ -14,13 +14,21 @@ final class SurfaceMenuBrowserResume implements MenuBrowserResumePort {
   Future<MenuBrowserResume> read() => _call('get');
   @override
   Future<MenuBrowserResume> setEnabled(MenuBrowserResume saved, bool enabled) =>
-      _call('update', {'revision': saved.revision, 'enabled': enabled});
+      _call('update', {
+        'revision': saved.revision,
+        'scope': saved.scope,
+        'enabled': enabled,
+      });
   @override
   Future<MenuBrowserResume> remember(MenuBrowserResume saved, String url) {
     if (!saved.enabled || !MenuBrowserResume.validUrl(url)) {
       throw const FormatException('Browser address saving is not permitted');
     }
-    return _call('remember', {'revision': saved.revision, 'url': url});
+    return _call('remember', {
+      'revision': saved.revision,
+      'scope': saved.scope,
+      'url': url,
+    });
   }
 
   Future<MenuBrowserResume> _call(

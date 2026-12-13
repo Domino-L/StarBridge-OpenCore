@@ -265,9 +265,11 @@ void main() {
       expect(find.byKey(const Key('exec-countdown')), findsOneWidget);
       expect(find.text('接下来的开启与关闭'), findsOneWidget);
       expect(opened, 0);
+      // Step 2: an unmoved window keeps its live size-tier default, which is
+      // never written as a panel entry.
       expect(
         (layout!['panels'] as List).where((p) => p['id'] == 'execHangar'),
-        hasLength(1),
+        isEmpty,
       );
       expect(
         MenuWindowPreferences.parse(
@@ -416,7 +418,9 @@ void main() {
     final old = MenuToolbarPreferences.ids
         .where(
           (id) =>
-              id != 'execHangar' && id != 'marketplace' && id != 'officialFleet',
+              id != 'execHangar' &&
+              id != 'marketplace' &&
+              id != 'officialFleet',
         )
         .toList()
         .reversed
@@ -427,16 +431,23 @@ void main() {
       'density': 'compact',
       'labels': 'iconsOnly',
     });
-    expect(saved!.order, [...old, 'execHangar', 'marketplace', 'officialFleet']);
+    expect(saved!.order, [
+      ...old,
+      'execHangar',
+      'marketplace',
+      'officialFleet',
+    ]);
     expect(saved.hidden, ['friends', 'image']);
     expect(saved.density, 'compact');
     expect(MenuToolbarPreferences.parse(saved.toMap())!.toMap(), saved.toMap());
+    // Step 1: any known tool missing from a saved order joins the end.
+    final partial = [...old.skip(1), 'execHangar'];
     expect(
-      MenuToolbarPreferences.parse({
-        ...saved.toMap(),
-        'order': [...old.skip(1), 'execHangar'],
-      }),
-      isNull,
+      MenuToolbarPreferences.parse({...saved.toMap(), 'order': partial})!.order,
+      [
+        ...partial,
+        ...MenuToolbarPreferences.ids.where((id) => !partial.contains(id)),
+      ],
     );
   });
   test(

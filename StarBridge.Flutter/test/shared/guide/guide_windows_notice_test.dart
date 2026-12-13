@@ -13,8 +13,8 @@ import 'package:starbridge_flutter/shared/guide/guide_state.dart';
 import 'package:starbridge_flutter/shared/guide/guide_state_adapters.dart';
 import 'package:starbridge_flutter/shared/guide/guide_windows_notice.dart';
 
-// N1–N5 of the notifications guide: the Windows notifications card on the
-// notifications page and the home checklist item share one "chose" record.
+// The reusable Windows notice card and checklist share one choice record.
+// Window integration is handled separately from the retired page tip.
 
 final class _Notice implements GuideWindowsNoticePort {
   _Notice(GuideWindowsNoticeState initial) : state = ValueNotifier(initial);
@@ -100,11 +100,20 @@ Widget _app(
   home: Scaffold(body: Builder(builder: page)),
 );
 
-Widget _notifications(BuildContext _) => const GuidePageSurface(
-  route: '/notifications',
-  available: true,
-  child: Text('通知列表'),
-);
+Widget _notifications(BuildContext context) {
+  final hub = GuideScope.maybeOf(context)!;
+  return ListenableBuilder(
+    listenable: Listenable.merge([
+      hub.controller,
+      hub.windowsNotice!.state,
+      hub.windowsNoticeRequested,
+      hub.windowsNoticeEnabledHere,
+    ]),
+    builder: (_, _) => guideWindowsNoticeCardVisible(hub)
+        ? GuideWindowsNoticeCard(hub: hub)
+        : const SizedBox.shrink(),
+  );
+}
 
 Widget _home(BuildContext context) => Column(
   children: [guideChecklist(context, fallback: const Text('fallback'))],
@@ -112,37 +121,56 @@ Widget _home(BuildContext context) => Column(
 
 final _off = find.byKey(const Key('guide-notice-off'));
 final _on = find.byKey(const Key('guide-notice-on'));
-final _tip = find.byKey(const Key('guide-tip-notifications'));
 final _item = find.byKey(const Key('guide-checklist-notify'));
 
 void main() {
-  testWidgets('N1/N2: the tip carries the card; turning on asks nothing more', (
+  testWidgets('retired social routes have no main-window guide tip or card', (
     tester,
   ) async {
-    final rig = await _pump(tester, _notifications);
-    expect(_tip, findsOneWidget);
-    expect(_off, findsOneWidget);
-    expect(find.text('推荐开启'), findsOneWidget);
-    expect(find.text('默认是关的，开不开你说了算。'), findsOneWidget);
-    // Off by default: showing the card changes nothing.
-    expect(rig.notice.enables, 0);
-    expect(rig.controller.value.done, isNot(contains('notify')));
-
-    await tester.tap(find.byKey(const Key('guide-notice-enable')));
-    await tester.pumpAndSettle();
-    expect(rig.notice.enables, 1);
-    expect(rig.controller.value.done, contains('notify'));
-    expect(_on, findsOneWidget);
-    expect(find.byKey(const Key('notice-test')), findsOneWidget);
-
-    // Leaving the page retires the "on" card; it never comes back.
-    rig.hub.visit('/notifications');
-    rig.hub.visit('/home');
-    await tester.pumpAndSettle();
-    expect(_on, findsNothing);
-    expect(_off, findsNothing);
-    expect(_tip, findsOneWidget, reason: 'the tip itself is unchanged');
+    for (final route in ['/friends', '/messages', '/notifications']) {
+      expect(guideTipRoutes, isNot(contains(route)));
+      await _pump(
+        tester,
+        (_) => GuidePageSurface(
+          route: route,
+          available: true,
+          child: const Text('workspace'),
+        ),
+      );
+      expect(find.text('workspace'), findsOneWidget);
+      expect(
+        find.byKey(Key('guide-marker-${route.substring(1)}')),
+        findsNothing,
+      );
+      expect(_off, findsNothing);
+    }
   });
+
+  testWidgets(
+    'card enables only on request and keeps the successful test action',
+    (tester) async {
+      final rig = await _pump(tester, _notifications);
+      expect(_off, findsOneWidget);
+      expect(find.text('推荐开启'), findsOneWidget);
+      expect(find.text('默认是关的，开不开你说了算。'), findsOneWidget);
+      // Off by default: showing the card changes nothing.
+      expect(rig.notice.enables, 0);
+      expect(rig.controller.value.done, isNot(contains('notify')));
+
+      await tester.tap(find.byKey(const Key('guide-notice-enable')));
+      await tester.pumpAndSettle();
+      expect(rig.notice.enables, 1);
+      expect(rig.controller.value.done, contains('notify'));
+      expect(_on, findsOneWidget);
+      expect(find.byKey(const Key('notice-test')), findsOneWidget);
+
+      // Closing the successful card retires it without shell-route coupling.
+      await tester.tap(find.byKey(const Key('guide-notice-close')));
+      await tester.pumpAndSettle();
+      expect(_on, findsNothing);
+      expect(_off, findsNothing);
+    },
+  );
 
   testWidgets('"Later" records the choice and changes no setting', (
     tester,
@@ -154,7 +182,6 @@ void main() {
     expect(rig.notice.state.value, GuideWindowsNoticeState.off);
     expect(rig.controller.value.done, contains('notify'));
     expect(_off, findsNothing);
-    expect(_tip, findsOneWidget);
   });
 
   testWidgets('a failed save says so and keeps asking', (tester) async {
@@ -176,21 +203,22 @@ void main() {
       tester,
     ) async {
       await _pump(tester, _notifications, notice: state);
-      expect(_tip, findsOneWidget);
+
       expect(_off, findsNothing);
     });
   }
 
-  testWidgets('old users see the card in the tip too', (tester) async {
+  testWidgets('old users can still receive the reusable card', (tester) async {
     await _pump(
       tester,
       _notifications,
       state: const GuideState(available: true),
     );
+    // The card is independent of page-tip availability.
     expect(_off, findsOneWidget);
   });
 
-  testWidgets('N5: the item sends the user to the card, even after the tip', (
+  testWidgets('N5 requests the reusable card and shares its choice record', (
     tester,
   ) async {
     final rig = await _pump(tester, _home);
@@ -207,7 +235,6 @@ void main() {
     rig.controller.markSeen('tip.notifications');
     await tester.pumpWidget(_app(rig, _notifications));
     await tester.pumpAndSettle();
-    expect(_tip, findsNothing);
     expect(_off, findsOneWidget);
     await tester.tap(find.byKey(const Key('guide-notice-later')));
     await tester.pumpAndSettle();
@@ -216,7 +243,9 @@ void main() {
     expect(rig.controller.value.done, contains('notify'));
   });
 
-  testWidgets('without a request, a closed tip shows no card', (tester) async {
+  testWidgets('a prior tip receipt does not answer the card choice', (
+    tester,
+  ) async {
     await _pump(
       tester,
       _notifications,
@@ -226,7 +255,7 @@ void main() {
         seen: {'tip.notifications'},
       ),
     );
-    expect(_off, findsNothing);
+    expect(_off, findsOneWidget);
   });
 
   testWidgets('a choice on the notifications page completes N5', (
@@ -257,16 +286,11 @@ void main() {
         done: {'notify'},
       ),
     );
-    expect(_tip, findsOneWidget);
     expect(_off, findsNothing);
   });
 
   testWidgets('already on (e.g. in Settings) counts as done', (tester) async {
-    final rig = await _pump(
-      tester,
-      _home,
-      notice: GuideWindowsNoticeState.on,
-    );
+    final rig = await _pump(tester, _home, notice: GuideWindowsNoticeState.on);
     expect(find.byKey(const Key('guide-checklist-notify-go')), findsNothing);
     expect(rig.controller.value.done, isNot(contains('notify')));
   });
@@ -293,7 +317,11 @@ void main() {
     final rig = await _pump(
       tester,
       _home,
-      state: const GuideState(available: true, eligible: true, done: everything),
+      state: const GuideState(
+        available: true,
+        eligible: true,
+        done: everything,
+      ),
       notice: GuideWindowsNoticeState.loading,
     );
     expect(find.byKey(const Key('guide-checklist-done')), findsNothing);
@@ -310,7 +338,11 @@ void main() {
     await _pump(
       tester,
       _home,
-      state: const GuideState(available: true, eligible: true, celebrated: true),
+      state: const GuideState(
+        available: true,
+        eligible: true,
+        celebrated: true,
+      ),
     );
     expect(find.text('fallback'), findsOneWidget);
   });

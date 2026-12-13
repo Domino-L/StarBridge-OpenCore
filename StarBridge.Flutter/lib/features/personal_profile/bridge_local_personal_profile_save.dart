@@ -49,6 +49,25 @@ _mergeLocalProfileSave(
       ? explicitPicks ?? ProfileFavoriteModules.selections(edit.moduleLayout)
       : null;
   final style = changedPersonalProfilePlayStyle(displayed, edit.playStyle);
+  // R1 P1-2: the "show on profile" switch alone changes only the
+  // skilled-roles bit of the stored lists.
+  final switched = explicitPicks == null && previous?['modules'] is List
+      ? PersonalProfileShowcases.skilledRolesToggle(
+          displayed.moduleLayout,
+          edit.moduleLayout,
+        )
+      : null;
+  // R2 P1-1: null for a stored layout that is not valid already, which then
+  // takes the ordinary path below.
+  final toggle = switched == null
+      ? null
+      : PersonalProfileShowcases.toggleSkilledRoles(
+          previous?['modules'],
+          previous?['showcases'],
+          visible: switched,
+          fallbackPosition: _skilledRolesPosition(edit.moduleLayout),
+        );
+  final toggled = toggle == null ? null : switched;
   final content = <String, Object?>{...?previous};
   content.putIfAbsent('callSign', () => edit.callSign.trim());
   final fieldStates = <String, Object?>{
@@ -110,10 +129,15 @@ _mergeLocalProfileSave(
       'mainRole': ?style.mainRole,
     },
     if (groups.containsKey('schedule')) 'schedule': edit.schedule!.toJson(),
-    if (layout?.containsKey('showcases') == true ||
-        layout?.containsKey('modules') == true)
-      'showcases': PersonalProfileShowcases.wire(
-        PersonalProfileLayout.normalize(edit.moduleLayout),
+    if (toggled == null &&
+        (layout?.containsKey('showcases') == true ||
+            layout?.containsKey('modules') == true))
+      'showcases': PersonalProfileShowcases.preserveSideRailEntry(
+        PersonalProfileShowcases.wire(
+          PersonalProfileLayout.normalize(edit.moduleLayout),
+        ),
+        previous?['showcases'],
+        modules: false,
       ),
     if (layout?.containsKey('achievementShowcase') == true)
       'achievementShowcase': edit.achievementShowcase,
@@ -122,7 +146,12 @@ _mergeLocalProfileSave(
     markDefault('schedule', isDefaultProfileSchedule(edit.schedule!));
   }
 
-  if (layout?.containsKey('modules') == true) {
+  if (toggle != null) {
+    content['modules'] = toggle.modules;
+    if (toggle.showcases case final showcases?) {
+      content['showcases'] = showcases;
+    }
+  } else if (layout?.containsKey('modules') == true) {
     final modules = [
       for (final item in PersonalProfileShowcases.modulesOf(edit.moduleLayout))
         {
@@ -134,14 +163,20 @@ _mergeLocalProfileSave(
             'favoriteShipIds': item.favoriteShipIds,
         },
     ];
+    final preserved = PersonalProfileShowcases.preserveSideRailEntry(
+      modules,
+      previousModules,
+      modules: true,
+    );
     content['modules'] = replacePicks
-        ? modules
-        : _keepLocalModulePicks(modules, previousModules);
+        ? preserved
+        : _keepLocalModulePicks(preserved, previousModules);
   } else if (explicitPicks != null &&
       previous?.containsKey('modules') == true) {
     content['modules'] = _keepLocalModulePicks(previousModules, const []);
   }
   if (fieldStates.containsKey('modules') ||
+      toggled != null ||
       layout?.containsKey('modules') == true ||
       layout?.containsKey('showcases') == true) {
     markDefault('modules', !hasSavedProfileLayout(content));
@@ -177,6 +212,14 @@ _mergeLocalProfileSave(
 
 // Host validates that flat favorites and module picks agree. A new structure
 // that cannot hold the old assignments keeps the existing local modules.
+/// The editor's position for skilled-roles, a fallback when its stored one
+/// is taken (R1 P1-1).
+int? _skilledRolesPosition(Iterable<PersonalProfileModuleLayoutItem> layout) =>
+    layout
+        .where((item) => item.moduleId == PersonalProfileModuleIds.skilledRoles)
+        .firstOrNull
+        ?.position;
+
 List<Map> _keepLocalModulePicks(List<Map> modules, List<Map> previous) {
   final picks = {
     for (final item in previous)
@@ -324,16 +367,34 @@ final class LocalProfileSaveBaseline {
     // The legacy editor saves the full displayed draft, including inherited
     // values. The opening revision protects the whole draft from a stale save.
     final previous = _opened.content;
+    final toggled = edit.favoriteShipIds == null && previous?['modules'] is List
+        ? PersonalProfileShowcases.skilledRolesToggle(
+            displayed.moduleLayout,
+            edit.moduleLayout,
+          )
+        : null;
+    final toggle = toggled == null
+        ? null
+        : PersonalProfileShowcases.toggleSkilledRoles(
+            previous?['modules'],
+            previous?['showcases'],
+            visible: toggled,
+            fallbackPosition: _skilledRolesPosition(edit.moduleLayout),
+          );
     final content = <String, Object?>{
       'callSign': edit.callSign.trim(),
       'introduction': edit.about.trim(),
       'avatarStyle': edit.avatarStyle,
       'wallpaperId': edit.wallpaperId,
       'preserveEmptyFields': true,
-      'favoriteShipIds':
-          edit.favoriteShipIds ??
-          ProfileFavoriteModules.selections(edit.moduleLayout) ??
-          displayed.local!.favoriteShipIds,
+      // R2 P1-2: the switch alone keeps the stored modules, so it keeps the
+      // stored flat list too; the projection may have dropped a same-model
+      // copy, and the Host requires the two to match.
+      'favoriteShipIds': toggle != null && previous?['favoriteShipIds'] is List
+          ? previous!['favoriteShipIds']
+          : edit.favoriteShipIds ??
+                ProfileFavoriteModules.selections(edit.moduleLayout) ??
+                displayed.local!.favoriteShipIds,
       if (edit.playStyle != null || previous?['playStyle'] != null)
         'playStyle': {
           ...?(previous?['playStyle'] as Map?)?.cast<String, Object?>(),
@@ -342,22 +403,37 @@ final class LocalProfileSaveBaseline {
       'mainRole': ?(edit.playStyle?.mainRole ?? previous?['mainRole']),
       if (edit.schedule != null || previous?['schedule'] != null)
         'schedule': edit.schedule?.toJson() ?? previous?['schedule'],
-      'showcases': PersonalProfileShowcases.wire(
-        PersonalProfileLayout.normalize(edit.moduleLayout),
-      ),
+      'showcases': ?(toggle == null
+          ? PersonalProfileShowcases.preserveSideRailEntry(
+              PersonalProfileShowcases.wire(
+                PersonalProfileLayout.normalize(edit.moduleLayout),
+              ),
+              previous?['showcases'],
+              modules: false,
+            )
+          : toggle.showcases ?? previous?['showcases']),
       'achievementShowcase':
           ?(edit.achievementShowcase ?? previous?['achievementShowcase']),
-      'modules': [
-        for (final item in PersonalProfileShowcases.modulesOf(edit.moduleLayout))
-          {
-            'id': item.moduleId,
-            'span': item.size.span,
-            'isVisible': item.isVisible,
-            'position': item.position,
-            if (item.favoriteShipIds != null && edit.favoriteShipIds == null)
-              'favoriteShipIds': item.favoriteShipIds,
-          },
-      ],
+      'modules': ?toggle?.modules,
+      if (toggle == null)
+        'modules': PersonalProfileShowcases.preserveSideRailEntry(
+          [
+            for (final item in PersonalProfileShowcases.modulesOf(
+              edit.moduleLayout,
+            ))
+              {
+                'id': item.moduleId,
+                'span': item.size.span,
+                'isVisible': item.isVisible,
+                'position': item.position,
+                if (item.favoriteShipIds != null &&
+                    edit.favoriteShipIds == null)
+                  'favoriteShipIds': item.favoriteShipIds,
+              },
+          ],
+          previous?['modules'],
+          modules: true,
+        ),
     };
     final encoded = jsonEncode(content);
     if (_pending?.content != encoded) {

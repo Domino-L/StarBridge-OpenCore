@@ -24,7 +24,7 @@ import '../features/onboarding/connection_mode_test.dart'
 
 void main() {
   testWidgets(
-    'pending recovery names the required action, not an unavailable account',
+    'unfinished old handoff starts as not signed in, never as a failure',
     (tester) async {
       final port = ModePort()..current = modeFact('signInRequired');
       final mode = ConnectionModeController(port);
@@ -43,10 +43,10 @@ void main() {
         connectionMode: mode,
       );
       await tester.pump();
-      expect(find.text('恢复在线尚未完成'), findsOneWidget);
+      expect(find.text('恢复在线尚未完成'), findsNothing);
       expect(find.text('暂时无法确认账号状态'), findsNothing);
       expect(find.byKey(const Key('startup-retry')), findsNothing);
-      expect(find.byKey(const Key('startup-enter')), findsOneWidget);
+      expect(session.accountStatus, StartupAccountStatus.local);
       expect(mode.allowsOnlineTraffic, false);
       expect(port.writes, isEmpty);
       await tester.pumpWidget(const SizedBox());

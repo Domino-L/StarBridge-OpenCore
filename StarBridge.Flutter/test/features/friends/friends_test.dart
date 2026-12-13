@@ -1,25 +1,17 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/localization/friends_strings.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
-import 'package:starbridge_flutter/design_system/style_registry.dart';
-import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
-import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/friends/bridge_friends_adapter.dart';
 import 'package:starbridge_flutter/features/friends/example_friends_adapter.dart';
 import 'package:starbridge_flutter/features/friends/friends_module.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
-import 'package:starbridge_flutter/features/friends/friends_search_sections.dart';
 
 Map<String, Object?> directory({String? query}) => {
   'schemaVersion': 1,
@@ -133,50 +125,7 @@ void main() {
       isNull,
     );
   });
-  testWidgets(
-    'friend presence distinguishes absent state and localizes region',
-    (tester) async {
-      final port = PendingPort();
-      await tester.pumpWidget(page(const Locale('zh', 'CN'), () => port));
-      await tester.pump();
-      port.requests.first.complete(
-        FriendsReadResult(
-          FriendsReadState.ready,
-          snapshot: parseFriendsSnapshot(
-            directory()
-              ..['friends'] = [
-                row('Unknown friend'),
-                {
-                  ...row('Offline friend'),
-                  'shared': {'presence': 'Offline'},
-                },
-                {
-                  ...row('Playing friend'),
-                  'shared': {
-                    'presence': 'InGame',
-                    'serverRegion': 'US',
-                    'ship': 'Fixture Ship',
-                    'location': 'Fixture Port',
-                  },
-                  'sharedLabels': {
-                    'ship': {'en': 'Fixture Ship', 'zhHans': '测试飞船'},
-                    'location': {'en': 'Fixture Port', 'zhHans': '测试港口'},
-                  },
-                },
-              ],
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('状态未知'), findsOneWidget);
-      expect(find.textContaining('离线'), findsOneWidget);
-      expect(find.textContaining('美服'), findsOneWidget);
-      expect(find.textContaining('测试飞船'), findsOneWidget);
-      expect(find.textContaining('测试港口'), findsOneWidget);
-      expect(find.textContaining('US'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+
   test('silent refresh does not cancel an unfinished directory read', () async {
     final port = PendingPort();
     final module = FriendsModule(port);
@@ -357,146 +306,59 @@ void main() {
       expect(friendsEn.keys.toSet(), friendsZhCn.keys.toSet());
     },
   );
-  for (final locale in AppStrings.supportedLocales) {
-    testWidgets('friend page tabs search and narrow layout $locale', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(360, 720);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(page(locale, ExampleFriendsAdapter.new));
-      await tester.pumpAndSettle();
-      expect(find.text('示例好友  @Example'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('friends-nav-incoming')));
-      await tester.pumpAndSettle();
-      expect(find.text('示例申请'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'no-match');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      expect(
-        find.text(
-          friendsSearchEmptyMessage(AppStrings.resolve(locale), 'no-match'),
-        ),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    });
-  }
-  testWidgets('read failure offers retry without claiming an empty directory', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      page(const Locale('zh', 'CN'), UnavailableFriendsPort.new),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text(friendsZhCn['friends.hostUnavailable']!), findsOneWidget);
-    expect(find.text(friendsZhCn['friends.empty.friends']!), findsNothing);
-    expect(find.text('重试'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  });
-  testWidgets('friend page visual review', (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(960, 640);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    for (final font in {
-      'MaterialIcons': 'fonts/MaterialIcons-Regular.otf',
-      'Source Sans 3': 'assets/fonts/SourceSans3VF-Upright.ttf',
-      'Saira': 'assets/fonts/Saira-VF.ttf',
-      'Rajdhani': 'assets/fonts/Rajdhani-SemiBold.ttf',
-      'Source Han Sans CN': 'assets/fonts/SourceHanSansCN-VF.ttf',
-      'Source Code Pro': 'assets/fonts/SourceCodeVF-Upright.ttf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(rootBundle.load(font.value))).load();
-    }
-    final key = GlobalKey();
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: key,
-        child: page(const Locale('zh', 'CN'), ExampleFriendsAdapter.new),
-      ),
-    );
-    await tester.pumpAndSettle();
-    if (Platform.environment['STARBRIDGE_CAPTURE_FRIENDS'] == '1') {
-      final boundary =
-          key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      await tester.runAsync(() async {
-        final image = await boundary.toImage();
-        final data = await image.toByteData(format: ui.ImageByteFormat.png);
-        await Directory('build/reviews').create(recursive: true);
-        await File('build/reviews/friends-read.png')
-            .writeAsBytes(data!.buffer.asUint8List());
-        image.dispose();
-      });
-    }
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+
   testWidgets(
-    'ordinary friends entry uses isolated examples only in review composition',
+    'ordinary friends entry opens a host-backed window without leaking review examples',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
-      tester.view.physicalSize = const Size(1280, 720);
+      // The home page stays visible behind the window; at 940 px its
+      // community shortcut row overflows (home line, reported separately).
+      tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.reset);
+      const channel = MethodChannel('starbridge/friends-primary');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'show';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       for (final example in [true, false]) {
+        calls.clear();
+        final account = InMemoryAccountAdapter.forReview(
+          AccountReviewState.signedIn,
+        );
         final composition = example
             ? AppComposition.forShellReview(
                 windowChrome: InMemoryWindowChrome(),
+                accountPort: account,
               )
-            : AppComposition.forTest(windowChrome: InMemoryWindowChrome());
+            : AppComposition.forTest(
+                windowChrome: InMemoryWindowChrome(),
+                accountPort: account,
+              );
+        // Review examples belong to the module. Detached windows create their
+        // own authenticated Host lease, which is unavailable in both fixtures.
+        await composition.friends.refresh();
+        expect(composition.friends.isExample, example);
+        expect(composition.friends.rows, example ? isNotEmpty : isEmpty);
         await tester.pumpWidget(StarBridgeApp(composition: composition));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('top-action-friends')));
         await tester.pumpAndSettle();
-        expect(find.byType(FriendsPage), findsOneWidget);
-        expect(
-          find.text('示例好友  @Example'),
-          example ? findsOneWidget : findsNothing,
-        );
-        if (!example) {
-          expect(
-            find.text(friendsZhCn['friends.hostUnavailable']!),
-            findsOneWidget,
-          );
-        }
-        await tester.tap(find.byKey(const Key('friends-recent')));
-        await tester.pumpAndSettle();
-        expect(
-          find.text('示例好友  @Example'),
-          example ? findsOneWidget : findsNothing,
-        );
-        if (!example) {
-          expect(
-            find.text(
-              AppStrings.resolve(const Locale('zh', 'CN'))
-                  .text('direct.error.unavailable'),
-            ),
-            findsOneWidget,
-          );
-        }
+
+        expect(calls.where((call) => call.method == 'show'), hasLength(1));
+        final snapshot =
+            calls.lastWhere((call) => call.method == 'snapshot').arguments
+                as Map;
+        final view = jsonDecode(snapshot['view'] as String) as Map;
+        expect(jsonEncode(view), isNot(contains('示例好友')));
+        expect(view['state'], 'unavailable');
+        expect(view['rows'], isNull);
         await tester.pumpWidget(const SizedBox());
         await tester.pumpAndSettle();
       }
     },
   );
 }
-
-Widget page(Locale locale, FriendsPort Function() factory) => MaterialApp(
-  debugShowCheckedModeBanner: false,
-  locale: locale,
-  supportedLocales: AppStrings.supportedLocales,
-  localizationsDelegates: const [
-    AppStringsDelegate(),
-    ...GlobalMaterialLocalizations.delegates,
-  ],
-  theme: buildStarBridgeTheme(
-    StyleRegistry()
-        .resolve(StyleRegistry.fallbackStyleId, AppearanceMode.dark)
-        .tokens,
-    locale,
-  ),
-  home: Scaffold(body: FriendsPage(createPort: factory)),
-);

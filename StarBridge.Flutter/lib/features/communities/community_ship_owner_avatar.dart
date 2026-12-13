@@ -15,7 +15,7 @@ import 'community_workspace_image.dart';
 String? communityShipPresenceKey(CommunitySharedShip ship) =>
     !ship.ownerPresenceKnown
     ? null
-    : !ship.ownerOnline
+    : !ship.ownerOnline || ship.ownerLiveStatus.toLowerCase() == 'invisible'
     ? 'presence.offline'
     : ship.ownerLiveStatus.toLowerCase() == 'ingame'
     ? 'presence.inGame'

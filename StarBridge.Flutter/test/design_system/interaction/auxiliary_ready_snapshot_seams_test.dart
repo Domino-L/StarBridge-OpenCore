@@ -62,7 +62,13 @@ class _Transport {
           );
       }
     }
-    if (call.method == 'painted' || call.method == 'layout') return null;
+    // Presentation-only messages: 'title' names the chat window for the
+    // taskbar thumbnail (ChatFlash074); it carries no business write.
+    if (call.method == 'painted' ||
+        call.method == 'layout' ||
+        call.method == 'title') {
+      return null;
+    }
     unexpected.add(call.method);
     throw PlatformException(
       code: 'fixture.unexpected-method',

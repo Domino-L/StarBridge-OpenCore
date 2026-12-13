@@ -5,6 +5,7 @@
 /// design tokens and the reduced-motion flag. Controls then read it.
 library;
 
+export 'src/attention_badge_palette.dart';
 export 'src/attachments.dart';
 export 'src/burst.dart';
 export 'src/busy.dart';

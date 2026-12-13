@@ -126,6 +126,7 @@ final class BridgePartyRoomsAdapter
               item['gameId'] as String,
             ),
             alreadyInvited: item['alreadyInvited'] as bool? ?? false,
+            gameId: item['gameId'] as String,
           );
         }).toList(),
         error: data['error'] as String?,

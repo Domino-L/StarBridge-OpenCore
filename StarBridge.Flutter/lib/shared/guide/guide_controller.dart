@@ -25,7 +25,8 @@ final class _Entry {
 ///   profile's requests in order, so a reply for write n contains writes
 ///   before n, and a read started after write n contains it.
 /// - Failure policy: a failed write stays as a session-local overlay (a tip
-///   the user closed stays closed until restart) and is never resent.
+///   the user closed stays closed until restart). Only a user's explicit
+///   reset retry resends a failed reset; other failed edits are never resent.
 ///   The result is the same whatever order replies arrive in.
 final class GuideController extends ValueNotifier<GuideState> {
   GuideController(this._port, {this.reload}) : super(GuideState.unavailable) {
@@ -88,37 +89,41 @@ final class GuideController extends ValueNotifier<GuideState> {
           celebrated: celebrated,
         ),
       );
-  void resetSeen() => _apply(const GuideOp.resetSeen());
-  void resetChecklist() => _apply(const GuideOp.resetChecklist());
+  Future<bool> resetSeen() =>
+      _apply(const GuideOp.resetSeen(), retryFailed: true);
+  Future<bool> resetChecklist() =>
+      _apply(const GuideOp.resetChecklist(), retryFailed: true);
 
-  void _apply(GuideOp op) {
-    if (_disposed || !value.available) return;
+  Future<bool> _apply(GuideOp op, {bool retryFailed = false}) async {
+    if (_disposed || !value.available || !_port.supported) return false;
+    final failedResets = retryFailed
+        ? _log.where((e) => e.status == _OpStatus.failed && e.op == op).toList()
+        : <_Entry>[];
     // Idempotent no-ops never reach Host (no disk write for nothing).
-    if (value.apply(op) == value) return;
+    // A reset that only succeeded locally still needs an explicit retry.
+    if (value.apply(op) == value && failedResets.isEmpty) return true;
     final epoch = _epoch;
     final entry = _Entry(++_write, op);
     _log.add(entry);
     _derive();
-    unawaited(
-      _port
-          .update([op])
-          .then(
-            (reply) {
-              if (_disposed || epoch != _epoch) return;
-              entry.status = _OpStatus.ok;
-              if (reply.available) {
-                _rebase(reply, entry.serial);
-              } else {
-                _derive();
-              }
-            },
-            onError: (Object _) {
-              if (_disposed || epoch != _epoch) return;
-              entry.status = _OpStatus.failed;
-              _derive();
-            },
-          ),
-    );
+    try {
+      final reply = await _port.update([op]);
+      if (_disposed || epoch != _epoch) return false;
+      if (!reply.available) {
+        entry.status = _OpStatus.failed;
+        _derive();
+        return false;
+      }
+      entry.status = _OpStatus.ok;
+      _log.removeWhere(failedResets.contains);
+      _rebase(reply, entry.serial);
+      return true;
+    } catch (_) {
+      if (_disposed || epoch != _epoch) return false;
+      entry.status = _OpStatus.failed;
+      _derive();
+      return false;
+    }
   }
 
   /// Adopts a Host state that contains every write up to [mark], unless a

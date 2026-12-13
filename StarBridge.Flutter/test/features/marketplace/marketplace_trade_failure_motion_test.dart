@@ -105,9 +105,10 @@ void main() {
         final port = TradesPort();
         final controller = MarketplaceController(port);
         var retries = 0, logins = 0;
+        var uncertain = false;
         try {
           Widget surface() => scopedApp(
-            TradeFailure(controller, retry: () => retries++, writing: true),
+            TradeFailure(controller, retry: () => retries++, writing: true, uncertain: uncertain),
             suite,
           );
           controller.trades.writeErrorCode = 'marketplace.sign_in_required';
@@ -131,21 +132,19 @@ void main() {
           expect(logins, 1);
           expect(retries, 0);
           controller.trades.writeErrorCode = 'marketplace.trade_rejected';
-          controller.trades.writeUncertain = false;
           await tester.pumpWidget(surface());
           await tester.pumpAndSettle();
           expect(
             find.byKey(const Key('market-trade-failure-action')),
             findsNothing,
           );
-          controller.trades.writeUncertain = true;
+          uncertain = true;
           await tester.pumpWidget(surface());
           await tester.pumpAndSettle();
-          expect(find.text('刷新交易单'), findsOneWidget);
+          expect(find.text('再查一次'), findsOneWidget);
           expect(find.text('重试'), findsNothing);
-          await tester.tap(find.text('刷新交易单'));
+          await tester.tap(find.text('再查一次'));
           expect(retries, 1);
-          expect(controller.trades.writeUncertain, isTrue);
           expect(port.writes, 0);
           expect(port.reads, 0);
           expect(tester.takeException(), isNull);

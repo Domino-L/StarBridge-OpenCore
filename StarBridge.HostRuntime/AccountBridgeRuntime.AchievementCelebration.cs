@@ -26,7 +26,8 @@ public sealed partial class AccountBridgeRuntime
         _achievements?.Wake();
     }
     private void WakeContractAchievements() => _achievements?.ContractQueued();
-    private void PublishSeriesEarned(long generation, string id, int rank, DateTimeOffset at)
+    private (ContractRecordLines? Record, (string? Tier, int? BasisPoints) Rarity)
+        ReadOwnCelebrationDetails(long generation, string id, int rank, DateTimeOffset at)
     {
         ContractRecordLines? record = null;
         var owner = GameplayOwner();
@@ -36,9 +37,18 @@ public sealed partial class AccountBridgeRuntime
             try { record = _contractRecordStore.ReadLines(owner.Context, new(1, new() { [id] = at })).GetValueOrDefault(id); }
             catch (Exception error) when (ContractRecordStore.IsStorageError(error)) { }
         }
+        return (record, owner.Generation == generation ? _achievements?.ReadRarity(owner)?.ForCelebration(id, rank) ?? default : default);
+    }
+
+    private void PublishSeriesEarned(long generation, string id, int rank, DateTimeOffset at) =>
+        PublishOwnSeriesEarned(generation, id, rank, at, []);
+
+    private void PublishOwnSeriesEarned(long generation, string id, int rank, DateTimeOffset at, IReadOnlyList<string> lowerTiers)
+    {
+        var owner = GameplayOwner();
+        var (record, rarity) = ReadOwnCelebrationDetails(generation, id, rank, at);
         if (GameplayOwner() != owner) return;
-        _achievementCelebration?.SeriesEarned(generation, id, rank, at, record,
-            _achievements?.ReadRarity(owner)?.ForCelebration(id, rank) ?? default);
+        _achievementCelebration?.SeriesEarned(generation, id, rank, at, record, rarity, lowerTiers);
         _dispatcher.PublishDomainEvent("achievements.earned", generation,
             new { schemaVersion = 1, achievementId = id, rank, earnedAt = at });
     }
@@ -56,8 +66,12 @@ public sealed partial class AccountBridgeRuntime
     // A client left open across days has no other moment to notice the new SCM
     // date. Waking is bounded by the runtime's one claim per date and account.
     private volatile bool _scmAchievementCelebrationReady;
-    private void ObserveConfirmedAchievements(StarBridge.NativeBridge.BridgeAccountContext owner, Achievements.AchievementSnapshot snapshot, Func<bool> current)
+    private void ObserveConfirmedAchievements(StarBridge.NativeBridge.BridgeAccountContext owner, AchievementSnapshot snapshot, Func<bool> current) =>
+        _achievementCelebration?.ObserveConfirmed(owner, snapshot, current);
+
+    private void ObservePublishedAchievements(StarBridge.NativeBridge.BridgeAccountContext owner, AchievementSnapshot snapshot, Func<bool> current)
     {
+        RecordOwnAchievements(owner, snapshot, current);
         ObserveOfflineAchievements(owner, snapshot, current);
         if (_scmAchievementCelebrationReady && current()) _scmAchievementUnlocks?.Wake();
     }

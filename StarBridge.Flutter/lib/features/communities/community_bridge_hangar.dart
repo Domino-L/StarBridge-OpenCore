@@ -11,7 +11,7 @@ import 'community_bridge_transport.dart';
 mixin CommunityBridgeHangar on CommunityBridgeTransport
     implements
         CommunityShipsPort,
-        CommunityHangarSharingPort,
+        MembershipBoundHangarSharingPort,
         CommunityShipImagePort,
         CommunityShipReportPort {
   CommunityShipsPage parseShipPage(Map<String, Object?> payload) =>
@@ -49,18 +49,20 @@ mixin CommunityBridgeHangar on CommunityBridgeTransport
         }),
         intent,
       );
-    } on BridgeClientException catch (e) {
-      if (e.code == 'communities.dataInvalid') {
+    } catch (error) {
+      if (!checkOnly && isCommunityPreDispatchFailure(error)) {
+        return const CommunityShipReportOutcome(
+          'rejected',
+          error: 'unavailable',
+        );
+      }
+      if (error is BridgeClientException &&
+          error.code == 'communities.dataInvalid') {
         return const CommunityShipReportOutcome(
           'rejected',
           error: 'dataInvalid',
         );
       }
-      return const CommunityShipReportOutcome(
-        'unknown',
-        error: 'outcomeUnknown',
-      );
-    } catch (_) {
       return const CommunityShipReportOutcome(
         'unknown',
         error: 'outcomeUnknown',
@@ -152,6 +154,27 @@ mixin CommunityBridgeHangar on CommunityBridgeTransport
     String editRef,
     List<String> selectedRefs, {
     bool includeImages = false,
+  }) => _saveHangarSharing(editRef, selectedRefs, includeImages: includeImages);
+
+  @override
+  Future<CommunityHangarSharingOutcome> saveMembershipHangarSharing(
+    String editRef,
+    List<String> selectedRefs, {
+    required String membershipRef,
+    required String joinedAt,
+  }) => _saveHangarSharing(
+    editRef,
+    selectedRefs,
+    membershipRef: membershipRef,
+    joinedAt: joinedAt,
+  );
+
+  Future<CommunityHangarSharingOutcome> _saveHangarSharing(
+    String editRef,
+    List<String> selectedRefs, {
+    bool includeImages = false,
+    String? membershipRef,
+    String? joinedAt,
   }) async {
     final selected = List<String>.of(selectedRefs);
     if (!CommunityHangarSharing.validReference(editRef) ||
@@ -176,6 +199,8 @@ mixin CommunityBridgeHangar on CommunityBridgeTransport
           'selectedRefs': selected,
           'inventoryMode': includeImages ? 'local' : 'auto',
           if (includeImages && selected.isNotEmpty) 'includeImages': true,
+          'membershipRef': ?membershipRef,
+          'joinedAt': ?joinedAt,
         }),
       );
     } on BridgeClientException catch (e) {

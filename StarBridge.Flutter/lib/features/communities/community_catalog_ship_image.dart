@@ -12,15 +12,22 @@ class CommunityCatalogShipImage extends StatelessWidget {
     required this.asset,
     this.model,
     this.compact = false,
+    this.fit,
+    this.alignment = Alignment.center,
+    this.placeholder,
     super.key,
   });
   final String? asset;
   final String? model;
   final bool compact;
+  final BoxFit? fit;
+  final AlignmentGeometry alignment;
+  final Widget? placeholder;
 
   @override
   Widget build(BuildContext context) {
-    Widget fallback() => Center(
+    final imageFit = fit ?? (compact ? BoxFit.cover : BoxFit.contain);
+    Widget fallback() => placeholder ?? Center(
       child: compact
           ? StandardIcon(
               StandardIconSemantic.rocketLaunch,
@@ -37,7 +44,8 @@ class CommunityCatalogShipImage extends StatelessWidget {
             model: model!,
             placeholder: fallback(),
             compact: compact,
-            fit: compact ? BoxFit.cover : BoxFit.contain,
+            fit: imageFit,
+            alignment: alignment,
           );
     return ClipRRect(
       borderRadius: BorderRadius.circular(4),
@@ -45,7 +53,8 @@ class CommunityCatalogShipImage extends StatelessWidget {
           ? missing()
           : Image.asset(
               asset!,
-              fit: compact ? BoxFit.cover : BoxFit.contain,
+              fit: imageFit,
+              alignment: alignment,
               excludeFromSemantics: compact,
               errorBuilder: (_, _, _) => missing(),
             ),

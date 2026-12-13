@@ -3,6 +3,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import 'help_support_action.dart';
@@ -662,26 +663,21 @@ Future<bool> confirmRealtimePause(
   final strings = AppStrings.of(context);
   return await showStarBridgeDialog<bool>(
         context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(strings.text('settings.privacy.pauseDialog.title')),
-          content: Text(
-            strings.text(
-              hasActiveCollaboration
-                  ? 'settings.privacy.pauseDialog.activeBody'
-                  : 'settings.privacy.pauseDialog.body',
-            ),
+        builder: (dialogContext) => StarBridgeAlertDialog(
+          title: strings.text('settings.privacy.pauseDialog.title'),
+          message: strings.text(
+            hasActiveCollaboration
+                ? 'settings.privacy.pauseDialog.activeBody'
+                : 'settings.privacy.pauseDialog.body',
           ),
           actions: [
-            HelpSupportAction(
+            StarBridgeDialogAction.close(
+              label: strings.text('settings.privacy.pauseDialog.cancel'),
+              result: false,
               controlKey: const Key('sync-privacy-pause-cancel'),
-              onActivate: (source) => dismissStarBridgeDialog<bool>(
-                dialogContext,
-                source: source,
-                result: false,
-              ),
-              child: Text(strings.text('settings.privacy.pauseDialog.cancel')),
             ),
-            HelpSupportAction(
+            StarBridgeDialogAction(
+              label: strings.text('settings.privacy.pauseDialog.confirm'),
               controlKey: const Key('sync-privacy-pause-confirm'),
               kind: StarBridgeActionKind.primary,
               onActivate: (source) => dismissStarBridgeDialog<bool>(
@@ -689,7 +685,6 @@ Future<bool> confirmRealtimePause(
                 source: source,
                 result: true,
               ),
-              child: Text(strings.text('settings.privacy.pauseDialog.confirm')),
             ),
           ],
         ),

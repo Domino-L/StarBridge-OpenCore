@@ -1,3 +1,4 @@
+import 'marketplace_control_label.dart';
 import 'package:flutter/material.dart';
 
 import '../../design_system/icons/marketplace_icon.dart';
@@ -7,13 +8,17 @@ import '../../design_system/styles/marketplace_palette.dart';
 import 'marketplace_contracts_copy.dart';
 import 'marketplace_states.dart';
 import 'marketplace_trade_style.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Cancel / confirm for the contract's small dialogs; confirm returns [result].
 List<Widget> contractDialogActions<T>(
   BuildContext dialog, {
   required T? Function() result,
   bool danger = false,
+  String? invalidReason,
 }) => [
+  if (invalidReason != null)
+    MarketControlLabel(result() == null ? invalidReason : '', reserve: [invalidReason]),
   marketButtonAction(
     key: const Key('market-contract-dialog-cancel'),
     TextButton(
@@ -85,6 +90,7 @@ class ContractTextDialogState extends State<ContractTextDialog> {
             maxLines: 4,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(hintText: widget.hint),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ],
       ),
@@ -92,6 +98,7 @@ class ContractTextDialogState extends State<ContractTextDialog> {
     actions: contractDialogActions<String>(
       context,
       danger: widget.danger,
+      invalidReason: widget.required ? contractText(context, 'requiredField', {'field': widget.hint}) : null,
       result: () =>
           widget.required && _field.text.trim().isEmpty ? null : _field.text,
     ),
@@ -145,6 +152,7 @@ class ContractReviewDialogState extends State<ContractReviewDialog> {
           decoration: InputDecoration(
             hintText: contractText(context, '评价（可选）'),
           ),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
       ],
     ),

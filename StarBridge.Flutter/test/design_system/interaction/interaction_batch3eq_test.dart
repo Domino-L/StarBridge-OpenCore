@@ -12,7 +12,8 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import '../../features/achievements/achievement_collection_controller_test.dart'
     show achievementTestAccount;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
-import 'interaction_batch3eo_test.dart' show IdeasProbe, activate, key;
+import 'interaction_batch3eo_test.dart'
+    show IdeasProbe, activate, key, settleAchievementHall;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 Finder fieldFrame(Finder editor) =>
@@ -225,6 +226,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            await settleAchievementHall(t);
             await activate(t, key('achievement-contribute'), 'pointer');
             await t.pumpAndSettle();
             await activate(t, key('achievement-idea-submit'), 'pointer');
@@ -485,6 +487,7 @@ void main() {
             scopedApp(AchievementsPage(account: account, ideas: ideas), suite),
           );
           await t.pumpAndSettle();
+          await settleAchievementHall(t);
           await activate(t, key('achievement-contribute'), 'pointer');
           await t.pumpAndSettle();
           final name = key('achievement-idea-name'),

@@ -714,9 +714,12 @@ void main() {
       await model.loadOlder();
       model.updateDraft('Scroll draft');
       final panel = find.byType(CommunityChatPanel);
+      // Sliver finders skip fully clipped rows by default. Include the
+      // mounted cache rows and let the viewport intersection decide visibility.
       final rows = find.descendant(
         of: panel,
-        matching: find.byType(CommunityChatMessageTile),
+        matching: find.byType(CommunityChatMessageTile, skipOffstage: false),
+        skipOffstage: false,
       );
       Set<String> visibleRefs() {
         final viewport = find.descendant(
@@ -725,16 +728,17 @@ void main() {
         );
         if (viewport.evaluate().isEmpty) return {};
         final clip = tester.getRect(viewport);
-        return {
-          for (final element in rows.evaluate())
-            if (tester
-                        .getRect(find.byKey(element.widget.key!))
-                        .intersect(clip)
-                        .height >=
-                    16 &&
-                tester.getRect(find.byKey(element.widget.key!)).overlaps(clip))
-              (element.widget as CommunityChatMessageTile).message.messageRef,
-        };
+        final visible = <String>{};
+        for (final element in rows.evaluate()) {
+          final tile = element.widget as CommunityChatMessageTile;
+          final bounds = tester.getRect(
+            find.byKey(tile.key!, skipOffstage: false),
+          );
+          if (bounds.overlaps(clip) && bounds.intersect(clip).height >= 16) {
+            visible.add(tile.message.messageRef);
+          }
+        }
+        return visible;
       }
 
       port.onObserve = (refs) {

@@ -311,6 +311,7 @@ class CommunitySharedShipRow extends StatelessWidget {
           avatarBytes: avatarBytes,
           targetFactory: ownerTargetFactory,
           includeSocialActions: includeSocialActions,
+          listPresenceKey: presenceKey,
           child: CommunityShipOwnerAvatar(
             ship: ship,
             bytes: avatarBytes,

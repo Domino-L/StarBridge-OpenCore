@@ -21,7 +21,11 @@ internal sealed partial class ScmAccountBridgeHost
     }
 
     internal event Action<long>? RealtimePresenceChanged;
+    internal event Action<long>? UnifiedDirectChanged;
+    /// D413: an SCM Core chat hint for groups and rooms (no key, no message).
+    internal event Action<long>? CoreSpacesChanged;
     internal event Action<long>? MarketplaceChanged;
+    internal event Action<long>? PointsInvalidated;
 
     // A short-lived server observation, not a local preference or sharing grant.
     private int? RealtimePresenceStatus
@@ -35,12 +39,17 @@ internal sealed partial class ScmAccountBridgeHost
     }
 
     private PresenceVisibilityBridge? _publicationVisibility;
+    private Func<BridgeAccountContext, long, Action, Action>? _recordRealtimeInvisible;
 
     // The raw getter is private and is handed only to the snapshot producer.
     // Consumers receive the producer's already-observed full snapshot.
     internal PresenceVisibilityBridge ConfigurePublicationVisibility(
-        Func<Func<int?>, PresenceVisibilityBridge> create)
-        => _publicationVisibility = create(() => RealtimePresenceStatus);
+        Func<Func<int?>, PresenceVisibilityBridge> create,
+        Func<BridgeAccountContext, long, Action, Action>? recordRealtimeInvisible = null)
+    {
+        _recordRealtimeInvisible = recordRealtimeInvisible;
+        return _publicationVisibility = create(() => RealtimePresenceStatus);
+    }
 
     internal PublicationVisibilitySnapshot? ReadObservedPublicationVisibility(bool wakePublication = true)
         => _publicationVisibility?.ReadPublicationSnapshot(wakePublication: wakePublication);
@@ -51,6 +60,7 @@ internal sealed partial class ScmAccountBridgeHost
         {
             var client = _accountRealtime;
             _accountRealtime = null;
+            StopHallRealtime();
             ObserveInboxPush(false);
             SetRealtimeObservation(null);
             client?.Stop();
@@ -79,16 +89,20 @@ internal sealed partial class ScmAccountBridgeHost
             void Observe(int? status)
             {
                 bool changed;
+                Action? notifyInvisible = null;
                 lock (_realtimeGate)
                 {
                     if (!IsCurrent()) return;
-                    changed = ReadObservedPublicationVisibility(wakePublication: false)?.Observation != status;
-                    SetRealtimeObservation(status is { } value
+                    changed = RealtimePresenceStatus != status;
+                    void WriteObservation() => SetRealtimeObservation(status is { } value
                         ? new(generation, value, DateTimeOffset.UtcNow.AddSeconds(30)) : null);
-                    // Capture while replacement is excluded. This only latches;
-                    // the event below wakes persistence outside the transport lock.
-                    _ = ReadObservedPublicationVisibility(wakePublication: false);
+                    if (status == 3 && _recordRealtimeInvisible is { } record)
+                        notifyInvisible = record(owner, generation, WriteObservation);
+                    else
+                        WriteObservation();
                 }
+                if (notifyInvisible is not null) notifyInvisible();
+                else _ = ReadObservedPublicationVisibility(wakePublication: false);
                 if (changed) RealtimePresenceChanged?.Invoke(generation);
             }
             client = _oauth.CreateRealtimeClient(
@@ -146,10 +160,26 @@ internal sealed partial class ScmAccountBridgeHost
                         ObserveInboxPush(InboxPushHealthy);
                         _ = DeliverStationPushAsync(session, owner, generation, row.Clone(), IsCurrent);
                     }
-                }, _ => { lock (_realtimeGate) { if (IsCurrent()) ObserveInboxPush(true); } });
+                }, _ => { lock (_realtimeGate) { if (IsCurrent()) ObserveInboxPush(true); } },
+                // The hint does not say which conversation changed, so it wakes
+                // private messages and (D413) groups and rooms alike.
+                UnifiedDirectEnabled || _oauth.CoreSpacesEnabled ? _ =>
+                {
+                    if (!IsCurrent()) return;
+                    if (UnifiedDirectEnabled) UnifiedDirectChanged?.Invoke(generation);
+                    if (_oauth.CoreSpacesEnabled) CoreSpacesChanged?.Invoke(generation);
+                } : null);
             _accountRealtime = client;
-            client?.Start(session);
+            if (client is not null)
+            {
+                client.PointsInvalidated += _ =>
+                {
+                    if (IsCurrent()) PointsInvalidated?.Invoke(generation);
+                };
+                client.Start(session);
+            }
             StartTradeChatWithRealtime(session, owner, generation);
+            StartHallRealtime(session, owner, generation);
         }
     }
 

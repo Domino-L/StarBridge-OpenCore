@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import '../../design_system/scrolling/starbridge_edge_scroll.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'package:flutter/material.dart';
@@ -10,6 +13,7 @@ import 'communities_module.dart';
 import 'community_directory_card.dart';
 import 'community_gameplay_tags.dart';
 import 'community_logo.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Public directory information only. Opening details never reads edit access
 /// or joins a workspace; commands retain the page's existing confirmation flow.
@@ -81,17 +85,20 @@ class _CommunityDirectoryDetailsState extends State<CommunityDirectoryDetails> {
               ),
               const Divider(height: 1),
               Flexible(
-                child: Scrollbar(
+                child: SingleChildScrollView(
+                  key: const ValueKey('community-details-scroll'),
                   controller: _scroll,
-                  thumbVisibility: true,
-                  child: SingleChildScrollView(
-                    key: const ValueKey('community-details-scroll'),
-                    controller: _scroll,
-                    padding: const EdgeInsets.all(24),
-                    child: row == null
-                        ? Text(t('refreshRequired'))
-                        : _body(context, row),
+                  // The scrollbar lane takes part of the end padding, so the
+                  // scrollbar sits on the dialog edge.
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    24,
+                    24,
+                    math.max(0, 24 - StarBridgeEdgeScroll.laneOf(context)),
+                    24,
                   ),
+                  child: row == null
+                      ? Text(t('refreshRequired'))
+                      : _body(context, row),
                 ),
               ),
               const Divider(height: 1),
@@ -188,6 +195,7 @@ class _CommunityDirectoryDetailsState extends State<CommunityDirectoryDetails> {
         SelectableText(
           value.isEmpty ? t('card.notSpecified') : value,
           style: type.bodyMedium,
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
       ],
     );
@@ -240,6 +248,7 @@ class _CommunityDirectoryDetailsState extends State<CommunityDirectoryDetails> {
                     style: type.titleLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -305,6 +314,7 @@ class _CommunityDirectoryDetailsState extends State<CommunityDirectoryDetails> {
             row.description.isEmpty ? t('card.notSpecified') : row.description,
             key: const ValueKey('community-details-description'),
             style: type.bodyMedium,
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
         if (row.tags.isNotEmpty)

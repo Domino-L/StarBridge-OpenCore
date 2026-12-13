@@ -4,8 +4,10 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
+import 'package:starbridge_flutter/design_system/styles/hangar_wall_palette.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_copy.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_detail.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_manufacturers.dart';
@@ -187,18 +189,114 @@ void main() {
       expect(LocalHangarNames.matches(old, '铁砧'), isTrue);
     });
 
-    test('marks exist only in the official package', () {
+    test('maker marks respect the bundle and Vanduul stays text-only', () {
       final aegis = LocalHangarManufacturers.find('Aegis')!;
-      expect(LocalHangarMakerLogos.instance.has(aegis, dark: true), isFalse);
-      LocalHangarMakerLogos.instance.debugUse({
-        LocalHangarMakerLogos.asset('aegis', dark: true),
-      });
-      addTearDown(() => LocalHangarMakerLogos.instance.debugUse(const {}));
-      expect(LocalHangarMakerLogos.instance.has(aegis, dark: true), isTrue);
-      expect(LocalHangarMakerLogos.instance.has(aegis, dark: false), isFalse);
       final greycat = LocalHangarManufacturers.find('Greycat Industrial')!;
-      expect(greycat.logo, isFalse);
+      final greys = LocalHangarManufacturers.find("Grey's Market")!;
+      final vanduul = LocalHangarManufacturers.find('Vanduul')!;
+      final logos = LocalHangarMakerLogos.instance..debugUse(const {});
+      expect(logos.has(aegis), isFalse);
+      expect(logos.has(greycat), isFalse);
+      expect(logos.has(greys), isFalse);
+      logos.debugUse({
+        for (final maker in [aegis, greycat, greys, vanduul])
+          LocalHangarMakerLogos.asset(maker.key),
+      });
+      addTearDown(() => logos.debugUse(const {}));
+      expect(logos.has(aegis), isTrue);
+      expect(logos.has(greycat), isTrue);
+      expect(logos.has(greys), isTrue);
+      expect(logos.has(vanduul), isFalse);
     });
+
+    for (final mode in [AppearanceMode.dark, AppearanceMode.light]) {
+      testWidgets(
+        'maker mark uses the text and on-art colors in ${mode.name}',
+        (tester) async {
+          final maker = LocalHangarManufacturers.find('Greycat Industrial')!;
+          final asset = LocalHangarMakerLogos.asset(maker.key);
+          final logos = LocalHangarMakerLogos.instance..debugUse({asset});
+          addTearDown(() => logos.debugUse(const {}));
+          final themeMark = _key('theme-mark');
+          final artMark = _key('on-art-mark');
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildStarBridgeTheme(
+                FutureRestraintStyle.resolve(mode),
+                const Locale('en'),
+              ),
+              home: Scaffold(
+                body: Row(
+                  children: [
+                    LocalHangarMakerMark(
+                      key: const Key('theme-mark'),
+                      maker: maker,
+                      height: 28,
+                      maxWidth: 74,
+                    ),
+                    LocalHangarMakerMark(
+                      key: const Key('on-art-mark'),
+                      maker: maker,
+                      height: 28,
+                      maxWidth: 74,
+                      onArt: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          for (final (mark, color) in [
+            (themeMark, tester.element(themeMark).tokens.colors.textPrimary),
+            (artMark, HangarWallPalette.onArt),
+          ]) {
+            final filter = tester.widget<ColorFiltered>(
+              find.descendant(of: mark, matching: find.byType(ColorFiltered)),
+            );
+            expect(
+              filter.colorFilter,
+              ColorFilter.mode(color, BlendMode.srcIn),
+            );
+            final image = filter.child! as Image;
+            expect(
+              (image.image as ResizeImage).imageProvider,
+              AssetImage(asset),
+            );
+          }
+        },
+      );
+    }
+  });
+
+  testWidgets('the hangar wall card uses the on-art color in light mode', (
+    tester,
+  ) async {
+    final logos = LocalHangarMakerLogos.instance
+      ..debugUse({LocalHangarMakerLogos.asset('greycat')});
+    addTearDown(() => logos.debugUse(const {}));
+    await tester.pumpWidget(
+      _app(
+        _Port(
+          LocalHangarSnapshot(
+            revision: 1,
+            ships: [_ship('fixture', maker: 'Greycat Industrial')],
+          ),
+        ),
+        mode: AppearanceMode.light,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final mark = find.descendant(
+      of: find.byType(LocalHangarWallCard),
+      matching: find.byType(LocalHangarMakerMark),
+    );
+    final filter = tester.widget<ColorFiltered>(
+      find.descendant(of: mark, matching: find.byType(ColorFiltered)),
+    );
+    expect(
+      filter.colorFilter,
+      const ColorFilter.mode(HangarWallPalette.onArt, BlendMode.srcIn),
+    );
   });
 
   group('sections', () {

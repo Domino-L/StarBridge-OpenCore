@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../app/feature_registry.dart';
+import '../../app/routing/notification_settings_route.dart';
 import '../../app/routing/screen_reading_route.dart';
 import 'settings_models.dart';
 import 'settings_page.dart';
@@ -70,6 +71,37 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
       openers: entryOpeners,
       child: SettingsPage(
         initialSection: SettingsSection.generalData,
+        helpSupportBuilder: helpSupportBuilder,
+        accountAndIdentityBuilder: accountAndIdentityBuilder,
+        generalDataBuilder: generalDataBuilder,
+        syncPrivacyBuilder: syncPrivacyBuilder,
+        notificationsBuilder: notificationsBuilder,
+        diagnosticsBuilder: diagnosticsBuilder,
+        screenReadingBuilder: screenReadingBuilder,
+        confirmPrivacyLeave: confirmPrivacyLeave,
+        confirmNotificationsLeave: confirmNotificationsLeave,
+      ),
+    ),
+  );
+  final notificationPage = GlobalKey<State<SettingsPage>>();
+  yield FeatureDescriptor(
+    id: 'notification-settings',
+    route: notificationSettingsRoute,
+    labelKey: 'settings.notifications',
+    descriptionKey: 'settings.notifications.description',
+    icon: StarBridgeIconSemantic.notifications,
+    navigationRegion: NavigationRegion.shortcut,
+    navigationParentId: 'settings',
+    order: 15,
+    confirmLeave: confirmLeave,
+    prepareExplicitOpen: () =>
+        (isCurrent) =>
+            SettingsPage.openNotifications(notificationPage, isCurrent),
+    buildDestination: (_) => SettingsEntryOverrides(
+      openers: entryOpeners,
+      child: SettingsPage(
+        key: notificationPage,
+        initialSection: SettingsSection.notifications,
         helpSupportBuilder: helpSupportBuilder,
         accountAndIdentityBuilder: accountAndIdentityBuilder,
         generalDataBuilder: generalDataBuilder,

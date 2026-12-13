@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/runtime/storage_result_presentation.dart';
 import 'package:starbridge_flutter/features/settings/application_support_models.dart';
 import 'package:starbridge_flutter/features/settings/bridge_application_support.dart';
 import 'package:starbridge_flutter/features/settings/bridge_data_location.dart';
@@ -11,6 +13,85 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  for (final extra in <Map<String, Object?>>[
+    {},
+    {'refusalCode': null},
+    {'refusalCode': 'too-large'},
+    {'refusalCode': 'too-slow'},
+    {'refusalCode': 'use-settings-migration'},
+    {'refusalCode': 'source-unavailable'},
+    {'refusalCode': 'preflight-timeout'},
+  ]) {
+    testWidgets('migration result accepts optional refusal $extra', (
+      tester,
+    ) async {
+      final host = _ApplicationSupportHostHarness(
+        payload: {
+          'schemaVersion': 1,
+          'state': 'migration-failed',
+          'nonce': '0123456789abcdef0123456789abcdef',
+          'source': r'G:\StarBridge\data',
+          'destination': r'D:\StarBridge\data',
+          'completedAt': '2026-09-13T18:00:00Z',
+          ...extra,
+        },
+      );
+      addTearDown(host.close);
+      final result = (await BridgeDataLocationResult(host.session).read())!;
+      expect(result.refusalCode, extra['refusalCode']);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showStorageMigrationResult(
+                  context,
+                  result.state,
+                  refusalCode: result.refusalCode,
+                ),
+                child: const Text('show'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('show'));
+      await tester.pump();
+      expect(
+        find.text(switch (extra['refusalCode']) {
+          'too-large' =>
+            'Too much data to move at startup. Use Settings to move it.',
+          'too-slow' => 'Migration timed out. The original folder is still in use. Retry in Settings.',
+          'use-settings-migration' => 'The data location selected during installation was not applied because this computer already has StarBridge data. To change it, go to Settings → Data location.',
+          'source-unavailable' => 'The data location selected during installation was not applied because the original data location could not be read. It has been kept unchanged. Check that the drive is connected, then go to Settings → Data location to change it.',
+          'preflight-timeout' => 'The data location selected during installation was not applied because the drive took too long to respond. It has been kept unchanged. Check the drive, then go to Settings → Data location to change it.',
+          _ => 'Local data was not moved. The original folder is still in use. Choose a location again in Settings.',
+        }),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  test('migration result rejects non-string refusal', () async {
+    final host = _ApplicationSupportHostHarness(
+      payload: const {
+        'schemaVersion': 1,
+        'state': 'none',
+        'nonce': null,
+        'source': null,
+        'destination': null,
+        'completedAt': null,
+        'refusalCode': 1,
+      },
+    );
+    addTearDown(host.close);
+    await expectLater(
+      BridgeDataLocationResult(host.session).read(),
+      throwsA(isA<BridgeFormatException>()),
+    );
+  });
+
   test(
     'location reads the owned path without account or caller path',
     () async {

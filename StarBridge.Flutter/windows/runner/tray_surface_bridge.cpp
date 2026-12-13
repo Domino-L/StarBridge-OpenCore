@@ -6,10 +6,12 @@
 #include <flutter/method_channel.h>
 #include <flutter/method_result_functions.h>
 #include <flutter/standard_method_codec.h>
+#include <flutter_windows.h>
 #include <dwmapi.h>
 #include <algorithm>
 #include <atomic>
 #include <optional>
+#include <string>
 
 namespace {
 using Value = flutter::EncodableValue;
@@ -19,6 +21,7 @@ using Channel = flutter::MethodChannel<Value>;
 constexpr wchar_t kClass[] = L"StarBridge.Flutter.TraySurface.v1";
 constexpr UINT kFrameReady = WM_APP + 0x71;
 constexpr UINT_PTR kReadyTimeout = 0x5343;
+constexpr UINT_PTR kFocusLossTimeout = 0x5344;
 const Value* Field(const Map& map, const char* name) {
   const auto found = map.find(Value(name));
   return found == map.end() ? nullptr : &found->second;
@@ -28,9 +31,11 @@ const Value* Field(const Map& map, const char* name) {
 class TraySurfaceBridge::Impl {
  public:
   Impl(HWND owner, flutter::BinaryMessenger* messenger, std::function<void()> open,
-       std::function<void()> exit, std::function<void()> fallback)
+       std::function<void()> exit, std::function<void()> fallback,
+       std::function<void(const TrayIconStatus&)> status)
       : owner_(owner), open_(std::move(open)), exit_(std::move(exit)),
-        fallback_(std::move(fallback)), alive_(std::make_shared<std::atomic_bool>(true)),
+        fallback_(std::move(fallback)), status_(std::move(status)),
+        alive_(std::make_shared<std::atomic_bool>(true)),
         primary_(messenger, "starbridge/tray-primary", &flutter::StandardMethodCodec::GetInstance()) {
     primary_.SetMethodCallHandler([this](const auto& call, auto result) {
       if (call.method_name() == "configure") {
@@ -41,11 +46,17 @@ class TraySurfaceBridge::Impl {
           result->Error("tray.invalid_snapshot", "Invalid tray snapshot."); return;
         }
         snapshot_ = *map;
+        const auto* target = Field(snapshot_, "trayLeftClick");
+        const auto* name = target ? std::get_if<std::string>(target) : nullptr;
+        left_click_ = name ? ParseTrayLeftClick(*name) : TrayLeftClick::kMainWindow;
         configured_ = true;
+        PublishStatus();
         Update();
         result->Success();
       } else if (call.method_name() == "detach") {
-        configured_ = false; snapshot_.clear(); Hide(); result->Success();
+        configured_ = false;
+        left_click_ = TrayLeftClick::kMainWindow;
+        snapshot_.clear(); PublishStatus(); Hide(); result->Success();
       } else { result->NotImplemented(); }
     });
     // FlutterWindow creates this bridge during native startup, before exposing
@@ -60,21 +71,29 @@ class TraySurfaceBridge::Impl {
     *alive_ = false;
     primary_.SetMethodCallHandler(nullptr);
     if (secondary_) secondary_->SetMethodCallHandler(nullptr);
-    if (window_) KillTimer(window_, kReadyTimeout);
+    if (window_) {
+      KillTimer(window_, kReadyTimeout);
+      KillTimer(window_, kFocusLossTimeout);
+    }
     secondary_.reset();
     frame_pressure_.reset();
     controller_.reset();
     if (window_) { SetWindowLongPtrW(window_, GWLP_USERDATA, 0); DestroyWindow(window_); }
   }
-  bool Show(POINT anchor, bool keyboard) {
+  bool Show(POINT anchor, bool keyboard, const RECT* icon, bool toggle) {
     if (!configured_) return false;
-    if (wanted_) { Hide(); return true; }
+    if (wanted_) {
+      if (toggle) Hide();
+      return true;
+    }
     // Recheck facts on opening as well as the shared background watch. This is
     // a state check: it does not activate the main window or replay open/close.
     primary_.InvokeMethod("refresh", nullptr);
     anchor_ = anchor; keyboard_ = keyboard; ++opening_; frame_ready_ = false;
+    icon_ = icon ? std::optional<RECT>(*icon) : std::nullopt;
     if (!window_ && !Create()) return false;
     wanted_ = true;
+    PublishCardOpen(true);
     Position();
     Update();
     SetTimer(window_, kReadyTimeout, 4000, nullptr);
@@ -82,13 +101,56 @@ class TraySurfaceBridge::Impl {
   }
   void Hide() {
     wanted_ = false;
+    PublishCardOpen(false);
+    deferred_focus_loss_ = {};
     if (window_) {
       KillTimer(window_, kReadyTimeout);
+      KillTimer(window_, kFocusLossTimeout);
       ShowWindow(window_, SW_HIDE);
       EnableWindow(window_, FALSE);
     }
   }
+  TrayLeftClick LeftClickTarget() const noexcept { return left_click_; }
+  void ConfirmDoubleClick() {
+    if (!deferred_focus_loss_.Pending()) return;
+    deferred_focus_loss_.ConfirmDoubleClick();
+    Reveal();
+    // Explorer may still own the foreground during the press. In that case
+    // let the swallowed release retry focus, or let the timer settle the blur
+    // once the button is physically up if no tray release is delivered.
+    if (GetForegroundWindow() == window_) FinishDeferredFocusLoss();
+  }
+  void KeepOpenAfterDoubleClick() {
+    if (!deferred_focus_loss_.Pending()) return;
+    Reveal();
+    FinishDeferredFocusLoss();
+  }
+  void FinishDeferredFocusLoss() {
+    if (!deferred_focus_loss_.Pending()) return;
+    KillTimer(window_, kFocusLossTimeout);
+    if (deferred_focus_loss_.Finish(GetForegroundWindow() == window_)) Hide();
+  }
  private:
+  void Deactivate() {
+    if (!wanted_) return;
+    POINT cursor{};
+    // Explorer can take focus on the second press before it sends the tray
+    // double-click callback. Let the click handler finish this gesture.
+    std::optional<bool> over_icon;
+    if (icon_ && GetCursorPos(&cursor)) {
+      over_icon = PtInRect(&*icon_, cursor) != FALSE;
+    }
+    const bool already_pending = deferred_focus_loss_.Pending();
+    const UINT timeout = GetDoubleClickTime();
+    if (deferred_focus_loss_.Begin(left_click_,
+                                  (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0,
+                                  over_icon, GetTickCount64(), timeout) &&
+        (already_pending || SetTimer(window_, kFocusLossTimeout, timeout,
+                                    nullptr))) {
+      return;
+    }
+    Hide();
+  }
   bool Create() {
     WNDCLASSW wc{};
     wc.lpfnWndProc = WndProc; wc.hInstance = GetModuleHandleW(nullptr);
@@ -105,6 +167,10 @@ class TraySurfaceBridge::Impl {
     DwmSetWindowAttribute(window_, 33, &rounded, sizeof(rounded));
     flutter::DartProject project(L"data");
     project.set_dart_entrypoint("trayMain");
+    // Skia, like the main window, menu and social windows: engine run on
+    // Impeller blocks this thread ~1.4 s (Release, 12-05) and the first tray
+    // popup froze the main window; Skia takes ~30 ms.
+    project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
     controller_ = std::make_unique<flutter::FlutterViewController>(336, 552, project);
     if (!controller_->engine() || !controller_->view()) {
       controller_.reset(); DestroyWindow(window_); window_ = nullptr; return false;
@@ -163,15 +229,20 @@ class TraySurfaceBridge::Impl {
         }
         if (*command == "open") { Hide(); result->Success(); open_(); return; }
         if (*command == "exit") { Hide(); result->Success(); exit_(); return; }
-        if (!IsTrayPrimaryAction(*command)) {
+        const bool quiet_action = *command == "quietOn" ||
+            *command == "quietOff" || *command == "quietSettings";
+        if (!quiet_action && !IsTrayPrimaryAction(*command)) {
           result->Error("tray.invalid_action", "Unknown tray action."); return;
         }
         busy_ = true;
-        // Restoration needs the primary engine's identity dialog now, not only
-        // after the command has finished. No authentication runs in this engine.
-        if (*command == "resumeOnline") { Hide(); open_(); }
+        // Quiet settings opens a dialog in the main window.
+        if (*command == "quietSettings") {
+          Hide();
+          open_();
+        }
         const auto life = alive_;
-        const bool close_after = *command == "overlaySettings";
+        const bool close_after = *command == "overlaySettings" ||
+            *command == "openNow";
         auto pending = std::shared_ptr<Result>(std::move(result));
         primary_.InvokeMethod("action", std::make_unique<Value>(*args),
           std::make_unique<flutter::MethodResultFunctions<Value>>(
@@ -209,15 +280,44 @@ class TraySurfaceBridge::Impl {
     ShowWindow(window_, SW_SHOW); SetForegroundWindow(window_);
     if (controller_) SetFocus(controller_->view()->GetNativeWindow());
   }
+  // 0.7.4 TODO 24 step 2: size for the monitor the panel opens on (not the
+  // DPI the hidden window last had) and line it up with the notify icon.
   void Position() {
+    const HMONITOR target = icon_
+        ? MonitorFromRect(&*icon_, MONITOR_DEFAULTTONEAREST)
+        : MonitorFromPoint(anchor_, MONITOR_DEFAULTTONEAREST);
     MONITORINFO monitor{sizeof(monitor)};
-    if (!GetMonitorInfoW(MonitorFromPoint(anchor_, MONITOR_DEFAULTTONEAREST), &monitor)) return;
-    UINT dpi = GetDpiForWindow(window_); if (!dpi) dpi = 96;
-    const LONG width = std::min<LONG>(MulDiv(336, dpi, 96), monitor.rcWork.right-monitor.rcWork.left);
-    const LONG height = std::min<LONG>(MulDiv(content_height_, dpi, 96), monitor.rcWork.bottom-monitor.rcWork.top);
-    const LONG x = std::clamp<LONG>(anchor_.x-width,monitor.rcWork.left,monitor.rcWork.right-width);
-    const LONG y = std::clamp<LONG>(anchor_.y-height,monitor.rcWork.top,monitor.rcWork.bottom-height);
-    SetWindowPos(window_, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
+    if (!GetMonitorInfoW(target, &monitor)) return;
+    UINT dpi = FlutterDesktopGetDpiForMonitor(target);
+    if (!dpi) dpi = GetDpiForWindow(window_);
+    if (!dpi) dpi = 96;
+    const SIZE size{MulDiv(336, dpi, 96), MulDiv(content_height_, dpi, 96)};
+    const RECT place = TrayPanelRect(icon_ ? &*icon_ : nullptr, anchor_,
+                                     monitor.rcWork, size);
+    SetWindowPos(window_, HWND_TOPMOST, place.left, place.top,
+                 place.right - place.left, place.bottom - place.top, SWP_NOACTIVATE);
+  }
+  void PublishStatus() {
+    const auto* dot = Field(snapshot_, "trayDot");
+    const auto* active = Field(snapshot_, "quietActive");
+    const auto* tooltip = Field(snapshot_, "quietTooltip");
+    const auto* dot_text = dot ? std::get_if<std::string>(dot) : nullptr;
+    const auto* tooltip_text =
+        tooltip ? std::get_if<std::string>(tooltip) : nullptr;
+    auto next = ResolveTrayIconStatus(
+        dot_text ? std::string_view(*dot_text) : std::string_view(),
+        active ? std::get_if<bool>(active) : nullptr,
+        tooltip_text ? std::string_view(*tooltip_text) : std::string_view());
+    next.card_open = icon_status_.card_open;
+    if (next == icon_status_) return;
+    icon_status_ = std::move(next);
+    if (status_) status_(icon_status_);
+  }
+  // The shell tooltip would cover the card and be clipped by it.
+  void PublishCardOpen(bool open) {
+    if (icon_status_.card_open == open) return;
+    icon_status_.card_open = open;
+    if (status_) status_(icon_status_);
   }
   static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -227,7 +327,23 @@ class TraySurfaceBridge::Impl {
     }
     if (!self) return DefWindowProcW(window,message,wparam,lparam);
     if (message == WM_CLOSE) { self->Hide(); return 0; }
-    if (message == WM_ACTIVATE && LOWORD(wparam)==WA_INACTIVE) { self->Hide(); return 0; }
+    if (message == WM_ACTIVATE) {
+      if (LOWORD(wparam) == WA_INACTIVE) {
+        self->Deactivate();
+        return 0;
+      }
+      if (self->deferred_focus_loss_.Pending()) {
+        KillTimer(window, kFocusLossTimeout);
+        self->deferred_focus_loss_.Finish(/*active=*/true);
+      }
+    }
+    if (message == WM_TIMER && wparam == kFocusLossTimeout) {
+      if (self->deferred_focus_loss_.Due(
+              GetTickCount64(), (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0)) {
+        self->FinishDeferredFocusLoss();
+      }
+      return 0;
+    }
     if (message == kFrameReady) {
       if (wparam == static_cast<WPARAM>(self->opening_)) {
         self->frame_ready_=true; if(self->dart_ready_) self->Reveal();
@@ -243,7 +359,14 @@ class TraySurfaceBridge::Impl {
       return 0;
     }
     if (message == WM_DPICHANGED) {
+      // Our placement wins over the suggested rectangle; the Flutter view
+      // still has to learn the new scale, so pass the message on to it.
       if (self->wanted_) self->Position();
+      if (self->controller_) {
+        auto handled = self->controller_->HandleTopLevelWindowProc(
+            window, message, wparam, lparam);
+        if (handled) return *handled;
+      }
       return 0;
     }
     if (message == WM_SIZE && self->controller_) {
@@ -258,11 +381,16 @@ class TraySurfaceBridge::Impl {
   }
   HWND owner_, window_ = nullptr;
   POINT anchor_{};
+  std::optional<RECT> icon_;
+  TrayIconStatus icon_status_;
+  TrayLeftClick left_click_ = TrayLeftClick::kMainWindow;
+  TrayDeferredFocusLoss deferred_focus_loss_;
   bool configured_=false, wanted_=false, keyboard_=false, frame_ready_=false, dart_ready_=false, busy_=false;
   int opening_=0;
   int content_height_=552;
   Map snapshot_;
   std::function<void()> open_, exit_, fallback_;
+  std::function<void(const TrayIconStatus&)> status_;
   std::shared_ptr<std::atomic_bool> alive_;
   Channel primary_;
   std::unique_ptr<flutter::FlutterViewController> controller_;
@@ -271,8 +399,25 @@ class TraySurfaceBridge::Impl {
 };
 
 TraySurfaceBridge::TraySurfaceBridge(HWND owner, flutter::BinaryMessenger* messenger,
-    std::function<void()> open, std::function<void()> exit, std::function<void()> fallback)
-    : impl_(std::make_unique<Impl>(owner,messenger,std::move(open),std::move(exit),std::move(fallback))) {}
+    std::function<void()> open, std::function<void()> exit, std::function<void()> fallback,
+    std::function<void(const TrayIconStatus&)> status)
+    : impl_(std::make_unique<Impl>(owner,messenger,std::move(open),std::move(exit),
+                                   std::move(fallback),std::move(status))) {}
 TraySurfaceBridge::~TraySurfaceBridge()=default;
-bool TraySurfaceBridge::Show(POINT anchor,bool keyboard) { return impl_->Show(anchor,keyboard); }
+bool TraySurfaceBridge::Show(POINT anchor, bool keyboard, const RECT* icon,
+                             bool toggle) {
+  return impl_->Show(anchor, keyboard, icon, toggle);
+}
+TrayLeftClick TraySurfaceBridge::LeftClickTarget() const noexcept {
+  return impl_->LeftClickTarget();
+}
+void TraySurfaceBridge::ConfirmDoubleClick() {
+  impl_->ConfirmDoubleClick();
+}
+void TraySurfaceBridge::KeepOpenAfterDoubleClick() {
+  impl_->KeepOpenAfterDoubleClick();
+}
+void TraySurfaceBridge::FinishDeferredFocusLoss() {
+  impl_->FinishDeferredFocusLoss();
+}
 void TraySurfaceBridge::Hide() { impl_->Hide(); }

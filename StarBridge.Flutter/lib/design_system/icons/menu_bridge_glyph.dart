@@ -28,6 +28,7 @@ enum MenuGlyph {
   browser,
   market,
   fleet,
+  grid,
 }
 
 class MenuGlyphView extends StatelessWidget {

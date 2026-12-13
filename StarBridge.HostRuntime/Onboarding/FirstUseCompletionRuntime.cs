@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using StarBridge.HostRuntime.Lifecycle;
 using StarBridge.HostRuntime.Presence;
+using StarBridge.HostRuntime.Records;
 
 namespace StarBridge.HostRuntime.Onboarding;
 
@@ -16,6 +17,7 @@ internal sealed class FirstUseCompletionRuntime(string root, FirstUseModeRuntime
     private readonly LocalFirstUseStore _local = new(root);
     private readonly LocalGameplayTimeStore _statistics = new(root);
     private readonly FirstUseCompletionStore _store = new(root);
+    private readonly FirstUseLocalRecordsChoiceStore _localRecordsChoice = new(root);
     private readonly AsyncWorkRetirement _work = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile bool _closed;
@@ -49,7 +51,8 @@ internal sealed class FirstUseCompletionRuntime(string root, FirstUseModeRuntime
         return new("ready", _issued.Key, scope.Mode.ActiveMode, scope.Previous?.Mode);
     }
 
-    internal async Task<FirstUseCompletionObservation> FinishAsync(string completionKey, CancellationToken token = default)
+    internal async Task<FirstUseCompletionObservation> FinishAsync(string completionKey, CancellationToken token = default,
+        bool? localRecordsEnabled = null)
     {
         if (!LocalFirstUseValidation.Id(completionKey)) throw new LocalFirstUseException("firstUse.invalid_request");
         using var work = _work.Enter(token);
@@ -69,11 +72,69 @@ internal sealed class FirstUseCompletionRuntime(string root, FirstUseModeRuntime
                 throw new LocalFirstUseException("firstUse.mode_receipt_required");
             bool Current() => !_closed && !work.Token.IsCancellationRequested && FastCurrent(observed) &&
                 review.CompletionChoicesCurrent(observed.Choices, work.Token);
-            _store.Save(observed.Previous, Guid.NewGuid().ToString("N"), observed.Mode.ActiveMode!,
-                observed.Profile?.Id, observed.Source?.SourceKey, Current, observed.Local.LogDeferred);
+            Action<bool>? staged = null;
+            var operationId = Guid.NewGuid().ToString("N");
+            try
+            {
+                var writeDeviceChoice = observed.Mode.ActiveMode == "local";
+                if (observed.Mode.ActiveMode == "online" && localRecordsEnabled is { } enabled)
+                {
+                    if (!Current()) throw new LocalFirstUseException("firstUse.context_changed");
+                    writeDeviceChoice = mode.InstalledLocalRecordsModuleAbsent;
+                    if (!writeDeviceChoice)
+                        staged = mode.StageFirstUseLocalRecordsChoice(enabled, operationId) ?? throw new InvalidOperationException();
+                    if (!Current()) throw new LocalFirstUseException("firstUse.context_changed");
+                }
+                // Only this finish request can accept the installed account's choice. Accept it before the
+                // completion receipt: if the choice cannot be written, no receipt may remain, so the next start
+                // runs onboarding again instead of treating the account as returning with its old choice.
+                staged?.Invoke(true);
+                if (writeDeviceChoice && localRecordsEnabled is { } deviceChoice)
+                    _localRecordsChoice.Write(deviceChoice, operationId, Current);
+                _store.Save(observed.Previous, operationId, observed.Mode.ActiveMode!,
+                    observed.Profile?.Id, observed.Source?.SourceKey, Current, observed.Local.LogDeferred);
+            }
+            catch (LocalFirstUseException)
+            {
+                staged?.Invoke(false);
+                throw;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
+                JsonException or InvalidOperationException)
+            {
+                staged?.Invoke(false);
+                throw new LocalFirstUseException("firstUse.storage_unavailable");
+            }
             work.Token.ThrowIfCancellationRequested();
             if (_closed) throw new LocalFirstUseException("firstUse.context_changed");
             return await ReadCore(work.Token).ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
+    }
+
+    // Setup completion records the user's two choices. It conveys no identity,
+    // account installation, recording consent, or device review.
+    internal async Task FinishSetupAsync(long generation, FirstUseModeObservation observedMode,
+        LocalFirstUseSnapshot observedLocal, CancellationToken token)
+    {
+        using var work = _work.Enter(token);
+        if (work is null) throw new LocalFirstUseException("firstUse.context_changed");
+        if (!await _gate.WaitAsync(0, work.Token).ConfigureAwait(false))
+            throw new LocalFirstUseException("firstUse.operation_in_progress");
+        try
+        {
+            work.Token.ThrowIfCancellationRequested();
+            if (_store.Read() is not null) return;
+            var active = observedMode.ActiveMode;
+            bool Current() => !_closed && !work.Token.IsCancellationRequested &&
+                mode.ControlGeneration == generation && mode.Current == observedMode &&
+                _local.Read().Revision == observedLocal.Revision &&
+                (active == "local" && mode.LocalMode().Active ||
+                    active == "online" && mode.HasInstalledOnlineAccount);
+            if (!Current()) throw new LocalFirstUseException("firstUse.context_changed");
+            var source = observedLocal.SelectedSourceKey;
+            _store.Save(null, Guid.NewGuid().ToString("N"), active!, null, source, Current,
+                logDeferred: source is null, setupOnly: true);
         }
         finally { _gate.Release(); }
     }

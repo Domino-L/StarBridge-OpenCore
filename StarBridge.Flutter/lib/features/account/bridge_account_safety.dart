@@ -43,26 +43,34 @@ final class BridgeAccountSafety implements AccountSafetyPort {
     if (!canSubmit || session == null) return AccountAppealOutcome.rejected;
     final epoch = ++_epoch;
     try {
-      _pending = session.beginRequest(
-        'account.getCurrent',
-        payload: const {'schemaVersion': 1},
-      );
-      final account = await _pending!.future;
-      if (_closed || epoch != _epoch || !hasRelayAccount(account)) {
-        return AccountAppealOutcome.sessionChanged;
+      final BridgeRequestOperation appeal;
+      try {
+        final lookup = session.beginRequest(
+          'account.getCurrent',
+          payload: const {'schemaVersion': 1},
+        );
+        _pending = lookup;
+        final account = await lookup.future;
+        if (_closed || epoch != _epoch || !hasRelayAccount(account)) {
+          return AccountAppealOutcome.sessionChanged;
+        }
+        appeal = session.beginRequest(
+          'accountSafety.appeal',
+          accountContext: account.accountContext,
+          payload: {
+            'schemaVersion': 1,
+            'sanctionId': sanctionId,
+            'details': details,
+            'clientRequestId': requestId,
+          },
+          timeout: const Duration(seconds: 30),
+        );
+      } catch (_) {
+        // No appeal operation was started, so the user can try again.
+        return AccountAppealOutcome.rejected;
       }
-      _pending = session.beginRequest(
-        'accountSafety.appeal',
-        accountContext: account.accountContext,
-        payload: {
-          'schemaVersion': 1,
-          'sanctionId': sanctionId,
-          'details': details,
-          'clientRequestId': requestId,
-        },
-        timeout: const Duration(seconds: 30),
-      );
-      final response = await _pending!.future;
+      _pending = appeal;
+      final response = await appeal.future;
       if (_closed || epoch != _epoch) {
         return AccountAppealOutcome.sessionChanged;
       }

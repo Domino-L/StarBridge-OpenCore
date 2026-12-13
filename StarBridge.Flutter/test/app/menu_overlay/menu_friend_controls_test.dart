@@ -1,14 +1,80 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_friends_view.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_native_popup.dart';
+
+import '../tray_quick_panel_test.dart' show app;
 
 void main() {
+  testWidgets('friends presence menu offers only online and invisible', (
+    tester,
+  ) async {
+    final view = MenuFriendsView.parse(
+      jsonEncode({
+        'state': 'ready',
+        'rows': [],
+        'incoming': 0,
+        'interactive': true,
+        'section': 'friends',
+        'query': '',
+        'feedback': '',
+        'busy': false,
+        'requiresRefresh': false,
+        'actions': {},
+        'canEnterOffline': true,
+        'canRestoreOnline': true,
+        'self': {
+          'key': 'self1',
+          'status': 'presence.away',
+          'change': true,
+          'busy': false,
+          'failed': false,
+        },
+      }),
+    );
+    final actions = <(String, String, String)>[];
+    await tester.pumpWidget(
+      app(
+        SizedBox(
+          width: 320,
+          child: MenuFriendsPanel(
+            view: view,
+            embedded: true,
+            onClose: () {},
+            onAction: (action, key, value) => actions.add((action, key, value)),
+          ),
+        ),
+      ),
+    );
+    final presence = find.byWidgetPredicate(
+      (widget) =>
+          widget is MenuNativePopup &&
+          widget.identity == (view.scope, 'self1', 'presence'),
+    );
+    final popup = tester.widget<MenuNativePopup>(presence);
+    expect(popup.entries.map((entry) => entry.id), [
+      'friends-presence-online',
+      'friends-presence-invisible',
+    ]);
+    // Away (and in game) is the online mode: keyboard opening lands there.
+    expect(popup.entries.map((entry) => entry.selected), [true, false]);
+    await tester.tap(find.descendant(of: presence, matching: find.text('暂离')));
+    await tester.pumpAndSettle();
+    expect(find.text('离线'), findsNothing);
+    expect(find.text('恢复在线'), findsNothing);
+    await tester.tap(find.text('隐身'));
+    await tester.pumpAndSettle();
+    expect(actions, [('presence', 'self1', 'invisible')]);
+  });
+
   testWidgets(
-    'confirmation is revealed after selecting a person below the fold',
+    'removing or blocking asks in a centred red dialog with focus on Cancel',
     (tester) async {
-      Future<void> subject(bool pending) => tester.pumpWidget(
+      final actions = <({String action, String key, String value})>[];
+      await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: SizedBox(
@@ -16,18 +82,16 @@ void main() {
               child: SingleChildScrollView(
                 child: MenuFriendsPanel(
                   onClose: () {},
-                  onAction: (_, key, value) {},
+                  onAction: (action, key, value) =>
+                      actions.add((action: action, key: key, value: value)),
                   embedded: true,
                   view: MenuFriendsView(
                     'ready',
                     interactive: true,
-                    confirmation: pending
-                        ? (
-                            token: 'confirm1',
-                            name: 'Fixture 20',
-                            action: 'block',
-                          )
-                        : null,
+                    actions: const {
+                      'f20': ['remove', 'block'],
+                    },
+                    gameIds: const {'f20': 'fixture-20'},
                     rows: [
                       for (var i = 0; i < 25; i++)
                         (
@@ -44,77 +108,98 @@ void main() {
           ),
         ),
       );
-      await subject(false);
-      await tester.drag(
-        find.byType(SingleChildScrollView),
-        const Offset(0, -1600),
-      );
-      await tester.pumpAndSettle();
-      await subject(true);
-      await tester.pumpAndSettle();
-      final rect = tester.getRect(
-        find.byKey(const ValueKey('friends-confirm-confirm1')),
-      );
+      Future<void> openBlock() async {
+        final name = find.byKey(const ValueKey('friend-open-f20'));
+        await tester.ensureVisible(name);
+        await tester.tap(name);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('friend-block-f20')));
+        await tester.pumpAndSettle();
+      }
+
+      await openBlock();
+      final dialog = find.byKey(const ValueKey('starbridge-danger-confirm'));
+      expect(dialog, findsOneWidget);
+      final rect = tester.getRect(dialog);
       expect(rect.top, greaterThanOrEqualTo(0));
       expect(rect.bottom, lessThanOrEqualTo(600));
+      // The dialog names the person as "呼号 @游戏ID".
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.textContaining('fixture-20'),
+        ),
+        findsOneWidget,
+      );
+      final cancel = find.byKey(
+        const ValueKey('starbridge-danger-confirm-cancel'),
+      );
+      expect(
+        Focus.of(
+          tester.element(
+            find.descendant(of: cancel, matching: find.byType(Text)),
+          ),
+        ).hasFocus,
+        isTrue,
+      );
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(actions, isEmpty);
+
+      await openBlock();
+      await tester.tap(
+        find.byKey(const ValueKey('starbridge-danger-confirm-action')),
+      );
+      await tester.pumpAndSettle();
+      expect(actions.single, (action: 'confirm', key: 'f20', value: 'block'));
       expect(tester.takeException(), null);
       await tester.pumpWidget(const SizedBox());
     },
   );
   for (final scale in [1.0, 2.0]) {
     testWidgets(
-      'requests, search and confirmation fit narrow windows at scale $scale',
+      'requests and search run at once and fit narrow windows at scale $scale',
       (tester) async {
         final actions = <({String action, String key, String value})>[];
-        Future<void> subject({bool pending = false, bool busy = false}) =>
-            tester.pumpWidget(
-              MaterialApp(
-                home: Scaffold(
-                  body: MediaQuery(
-                    data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-                    child: SizedBox(
-                      width: 320,
-                      child: SingleChildScrollView(
-                        child: MenuFriendsPanel(
-                          embedded: true,
-                          onClose: () {},
-                          onProfile: (_) {},
-                          onAction: (action, key, value) => actions.add((
-                            action: action,
-                            key: key,
-                            value: value,
-                          )),
-                          view: MenuFriendsView(
-                            'ready',
-                            interactive: true,
-                            section: 'incoming',
-                            busy: busy,
-                            actions: const {
-                              'f1': ['accept', 'reject'],
-                            },
-                            confirmation: pending
-                                ? (
-                                    token: 'confirm1',
-                                    name: 'Fixture (handle)',
-                                    action: 'accept',
-                                  )
-                                : null,
-                            rows: const [
-                              (
-                                key: 'f1',
-                                name: 'Fixture',
-                                avatar: null,
-                                presence: 'offline',
-                              ),
-                            ],
+        Future<void> subject({bool busy = false}) => tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: SizedBox(
+                  width: 320,
+                  child: SingleChildScrollView(
+                    child: MenuFriendsPanel(
+                      embedded: true,
+                      onClose: () {},
+                      onProfile: (_) {},
+                      onAction: (action, key, value) =>
+                          actions.add((action: action, key: key, value: value)),
+                      view: MenuFriendsView(
+                        'ready',
+                        interactive: true,
+                        section: 'incoming',
+                        busy: busy,
+                        actions: const {
+                          'f1': ['accept', 'reject'],
+                        },
+                        relations: const {'f1': 'incoming'},
+                        rows: const [
+                          (
+                            key: 'f1',
+                            name: 'Fixture',
+                            avatar: null,
+                            presence: 'offline',
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),
                 ),
               ),
-            );
+            ),
+          ),
+        );
         await subject();
         expect(
           find.text('Fixture'),
@@ -130,27 +215,32 @@ void main() {
         );
         await tester.tap(find.byKey(const ValueKey('friends-search')));
         expect(actions.last, (action: 'search', key: '', value: 'fixture'));
+        // Accepting runs at once from the row (D118 甲): no dialog.
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('friend-inline-accept-f1')),
+        );
+        await tester.tap(find.byKey(const ValueKey('friend-inline-accept-f1')));
+        await tester.pumpAndSettle();
+        expect(actions.last, (action: 'run', key: 'f1', value: 'accept'));
+        expect(
+          find.byKey(const ValueKey('starbridge-danger-confirm')),
+          findsNothing,
+        );
+        // The avatar menu offers the same command.
         await tester.ensureVisible(find.byKey(const ValueKey('f1')));
-        await tester.tap(find.byKey(const ValueKey('f1')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('friend-accept-f1')));
-        await tester.pumpAndSettle();
-        expect(actions.last, (action: 'prepare', key: 'f1', value: 'accept'));
-        await subject(pending: true);
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('friends-confirm-confirm1')),
-        );
         await tester.tap(
-          find.byKey(const ValueKey('friends-confirm-confirm1')),
+          find.byKey(const ValueKey('f1')),
+          buttons: kSecondaryButton,
         );
-        expect(actions.last, (action: 'confirm', key: 'confirm1', value: ''));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('friend-reject-f1')));
+        await tester.pumpAndSettle();
+        expect(actions.last, (action: 'run', key: 'f1', value: 'reject'));
         final count = actions.length;
-        await subject(pending: true, busy: true);
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('friends-confirm-confirm1')),
-        );
-        await tester.tap(
-          find.byKey(const ValueKey('friends-confirm-confirm1')),
+        await subject(busy: true);
+        expect(
+          find.byKey(const ValueKey('friend-inline-accept-f1')),
+          findsNothing,
         );
         expect(actions.length, count);
         expect(tester.takeException(), null);
@@ -180,11 +270,34 @@ void main() {
       {'query': 'x' * 129},
       {'busy': 'false'},
       {
-        'confirmation': {
-          'token': 'private-ref',
-          'name': 'Person',
-          'action': 'remove',
-        },
+        'rows': [
+          {'name': 'P', 'presence': 'online', 'key': 'f1', 'relation': 'admin'},
+        ],
+      },
+      {
+        'rows': [
+          {
+            'name': 'P',
+            'presence': 'online',
+            'key': 'f1',
+            'result': {'action': 'remove', 'error': 'server said no'},
+          },
+        ],
+      },
+      {
+        'rows': [
+          {
+            'name': 'P',
+            'presence': 'online',
+            'key': 'f1',
+            'result': {'action': 'remove', 'extra': 'x'},
+          },
+        ],
+      },
+      {
+        'rows': [
+          {'name': 'P', 'presence': 'online', 'key': 'f1', 'kept': 'yes'},
+        ],
       },
       {'section': 'admin'},
       {'feedback': 'arbitrary server error'},
@@ -192,7 +305,7 @@ void main() {
       final view = MenuFriendsView.parse(jsonEncode({...valid, ...bad}));
       expect(view.state, 'unavailable');
       expect(view.actions, isEmpty);
-      expect(view.confirmation, null);
+      expect(view.results, isEmpty);
     }
   });
 }

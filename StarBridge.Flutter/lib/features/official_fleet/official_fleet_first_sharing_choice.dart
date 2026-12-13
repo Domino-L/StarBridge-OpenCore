@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../settings/local_privacy_controller.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
-/// Main-fleet sharing defaults on the fleet page (user decision 2026-10-29,
-/// replacing the 10-28 confirm dialog): a member who never chose shares
-/// everything with their main fleet; a member whose main fleet changed keeps
+/// Fleet-page fallback for the initial sharing choice saved by the Host.
+/// A member who never chose gets all supported fields for all members;
+/// a member whose main fleet changed keeps
 /// their earlier choice for the new one ("换完舰队默认继承之前的共享设置",
 /// "如果一直没有设置默认全部共享"). Either is saved through the ordinary
 /// official save and announced once, with the way to change it in Settings.
@@ -89,6 +90,10 @@ class _OfficialFleetFirstSharingChoiceState
       await owner.refresh(silently: true);
     } else {
       await owner.refreshOfficialRuntimePrivacy();
+      // The Host may have saved the default since our local settings read.
+      if (mounted && owner.needsReload && !owner.dirty) {
+        await owner.refresh(silently: true);
+      }
     }
     return mounted && await _applyDefault();
   }
@@ -120,12 +125,19 @@ class _OfficialFleetFirstSharingChoiceState
         audience: inherited ? scope.maximumRankValue : null,
         automaticDefault: !inherited,
       );
-      if (!sharingApplied || !mounted) return false;
+      if (!mounted) return false;
+      if (!sharingApplied) {
+        if (owner.needsReload && !owner.dirty) {
+          await owner.refresh(silently: true);
+        }
+        return false;
+      }
       messenger
         ?..hideCurrentSnackBar()
         ..showSnackBar(
           starBridgeTimedSnackBar(
             key: const Key('official-fleet-sharing-default-applied'),
+            tone: ActionTone.success,
             content: Text(
               strings.text(
                 inherited

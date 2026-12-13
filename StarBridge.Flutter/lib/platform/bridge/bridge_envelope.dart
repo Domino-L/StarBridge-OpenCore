@@ -174,7 +174,8 @@ abstract final class BridgeFrameCodec {
           envelope.name == 'communities.saveProfile'
       ? BridgeProtocol.maximumCommunityProfileFrameBytes
       : envelope.messageType == 'response' &&
-            envelope.name == 'communities.cropWideImage'
+            (envelope.name == 'communities.cropWideImage' ||
+                envelope.name == 'communities.pickWideImage')
       ? BridgeProtocol.maximumCommunityWideImageFrameBytes
       : BridgeProtocol.maximumFrameBytes;
 

@@ -4,7 +4,7 @@ using StarBridge.HostRuntime.Overlay;
 using StarBridge.HostRuntime.Presence;
 using StarBridge.NativeBridge;
 
-internal static class OverlayAppearanceOptionsTests
+internal static partial class OverlayAppearanceOptionsTests
 {
     // Generic fixture, not a private appearance schema or an entitlement.
     private static readonly OverlayAppearanceOptions Choice = OverlayAppearanceOptions.Parse(
@@ -25,8 +25,64 @@ internal static class OverlayAppearanceOptionsTests
             catch (FormatException) { }
         }
         Check(!OverlayWorkspaceWireProjection.Settings(OverlayDisplaySettings.Default).ContainsKey("appearanceOptions"), "CSV/wire field list unchanged");
+        await ExerciseNightfallRequest();
+        await ExerciseLiveNightfallOptions();
         foreach (var versioned in new[] { false, true }) await Exercise(versioned);
         Console.WriteLine("PASS appearance options: bounded envelope, legacy/v2 owner, lifecycle, transactions, Bridge/draft/runtime projection");
+    }
+
+    private static async Task ExerciseNightfallRequest()
+    {
+        const string requestName = OverlayBridgeDispatcher.NightfallSettingsSaveRequest;
+        const string instance = "nightfall-test-host";
+        using var lifecycle = new StarBridge.HostRuntime.HostBridgeDispatcher(instance, () => 1,
+            additionalCapabilities: () => [requestName]);
+        var hello = (await lifecycle.DispatchAsync(BridgeEnvelope.Request("host.hello", "hello", 1, new
+        {
+            protocols = new { minimum = 1, maximum = 1 }, capabilities = Array.Empty<string>(),
+        }))).Response;
+        var ready = (await lifecycle.DispatchAsync(BridgeEnvelope.Request("host.ready", "ready", 1,
+            new { schemaVersion = 1 }))).Response;
+        foreach (var response in new[] { hello, ready })
+        {
+            Check(response.Status == "ok" && response.Payload.GetProperty("hostCapabilities").EnumerateArray()
+                .Any(value => value.GetString() == requestName), "Nightfall request is a dynamic Host capability");
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "starbridge-nightfall-request-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new OverlayWorkspaceStore(root, enableSourcePresets: true,
+                overlayFolder: OverlayWorkspaceStore.V2Folder);
+            var state = store.Load();
+            var runtime = new Runtime();
+            using var host = new OverlayBridgeDispatcher(new OverlaySettingsStore(root), store, () => 1,
+                () => GameLogSessionSnapshot.Empty, runtime);
+            var chosen = state.Settings with { Skin = OverlaySkin.Visor, RequestedSkin = OverlaySkin.NightfallSignal };
+            var options = OverlayAppearanceOptions.Parse(
+                """{"schemaVersion":1,"profiles":{"visor-nightfall-signal":{"version":1,"values":{"lettering":"abcdefghijklmnop"}}}}""");
+            async Task<BridgeEnvelope> Write(string action, OverlayAppearanceOptions value) =>
+                (await host.DispatchAsync(BridgeEnvelope.Request(requestName, Guid.NewGuid().ToString("N"), 1, new
+                {
+                    schemaVersion = 1, action, expectedRevision = state.Revision,
+                    settings = OverlayWorkspaceWireProjection.Settings(chosen),
+                    layout = state.Layout.Select(OverlayWorkspaceWireProjection.Layout),
+                    renderMode = state.RenderMode, hotkey = new { binding = "Alt+O", enabled = true },
+                    appearanceOptions = value.ToElement(),
+                }))).Response;
+            Check((await Write("activatePreset", options)).Error?.Code == "overlay.workspace_invalid_action" &&
+                (await Write("saveActive", OverlayAppearanceOptions.Empty)).Error?.Code == "overlay.workspace_invalid_value" &&
+                store.Load().Revision == state.Revision, "Nightfall accepts only a version-1 active settings save");
+            Check((await Write("saveActive", options)).Status == "ok" &&
+                runtime.Last?.Settings.AppearanceOptions.Nightfall.Lettering == "abcdefghijkl",
+                "Nightfall save synchronizes the sanitized option to the runtime");
+            Check((await Write("saveActive", options)).Error?.Code == "overlay.workspace_revision_conflict",
+                "Nightfall save is guarded by the workspace revision");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
     }
 
     private static async Task Exercise(bool versioned)

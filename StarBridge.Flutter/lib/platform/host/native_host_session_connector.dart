@@ -169,6 +169,31 @@ final class NativeHostSessionConnector implements NativeHostConnector {
     return 'starbridge-flutter-$nonce';
   }
 
+  /// Read the live generation on the existing pipe using the startup handshake.
+  static Future<void> realignGeneration(
+    BridgeClientSession session, {
+    Duration? timeout,
+  }) async {
+    final response = await session.request(
+      'host.hello',
+      payload: const {
+        'protocols': {'minimum': 1, 'maximum': 1},
+        'capabilities': _requiredCapabilities,
+      },
+      timeout: timeout,
+    );
+    final handshake = _validateHello(response);
+    if (handshake.sessionGeneration < session.activeGeneration) {
+      throw BridgeStaleGenerationException(
+        handshake.sessionGeneration,
+        session.activeGeneration,
+      );
+    }
+    if (handshake.sessionGeneration > session.activeGeneration) {
+      session.advanceGeneration(handshake.sessionGeneration);
+    }
+  }
+
   static _HostHandshake _validateHello(BridgeEnvelope envelope) {
     final payload = envelope.payload;
     final selectedProtocol = payload['selectedProtocol'];

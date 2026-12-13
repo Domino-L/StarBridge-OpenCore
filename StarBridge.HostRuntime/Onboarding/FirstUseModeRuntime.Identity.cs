@@ -13,6 +13,12 @@ internal sealed partial class FirstUseModeRuntime
     private readonly SemaphoreSlim _identityGate = new(1, 1);
     private readonly TimeProvider _identityTime = time ?? TimeProvider.System;
     private volatile IdentityReview? _issuedIdentity, _confirmedIdentity;
+    private long _directSignInRevision = -1;
+    internal void BindDirectSignInIdentity(long revision) => Interlocked.Exchange(ref _directSignInRevision, revision);
+    private bool IsDirectSignIn(FirstUseModeChoice pending) =>
+        Interlocked.Read(ref _directSignInRevision) == pending.Revision;
+    private bool DirectSignInWithoutLog(FirstUseModeChoice pending) =>
+        IsDirectSignIn(pending) && identities.Read().SelectedSourceKey is null;
     internal sealed record LocalIdentityScope(LocalFirstUseSource Source, LocalDeviceProfile Profile);
     private sealed record IdentityScope(FirstUseModeChoice Pending, AccountBridgeRuntime Candidate, LocalIdentityScope? Local, bool AccountOnly);
     private sealed record IdentityReview(string Key, IdentityScope Scope, FirstUseScmIdentityFacts Facts,
@@ -124,7 +130,7 @@ internal sealed partial class FirstUseModeRuntime
         // Retained account-only restoration does not require a local Handle,
         // but still requires verified SCM authority before entering online.
         // Explicit game verification keeps its stricter local identity review.
-        if (assessed != "match" && !store.SetupCompleted && !HasExplicitGameIdentityReview(scope) &&
+        if (assessed != "match" && !IsDirectSignIn(scope.Pending) && !store.SetupCompleted && !HasExplicitGameIdentityReview(scope) &&
             OnlineIntent(scope.Pending).RetainSession && scope.Candidate.RetainsFirstUseSession)
         {
             scope = scope with { AccountOnly = true };
@@ -155,7 +161,8 @@ internal sealed partial class FirstUseModeRuntime
         if (!start.IsCompletedSuccessfully || !start.Result.IsFirstUseOnlineCandidateFor(OnlineIntent(pending)))
             return ("unavailable", null);
         var local = CaptureLocalIdentity();
-        if (local is null && (store.SetupCompleted || !OnlineIntent(pending).RetainSession)) return ("needsLocalIdentity", null);
+        if (local is null && !DirectSignInWithoutLog(pending) &&
+            (store.SetupCompleted || !OnlineIntent(pending).RetainSession)) return ("needsLocalIdentity", null);
         var scope = new IdentityScope(pending, start.Result, local, local is null);
         return IsIdentityScopeCurrent(scope) ? ("observed", scope) : ("contextChanged", null);
     }
@@ -197,7 +204,8 @@ internal sealed partial class FirstUseModeRuntime
             return !_closed && !_changing && _accepted == scope.Pending && store.Read() == scope.Pending && LocalMode().Active &&
                 _candidateCancel is null && _candidateStart is { IsCompletedSuccessfully: true } start &&
                 ReferenceEquals(start.Result, scope.Candidate) && scope.Candidate.IsFirstUseOnlineCandidateFor(OnlineIntent(scope.Pending)) &&
-                (scope.AccountOnly ? !store.SetupCompleted : CaptureLocalIdentity() == scope.Local);
+                (scope.AccountOnly ? IsDirectSignIn(scope.Pending) ? DirectSignInWithoutLog(scope.Pending) : !store.SetupCompleted :
+                    CaptureLocalIdentity() == scope.Local);
         }
         catch (LocalFirstUseException) { return false; }
     }
@@ -213,7 +221,8 @@ internal sealed partial class FirstUseModeRuntime
     private string AssessScope(FirstUseScmIdentityFacts facts, IdentityScope scope) =>
         facts.Session.RequiresFirstUseGameIdentityReauthorization ? "reauthorizationRequired" :
         !scope.AccountOnly && scope.Local is { } local ? Assess(facts, local.Profile.Handle) :
-        OnlineIntent(scope.Pending).RetainSession && scope.Candidate.RetainsFirstUseSession &&
+        (DirectSignInWithoutLog(scope.Pending) ||
+            OnlineIntent(scope.Pending).RetainSession && scope.Candidate.RetainsFirstUseSession) &&
         scope.Candidate.IsFirstUseIdentityCurrent(OnlineIntent(scope.Pending), facts) ? Assess(facts, null) : "needsLocalIdentity";
     private static string ReviewState(IdentityScope scope) => scope.AccountOnly ? "accountReviewRequired" : "reviewRequired";
     private static string ConfirmedState(IdentityScope scope) => scope.AccountOnly ? "accountConfirmedForHandoff" : "confirmedForHandoff";

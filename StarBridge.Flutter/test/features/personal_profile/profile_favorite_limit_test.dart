@@ -13,7 +13,7 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_mo
 
 import 'local_personal_profile_test.dart' show Harness, edit, shipA, shipB;
 
-// 11-06: at most three favorite-ship modules. When full, the add menu no
+// At most five visible favorite-ship modules. When full, the add menu no
 // longer offers another one and says why in one plain line.
 void main() {
   Future<List<PersonalProfileModuleLayoutItem>> pump(
@@ -35,13 +35,10 @@ void main() {
     final projection = PersonalProfileProjection.fromSnapshot(snapshot);
     var layout = PersonalProfileLayout.normalize(projection.moduleLayout);
     for (var i = 0; i < 10; i++) {
-      final hidden = layout.any(
-        (e) => !e.isVisible && PersonalProfileModuleIds.isFavorite(e.moduleId),
-      );
-      if (!hidden && ProfileFavoriteModules.count(layout) >= favorites) break;
+      if (ProfileFavoriteModules.visibleCount(layout) >= favorites) break;
       layout = ProfileFavoriteModules.add(layout);
     }
-    expect(ProfileFavoriteModules.count(layout), favorites);
+    expect(ProfileFavoriteModules.visibleCount(layout), favorites);
     final changes = <List<PersonalProfileModuleLayoutItem>>[];
     await tester.pumpWidget(
       MaterialApp(
@@ -72,9 +69,10 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const Key('profile-layout-add-module')));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     return changes.isEmpty ? layout : changes.last;
   }
 
@@ -87,20 +85,20 @@ void main() {
       list.any((e) => e.id == ('profile-add-module', id));
 
   for (final locale in AppStrings.supportedLocales) {
-    testWidgets('two favorite modules can still add a third $locale', (
+    testWidgets('four favorite showcases can still add a fifth $locale', (
       tester,
     ) async {
-      await pump(tester, locale, 2);
+      await pump(tester, locale, 4);
       final list = entries(tester);
       expect(has(list, ProfileFavoriteModules.addAction), isTrue);
       expect(has(list, ProfileFavoriteModules.limitNotice), isFalse);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('three favorite modules show the limit line instead $locale', (
+    testWidgets('five favorite showcases show the limit line instead $locale', (
       tester,
     ) async {
-      await pump(tester, locale, 3);
+      await pump(tester, locale, 5);
       final list = entries(tester);
       expect(has(list, ProfileFavoriteModules.addAction), isFalse);
       final notice = list.singleWhere(
@@ -109,7 +107,7 @@ void main() {
       );
       expect(notice.onActivate, isNull);
       final text = AppStrings.resolve(locale).text('profile.ships.moduleLimit');
-      expect(text, contains('3'));
+      expect(text, contains('5'));
       expect(find.text(text), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

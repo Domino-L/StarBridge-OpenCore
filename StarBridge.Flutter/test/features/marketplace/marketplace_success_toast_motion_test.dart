@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_trade_style.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_snack_bar_readout.dart';
 
 import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
@@ -45,15 +46,31 @@ void main() {
           findsOneWidget,
           reason: 'Trade success view must participate in the selected interaction suite.',
         );
-        expect(
-          tester.getRect(find.byKey(const Key('market-success-view'))),
-          const Rect.fromLTRB(538, 534, 618, 582),
+        // Style C readout (D41): the bar is no longer a fixed 560 px strip, so
+        // assert the action layout inside it instead of absolute positions.
+        final bar = tester.getRect(
+          find
+              .byWidgetPredicate(
+                (w) => w is Material && w.shape is StarBridgeSnackBarBrackets,
+              )
+              .first,
         );
-        expect(tester.getRect(view), const Rect.fromLTRB(548, 552, 608, 564));
-        expect(
-          tester.getRect(find.byKey(const Key('market-success-close'))),
-          const Rect.fromLTRB(618, 534, 666, 582),
+        final viewRect = tester.getRect(
+          find.byKey(const Key('market-success-view')),
         );
+        final closeRect = tester.getRect(
+          find.byKey(const Key('market-success-close')),
+        );
+        expect(viewRect.size, const Size(80, 48));
+        expect(closeRect.size, const Size(48, 48));
+        expect(closeRect.left, greaterThanOrEqualTo(viewRect.right - .5));
+        expect(closeRect.center.dy, closeTo(viewRect.center.dy, .5));
+        for (final rect in [viewRect, closeRect]) {
+          expect(bar.contains(rect.topLeft + const Offset(.5, .5)), isTrue);
+          expect(bar.contains(rect.bottomRight - const Offset(.5, .5)), isTrue);
+        }
+        expect(bar.width, lessThanOrEqualTo(520));
+        expect(bar.center.dx, closeTo(400, 1));
         expect(opened, 0);
         await tester.pumpWidget(surface(reduce: true));
         await tester.pump();

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'bridge_marketplace_listings_port.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_refresh.dart';
 import 'marketplace_listing_copy.dart';
@@ -10,6 +9,7 @@ import 'marketplace_port.dart';
 import 'marketplace_records_controller.dart';
 import 'marketplace_records_copy.dart';
 import 'marketplace_records_page.dart';
+import 'marketplace_hall_body.dart';
 import 'marketplace_trades_page.dart';
 import 'marketplace_trade_profile.dart';
 import 'marketplace_trade_profile_summary.dart';
@@ -44,16 +44,9 @@ class _ActivityState extends State<MarketplaceMyActivity> {
     _request = widget.market.activityRequest;
     widget.market.addListener(_navigation);
     final port = widget.market.port;
-    if (port is BridgeMarketplacePort && port.session.hostCapabilities.contains('marketplace.listings')) {
-      listings = MarketplaceListingsController(BridgeMarketplaceListingsPort(port))
-        ..fullOrders = widget.market.fullOrders
-        // Parenthesised: an unwrapped arrow body would swallow the cascades below.
-        ..openOrder = ((context, row) => showMarketOrder(context, widget.market, listingOrderRow(row)))
-        ..bestPrice = widget.market.bestPrice
-        ..ensureBestPrices = widget.market.ensureBestPrices
-        ..login = widget.market.login
-        ..onChanged = widget.market.refreshMyOrders;
-    }
+    listings = widget.market.listings;
+    listings?.openOrder = (context, row) =>
+        showMarketOrder(context, widget.market, listingOrderRow(row));
     if (port is MarketplaceRecordsPort && (port as MarketplaceRecordsPort).recordsSupported) {
       records = MarketplaceRecordsController(port as MarketplaceRecordsPort);
     }
@@ -65,7 +58,7 @@ class _ActivityState extends State<MarketplaceMyActivity> {
     widget.market.removeListener(_navigation);
     widget.market.trades.removeListener(_counts);
     listings?.removeListener(_counts);
-    listings?.dispose(); records?.dispose(); super.dispose();
+    records?.dispose(); super.dispose();
   }
 
   // The rail's counts follow the trades and listings. Their reads may notify
@@ -91,7 +84,10 @@ class _ActivityState extends State<MarketplaceMyActivity> {
   Widget build(BuildContext context) {
     final c = listings;
     final r = records;
-    if (c == null && r == null) return MarketplaceTradesPage(widget.market);
+    // Only the record pages put their scrollbar on the hall's edge (D319).
+    if (c == null && r == null) {
+      return MarketHallBody.keepMargin(MarketplaceTradesPage(widget.market));
+    }
     final Widget content;
     if (c != null && (tab == 1 || tab == 2)) {
       content = NotificationListener<ScrollNotification>(onNotification: (event) {
@@ -114,6 +110,7 @@ class _ActivityState extends State<MarketplaceMyActivity> {
     } else {
       content = MarketplaceTradesPage(widget.market);
     }
+    final edge = r != null && (tab == 3 || tab == 4);
     final trades = widget.market.trades;
     // Layout A (user 10-23): the sections on a left rail with their counts,
     // the trading profile as a card under them, the section on the right.
@@ -158,7 +155,9 @@ class _ActivityState extends State<MarketplaceMyActivity> {
         },
       ),
       const SizedBox(width: 18),
-      Expanded(child: content),
+      Expanded(
+        child: edge ? content : MarketHallBody.keepMargin(content),
+      ),
     ]));
   }
 }

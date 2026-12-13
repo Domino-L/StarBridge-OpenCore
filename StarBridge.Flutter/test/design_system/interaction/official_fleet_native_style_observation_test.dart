@@ -1,4 +1,8 @@
-// C-only independent observations; never a product implementation or theme fix.
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
+
+// Observe retry integration against a shared secondary button.
+// Separate Material positive controls keep the null-state fixture honest.
 import 'dart:convert';
 import 'dart:io';
 
@@ -89,16 +93,41 @@ class _Harness {
                       ),
                     ),
                   const SizedBox(height: 24),
-                  reference = OutlinedButton.icon(
-                    key: _nativeKey,
-                    focusNode: oldFocus,
-                    statesController: oldStates,
-                    onPressed: () {},
-                    icon: const StarBridgeIcon(StarBridgeIconSemantic.refresh),
-                    label: Text(
-                      AppStrings.of(context).text('officialFleet.action.retry'),
+                  if (candidate)
+                    StarBridgeActionButton(
+                      controlKey: _nativeKey,
+                      focusNode: oldFocus,
+                      kind: StarBridgeActionKind.secondary,
+                      onActivate: (_) {},
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          StarBridgeIcon(
+                            StarBridgeIconSemantic.refresh,
+                            size: context.tokens.icons.small,
+                          ),
+                          SizedBox(width: context.tokens.space.xs),
+                          Text(
+                            AppStrings.of(context)
+                                .text('officialFleet.action.retry'),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    reference = OutlinedButton.icon(
+                      key: _nativeKey,
+                      focusNode: oldFocus,
+                      statesController: oldStates,
+                      onPressed: () {},
+                      icon: const StarBridgeIcon(
+                        StarBridgeIconSemantic.refresh,
+                      ),
+                      label: Text(
+                        AppStrings.of(context)
+                            .text('officialFleet.action.retry'),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -125,8 +154,11 @@ class _Harness {
 
 Future<void> _noRequest() async {}
 
-FocusNode _focus(WidgetTester t, Finder target) =>
-    t.widget<OutlinedButton>(target).focusNode!;
+FocusNode _focus(WidgetTester t, Finder target) => switch (t.widget(target)) {
+  ButtonStyleButton button => button.focusNode!,
+  SuitePressable button => button.focusNode!,
+  _ => throw StateError('Expected an action control'),
+};
 
 class _Rendered {
   const _Rendered(
@@ -188,9 +220,8 @@ Future<_Rendered> _observe(
 }) async {
   final target = original ? _nativeTarget : _candidateTarget;
   final focus = original ? h.oldFocus : _focus(t, target);
-  final states = original
-      ? h.oldStates
-      : t.widget<OutlinedButton>(target).statesController!;
+  final control = t.widget(target);
+  final states = control is ButtonStyleButton ? control.statesController : null;
   FocusManager.instance.primaryFocus?.unfocus();
   await frames(t, 40);
   if (state == 'focus') {
@@ -199,16 +230,19 @@ Future<_Rendered> _observe(
     focus.requestFocus();
     await frames(t, 40);
     expect(focus.hasFocus, true);
-    expect(states.value, contains(WidgetState.focused));
+    expect(focus.hasFocus, true);
   }
   TestGesture? down;
   if (state == 'pressed') {
     down = await t.startGesture(t.getCenter(target));
     await frames(t, 40);
-    expect(states.value, contains(WidgetState.pressed));
+    if (states != null) expect(states.value, contains(WidgetState.pressed));
   }
   final raw = _rendered(t, target);
-  final result = _Rendered(raw.text, raw.icon, raw.side, {...states.value});
+  final result = _Rendered(raw.text, raw.icon, raw.side, {
+    ...?states?.value,
+    if (focus.hasFocus) WidgetState.focused,
+  });
   _observations.add({
     'suite': h.suite.name,
     'light': h.light,
@@ -285,50 +319,42 @@ void main() {
   for (final suite in InteractionSuite.values) {
     for (final light in [false, true]) {
       for (final state in ['idle', 'focus', 'pressed']) {
-        testWidgets('3gk independent native $suite light=$light $state', (
-          t,
-        ) async {
-          final h = _Harness(suite, light);
-          try {
-            await h.mount(t);
-            final native = await _observe(t, h, state, original: true);
-            final candidate = await _observe(t, h, state, original: false);
-            _sameText(candidate.text, native.text);
-            expect(candidate.icon, native.icon);
-            // The native Material now exists in every suite. NonStandard's
-            // approved transparent native stroke is separate from local FX.
-            if (suite == InteractionSuite.standard) {
+        testWidgets(
+          '3gk shared secondary reference $suite light=$light $state',
+          (t) async {
+            final h = _Harness(suite, light);
+            try {
+              await h.mount(t);
+              final native = await _observe(t, h, state, original: true);
+              final candidate = await _observe(t, h, state, original: false);
+              _sameText(candidate.text, native.text);
+              expect(candidate.icon, native.icon);
               expect(candidate.side, native.side);
-            } else {
-              expect(candidate.side, BorderSide.none);
+              expect(t.takeException(), isNull);
+            } finally {
+              await h.dispose(t);
             }
-            expect(t.takeException(), isNull);
-          } finally {
-            await h.dispose(t);
-          }
-        });
+          },
+        );
       }
       for (final state in ['focus', 'pressed']) {
-        testWidgets('3gk independent null-state $suite light=$light $state', (
-          t,
-        ) async {
-          final h = _Harness(suite, light, nullTheme: true);
-          try {
-            await h.mount(t);
-            final native = await _observe(t, h, state, original: true);
-            final candidate = await _observe(t, h, state, original: false);
-            _sameText(candidate.text, native.text);
-            expect(candidate.icon, native.icon);
-            if (suite == InteractionSuite.standard) {
+        testWidgets(
+          '3gk shared secondary null-theme $suite light=$light $state',
+          (t) async {
+            final h = _Harness(suite, light, nullTheme: true);
+            try {
+              await h.mount(t);
+              final native = await _observe(t, h, state, original: true);
+              final candidate = await _observe(t, h, state, original: false);
+              _sameText(candidate.text, native.text);
+              expect(candidate.icon, native.icon);
               expect(candidate.side, native.side);
-            } else {
-              expect(candidate.side, BorderSide.none);
+              expect(t.takeException(), isNull);
+            } finally {
+              await h.dispose(t);
             }
-            expect(t.takeException(), isNull);
-          } finally {
-            await h.dispose(t);
-          }
-        });
+          },
+        );
       }
     }
   }

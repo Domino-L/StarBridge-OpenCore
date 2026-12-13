@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'chips.dart';
 import 'painters.dart';
 import 'pressable.dart';
 import 'suite.dart';
@@ -574,18 +575,17 @@ class SuiteSelectionTrackState extends State<SuiteSelectionTrack>
             ? Color.lerp(v.foreground, p.edge(), v.hover)!
             : v.foreground;
         final glowIcon = selected && data.suite == InteractionSuite.glow;
-        final label = Text(
+        // Bold when selected, same width either way (D584).
+        final label = SuiteSteadyLabel(
           item.label,
+          selected: selected,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style:
               (widget.style == TrackStyle.segmented
                       ? theme.bodySmall
                       : theme.bodyMedium)
-                  ?.copyWith(
-                    color: v.foreground,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  ),
+                  ?.copyWith(color: v.foreground),
         );
         final content = Row(
           mainAxisSize: widget.style == TrackStyle.navigation

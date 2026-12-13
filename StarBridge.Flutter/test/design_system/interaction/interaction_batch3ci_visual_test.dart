@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,6 +77,7 @@ void main() {
           find.byWidgetPredicate(
             (w) => w is MenuAvatarActions && w.name == '我',
           ),
+          buttons: kSecondaryButton,
         );
         await t.pump();
         await t.pump(const Duration(milliseconds: 80));
@@ -141,7 +143,7 @@ void main() {
             final avatar = find.byKey(const ValueKey('f1'));
             expect(t.getSize(avatar).width, lessThanOrEqualTo(40));
             await t.ensureVisible(avatar);
-            await t.tap(avatar);
+            await t.tap(avatar, buttons: kSecondaryButton);
             await t.pump();
             await t.pump(const Duration(milliseconds: 80));
             await capture(t, boundary, '$name-enter');
@@ -174,7 +176,7 @@ void main() {
             expect(calls, isEmpty);
             view.value = friends(busy: true);
             await frames(t);
-            await t.tap(avatar);
+            await t.tap(avatar, buttons: kSecondaryButton);
             await frames(t);
             expect(remove, findsNothing);
             expect(find.text('发消息'), findsOneWidget);

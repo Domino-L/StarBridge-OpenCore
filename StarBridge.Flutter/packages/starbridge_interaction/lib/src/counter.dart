@@ -26,11 +26,17 @@ class SuiteCounter extends StatefulWidget {
     this.style,
     this.coalesceDataUpdates = false,
     this.source = InteractionSource.programmatic,
+    this.markerOverlay = false,
     super.key,
   });
 
   final int value;
   final TextStyle? style;
+
+  /// Scan's ▲/▼ mark is painted over the space right of the number (about
+  /// 6 x 5 px) instead of being laid out beside it, so neighbouring labels
+  /// never move. Off keeps the original inline mark.
+  final bool markerOverlay;
 
   /// Set true for background player counts/statistics. Leave false for
   /// manually edited quantities: every change keeps its full feedback.
@@ -201,6 +207,38 @@ class _SuiteCounterState extends State<SuiteCounter>
                   final markAlpha = flow > 0
                       ? flow
                       : (v < 0.7 ? 1.0 : 1 - (v - 0.7) / 0.3);
+                  if (widget.markerOverlay) {
+                    return CustomPaint(
+                      foregroundPainter: flow > 0
+                          ? _HeldBrackets(p.edge(flow), markWidth: 0)
+                          : null,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          child!,
+                          // In the gap after the number's logical end.
+                          PositionedDirectional(
+                            end: -9,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: Opacity(
+                                opacity: markAlpha.clamp(0.0, 1.0),
+                                child: CustomPaint(
+                                  key: const ValueKey('suite-counter-mark'),
+                                  size: const Size(6, 5),
+                                  painter: _Triangle(
+                                    up: _up,
+                                    color: _up ? p.success : p.warning,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   return CustomPaint(
                     foregroundPainter: flow > 0
                         ? _HeldBrackets(p.edge(flow))
@@ -243,17 +281,44 @@ class _SuiteCounterState extends State<SuiteCounter>
 }
 
 class _HeldBrackets extends CustomPainter {
-  _HeldBrackets(this.color);
+  _HeldBrackets(this.color, {this.markWidth = 22});
   final Color color;
+
+  /// Width of an inline ▲/▼ after the number (0 when the mark is overlaid).
+  final double markWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final box = Rect.fromLTWH(0, 0, size.width - 22, size.height);
+    final box = Rect.fromLTWH(0, 0, size.width - markWidth, size.height);
     paintBrackets(canvas, box.inflate(4), color: color, length: 6);
   }
 
   @override
-  bool shouldRepaint(_HeldBrackets old) => old.color != color;
+  bool shouldRepaint(_HeldBrackets old) =>
+      old.color != color || old.markWidth != markWidth;
+}
+
+class _Triangle extends CustomPainter {
+  _Triangle({required this.up, required this.color});
+  final bool up;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = up
+        ? (Path()
+            ..moveTo(size.width / 2, 0)
+            ..lineTo(size.width, size.height)
+            ..lineTo(0, size.height))
+        : (Path()
+            ..moveTo(0, 0)
+            ..lineTo(size.width, 0)
+            ..lineTo(size.width / 2, size.height));
+    canvas.drawPath(path..close(), Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_Triangle old) => old.up != up || old.color != color;
 }
 
 class _GlowBehind extends CustomPainter {

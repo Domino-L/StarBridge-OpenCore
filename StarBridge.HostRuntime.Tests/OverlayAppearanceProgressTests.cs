@@ -23,6 +23,8 @@ internal static class OverlayAppearanceProgressTests
         var metadata = (await bridge.DispatchAsync(BridgeEnvelope.Request("overlay.getWorkspace", "metadata", generation, new { schemaVersion = 1 }))).Response;
         Check(metadata.Payload.GetProperty("appearanceProgressIds").EnumerateArray().Single().GetString() == "Default" && runtime.Reads == 0,
             "Metadata must advertise explicit IDs without reading account progress.");
+        Check((await Send(new { schemaVersion = 1, appearanceId = "HajiCitizen" })).Status == "error" &&
+            runtime.Reads == 0, "Archived collection reached the progress provider.");
         runtime.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var inFlight = Send(payload);
         var independent = bridge.DispatchAsync(BridgeEnvelope.Request("overlay.getWorkspace", "independent", generation, new { schemaVersion = 1 })).AsTask();
@@ -80,10 +82,11 @@ internal static class OverlayAppearanceProgressTests
         internal TaskCompletionSource? Pending;
         internal Action? DuringRead;
         internal JsonElement Value=Fixture();
-        internal IReadOnlyList<string> Ids=["Default"];
+        internal IReadOnlyList<string> Ids=["Default", "HajiCitizen"];
         public IReadOnlyList<string> GetAppearanceProgressIds()=>Ids;
         public IReadOnlyList<InformationOverlayAppearanceProfile> GetAppearances()=>[
-            new("Default","Fixture","Fixture","","",[],[],"#000000","#000000","#000000",false,false,"None",false,false,false,true)];
+            new("Default","Fixture","Fixture","","",[],[],"#000000","#000000","#000000",false,false,"None",false,false,false,true),
+            new("HajiCitizen","Fixture","Fixture","","",[],[],"#000000","#000000","#000000",false,false,"None",false,false,false,true)];
         public async ValueTask<JsonElement?> ReadAppearanceProgressAsync(string id,CancellationToken token=default)
         { Reads++;if(Pending is {} pending)await pending.Task;DuringRead?.Invoke();return Value.Clone(); }
         public ValueTask<InformationOverlayRuntimeSnapshot> ExecuteAsync(InformationOverlayRuntimeCommand command,InformationOverlayRuntimeWorkspace workspace,CancellationToken token=default)

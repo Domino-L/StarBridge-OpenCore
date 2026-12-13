@@ -38,6 +38,7 @@ Future<List<(WidgetBuilder, String)>> _pump(
   WidgetTester tester,
   Map<String, Object?> row, {
   bool withPort = true,
+  bool compact = false,
 }) async {
   final opened = <(WidgetBuilder, String)>[];
   final navigation = UserPageNavigation()
@@ -57,8 +58,8 @@ Future<List<(WidgetBuilder, String)>> _pump(
       home: UserInteractionScope(
         navigation: navigation,
         port: withPort ? _Port() : null,
-        messagePage: null,
-        child: Scaffold(body: MarketTrader(row)),
+
+        child: Scaffold(body: MarketTrader(row, compact: compact)),
       ),
     ),
   );
@@ -87,6 +88,32 @@ void main() {
     expect(page.target.reference, _reference);
     expect(page.target.contextRef, isNull);
     expect(page.target.query, isEmpty, reason: 'the name is not an identifier');
+  });
+
+  testWidgets('the compact name on cards and other offers opens it too', (
+    tester,
+  ) async {
+    // D566: before this the compact trader (cards, order detail's other
+    // offers) was plain text even with a reference.
+    final opened = await _pump(tester, {
+      'seller': 'F*****e',
+      'presence': 'online',
+      'traderRef': _reference,
+    }, compact: true);
+    expect(_link, findsOneWidget);
+    await tester.tap(find.text('F*****e'));
+    await tester.pump();
+    final page =
+        opened.single.$1(tester.element(find.byType(Scaffold)))
+            as UserProfilePage;
+    expect(page.target.source, 'market');
+    expect(page.target.reference, _reference);
+    await _pump(tester, {
+      'seller': 'F*****e',
+      'presence': 'online',
+    }, compact: true);
+    expect(_link, findsNothing);
+    expect(find.text('F*****e'), findsOneWidget);
   });
 
   testWidgets('without a reference or a port there is no link', (tester) async {

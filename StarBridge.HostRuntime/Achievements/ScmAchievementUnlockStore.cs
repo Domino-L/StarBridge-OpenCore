@@ -5,7 +5,7 @@ using StarBridge.NativeBridge;
 namespace StarBridge.HostRuntime.Achievements;
 
 // Account-local acknowledgement only; never grants an SCM achievement.
-internal sealed class ScmAchievementUnlockStore(string root)
+internal sealed class ScmAchievementUnlockStore(string root) : IAchievementCelebrationReceiptStore
 {
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "scm-achievement-unlocks-v1");
     internal sealed record PendingUnlock(string Receipt, ScmAchievementItem Item);
@@ -23,6 +23,10 @@ internal sealed class ScmAchievementUnlockStore(string root)
     // Pending entries that a receiver has not already shown.
     internal static PendingUnlock[] Unshown(State state) =>
         (state.Pending ?? []).Where(p => !(state.Accepted ?? []).Contains(p.Receipt, StringComparer.Ordinal)).ToArray();
+    bool IAchievementCelebrationReceiptStore.CanAdmit(BridgeAccountContext owner, IReadOnlyCollection<string> receipts, Func<bool> current) =>
+        CanAdmit(owner, receipts, current);
+    void IAchievementCelebrationReceiptStore.MarkPresented(BridgeAccountContext owner, IReadOnlyCollection<string> receipts, Func<bool> current) =>
+        MarkPresented(owner, receipts, current);
     // Admission check only; nothing is written until the card has been shown.
     // A receipt already shown, or no longer pending, is not admitted again.
     // Called while the delivery holds its lock, so it waits for the file only briefly.

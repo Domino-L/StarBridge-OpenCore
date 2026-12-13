@@ -20,8 +20,10 @@ class ToolsHangarCardData extends StatefulWidget {
   State<ToolsHangarCardData> createState() => _ToolsHangarCardDataState();
 }
 
-class _ToolsHangarCardDataState extends State<ToolsHangarCardData> {
-  late final Timer _ticker;
+class _ToolsHangarCardDataState extends State<ToolsHangarCardData>
+    with WidgetsBindingObserver {
+  Timer? _ticker;
+  bool _visible = false;
   bool _loading = false, _failed = false;
   int _generation = 0;
   DateTime? _boundary, _attemptedBoundary;
@@ -29,22 +31,47 @@ class _ToolsHangarCardDataState extends State<ToolsHangarCardData> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scheduleBoundary();
     if (widget.hangar != null && !widget.hangar!.fresh) unawaited(_read());
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (ModalRoute.of(context)?.isCurrent == false) return;
-      final hangar = widget.hangar, boundary = _boundary;
-      if (hangar?.snapshot == null) return;
-      final now = hangar!.snapshot!.now.add(hangar.age);
-      if (!_loading && boundary != null && !now.isBefore(boundary)) {
-        // Consume before reading: failure or a repeated old window must not
-        // turn the local countdown ticker into a once-per-second request loop.
-        _attemptedBoundary = boundary;
-        _boundary = null;
-        unawaited(_read());
-      }
-      setState(() {});
-    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible =
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.of(context)?.isCurrent != false;
+    _syncTicker();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncTicker();
+
+  void _syncTicker() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    final foreground = state == null || state == AppLifecycleState.resumed;
+    if (!_visible || !foreground) {
+      _ticker?.cancel();
+      _ticker = null;
+    } else if (_ticker == null) {
+      _tick();
+      _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    }
+  }
+
+  void _tick() {
+    final hangar = widget.hangar, boundary = _boundary;
+    if (hangar?.snapshot == null) return;
+    final now = hangar!.snapshot!.now.add(hangar.age);
+    if (!_loading && boundary != null && !now.isBefore(boundary)) {
+      // Consume before reading: failure or a repeated old window must not
+      // turn the local countdown ticker into a once-per-second request loop.
+      _attemptedBoundary = boundary;
+      _boundary = null;
+      unawaited(_read());
+    }
+    setState(() {});
   }
 
   void _scheduleBoundary() {
@@ -110,7 +137,8 @@ class _ToolsHangarCardDataState extends State<ToolsHangarCardData> {
 
   @override
   void dispose() {
-    _ticker.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker?.cancel();
     super.dispose();
   }
 

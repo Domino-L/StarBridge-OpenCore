@@ -78,7 +78,9 @@ public sealed record HangarSandboxLocation
         try
         {
             Directory.CreateDirectory(bootstrapDirectory);
-            File.AppendAllText(Path.Combine(bootstrapDirectory, DiagnosticsFileName), line + Environment.NewLine);
+            var path = Path.Combine(bootstrapDirectory, DiagnosticsFileName);
+            Support.DiagnosticLogRotation.MakeRoom(path, 64 * 1024);
+            File.AppendAllText(path, line + Environment.NewLine);
         }
         catch (Exception) { }
     }

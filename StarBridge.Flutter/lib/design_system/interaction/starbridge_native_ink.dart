@@ -91,6 +91,9 @@ class StarBridgeNativeInk {
       // Keep it transparent from creation, and paint state changes directly.
       overlayColor: const WidgetStatePropertyAll(Colors.transparent),
       backgroundColor: WidgetStateProperty.resolveWith((s) {
+        // A disabled control paints its plain fill: a pointer still resting
+        // on it must not leave a hover tint (review P2).
+        if (s.contains(WidgetState.disabled)) return fill(s);
         final paintStates = _paintStates(s);
         final background = fill(s), tint = overlay(paintStates);
         return tint == null

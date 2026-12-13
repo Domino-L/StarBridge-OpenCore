@@ -5,6 +5,8 @@ import 'achievement_extras.dart';
 
 enum AchievementCollectionStatus { signedOut, loading, unavailable, ready }
 
+enum AchievementRarityState { pending, ready, sampleTooSmall, unavailable }
+
 @immutable
 final class AchievementCollection {
   AchievementCollection({
@@ -15,6 +17,7 @@ final class AchievementCollection {
     List<AchievementDefinition> catalog = const [],
     Set<String> ownedIds = const {},
     Set<String> unknownIds = const {},
+    this.rarityState,
     Map<String, int> percentages = const {},
     Map<String, String> tiers = const {},
     Map<String, ContractRecordText> contractRecords = const {},
@@ -67,6 +70,7 @@ final class AchievementCollection {
   final AchievementCollectionStatus status;
   final Map<String, DateTime> earnedAt;
   final Map<String, num>? progress;
+  final AchievementRarityState? rarityState;
   final Map<String, int> percentages;
   final Map<String, String> tiers;
   final Map<String, ContractRecordText> contractRecords;
@@ -79,21 +83,13 @@ final class AchievementCollection {
   // Set only by an adapter that can distinguish a transport failure from
   // identity, permission, schema and generation failures. Unknown fails closed.
   final bool transientFailure;
-  int rank(String id) => !isReady
-      ? 0
-      : [
-          for (var rank = 1; rank <= 5; rank++)
-            if (earnedAt.containsKey('$id-$rank')) rank,
-        ].fold(0, (a, b) => a > b ? a : b);
   num? progressFor(String id) =>
       isReady && progress != null ? progress![id] : null;
-  DateTime? dateFor(String id) =>
-      rank(id) > 0 ? earnedAt['$id-${rank(id)}'] : earnedAt[id];
+  DateTime? dateFor(String id) => earnedAt[id];
 
   bool get isReady => status == AchievementCollectionStatus.ready;
   bool isEarned(String id) =>
-      isConfirmed(id) &&
-      (ownedIds.contains(id) || earnedAt.containsKey(id) || rank(id) > 0);
+      isConfirmed(id) && (ownedIds.contains(id) || earnedAt.containsKey(id));
 }
 
 /// Read-only account projection. The owning adapter must read the authenticated

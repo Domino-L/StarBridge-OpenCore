@@ -77,8 +77,7 @@ class Chrome implements WindowChromePort {
   @override
   Future<void> toggleMaximize() async => record('toggleMaximize');
   @override
-  Future<void> setIconVariant(String variant) async =>
-      record('icon:$variant');
+  Future<void> setIconVariant(String variant) async => record('icon:$variant');
 }
 
 class Harness extends StatefulWidget {
@@ -359,15 +358,19 @@ void main() {
           await t.tap(find.text('打开最近聊天'), warnIfMissed: false);
           await t.pump();
           expect(calls.where((c) => c.method == 'action'), hasLength(1));
+          await t.tap(caption('最小化'));
+          await t.pump();
+          expect(
+            calls.lastWhere((c) => c.method == 'windowControl').arguments,
+            'minimize',
+          );
+          expect(caption('最大化'), findsNothing);
           await t.tap(caption('关闭好友窗口'));
           await t.pump();
           expect(
             calls.lastWhere((c) => c.method == 'windowControl').arguments,
             'close',
           );
-          await native(channel.name, 'windowState', true);
-          await t.pump();
-          expect(caption('还原'), findsOneWidget);
           if (outcome == 'error') {
             pending.completeError(PlatformException(code: 'fixture'));
           } else {
@@ -419,7 +422,26 @@ void main() {
         pending.completeError(PlatformException(code: 'old-response'));
         await t.pumpAndSettle();
         expect(find.text('操作未确认，请刷新列表核对后再试。'), findsNothing);
-        if (leaving == 'newOpening') expect(find.text('新窗口'), findsOneWidget);
+        if (leaving == 'newOpening') {
+          // D573: own identity is absent; verify the new panel and its control.
+          expect(find.text('新窗口'), findsNothing);
+          final panel = find.byKey(const ValueKey('2:friends2'));
+          expect(panel, findsOneWidget);
+          expect(
+            find.descendant(
+              of: panel,
+              matching: find.byKey(const ValueKey('friends-add-toggle')),
+            ),
+            findsOneWidget,
+          );
+          await t.tap(find.byKey(const ValueKey('friends-add-toggle')));
+          await t.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('friends-account-search')),
+            findsOneWidget,
+          );
+          expect(find.byKey(const ValueKey('friends-search')), findsOneWidget);
+        }
         expect(t.takeException(), isNull);
         await t.pumpWidget(const SizedBox());
       });

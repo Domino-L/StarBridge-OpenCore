@@ -1,6 +1,3 @@
-const windowsSystemHotkeyApi = '(RegisterHotKey)';
-const windowsSystemHotkeyApiCjk = '（RegisterHotKey）';
-
 const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.membersSize.dimensions': '{rows} rows · width {width}',
   'overlay.workspace.membersSize.rows': '{rows} rows',
@@ -82,8 +79,6 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.disabled.messageList': 'Applies with the message list',
   'overlay.workspace.disabled.visorListTime':
       'The visor message list shows no time; applies with full-screen barrage',
-  'overlay.workspace.disabled.bloom':
-      'Applies with an appearance that supports glow',
   'overlay.workspace.disabled.fixedPalette':
       'This appearance uses a fixed palette.',
   'overlay.workspace.disabled.events': 'Turn on Show events to adjust this.',
@@ -122,6 +117,8 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.runtime.timeoutDescription':
       'Opening took too long and stopped safely. Try again.',
   'overlay.runtime.permissionDescription': 'Windows did not allow the overlay to appear. Check its permissions and try again.',
+  'overlay.runtime.graphicsUnsupported': 'The in-game overlay is not available on this PC',
+  'overlay.runtime.graphicsUnsupportedDescription': "This PC's graphics card does not support the in-game overlay. Everything else still works.",
   'overlay.runtime.openAction': 'Open overlay',
   'overlay.runtime.saveAndOpenAction': 'Save and open overlay',
   'overlay.runtime.closeAction': 'Close overlay',
@@ -134,7 +131,7 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.runtime.hotkey.conflict': 'Shortcut: used by another app',
   'overlay.runtime.hotkey.invalid': 'Shortcut: needs to be set again',
   'overlay.runtime.hotkey.disabled': 'Shortcut: off',
-  'overlay.runtime.hotkey.failed': 'Shortcut: temporarily unavailable',
+  'overlay.runtime.hotkey.failed': 'Shortcut: Raw Input unavailable',
   'overlay.runtime.hotkey.unavailable': 'Shortcut: waiting for check',
   'overlay.runtime.follow.followingGame': 'Follow game: active',
   'overlay.runtime.follow.gameInBackground':
@@ -158,6 +155,11 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.appearance.current': 'Current appearance',
   'overlay.workspace.appearance.openLivePreview': 'Open live preview',
   'overlay.workspace.appearance.available': 'Available',
+  'overlay.workspace.appearance.availableAfterRedemption':
+      'Available after redemption',
+  'overlay.workspace.appearance.temporarilyUnavailable':
+      'Temporarily unavailable',
+  'overlay.workspace.appearance.redeem': 'Go to exchange',
   'overlay.workspace.appearance.requiresQualification':
       'Qualification required',
   'overlay.workspace.appearance.unknown': 'Waiting for catalog',
@@ -175,11 +177,16 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.appearance.fixedPaletteShort': 'Fixed palette',
   'overlay.workspace.appearance.flexiblePalette': 'Adjustable theme color',
   'overlay.workspace.appearance.transition': 'Bound startup effect',
+  'overlay.workspace.appearance.transition.NightShadow':
+      'Nightfall (full-screen opening)',
+  'overlay.workspace.nightShadowNotice': 'Night Shadow has a new look. To go back to the visor projection, switch in the appearance center.',
+  'overlay.workspace.nightShadowNotice.close': 'Got it',
+  'overlay.workspace.nightShadowNotice.open': 'Open the appearance center',
   'overlay.workspace.appearance.apply': 'Use this appearance',
   'overlay.workspace.appearance.normalAccountLocked':
       'Unavailable for this account',
-  'overlay.workspace.appearance.offlineUnavailable':
-      'Unavailable while offline',
+  'overlay.workspace.appearance.qualificationUnknown':
+      'Appearance eligibility could not be verified',
   'overlay.workspace.appearance.notReleased': 'Not yet available to use',
   'overlay.workspace.appearance.previewUnavailable':
       'This appearance is coming soon.',
@@ -233,10 +240,6 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.seconds': '{count} sec',
   'overlay.workspace.hotkey': 'Overlay shortcut',
   'overlay.workspace.hotkeyHelp': 'Use a modifier with a letter or number, or press F1–F12 alone. Esc cancels.',
-  'overlay.workspace.registerHotKey':
-      'Use system hotkey $windowsSystemHotkeyApi for shortcuts',
-  'overlay.workspace.registerHotKey.help': 'Off by default. When on, other programs usually do not receive these key combinations, and they may conflict with shortcuts in other software. Testing shows Star Citizen still receives them when it is in front: pressing Alt+O in the chat box types o. This switch does not stop that.',
-  'overlay.workspace.registerHotKey.failed': 'Could not register: {keys}. Another program may be using them. These shortcuts now use standard listening and still work; the game and other programs also receive them.',
   'overlay.workspace.hotkeyRecord': 'Set shortcut',
   'overlay.workspace.hotkeyReset': 'Restore default',
   'overlay.workspace.hotkeyCapturing': 'Press the new shortcut…',
@@ -264,7 +267,8 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.layout.textOpacity': 'Text opacity',
   'overlay.workspace.layout.backgroundOpacity': 'Background opacity',
   'overlay.workspace.layout.decorationOpacity': 'Decoration opacity',
-  'overlay.workspace.layout.backgroundHelp': 'At 100% the background is a solid plate; 15% is the faint plate it used to have. With calm display on, the block still fades to the resting opacity while idle.',
+  'overlay.workspace.layout.squadsVisorOnly': 'The visor appearance has no fleet overview, so these three have no effect for now',
+  'overlay.workspace.layout.backgroundHelp': 'The background opacity is the opacity at the centre of the plate: 0% shows no plate, 100% a solid one; each appearance only sets its colour and shape. With calm display on, the block still fades to the resting opacity while idle.',
   'overlay.workspace.layout.grid': 'Grid snapping',
   'overlay.workspace.layout.gridOff': 'Off',
   'overlay.workspace.layout.smartSnap': 'Snap to edges and modules',
@@ -436,6 +440,9 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.event.16': 'Location change',
   'overlay.workspace.event.128': 'Online member summary',
   'overlay.workspace.event.256': 'Primary server change',
+  'overlay.workspace.event.2048': 'Contracts',
+  'overlay.workspace.event.2048.description':
+      'Contract outcomes and teammates joining or leaving shared contracts',
   'overlay.workspace.event.512': 'Death and respawn',
   'overlay.workspace.duration.memberPresence': 'Member online and offline',
   'overlay.workspace.duration.memberServer': 'Member server change',
@@ -463,9 +470,9 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.field.scenePreference': 'Default info source',
   'overlay.workspace.field.skin': 'Interface skin',
   'overlay.workspace.field.theme': 'Theme color',
+  'overlay.workspace.field.nightShadowBloom': 'Bloom intensity',
   'overlay.workspace.hint.theme': 'Changes only the panel tint, outline and dividers; status colours and text stay the same.',
   'overlay.workspace.field.autoThemeByShip': 'Match theme to current ship',
-  'overlay.workspace.field.nightShadowBloom': 'Bloom intensity',
   'overlay.workspace.field.animationFrameRate': 'Overlay animation frame rate',
   'overlay.workspace.field.requestedSkin': 'Preferred skin',
   'overlay.workspace.field.showCrosshair': 'Show crosshair',
@@ -504,9 +511,20 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.field.eventNotificationDurationSeconds':
       'Default event duration',
   'overlay.workspace.field.eventNotificationY': 'Event vertical position',
+  'overlay.workspace.field.visorModuleAtmosphere': 'Module atmosphere',
+  'overlay.workspace.disabled.nightShadowOnly':
+      'Available with the Night Shadow look',
   'overlay.workspace.field.visorEventsX': 'Events horizontal position',
   'overlay.workspace.field.visorBadgeX': 'Message badge horizontal position',
   'overlay.workspace.field.visorBadgeY': 'Message badge vertical position',
+  'overlay.workspace.contract.teammates': 'Teammates accepting or leaving',
+  'overlay.workspace.contract.completed': 'Completion and time',
+  'overlay.workspace.contract.failed': 'Failure',
+  'overlay.workspace.contract.abandoned': 'Abandonment',
+  'overlay.workspace.contract.ended': 'Contract ended',
+  'overlay.workspace.contract.accepted': 'Contract accepted',
+  'overlay.workspace.contract.limitReached': 'Contract limit reached',
+  'overlay.workspace.field.contractEventTypes': 'Contract event options',
   'overlay.workspace.field.eventNotificationTypes': 'Which events to show',
   'overlay.workspace.field.eventNotificationMaxVisibleCount':
       'Events shown at once',
@@ -542,4 +560,21 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.workspace.field.communicationEventDurationSeconds':
       'Reminder duration',
   'overlay.workspace.field.fleetChatScope': 'Fleet chat scope',
+  'overlay.workspace.option.NightfallSignal': 'Nightfall Signal',
+  'overlay.workspace.appearance.nightfallSignal.name': 'Nightfall Signal',
+  'overlay.workspace.appearance.nightfallSignal.summary': "A cyberpunk visor that recognises the song you're playing; members, events and rally bands pulse with the beat.",
+  'overlay.workspace.appearance.nightfallSignal.motion': 'Music-reactive',
+  'overlay.workspace.appearance.nightfallSignal.signal': 'Signal yellow',
+  'overlay.workspace.appearance.nightfallSignal.palette': 'Fixed palette',
+  'overlay.workspace.appearance.verdict.name': 'Verdict',
+  'overlay.workspace.appearance.verdict.summary': 'An armored visor outlined in white, with layered contours, 45° folds, and a red seam between plates. When information changes, the plates mechanically extend and lock back into place as the seam recharges.',
+  'overlay.workspace.appearance.verdict.motion': 'Exclusive motion',
+  'overlay.workspace.appearance.verdict.bloom': 'Bloom',
+  'overlay.workspace.appearance.verdict.palette': 'Fixed palette',
+  'overlay.workspace.appearance.transition.Verdict':
+      'Red Blade Draw (full-screen opening)',
+  'overlay.workspace.appearance.transition.NightfallSignal':
+      'Neon Power-Up (module opening)',
+  'overlay.workspace.disabled.verdictFixedPalette': 'Verdict uses a fixed palette, so this setting has no effect while it is active.',
+  'overlay.workspace.verdictNotice.body': 'Verdict has been updated with a new look. To switch back to Visor Projection, open the Appearance Center.',
 };

@@ -52,6 +52,7 @@ AccountHostSnapshot accountProfileReadFailureSnapshot({
   required int generation,
   required AccountRoute route,
   required AccountProfileReadSnapshot? previous,
+  List<String> missingAuthorizationScopes = const [],
 }) {
   final lost =
       error is BridgeClientException &&
@@ -83,6 +84,7 @@ AccountHostSnapshot accountProfileReadFailureSnapshot({
         ? AccountSessionState.reauthorizationRequired
         : AccountSessionState.signedIn,
     route: lost ? null : route,
+    missingAuthorizationScopes: lost ? const [] : missingAuthorizationScopes,
     profile: retain
         ? AccountProfile(
             displayName: old.displayName,

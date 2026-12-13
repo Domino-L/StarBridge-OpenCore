@@ -5,12 +5,15 @@ using System.Text.Json;
 using System.Threading.Channels;
 using StarBridge.HostRuntime.Account;
 using StarBridge.HostRuntime.Auth;
+using StarBridge.HostRuntime.Marketplace;
 using StarBridge.NativeBridge;
 
-// 0.7.2 G9: SCM trade messages. Full handles like the SCM site, no SCM member ids or avatars,
-// quote snapshots whitelisted, sends go once over the chat socket and are never replayed.
+// SCM trade messages: full handles and eligible RSI avatars on conversation rows, opaque
+// peer references, whitelisted quote snapshots, and one-shot sends over the chat socket.
 internal static class MarketplaceChatTests
 {
+    private const string RsiAvatar = "https://robertsspaceindustries.com/media/x.png";
+
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new Exception("FAIL " + message);
@@ -19,6 +22,10 @@ internal static class MarketplaceChatTests
     private sealed class Handler : HttpMessageHandler
     {
         internal bool ProfileFails;
+        internal bool BlockedByMe = true;
+        internal string ConversationAvatar = "https://cdn/a.png";
+        internal (TaskCompletionSource<bool> Received, TaskCompletionSource<bool> Release)? DelayConversation;
+        internal object[] Reviews = [];
         private readonly List<(string Method, string PathAndQuery, string? Body)> _requests = [];
 
         internal List<(string Method, string PathAndQuery, string? Body)> Requests
@@ -41,11 +48,11 @@ internal static class MarketplaceChatTests
             object data = request.RequestUri.AbsolutePath switch
             {
                 "/app-api/member/user/get" => new { id = 4242000000000042 },
-                "/app-api/sc/order-reviews/page" => new { list = Array.Empty<object>(), total = 0 },
+                "/app-api/sc/order-reviews/page" => new { list = Reviews, total = Reviews.Length },
                 "/app-api/trade/contract/review-page" => new { list = Array.Empty<object>(), total = 0 },
                 "/app-api/member/chat/conversations/list" => new object[] {
-                    new { id = 31, otherUserId = 9090000000000009, otherUserNickname = "Trader_Long_Handle_9000", otherUserAvatar = "https://cdn/a.png", otherUserSignInStatus = 1,
-                          lastMessageContent = "还在吗", lastMessageTime = 1760000000000, unreadCount = 2, isBlockedByOther = false, hasBlockedOther = true,
+                    new { id = 31, otherUserId = 9090000000000009, otherUserNickname = "Trader_Long_Handle_9000", otherUserAvatar = ConversationAvatar, otherUserSignInStatus = 1,
+                          lastMessageContent = "还在吗", lastMessageTime = 1760000000000, unreadCount = 2, isBlockedByOther = false, hasBlockedOther = BlockedByMe,
                           otherUserHasBanHistory = true, otherUserBanCount = 1, otherUserBanActive = false, otherUserLastBanReason = "刷单" } },
                 "/app-api/member/user-blacklist/remove" => true,
                 "/app-api/member/chat/unread/count" => 2,
@@ -59,6 +66,12 @@ internal static class MarketplaceChatTests
                 "/app-api/member/chat/conversations/create" => new { id = 31, otherUserId = 9090000000000009, otherUserNickname = "Trader_Long_Handle_9000", otherUserSignInStatus = 1 },
                 _ => throw new Exception("Unexpected route " + path),
             };
+            if (request.RequestUri.AbsolutePath == "/app-api/member/chat/conversations/list" && DelayConversation is { } delay)
+            {
+                DelayConversation = null;
+                delay.Received.SetResult(true);
+                await delay.Release.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            }
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { code = 0, data })) };
         }
     }
@@ -157,8 +170,47 @@ internal static class MarketplaceChatTests
         }
     }
 
+    private static async Task VerifySocialScopeGates()
+    {
+        var failures = new List<string>();
+        var passed = 0;
+        // Legacy sessions must fail before HTTP, refresh, or socket creation. Remove each
+        // required scope independently so a trade-only check cannot satisfy this contract.
+        foreach (var operation in new[] { "ticket", "conversations", "send" })
+        foreach (var missing in new[] { "both", "social.chat.read", "social.chat.write" })
+        foreach (var expired in new[] { false, true })
+        {
+            if (operation == "conversations" && missing == "social.chat.write" ||
+                operation == "send" && missing == "social.chat.read") continue;
+            using var handler = new Handler();
+            var uri = new Uri("https://fixture.invalid/");
+            var client = new OAuthPkceClient(new ScmHttpClient(handler), new Vault(),
+                new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback"));
+            var scopes = new[] { "trade.read", "trade.write", "social.chat.read", "social.chat.write" }
+                .Where(s => missing == "both" ? !s.StartsWith("social.chat.", StringComparison.Ordinal) : s != missing).ToArray();
+            var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic",
+                DateTimeOffset.UtcNow.AddHours(expired ? -1 : 1), scopes);
+            string? error = null;
+            var connections = 0;
+            try
+            {
+                if (operation == "ticket") await client.IssueChatTicketAsync(session, default);
+                else await client.MarketplaceChatAsync(session, BridgePayload.From(new { operation }), () => true,
+                    () => { connections++; throw new Exception("Unexpected socket"); }, default);
+            }
+            catch (AccountBridgeHostException e) { error = e.Code; }
+            catch (Exception e) { error = e.GetType().Name; }
+            var label = $"{operation}/{missing}/expired={expired}";
+            if (error == "marketplace.reauthorize_required" && handler.Requests.Count == 0 && connections == 0) passed++;
+            else failures.Add($"{label}: error={error ?? "none"}, HTTP={handler.Requests.Count}, sockets={connections}");
+        }
+        Console.WriteLine($"Social chat scope gates: passed={passed}, failed={failures.Count}");
+        Check(failures.Count == 0, string.Join("; ", failures));
+    }
+
     private static async Task RunCore()
     {
+        await VerifySocialScopeGates();
         await VerifyOffline();
         var openedUris = new List<Uri>();
         var handler = new Handler();
@@ -170,7 +222,8 @@ internal static class MarketplaceChatTests
         };
         ScmChatConnection.ReplyTimeout = TimeSpan.FromMilliseconds(400);
         var session = new ScmOAuthSession("fixture", "opaque", "Fixture", "synthetic", DateTimeOffset.UtcNow.AddHours(1),
-            ["profile.read", "trade.read", "trade.write", "blocklist.write"]);
+            // Package B grants let the existing chat/projection assertions reach Core.
+            ["profile.read", "trade.read", "trade.write", "social.chat.read", "social.chat.write", "blocklist.write"]);
         var pushes = new List<JsonElement>();
         ScmChatConnection Connection() => client.StartChat(OAuthPkceClient.ChatOwner(session),
             async t => (await client.IssueChatTicketAsync(session, t)).Ticket,
@@ -196,7 +249,22 @@ internal static class MarketplaceChatTests
             var row = list.GetProperty("rows")[0];
             var text = row.GetRawText();
             Check(row.GetProperty("name").GetString() == "Trader_Long_Handle_9000", "full handle, as on the SCM site");
-            Check(!text.Contains("9090000000000009") && !text.Contains("cdn/a.png") && !text.Contains("otherUserId"), "no member id or avatar");
+            Check(!text.Contains("9090000000000009") && !text.Contains("cdn/a.png") && !text.Contains("otherUserId"), "no member id or non-RSI avatar");
+            const string rsiAvatar = RsiAvatar;
+            foreach (var (blockedMe, blockedByMe) in new[] { (false, false), (true, false), (false, true), (true, true) })
+            {
+                var projectedConversationWithAvatar = BridgePayload.From(MarketplaceChat.Conversation(BridgePayload.From(new
+                {
+                    otherUserAvatar = rsiAvatar, isBlockedByOther = blockedMe, hasBlockedOther = blockedByMe,
+                }), "opaque-peer", locallyBlocked: false, () => "opaque-block"));
+                Check(projectedConversationWithAvatar.TryGetProperty("avatar", out var avatar) == (!blockedMe && !blockedByMe) &&
+                    (blockedMe || blockedByMe || avatar.GetString() == rsiAvatar), "RSI avatar obeys both block flags");
+            }
+            var projectedMessage = BridgePayload.From(MarketplaceChat.Message(BridgePayload.From(new
+            {
+                fromUserAvatar = rsiAvatar,
+            }), 1));
+            Check(!projectedMessage.GetRawText().Contains(rsiAvatar), "message projection omits RSI avatars");
             Check(row.GetProperty("blockedByMe").GetBoolean() && !row.GetProperty("blockedMe").GetBoolean(), "block direction mapped from SCM fields");
             Check(row.GetProperty("unread").GetInt32() == 2 && row.GetProperty("banHistory").GetBoolean(), "unread and ban history kept");
             var reference = row.GetProperty("ref").GetString()!;
@@ -221,10 +289,12 @@ internal static class MarketplaceChatTests
                 try { await Call(new { schemaVersion = 1, operation = "openScm", @ref = invalid }); throw new Exception("FAIL stale chat reference opened"); }
                 catch (AccountBridgeHostException e) when (e.Code == "marketplace.state_changed") { }
             }
-            try { await Call(new { schemaVersion = 1, operation = "openScm", @ref = reference }, session with { Capabilities = ["trade.write"] }); throw new Exception("FAIL openScm without trade.read"); }
+            // Include social grants to keep the original missing-trade.read assertion independent.
+            try { await Call(new { schemaVersion = 1, operation = "openScm", @ref = reference }, session with { Capabilities = ["trade.write", "social.chat.read", "social.chat.write"] }); throw new Exception("FAIL openScm without trade.read"); }
             catch (AccountBridgeHostException e) when (e.Code == "marketplace.reauthorize_required") { }
-            await Call(new { schemaVersion = 1, operation = "openScm", @ref = reference }, session with { Capabilities = ["trade.read"] });
-            Check(openedUris.Count == 2, "trade.read alone opens SCM; invalid references and missing scope do not open browser");
+            // Read-only Package B chat still opens SCM without any write grant.
+            await Call(new { schemaVersion = 1, operation = "openScm", @ref = reference }, session with { Capabilities = ["trade.read", "social.chat.read"] });
+            Check(openedUris.Count == 2, "trade.read + social.chat.read opens SCM; invalid references and missing scope do not open browser");
 
             var history = await Call(new { schemaVersion = 1, operation = "history", @ref = reference, before = 999 });
             Check(handler.Requests.Any(r => r.PathAndQuery == "/app-api/member/chat/messages/history?otherUserId=9090000000000009&pageSize=20&lastMessageId=999"),
@@ -313,7 +383,7 @@ internal static class MarketplaceChatTests
             Check(sentPush.GetProperty("ref").GetString() == reference && sentPush.GetProperty("message").GetProperty("mine").GetBoolean(),
                 "own send pushed as a message of the same conversation");
             Socket.Live!.Push(JsonSerializer.Serialize(new { type = "new-chat-message", content = JsonSerializer.Serialize(
-                new { id = 700, fromUserId = 9090000000000009, toUserId = 4242000000000042, fromUserNickname = "Trader_Long_Handle_9000", fromUserAvatar = "https://cdn/a.png", content = "到了", createTime = 1760000000009 }) }));
+                new { id = 700, fromUserId = 9090000000000009, toUserId = 4242000000000042, fromUserNickname = "Trader_Long_Handle_9000", fromUserAvatar = rsiAvatar, content = "到了", createTime = 1760000000009 }) }));
             var incoming = await Pushed("message", p => p.GetProperty("message").GetProperty("id").GetInt32() == 700);
             Check(incoming.GetProperty("ref").GetString() == reference && incoming.GetProperty("name").GetString() == "Trader_Long_Handle_9000" &&
                   incoming.GetProperty("message").GetProperty("content").GetString() == "到了" && !incoming.GetProperty("message").GetProperty("mine").GetBoolean(),
@@ -332,10 +402,11 @@ internal static class MarketplaceChatTests
             Check((await Pushed("unread")).GetProperty("count").GetInt64() == 5, "unread count pushed as a number");
             string allPushes;
             lock (pushes) allPushes = string.Join("", pushes.Select(p => p.GetRawText()));
-            Check(!allPushes.Contains("9090000000000009") && !allPushes.Contains("4242000000000042") && !allPushes.Contains("cdn/"), "pushes carry no member ids or avatars");
+            Check(!allPushes.Contains("9090000000000009") && !allPushes.Contains("4242000000000042") &&
+                !allPushes.Contains("cdn/") && !allPushes.Contains(rsiAvatar), "pushes carry no member ids or avatars");
 
             await Call(new { schemaVersion = 1, operation = "focus", @ref = reference });
-            lock (Socket.Sent) Check(Content(Socket.Sent[^1]).GetProperty("otherUserId").GetInt64() == 9090000000000009, "focus subscribes to the open conversation");
+            lock (Socket.Sent) Check(Content(Socket.Sent[^1]).GetProperty("otherUserId").ValueKind == JsonValueKind.Null, "focus subscribes without a conversation, so SCM never marks it read by itself");
 
             foreach (var bad in new object[] {
                 new { schemaVersion = 1, operation = "send", @ref = reference, content = new string('字', 151) },
@@ -349,13 +420,15 @@ internal static class MarketplaceChatTests
             }
             try { await Call(new { schemaVersion = 1, operation = "history", @ref = new string('0', 32) }); throw new Exception("FAIL unknown peer"); }
             catch (AccountBridgeHostException e) when (e.Code == "marketplace.state_changed") { }
-            var readOnly = session with { Capabilities = ["profile.read", "trade.read"] };
+            // Keep read success and missing trade.write coverage with the new read grant.
+            var readOnly = session with { Capabilities = ["profile.read", "trade.read", "social.chat.read", "social.chat.write"] };
             await Call(new { schemaVersion = 1, operation = "unread" }, readOnly);
             try { await Call(new { schemaVersion = 1, operation = "send", @ref = reference, content = "x" }, readOnly); throw new Exception("FAIL send without trade.write"); }
             catch (AccountBridgeHostException e) when (e.Code == "marketplace.reauthorize_required") { }
-            // SCM issues the ticket only for trade.read + trade.write: ask again before any request.
+            // Core unified private chat requires all social.chat.* + trade.* grants for a ticket.
             var tickets = handler.Requests.Count(r => r.PathAndQuery.EndsWith("member/chat/ws-ticket", StringComparison.Ordinal));
-            foreach (var scopes in new[] { new[] { "profile.read", "trade.write" }, new[] { "profile.read", "trade.read" } })
+            // Include social grants so each original missing-trade check remains independent.
+            foreach (var scopes in new[] { new[] { "profile.read", "trade.write", "social.chat.read", "social.chat.write" }, new[] { "profile.read", "trade.read", "social.chat.read", "social.chat.write" } })
             {
                 try { await client.IssueChatTicketAsync(session with { Capabilities = scopes }, default); throw new Exception("FAIL ticket without both trade scopes"); }
                 catch (AccountBridgeHostException e) when (e.Code == "marketplace.reauthorize_required") { }
@@ -373,6 +446,54 @@ internal static class MarketplaceChatTests
             await client.MarketplaceRecordsAsync(session, BridgePayload.From(new { operation = "reviews" }), () => true, default);
             Check(handler.Requests.Count(r => r.PathAndQuery == "/app-api/member/user/get") == 1,
                 "reviews reuse the same self member cache as chat");
+
+            // Review P2: unblocked on the SCM site. SCM's explicit hasBlockedOther=false
+            // retires the cached block, so the review avatar shows again; nothing new is read.
+            handler.Reviews = [new { reviewerId = 1, creator = "9090000000000009", reviewerName = "Trader_Long_Handle_9000",
+                reviewerAvatar = rsiAvatar, rating = 5, content = "", createTime = 1760000000000 }];
+            var owner = OAuthPkceClient.ChatOwner(session);
+            const long peer = 9090000000000009;
+            var siteUnblockRef = client.BlockReference(owner, peer);
+            async Task<JsonElement> Review() => BridgePayload.From((await client.MarketplaceRecordsAsync(session,
+                BridgePayload.From(new { operation = "reviews" }), () => true, default)).Data).GetProperty("rows")[0];
+            async Task<JsonElement> ConversationRow() =>
+                (await Call(new { schemaVersion = 1, operation = "conversations" })).GetProperty("rows")[0];
+            Check(!(await Review()).TryGetProperty("avatar", out _), "a cached block hides the review avatar");
+            Check((await ConversationRow()).GetProperty("blockRef").GetString() == siteUnblockRef,
+                "a blocked conversation keeps the issued reference for its current round");
+            Check(!(await Review()).TryGetProperty("avatar", out _), "a conversation still blocked keeps the cache");
+            handler.BlockedByMe = false;
+            handler.ConversationAvatar = rsiAvatar;
+            await ConversationRow();
+            Check((await Review()).GetProperty("avatar").GetString() == rsiAvatar, "SCM's explicit false retires the cached block");
+            var deletes = handler.Requests.Count(r => r.Method == "DELETE");
+            try
+            {
+                await client.MarketplaceRecordsAsync(session, BridgePayload.From(new { operation = "unblock", @ref = siteUnblockRef }), () => true, default);
+                throw new Exception("FAIL an inactive block reference was accepted after SCM-site unblock");
+            }
+            catch (AccountBridgeHostException e) when (e.Code == "marketplace.state_changed") { }
+            Check(handler.Requests.Count(r => r.Method == "DELETE") == deletes, "SCM-site unblock rejects the old reference before DELETE");
+
+            var received = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            handler.DelayConversation = (received, release);
+            var arrivingLate = ConversationRow();
+            await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            client.BlockReference(owner, peer);
+            release.SetResult(true);
+            var stale = await arrivingLate;
+            Check(!stale.GetProperty("blockedByMe").GetBoolean() && !stale.TryGetProperty("avatar", out _),
+                "an older unblocked conversation preserves its SCM flag and omits the valid RSI avatar");
+            Check(!(await Review()).TryGetProperty("avatar", out _), "an older conversation response cannot retire a newer block");
+            Check((await ConversationRow()).GetProperty("avatar").GetString() == rsiAvatar,
+                "a newer explicit unblock restores the conversation avatar");
+            Check((await Review()).GetProperty("avatar").GetString() == rsiAvatar, "a newer unblock restores the review avatar");
+            Check(handler.Requests.Count(r => r.PathAndQuery.StartsWith("/app-api/member/user-blacklist/my-list", StringComparison.Ordinal)) == 0,
+                "no blocklist read is added for this");
+            var negative = BridgePayload.From(MarketplaceChat.Conversation(BridgePayload.From(new { unreadCount = -3 }),
+                "opaque-peer", locallyBlocked: false, () => "opaque-block"));
+            Check(negative.GetProperty("unread").GetInt64() == 0, "a negative row unread is projected as 0");
         }
         finally { await client.StopChatAsync(); }
 
@@ -381,7 +502,8 @@ internal static class MarketplaceChatTests
             var fallbackHandler = new Handler { ProfileFails = true };
             var fallback = new OAuthPkceClient(new ScmHttpClient(fallbackHandler), new Vault(),
                 new("fixture", uri, uri, uri, "desktop", "starbridge-api", "", "/callback")) { ChatTransport = () => new Socket() };
-            var fallbackSession = session with { Capabilities = profileScope ? ["profile.read", "trade.read", "trade.write"] : ["trade.read", "trade.write"] };
+            // Package B chat grants preserve the profile-present/profile-absent fallback coverage.
+            var fallbackSession = session with { Capabilities = profileScope ? ["profile.read", "trade.read", "trade.write", "social.chat.read", "social.chat.write"] : ["trade.read", "trade.write", "social.chat.read", "social.chat.write"] };
             var received = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {

@@ -7,6 +7,8 @@ using StarBridge.NativeBridge;
 
 public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
 {
+    public const string NightfallSettingsSaveRequest = "overlay.nightfallSettings.save";
+
     public static IReadOnlyList<string> AdvertisedCapabilities { get; } =
         ["hotkeys.temporary", "overlay.settings", "overlay.workspace", "overlay.runtime", "overlay.presetSharing", "overlay.presetInspection", "overlay.appearancePreview", "overlay.appearanceProgress", RuntimeEventsCapability, EditorPreviewCapability];
 
@@ -27,11 +29,12 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
         Func<GameLogSessionSnapshot> currentSession,
         IInformationOverlayRuntime? runtime = null,
         Func<OverlayPresetTrigger?>? presetTrigger = null,
-        Func<(string? OwnerKey, long Generation)>? sourceScope = null)
+        Func<(string? OwnerKey, long Generation)>? sourceScope = null,
+        Func<bool>? hasLegacyNightShadow = null, Func<bool>? hasLegacyVerdict = null, Func<OverlaySkin, bool>? hasLegacyAppearance = null)
         : this(
             new OverlaySettingsStore(dataRoot),
             new OverlayWorkspaceStore(dataRoot, Path.Combine(AppContext.BaseDirectory, "config"), OverlaySourcePresetBuild.Enabled,
-                OverlayWorkspaceStore.V2Folder, OverlayScreenProbe.AutoVisorSize),
+                OverlayWorkspaceStore.V2Folder, OverlayScreenProbe.AutoVisorSize, hasLegacyNightShadow, hasLegacyVerdict, hasLegacyAppearance),
             generation,
             currentSession,
             runtime, presetTrigger, sourceScope) { }
@@ -91,7 +94,7 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
                 OverlayRequestNames.GetState => Read(request),
                 OverlayRequestNames.Update => Update(request),
                 OverlayRequestNames.GetWorkspace => ReadWorkspace(request),
-                OverlayRequestNames.UpdateWorkspace => await UpdateWorkspaceAsync(request, cancellationToken),
+                OverlayRequestNames.UpdateWorkspace or NightfallSettingsSaveRequest => await UpdateWorkspaceAsync(request, cancellationToken),
                 OverlayRequestNames.RuntimeGetState => await RuntimeAsync(
                     request, InformationOverlayRuntimeCommand.Sync, cancellationToken),
                 OverlayRequestNames.RuntimeOpen => await RuntimeAsync(
@@ -103,6 +106,8 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
                 OverlayRequestNames.AppearancePreviewOpen => await OpenAppearancePreviewAsync(request, cancellationToken),
                 OverlayRequestNames.AppearancePreviewClose => await CloseAppearancePreviewAsync(request, cancellationToken),
                 OverlayRequestNames.VisorNoticeDismiss => DismissVisorNotice(request),
+                OverlayRequestNames.VerdictNoticeDismiss => DismissVerdictNotice(request),
+                OverlayRequestNames.NightShadowNoticeDismiss => DismissNightShadowNotice(request),
                 OverlayRequestNames.Preview => throw new BridgeProtocolException(
                     BridgeErrorCodes.CapabilityUnavailable,
                     "Game overlay window is unavailable."),
@@ -156,6 +161,21 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
     }
 
     // 0.7.3: the settings page showed "可以在外观里换回" once; the Host stops reporting it.
+    // 0.7.4 W5: the settings page showed "夜影已更新为新样式" once (or the appearance center was opened).
+    private BridgeEnvelope DismissVerdictNotice(BridgeEnvelope request)
+    {
+        RejectUnknown(request.Payload, "schemaVersion");
+        if (_workspaceStore is OverlayWorkspaceStore store) store.DismissVerdictNotice();
+        return BridgeEnvelope.Response(request, new { schemaVersion = 1, dismissed = true });
+    }
+
+    private BridgeEnvelope DismissNightShadowNotice(BridgeEnvelope request)
+    {
+        RejectUnknown(request.Payload, "schemaVersion");
+        if (_workspaceStore is OverlayWorkspaceStore store) store.DismissNightShadowNotice();
+        return BridgeEnvelope.Response(request, new { schemaVersion = 1, dismissed = true });
+    }
+
     private BridgeEnvelope DismissVisorNotice(BridgeEnvelope request)
     {
         RejectUnknown(request.Payload, "schemaVersion");
@@ -203,6 +223,8 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
         }
 
         var action = actionValue.GetString();
+        if (request.Name == NightfallSettingsSaveRequest && action != "saveActive")
+            throw new OverlaySettingsException("overlay.workspace_invalid_action");
         if (action == "temporarySource")
             return await SelectTemporarySourceAsync(request, expectedRevision, cancellationToken);
         if (action is "exportSharedPreset" or "importSharedPreset" or "inspectSharedPreset")
@@ -244,6 +266,10 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
             request.Payload.TryGetProperty("sources", out var sourcePolicy) ? ParseSources(sourcePolicy) : null,
             OptionalString(request.Payload, "replaceAutoSwitchPresetId"),
             request.Payload.TryGetProperty("appearanceOptions", out var appearanceOptions) ? ParseAppearanceOptions(appearanceOptions) : null);
+        if (request.Name == NightfallSettingsSaveRequest &&
+            (mutation.AppearanceOptions?.Profile(NightfallVisorOptions.ProfileId) is not { } profile ||
+                profile.GetProperty("version").GetInt32() != 1))
+            throw new OverlaySettingsException("overlay.workspace_invalid_value");
         Func<bool>? activationCurrent = null;
         if (request.Payload.TryGetProperty("automaticSource", out var automatic))
         {
@@ -298,25 +324,20 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
         return BridgeEnvelope.Response(request, RuntimePayload(snapshot), preserveRequestAccountContext: false);
     }
 
-    // One shape for getState/open/close/retry responses and the change event.
-    private object RuntimePayload(InformationOverlayRuntimeSnapshot snapshot)
+    private static Dictionary<string, object?> RuntimePayload(InformationOverlayRuntimeSnapshot snapshot) => new()
     {
-        return new
-    {
-        schemaVersion = 1,
-        windowState = snapshot.WindowState,
-        isVisible = snapshot.IsVisible,
-        appliedRevision = snapshot.AppliedRevision,
-        hotkeyState = snapshot.HotkeyState,
-        hotkeyRegistrationFailures = (_runtime as ISafeHotkeyRuntime)?.HotkeyRegistrationFailures,
-        followGameState = snapshot.FollowGameState,
-        requestedSkin = snapshot.RequestedSkin,
-        effectiveSkin = snapshot.EffectiveSkin,
-        usedFallbackSkin = snapshot.UsedFallbackSkin,
-        failureCode = snapshot.FailureCode,
-        retryable = snapshot.Retryable
+        ["schemaVersion"] = 1,
+        ["windowState"] = snapshot.WindowState,
+        ["isVisible"] = snapshot.IsVisible,
+        ["appliedRevision"] = snapshot.AppliedRevision,
+        ["hotkeyState"] = snapshot.HotkeyState,
+        ["followGameState"] = snapshot.FollowGameState,
+        ["requestedSkin"] = snapshot.RequestedSkin,
+        ["effectiveSkin"] = snapshot.EffectiveSkin,
+        ["usedFallbackSkin"] = snapshot.UsedFallbackSkin,
+        ["failureCode"] = snapshot.FailureCode,
+        ["retryable"] = snapshot.Retryable,
     };
-    }
 
     private InformationOverlayRuntimeWorkspace ToRuntimeWorkspace(
         OverlayWorkspaceReadResult workspace,
@@ -334,7 +355,7 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
             language,
             workspace.SourcePresetsEnabled ? workspace.Presets.First(preset => preset.IsActive).Sources : null,
             workspace.SourcePresetsEnabled, CurrentTemporarySource(workspace))
-        { UseRegisteredHotkey = workspace.Hotkey.UseRegisteredHotkey == true, IsPresetCorrupt = workspace.Presets.First(preset => preset.IsActive).StorageState == "corrupt" };
+        { IsPresetCorrupt = workspace.Presets.First(preset => preset.IsActive).StorageState == "corrupt" };
     }
 
     private static void RequireUsablePreset(OverlayWorkspaceReadResult workspace)
@@ -392,8 +413,7 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
             _currentSession(),
             language,
             sources,
-            persisted.SourcePresetsEnabled, CurrentTemporarySource(persisted))
-        { UseRegisteredHotkey = (hotkey.UseRegisteredHotkey ?? persisted.Hotkey.UseRegisteredHotkey) == true };
+            persisted.SourcePresetsEnabled, CurrentTemporarySource(persisted));
     }
 
     private static string ResolveLanguage(string? value)
@@ -416,6 +436,8 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
             sourcePresetsEnabled = workspace.SourcePresetsEnabled,
             removedOrganizationBindings = workspace.RemovedOrganizationBindings,
             visorSwitchNotice = workspace.VisorSwitchNotice,
+            verdictNotice = workspace.VerdictNotice,
+            nightShadowNotice = workspace.NightShadowNotice,
             appearances = appearances.Select(appearance => new
             {
                 id = appearance.Id,
@@ -440,7 +462,6 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
             {
                 binding = workspace.Hotkey.Binding,
                 enabled = workspace.Hotkey.Enabled,
-                registerHotKey = workspace.Hotkey.UseRegisteredHotkey == true,
                 runtimeState = workspace.Hotkey.RuntimeState
             },
             settings = OverlayWorkspaceWireProjection.Settings(workspace.Settings),
@@ -490,19 +511,12 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
             throw new OverlaySettingsException("overlay.workspace_invalid_hotkey");
         }
 
-        RejectUnknown(value, "binding", "enabled", "registerHotKey");
-        bool? registered = null;
-        if (value.TryGetProperty("registerHotKey", out var registeredValue))
-        {
-            if (registeredValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                throw new OverlaySettingsException("overlay.workspace_invalid_hotkey");
-            registered = registeredValue.GetBoolean();
-        }
+        RejectUnknown(value, "binding", "enabled");
 
         return new OverlayWorkspaceHotkeySnapshot(
             binding.GetString() ?? string.Empty,
             enabled.GetBoolean(),
-            "unavailable", registered);
+            "unavailable");
     }
 
     private static string? OptionalString(JsonElement value, string name)

@@ -12,7 +12,13 @@ enum OfficialFleetMemberDirectoryAvailability {
 
 enum OfficialFleetMemberFilter { all, online, inGame }
 
-enum OfficialFleetMemberIdentityState { scm, starBridge, restricted }
+enum OfficialFleetMemberIdentityState {
+  scm,
+  starBridge,
+  restricted,
+  callsignModerated,
+  unavailable,
+}
 
 enum OfficialFleetMemberPresence {
   unknown,
@@ -69,6 +75,7 @@ final class OfficialFleetMember {
     this.identityState,
     this.avatarImageData,
     this.profileTargetRef,
+    this.profileEntryAllowed = true,
     this.arrivalPending = false,
     this.sharingPaused = false,
     this.isSelf = false,
@@ -77,6 +84,8 @@ final class OfficialFleetMember {
     this.locationHiddenReason,
     this.arrivalTargetCode,
     this.lastOnlineDays,
+    this.runtimePersonKey,
+    this.runtimeExpired = false,
   });
 
   final String memberRef;
@@ -87,6 +96,7 @@ final class OfficialFleetMember {
   final OfficialFleetMemberIdentityState? identityState;
   final String? avatarImageData;
   final String? profileTargetRef;
+  final bool profileEntryAllowed;
   final String? officialRankName;
   final int? officialRankValue;
   final OfficialFleetMemberPresence presence;
@@ -102,6 +112,8 @@ final class OfficialFleetMember {
   final String? serverRegion, locationHiddenReason, arrivalTargetCode;
   final bool? hasServerSession;
   final int? lastOnlineDays;
+  final String? runtimePersonKey;
+  final bool runtimeExpired;
 
   OfficialFleetMember withPresence(OfficialFleetMemberPresence value) =>
       value == presence
@@ -121,6 +133,7 @@ final class OfficialFleetMember {
           identityState: identityState,
           avatarImageData: avatarImageData,
           profileTargetRef: profileTargetRef,
+          profileEntryAllowed: profileEntryAllowed,
           arrivalPending: arrivalPending,
           sharingPaused: sharingPaused,
           isSelf: isSelf,
@@ -129,6 +142,8 @@ final class OfficialFleetMember {
           locationHiddenReason: locationHiddenReason,
           arrivalTargetCode: arrivalTargetCode,
           lastOnlineDays: lastOnlineDays,
+          runtimePersonKey: runtimePersonKey,
+          runtimeExpired: runtimeExpired,
         );
 
   bool sameValue(OfficialFleetMember other) =>
@@ -140,6 +155,7 @@ final class OfficialFleetMember {
         identityState,
         avatarImageData,
         profileTargetRef,
+        profileEntryAllowed,
         officialRankName,
         officialRankValue,
         presence,
@@ -152,6 +168,8 @@ final class OfficialFleetMember {
         locationHiddenReason,
         arrivalTargetCode,
         lastOnlineDays,
+        runtimePersonKey,
+        runtimeExpired,
         server.state,
         server.value,
         ship.state,
@@ -167,6 +185,7 @@ final class OfficialFleetMember {
         other.identityState,
         other.avatarImageData,
         other.profileTargetRef,
+        other.profileEntryAllowed,
         other.officialRankName,
         other.officialRankValue,
         other.presence,
@@ -179,6 +198,8 @@ final class OfficialFleetMember {
         other.locationHiddenReason,
         other.arrivalTargetCode,
         other.lastOnlineDays,
+        other.runtimePersonKey,
+        other.runtimeExpired,
         other.server.state,
         other.server.value,
         other.ship.state,
@@ -187,10 +208,60 @@ final class OfficialFleetMember {
         other.location.value,
       );
 
+  /// The row as it may stay on screen after a transient read failure (0.7.4
+  /// #68, 调度 11-22 option 乙): name, rank, SCM avatar, identity category and
+  /// the presence the row already showed stay; everything linked through the
+  /// member's identity is removed until a successful read brings it back --
+  /// the authorized profile target, the linked avatar image and the live
+  /// server, ship, location and arrival details.
+  OfficialFleetMember withoutIdentityLinkedData() =>
+      _withoutRuntime(clearIdentity: true, expired: runtimeExpired);
+
+  OfficialFleetMember withoutExpiredRuntime() =>
+      runtimeExpired || starBridgeConnected != true
+      ? this
+      : _withoutRuntime(clearIdentity: false, expired: true);
+
+  OfficialFleetMember _withoutRuntime({
+    required bool clearIdentity,
+    required bool expired,
+  }) => OfficialFleetMember(
+    memberRef: memberRef,
+    callsign: callsign,
+    gameId: gameId,
+    officialRankName: officialRankName,
+    officialRankValue: officialRankValue,
+    presence: expired && !clearIdentity
+        ? OfficialFleetMemberPresence.unknown
+        : presence,
+    server: const OfficialFleetMemberField(
+      OfficialFleetMemberFieldState.unknown,
+    ),
+    ship: const OfficialFleetMemberField(OfficialFleetMemberFieldState.unknown),
+    location: const OfficialFleetMemberField(
+      OfficialFleetMemberFieldState.unknown,
+    ),
+    starBridgeConnected: starBridgeConnected,
+    avatarUrl: avatarUrl,
+    identityState: identityState,
+    avatarImageData: clearIdentity ? null : avatarImageData,
+    profileTargetRef: clearIdentity ? null : profileTargetRef,
+    profileEntryAllowed: profileEntryAllowed,
+    sharingPaused: sharingPaused,
+    isSelf: isSelf,
+    lastOnlineDays: expired ? null : lastOnlineDays,
+    runtimePersonKey: runtimePersonKey,
+    runtimeExpired: expired,
+  );
+
   /// A visitor must not learn hidden presence or infer it from account linkage.
   OfficialFleetMemberPresence get publicPresence {
-    if (identityState != OfficialFleetMemberIdentityState.starBridge ||
-        starBridgeConnected != true) {
+    if ((runtimeExpired &&
+            !(isSelf && presence == OfficialFleetMemberPresence.offline)) ||
+        starBridgeConnected != true ||
+        (identityState != OfficialFleetMemberIdentityState.starBridge &&
+            identityState !=
+                OfficialFleetMemberIdentityState.callsignModerated)) {
       return OfficialFleetMemberPresence.unknown;
     }
     if (sharingPaused || presence == OfficialFleetMemberPresence.invisible) {
@@ -200,6 +271,9 @@ final class OfficialFleetMember {
         ? OfficialFleetMemberPresence.unknown
         : presence;
   }
+
+  bool get presenceExpired =>
+      runtimeExpired && publicPresence == OfficialFleetMemberPresence.unknown;
 
   OfficialFleetMemberField get publicServer => _publicField(server);
   OfficialFleetMemberField get publicShip => _publicField(ship);
@@ -373,13 +447,15 @@ final class OfficialFleetMemberDirectoryProjection {
     OfficialFleetMemberDirectoryProjection value, {
     required this.failureKey,
     this.isRefreshing = false,
+    List<OfficialFleetMember>? members,
+    bool clearRuntimeCounts = false,
   }) : availability = value.availability,
        lastReadAtUtc = value.lastReadAtUtc,
        query = value.query,
-       members = value.members,
+       members = members == null ? value.members : List.unmodifiable(members),
        totalCount = value.totalCount,
-       onlineCount = value.onlineCount,
-       inGameCount = value.inGameCount,
+       onlineCount = clearRuntimeCounts ? null : value.onlineCount,
+       inGameCount = clearRuntimeCounts ? null : value.inGameCount,
        totalPages = value.totalPages,
        coverage = value.coverage,
        runtimeCapabilities = value.runtimeCapabilities,
@@ -422,8 +498,21 @@ final class OfficialFleetMemberDirectoryProjection {
       query?.filter == OfficialFleetMemberFilter.all &&
       totalCount != null &&
       totalCount! <= members.length;
-  int? get visibleOnlineCount => hasCompletePage
-      ? members
+  Iterable<OfficialFleetMember> get uniqueRuntimeMembers => {
+    for (final member in members)
+      (
+        member.runtimePersonKey != null,
+        member.runtimePersonKey ?? member.memberRef,
+      ): member,
+  }.values;
+
+  /// A row whose live state has aged out is unknown, not offline: counts that
+  /// would silently drop it must say "unknown" instead of a smaller number.
+  bool get hasExpiredPresence =>
+      uniqueRuntimeMembers.any((member) => member.presenceExpired);
+
+  int? get visibleOnlineCount => hasCompletePage && !hasExpiredPresence
+      ? uniqueRuntimeMembers
             .where(
               (m) =>
                   m.publicPresence == OfficialFleetMemberPresence.online ||
@@ -432,8 +521,8 @@ final class OfficialFleetMemberDirectoryProjection {
             )
             .length
       : null;
-  int? get visibleInGameCount => hasCompletePage
-      ? members
+  int? get visibleInGameCount => hasCompletePage && !hasExpiredPresence
+      ? uniqueRuntimeMembers
             .where(
               (m) => m.publicPresence == OfficialFleetMemberPresence.inGame,
             )

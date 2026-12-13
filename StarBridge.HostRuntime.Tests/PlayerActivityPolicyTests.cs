@@ -27,7 +27,8 @@ internal static class PlayerActivityPolicyTests
                 Guid.NewGuid().ToString("N"), rules, () => true);
             var sink = new Sink();
             PlayerActivityEnvironment environment = new(true, true, false, false);
-            using var runtime = new PlayerActivityRuntime(root, () => 1, sink, () => environment);
+            using var runtime = new PlayerActivityRuntime(root, () => 1, sink, () => environment)
+            { GameSettle = TimeSpan.Zero };
             runtime.ConfigurePolicyOwner(() => owner);
             long sequence = 0;
             Task Observe(string source, string presence, string[]? paths = null, bool permits = true) => runtime.ObserveAsync(

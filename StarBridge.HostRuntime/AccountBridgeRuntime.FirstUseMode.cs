@@ -8,10 +8,13 @@ public sealed partial class AccountBridgeRuntime
 {
     internal FirstUseModeRuntime? FirstUseMode { get; private set; }
     private Lifecycle.DeviceNetworkAdmission? _ordinaryDeviceNetwork;
+    private Lifecycle.DeviceNetworkAdmission? _ordinaryPublicNetwork;
+    public Lifecycle.DeviceNetworkAdmission PublicNetwork => FirstUseMode?.PublicNetwork ?? _ordinaryPublicNetwork ?? Lifecycle.DeviceNetworkAdmission.Unavailable;
     public Lifecycle.DeviceNetworkAdmission DeviceNetwork => FirstUseMode?.DeviceNetwork ?? _ordinaryDeviceNetwork ?? Lifecycle.DeviceNetworkAdmission.Unavailable;
     internal LocalGameLogRuntime? FirstUseGame { get; private set; }
     internal LocalGameplayTimeRuntime? FirstUseStatistics { get; private set; }
     public IBridgeRequestDispatcher? GuideStateDispatcher { get; private set; }
+    public IBridgeRequestDispatcher? PointsShopTabDispatcher { get; private set; }
     public IBridgeRequestDispatcher? FirstUseStatisticsDispatcher { get; private set; }
     public IBridgeRequestDispatcher? FirstUseOnlineReviewDispatcher { get; private set; }
     private LocalOverlaySourceRuntime? _firstUseOverlay;
@@ -33,7 +36,11 @@ public sealed partial class AccountBridgeRuntime
     public IBridgeRequestDispatcher? FirstUseDeviceReviewDispatcher { get; private set; }
     public IInformationOverlayLocalSource? FirstUseOverlaySource { get; private set; }
 
-    internal void BlockFirstUseAccountRequests() => _ = _requestRetirement.Close();
+    internal void BlockFirstUseAccountRequests()
+    {
+        if (!_firstUseCandidate) _localRecords?.Stop();
+        _ = _requestRetirement.Close();
+    }
 
     internal bool IsDeviceOnlyFirstUseStopped => !_disposed && _requestRetirement.IsClosed &&
         _backgroundConfiguration.IsClosed && _localBusinessRetired && _host is EnvironmentLockedAccountBridgeHost;
@@ -47,15 +54,24 @@ public sealed partial class AccountBridgeRuntime
 
     private void InitializeFirstUseMode(string root, bool deviceOnly,
         Func<FirstUseOnlineCandidateIntent, CancellationToken, Task<AccountBridgeRuntime>>? candidateFactory = null,
-        TimeProvider? modeTime = null, Func<Presence.GameProcessSession>? localGameProbe = null)
+        TimeProvider? modeTime = null, Func<Presence.GameProcessSession>? localGameProbe = null,
+        bool recoveredSignedOut = false, FirstUseFutureClockObservation? startupClockUnavailable = null)
     {
         if (FirstUseMode is not null) throw new InvalidOperationException("First-use mode is already owned.");
         InitializeOfflineAccount(root);
         var identities = new LocalFirstUseStore(root);
-        var mode = new FirstUseModeRuntime(new(root), identities, this, deviceOnly, candidateFactory, modeTime);
+        // Durable mode writes keep their existing wall clock. The supplied mode
+        // clock owns review expiry and the startup check, not persisted timestamps.
+        var mode = new FirstUseModeRuntime(new(root, startupClockUnavailable: startupClockUnavailable),
+            identities, this, deviceOnly, candidateFactory, modeTime, recoveredSignedOut);
         mode.Initialize();
         FirstUseMode = mode;
+        if (_host is ScmAccountBridgeHost authorityHost)
+            authorityHost.ConfigureManualSignInAuthority(root);
+        if (recoveredSignedOut && _host is ScmAccountBridgeHost scm)
+            scm.ManualSignInAccepted = mode.AcceptRecoveredManualSignIn;
         GuideStateDispatcher = new GuideStateBridgeDispatcher(root, mode.CaptureGuideScope, () => _disposed ? -1 : mode.ControlGeneration);
+        PointsShopTabDispatcher = new PointsShopTabBridgeDispatcher(root, mode.CaptureGuideScope, () => _disposed ? -1 : mode.ControlGeneration);
         mode.ColdCompletionHistory = new(root);
         FirstUseOnlineReviewDispatcher = new FirstUseOnlineReviewBridgeDispatcher(mode, () => _disposed ? -1 : mode.ControlGeneration);
         _firstUseRoot = root;
@@ -67,7 +83,7 @@ public sealed partial class AccountBridgeRuntime
             new InstalledSetupStatisticsChoice(root, mode));
         FirstUseGame.AttachStatistics(FirstUseStatistics);
         _firstUseOverlay = new(identities, FirstUseGame, mode.LocalMode);
-        FirstUseOverlaySource = new LocalOverlaySourceBinding(() => _disposed ? null : _firstUseOverlay);
+        FirstUseOverlaySource = new LocalOverlaySourceBinding(() => _disposed ? null : _firstUseOverlay, mode.LocalMode);
         _gameLog.AttachLocalSlot(FirstUseGame);
     }
 
@@ -91,7 +107,8 @@ public sealed partial class AccountBridgeRuntime
         Func<FirstUseOnlineCandidateIntent, CancellationToken, Task<AccountBridgeRuntime>>? candidateFactory = null,
         TimeProvider? modeTime = null, Support.LocalGameEventJournal? eventJournal = null,
         Func<Presence.GameProcessSession>? localGameProbe = null, bool enableFirstUseModes = true,
-        Support.LocalContractHistory? contractHistory = null)
+        Support.LocalContractHistory? contractHistory = null,
+        Func<CancellationToken, Task<AccountBridgeRuntime>>? createSignedOut = null)
     {
         token.ThrowIfCancellationRequested();
         // Official releases use the pre-experiment account lifecycle. Do not
@@ -105,14 +122,31 @@ public sealed partial class AccountBridgeRuntime
             {
                 token.ThrowIfCancellationRequested();
                 ordinary._ordinaryDeviceNetwork = new(() => !ordinary._disposed);
+                ordinary._ordinaryPublicNetwork = new(() => !ordinary._disposed);
                 return ordinary;
             }
             catch { ordinary.Dispose(); throw; }
         }
-        var store = new FirstUseModeStore(root);
+        var store = new FirstUseModeStore(root, modeTime);
+        Support.IdentityGateJournal.Configure(root);
         FirstUseModeChoice? startup;
         try { startup = store.Read(); }
-        catch (LocalFirstUseException) { startup = null; }
+        catch (LocalFirstUseException failure)
+        {
+            startup = null;
+            if (failure.UnreadableModeReason is { } reason && store.QuarantineUnreadable(reason))
+                try { startup = store.Read(); } catch (LocalFirstUseException) { }
+        }
+        // Preserve the first clock decision across awaited configuration and
+        // runtime initialization. Re-reading the same bytes cannot change it.
+        var startupClockUnavailable = store.FutureClockChoice;
+        var recoveredSignedOut = false;
+        if (startup?.Phase == "unchosen")
+        {
+            try { recoveredSignedOut = store.HasUnreadableHistory; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            { startup = null; }
+        }
         var blocked = startup is null || startup.BlocksAutomaticAccountStartup;
         AccountBridgeRuntime runtime;
         if (blocked)
@@ -121,24 +155,32 @@ public sealed partial class AccountBridgeRuntime
                 gameLog: new Presence.GameLogSettingsStore(root), eventJournal: eventJournal, contractHistory: contractHistory);
             // No account owners were installed. The sole log timer remains for
             // the confirmed independent local slot, never an account slot.
+            runtime._localRecords?.Stop();
             runtime._localBusinessRetired = true;
             await runtime._backgroundConfiguration.Close().ConfigureAwait(false);
             await runtime._requestRetirement.Close().ConfigureAwait(false);
             await runtime._gameLog!.RetireAccountAsync().ConfigureAwait(false);
         }
-        else runtime = await createOnline(token).ConfigureAwait(false);
+        else runtime = await (recoveredSignedOut ? createSignedOut ?? createOnline : createOnline)(token).ConfigureAwait(false);
         try
         {
             token.ThrowIfCancellationRequested();
             // Configuration resolution may have awaited IO. A changed choice
             // cannot authorize the newly created online owner's first restore.
-            if (!blocked && store.Read() != startup)
-                throw new LocalFirstUseException("firstUse.context_changed");
+            if (!blocked)
+            {
+                if (startupClockUnavailable is { } observation
+                    ? !store.MatchesStartupClockObservation(observation) : store.Read() != startup)
+                    throw new LocalFirstUseException("firstUse.context_changed");
+            }
+            if (recoveredSignedOut && runtime._host is ScmAccountBridgeHost signedOutHost)
+                signedOutHost.SuppressAutomaticRestoreAtStartup();
             // Default construction has no restored session. Attach from the
             // original startup decision before exposing any account dispatch.
             if (!blocked && startup?.Phase == "online")
                 runtime.RequireColdFirstUseGameIdentity(() => runtime.FirstUseMode?.HasInstalledOnlineForCompletion == true);
-            runtime.InitializeFirstUseMode(root, deviceOnly: blocked, candidateFactory, modeTime, localGameProbe);
+            runtime.InitializeFirstUseMode(root, deviceOnly: blocked, candidateFactory, modeTime, localGameProbe,
+                recoveredSignedOut, startupClockUnavailable);
             return runtime;
         }
         catch { runtime.Dispose(); throw; }
@@ -164,10 +206,10 @@ public sealed partial class AccountBridgeRuntime
 
     internal bool RetainsFirstUseSession => _firstUseCandidate && _candidateIntent?.RetainSession == true;
 
-    private async Task<bool> RetireFirstUseCandidateCoreAsync(bool preserveSession)
+    private async Task<bool> RetireFirstUseCandidateCoreAsync(bool preserveSession, bool installedSignOut)
     {
         if (_disposed || !_firstUseCandidate || _host is not ScmAccountBridgeHost { IsFirstUseAuthenticationCandidate: true } scm ||
-            RetainsFirstUseSession && !preserveSession)
+            RetainsFirstUseSession && !preserveSession && !installedSignOut)
             return false;
         var requests = Task.WhenAll(_requestRetirement.Close(), _firstUseBusinessPreparation.Close(),
             _firstUseInstallation?.SealAndDrainAsync() ?? Task.CompletedTask);
@@ -227,7 +269,12 @@ public sealed partial class AccountBridgeRuntime
             Dispose();
             return true;
         }
-        if (!await scm.RetireFreshFirstUseSessionAsync().ConfigureAwait(false)) return false;
+        if (installedSignOut)
+        {
+            if (scm.CurrentContext is not { } context ||
+                !await scm.LogoutForLocalModeAsync(context, withdrawalGeneration, default).ConfigureAwait(false)) return false;
+        }
+        else if (!await scm.RetireFreshFirstUseSessionAsync().ConfigureAwait(false)) return false;
         // Consume this unique cleanup's confirmed withdrawal and physical exit,
         // not a second Stop against already-retired publishers. Fresh-session
         // cleanup has just established the authoritative signed-out generation.
@@ -255,6 +302,7 @@ public sealed partial class AccountBridgeRuntime
     private void CloseFirstUseMode()
     {
         FirstUseMode?.Close();
+        if (_ordinaryPublicNetwork is not null) _ = _ordinaryPublicNetwork.RetireAsync();
         _ = _firstUseDispatcher?.RetireAsync();
         _ = FirstUseDeviceReview?.RetireAsync();
         _ = FirstUseCompletion?.RetireAsync();
@@ -262,7 +310,7 @@ public sealed partial class AccountBridgeRuntime
     }
 
     internal Task RetireFirstUseControlsAsync() => Task.WhenAll(
-        DeviceNetwork.RetireAsync(),
+        DeviceNetwork.RetireAsync(), PublicNetwork.RetireAsync(),
         _firstUseDispatcher?.RetireAsync() ?? Task.CompletedTask,
         FirstUseCompletion?.RetireAsync() ?? Task.CompletedTask,
         FirstUseDeviceReview?.RetireAsync() ?? Task.CompletedTask);

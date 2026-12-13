@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../common/organization_settings_surface.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog_owner.dart';
@@ -41,18 +42,20 @@ class OrganizationNotificationPane extends StatefulWidget {
   const OrganizationNotificationPane({
     required this.create,
     this.communityCode,
+    this.mainFleet = false,
     super.key,
   });
 
   final NotificationSourcesPort Function() create;
   final String? communityCode;
+  final bool mainFleet;
 
   @override
-  State<OrganizationNotificationPane> createState() =>
-      _OrganizationNotificationPaneState();
+  OrganizationNotificationPaneState createState() =>
+      OrganizationNotificationPaneState();
 }
 
-class _OrganizationNotificationPaneState
+class OrganizationNotificationPaneState
     extends State<OrganizationNotificationPane> {
   late final NotificationSourcesPort _port = widget.create();
   late final StreamSubscription<void> _invalidations;
@@ -60,6 +63,8 @@ class _OrganizationNotificationPaneState
   bool _failed = false, _saving = false, _saveFailed = false;
   int _epoch = 0;
   NotificationOrganizationOptions? _draftOptions;
+  NotificationSourceMode? _draftMode;
+  StarBridgeDialogRoute<bool>? _draftLeaveRoute;
   Future<NotificationSourcesValue> Function()? _pendingWrite;
   bool _pendingClearsOptions = false;
   late final VoidCallback _removeLeaveGuard;
@@ -72,7 +77,7 @@ class _OrganizationNotificationPaneState
   void initState() {
     super.initState();
     _removeLeaveGuard = registerOrganizationNotificationLeaveGuard(
-      _confirmLeave,
+      confirmLeave,
     );
     _invalidations = _port.invalidations.listen((_) => unawaited(_read()));
     unawaited(_read());
@@ -89,6 +94,8 @@ class _OrganizationNotificationPaneState
     _epoch++;
     _removeLeaveGuard();
     retireStarBridgeDialog(_leaveRoute);
+    retireStarBridgeDialog(_draftLeaveRoute);
+    _draftLeaveRoute = null;
     unawaited(_invalidations.cancel());
     _port.dispose();
     super.dispose();
@@ -97,6 +104,8 @@ class _OrganizationNotificationPaneState
   Future<void> _read() async {
     final epoch = ++_epoch;
     retireStarBridgeDialog(_leaveRoute);
+    retireStarBridgeDialog(_draftLeaveRoute);
+    _draftLeaveRoute = null;
     _leaveRoute = null;
     _pendingLeave = null;
     setState(() {
@@ -105,6 +114,7 @@ class _OrganizationNotificationPaneState
       _saving = false;
       _value = null;
       _draftOptions = null;
+      _draftMode = null;
       _pendingWrite = null;
     });
     try {
@@ -121,6 +131,23 @@ class _OrganizationNotificationPaneState
   ) async {
     if (_frozen || !identical(value, _value)) return;
     final port = _port, options = _draftOptions;
+    if (widget.mainFleet) {
+      final modes = {...value.modes, rule.sourceRef: _draftMode ?? rule.mode};
+      if (_changedCount(rule) == 0 || options?.valid == false) return;
+      await _submit(
+        () =>
+            port is OrganizationNotificationSourcesPort &&
+                value.supportsOrganizationOptions &&
+                options != null &&
+                options != rule.organizationOptions
+            ? port.saveOrganizationOptions(value, modes, {
+                rule.sourceRef: options,
+              })
+            : port.save(value, modes),
+        clearOptions: true,
+      );
+      return;
+    }
     if (port is! OrganizationNotificationSourcesPort ||
         options == null ||
         !options.valid) {
@@ -166,7 +193,10 @@ class _OrganizationNotificationPaneState
         _saving = false;
         _saveFailed = false;
         _pendingWrite = null;
-        if (clearOptions) _draftOptions = null;
+        if (clearOptions) {
+          _draftOptions = null;
+          _draftMode = null;
+        }
       });
       return true;
     } catch (error) {
@@ -191,7 +221,7 @@ class _OrganizationNotificationPaneState
     return _submit(write, clearOptions: _pendingClearsOptions);
   }
 
-  Future<bool> _confirmLeave() {
+  Future<bool> confirmLeave() {
     final pending = _pendingLeave;
     if (pending != null) return pending;
     late final Future<bool> request;
@@ -214,7 +244,16 @@ class _OrganizationNotificationPaneState
 
   Future<bool> _askLeave() async {
     if (!mounted || _saving) return false;
-    if (_pendingWrite == null) return true;
+    if (_pendingWrite == null) {
+      final value = _value;
+      final rule = value == null
+          ? null
+          : organizationNotificationRule(value, widget.communityCode);
+      if (!widget.mainFleet || rule == null || _changedCount(rule) == 0) {
+        return true;
+      }
+      return _askDiscardDraft(rule);
+    }
     final epoch = _epoch;
     StarBridgeDialogRoute<String>? route;
     bool current() => mounted && epoch == _epoch && _pendingWrite != null;
@@ -269,6 +308,74 @@ class _OrganizationNotificationPaneState
     return false;
   }
 
+  int _changedCount(NotificationSourceRule rule) {
+    final saved = rule.organizationOptions;
+    final draft = _draftOptions ?? saved;
+    return [
+      _draftMode != null && _draftMode != rule.mode,
+      draft.announcement != saved.announcement,
+      draft.chat != saved.chat,
+      draft.quietEnabled != saved.quietEnabled ||
+          draft.startMinute != saved.startMinute ||
+          draft.endMinute != saved.endMinute,
+    ].where((changed) => changed).length;
+  }
+
+  void _discardDraft() => setState(() {
+    _draftMode = null;
+    _draftOptions = null;
+    _saveFailed = false;
+  });
+
+  Future<bool> _askDiscardDraft(NotificationSourceRule rule) async {
+    final epoch = _epoch;
+    bool current() => mounted && epoch == _epoch && _changedCount(rule) > 0;
+    final strings = AppStrings.of(context);
+    final discard = await showStarBridgeDialog<bool>(
+      context,
+      onRouteCreated: (route) => _draftLeaveRoute = route,
+      builder: (dialogContext) => StarBridgeDialogOwnerGuard(
+        isCurrent: current,
+        child: AlertDialog(
+          key: const Key('organization-notification-draft-leave'),
+          title: Text(
+            strings
+                .text('settings.notification.organization.fleet.pendingChanges')
+                .replaceAll('{count}', '${_changedCount(rule)}'),
+          ),
+          actions: [
+            for (final choice in [false, true])
+              HelpSupportAction(
+                controlKey: ValueKey(
+                  'organization-notification-draft-leave-$choice',
+                ),
+                onActivate: (source) {
+                  if (current()) {
+                    dismissStarBridgeDialog(
+                      dialogContext,
+                      source: source,
+                      result: choice,
+                    );
+                  }
+                },
+                child: Text(
+                  strings.text(
+                    choice
+                        ? 'settings.notification.organization.fleet.discard'
+                        : 'settings.notification.organization.fleet.stay',
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    _draftLeaveRoute = null;
+    if (discard != true || !current()) return false;
+    _discardDraft();
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
@@ -279,13 +386,25 @@ class _OrganizationNotificationPaneState
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(strings.text('settings.notification.sources.title')),
+            Text(
+              strings.text(
+                widget.mainFleet
+                    ? 'settings.notification.organization.fleet.readFailed'
+                    : 'settings.notification.sources.title',
+              ),
+            ),
             const SizedBox(height: 12),
             HelpSupportAction(
               controlKey: const Key('organization-notification-retry'),
               kind: StarBridgeActionKind.secondary,
               onActivate: (_) => _read(),
-              child: Text(strings.text('privacy.local.retry')),
+              child: Text(
+                strings.text(
+                  widget.mainFleet
+                      ? 'settings.notification.organization.fleet.reload'
+                      : 'privacy.local.retry',
+                ),
+              ),
             ),
           ],
         ),
@@ -298,41 +417,56 @@ class _OrganizationNotificationPaneState
       );
     }
     final rule = organizationNotificationRule(value, widget.communityCode);
-    return Padding(
-      key: const Key('organization-notification-pane'),
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.mainFleet)
+          OrganizationSettingsHeading(
+            strings.text('settings.notification.organization.fleet.title'),
+            strings.text(
+              'settings.notification.organization.fleet.description',
+            ),
+          )
+        else ...[
           Text(
             strings.text('settings.notification.organization.description'),
             style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 16),
-          if (rule == null)
-            Text(strings.text('settings.notification.sources.empty.title'))
-          else ...[
-            NotificationSourceRuleRow(
-              rule: rule,
+        ],
+        if (rule == null)
+          Text(strings.text('settings.notification.sources.empty.title'))
+        else ...[
+          NotificationSourceRuleRow(
+            rule: rule,
+            enabled: !_frozen,
+            mainFleet: widget.mainFleet,
+            selectedMode: _draftMode,
+            onChanged: (mode) async {
+              if (!widget.mainFleet) return _save(value, rule, mode);
+              if (_frozen || !identical(value, _value)) return false;
+              setState(() => _draftMode = mode);
+              return true;
+            },
+          ),
+          if (value.supportsOrganizationOptions &&
+              _port is OrganizationNotificationSourcesPort) ...[
+            NotificationOrganizationControls(
+              key: ValueKey(rule.sourceRef),
+              sourceRef: rule.sourceRef,
+              official: widget.communityCode == null,
+              mainFleet: widget.mainFleet,
+              value: _draftOptions ?? rule.organizationOptions,
               enabled: !_frozen,
-              onChanged: (mode) => _save(value, rule, mode),
+              onChanged: (next) {
+                if (!_frozen && identical(value, _value)) {
+                  setState(() => _draftOptions = next);
+                }
+              },
             ),
-            if (value.supportsOrganizationOptions &&
-                _port is OrganizationNotificationSourcesPort) ...[
-              NotificationOrganizationControls(
-                key: ValueKey(rule.sourceRef),
-                sourceRef: rule.sourceRef,
-                official: widget.communityCode == null,
-                value: _draftOptions ?? rule.organizationOptions,
-                enabled: !_frozen,
-                onChanged: (next) {
-                  if (!_frozen && identical(value, _value)) {
-                    setState(() => _draftOptions = next);
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
+            if (!widget.mainFleet) const SizedBox(height: 16),
+            if (!widget.mainFleet)
               HelpSupportAction(
                 controlKey: const Key('organization-notification-save-options'),
                 kind: StarBridgeActionKind.primary,
@@ -346,43 +480,70 @@ class _OrganizationNotificationPaneState
                   strings.text('settings.notification.organization.save'),
                 ),
               ),
-            ] else ...[
-              const SizedBox(height: 12),
-              Text(strings.text('settings.notification.organization.upgrade')),
-            ],
-          ],
-          if (_saveFailed) ...[
+          ] else ...[
             const SizedBox(height: 12),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _pendingWrite == null
-                    ? strings.text('settings.notification.error.writeFailed')
-                    : _copy(
-                        '保存结果尚未确认。请重试原操作或放弃本次更改。',
-                        '儲存結果尚未確認。請重試原操作或放棄本次變更。',
-                        'The save result is unconfirmed. Retry the original operation or discard these changes.',
-                      ),
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-            if (_pendingWrite != null) ...[
-              HelpSupportAction(
-                controlKey: const Key('organization-notification-retry-write'),
-                onActivate: !_saving ? (_) => _retryWrite() : null,
-                child: Text(strings.text('privacy.local.retry')),
-              ),
-              HelpSupportAction(
-                controlKey: const Key(
-                  'organization-notification-discard-write',
-                ),
-                onActivate: !_saving ? (_) => _read() : null,
-                child: Text(strings.text('privacy.local.discard')),
-              ),
-            ],
+            Text(strings.text('settings.notification.organization.upgrade')),
           ],
         ],
-      ),
+        if (_saveFailed) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _pendingWrite == null
+                  ? strings.text('settings.notification.error.writeFailed')
+                  : _copy(
+                      '保存结果尚未确认。请重试原操作或放弃本次更改。',
+                      '儲存結果尚未確認。請重試原操作或放棄本次變更。',
+                      'The save result is unconfirmed. Retry the original operation or discard these changes.',
+                    ),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+          if (_pendingWrite != null) ...[
+            HelpSupportAction(
+              controlKey: const Key('organization-notification-retry-write'),
+              onActivate: !_saving ? (_) => _retryWrite() : null,
+              child: Text(strings.text('privacy.local.retry')),
+            ),
+            HelpSupportAction(
+              controlKey: const Key('organization-notification-discard-write'),
+              onActivate: !_saving ? (_) => _read() : null,
+              child: Text(strings.text('privacy.local.discard')),
+            ),
+          ],
+        ],
+      ],
+    );
+    const key = Key('organization-notification-pane');
+    if (!widget.mainFleet) {
+      return Padding(key: key, padding: const EdgeInsets.all(24), child: body);
+    }
+    final count = rule == null ? 0 : _changedCount(rule);
+    return Column(
+      key: key,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: SingleChildScrollView(child: body)),
+        if (rule != null && count > 0)
+          OrganizationSettingsSaveBar(
+            message: strings
+                .text('settings.notification.organization.fleet.pendingChanges')
+                .replaceAll('{count}', '$count'),
+            discardLabel: strings.text(
+              'settings.notification.organization.fleet.discard',
+            ),
+            saveLabel: strings.text(
+              'settings.notification.organization.fleet.save',
+            ),
+            discardKey: const Key('organization-notification-discard-options'),
+            saveKey: const Key('organization-notification-save-options'),
+            onDiscard: _frozen ? null : _discardDraft,
+            onSave: _frozen || _draftOptions?.valid == false
+                ? null
+                : () => _saveOptions(value, rule),
+          ),
+      ],
     );
   }
 }

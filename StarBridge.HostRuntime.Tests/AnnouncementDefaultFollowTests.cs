@@ -46,8 +46,41 @@ internal static class AnnouncementDefaultFollowTests
                 NotificationOrganizationPolicy.AllowsCard(quiet, Kind, after, after, TimeZoneInfo.Utc), "New post-quiet events follow the source again.");
         }
         Persistence();
+        WireShowsDelivery();
         Console.WriteLine($"PASS CX-ANNOUNCE-DEFAULT-FOLLOW: {_checks} assertions, 0 failed");
         return Task.CompletedTask;
+    }
+
+    // Main fleet settings audit D1 (11-25): the settings page shows the wire value
+    // and saves it back. An unconfigured row must read as what delivery does: no
+    // chat cards, announcements follow the source mode. Before the fix the wire
+    // said chat=inherit and announcement=disabled, so any save switched chat cards
+    // on and announcements off.
+    private static void WireShowsDelivery()
+    {
+        static Dictionary<string, string> Modes(NotificationPolicyRule rule) =>
+            System.Text.Json.JsonSerializer.SerializeToElement(NotificationPolicyWire.TypeOutput(rule))
+                .EnumerateArray().ToDictionary(row => row.GetProperty("type").GetString()!,
+                    row => row.GetProperty("mode").GetString()!);
+        foreach (var source in new[] { NotificationPolicyStore.Organization("SYNTHETIC", Day.AddDays(-1)),
+            NotificationPolicyStore.OfficialFleet("officialFleet:7") }) {
+            foreach (var types in new NotificationTypeRule[]?[] { null, [] }) {
+                var rule = new NotificationPolicyRule(source, NotificationSourceMode.Normal) { TypeRules = types };
+                var modes = Modes(rule);
+                Check(modes["announcement"] == "inherit", "An unconfigured announcement reads as inherit (follows the source).");
+                Check(modes["chat"] == "disabled", "Unconfigured chat reads as disabled (no chat cards).");
+                Check(NotificationOrganizationPolicy.AllowsCard(rule, Kind, Day, Day, TimeZoneInfo.Utc),
+                    "What the wire shows for announcements is what delivery does.");
+                Check(NotificationOrganizationPolicy.CardRule(rule, NotificationEventKind.OrganizationChat) is null,
+                    "What the wire shows for chat is what delivery does.");
+            }
+            foreach (var choice in new[] { "inherit", "enabled", "disabled" }) {
+                var rule = new NotificationPolicyRule(source, NotificationSourceMode.Normal)
+                    { TypeRules = [new("announcement", choice), new("chat", choice)] };
+                var modes = Modes(rule);
+                Check(modes["announcement"] == choice && modes["chat"] == choice, "A saved choice is shown as saved: " + choice);
+            }
+        }
     }
 
     private static void Persistence()

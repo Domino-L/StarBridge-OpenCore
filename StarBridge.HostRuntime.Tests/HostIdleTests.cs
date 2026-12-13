@@ -129,6 +129,24 @@ internal static class HostIdleTests
             source.CaptureFails = false;
             Check(GameProcessSnapshotCache.Resolve(cache.Observe()).State == "running", "Capture not retried");
         });
+        Test("update observation failure leaves the shared cache and watch intact", () =>
+        {
+            var source = new Source { Watchable = true };
+            var time = new Clock();
+            var cache = new GameProcessSnapshotCache(source, time, HalfSecond);
+            var session = cache.PresenceSession();
+            time.Advance(TimeSpan.FromMilliseconds(499));
+            source.CaptureFails = true;
+            Check(cache.ObserveForNetwork() == GameNetworkObservation.Unknown && source.Captures == 2,
+                "update admission used a fresh snapshot and failed closed");
+            Check(session.State == "running" && cache.PresenceSession() == session &&
+                source.Captures == 2 && source.Opened.Count == 1 && source.HandleDisposed == 0,
+                "ordinary polling retained its previously watched session");
+            source.CaptureFails = false;
+            time.Advance(GameProcessSnapshotCache.WatchedFreshFor);
+            Check(cache.PresenceSession() == session && source.Captures == 3 && source.Opened.Count == 1,
+                "ordinary polling refreshed on its own schedule and kept the same watch");
+        });
         Test("shared observation expires at 500ms; a PID reused by another game name is a new session", () =>
         {
             var source = new Source(); var time = new Clock();

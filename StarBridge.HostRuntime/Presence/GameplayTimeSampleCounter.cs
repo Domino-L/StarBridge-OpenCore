@@ -8,6 +8,7 @@ internal sealed class GameplayTimeSampleCounter
     private DateTimeOffset? _last;
     internal long Seconds { get; private set; }
     internal bool IsRecording => _last is not null;
+    internal DateTimeOffset? LastSample => _last;
     internal void Restore(long seconds)
     {
         Suspend(); Seconds = 0;

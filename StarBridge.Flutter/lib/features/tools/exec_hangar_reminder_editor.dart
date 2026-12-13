@@ -1,10 +1,11 @@
-import '../../design_system/interaction/starbridge_select_form_field.dart';
-import '../../shared/clock_field.dart';
-import 'exec_hangar_motion_controls.dart';
-
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_checkbox_tile.dart';
+import '../../design_system/interaction/starbridge_select_form_field.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../shared/clock_field.dart';
+import 'exec_hangar_motion_controls.dart';
 import 'exec_hangar_port.dart';
 
 /// Lead-time presets for open and close reminders, in minutes (1–120).
@@ -20,7 +21,6 @@ final class ExecHangarReminderEditor extends StatelessWidget {
     required this.beforeClose,
     required this.busy,
     required this.dirty,
-    required this.conflict,
     required this.onToggle,
     required this.onEdited,
     required this.onSave,
@@ -32,7 +32,7 @@ final class ExecHangarReminderEditor extends StatelessWidget {
   final GlobalKey<FormState> form;
   final ExecHangarReminders draft;
   final TextEditingController beforeOpen, beforeClose;
-  final bool busy, dirty, conflict;
+  final bool busy, dirty;
   final void Function({
     bool? onOpen,
     bool? beforeOpen,
@@ -81,7 +81,7 @@ final class ExecHangarReminderEditor extends StatelessWidget {
                   ExecHangarMotionButton(
                     FilledButton.tonal(
                       key: const Key('exec-save'),
-                      onPressed: busy || !dirty || conflict ? null : onSave,
+                      onPressed: busy || !dirty ? null : onSave,
                       child: Text(t('save')),
                     ),
                   ),
@@ -102,15 +102,12 @@ final class ExecHangarReminderEditor extends StatelessWidget {
             !draft.leaveWarning)
           Text(t('noRules')),
         SizedBox(height: context.tokens.space.md),
-        execHangarSwitch(
-          SwitchListTile(
-            key: const Key('exec-auto-game'),
-            contentPadding: EdgeInsets.zero,
-            title: Text(t('autoGame')),
-            subtitle: Text(t('autoGameHint')),
-            value: draft.autoDuringGame,
-            onChanged: busy ? null : (v) => onToggle(autoDuringGame: v),
-          ),
+        StarBridgeSwitch.tile(
+          controlKey: const Key('exec-auto-game'),
+          label: t('autoGame'),
+          subtitle: t('autoGameHint'),
+          value: draft.autoDuringGame,
+          onChanged: busy ? null : (v) => onToggle(autoDuringGame: v),
         ),
         SizedBox(height: context.tokens.space.md),
         LayoutBuilder(
@@ -134,19 +131,16 @@ final class ExecHangarReminderEditor extends StatelessWidget {
                       ? onToggle(beforeOpen: v)
                       : onToggle(beforeClose: v),
                 ),
-                execHangarCheckbox(
-                  CheckboxListTile(
-                    key: Key(opening ? 'exec-on-open' : 'exec-on-close'),
-                    controlAffinity: ListTileControlAffinity.leading,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(t(opening ? 'onOpen' : 'onClose')),
-                    value: opening ? draft.onOpen : draft.onClose,
-                    onChanged: busy
-                        ? null
-                        : (v) => opening
-                              ? onToggle(onOpen: v)
-                              : onToggle(onClose: v),
-                  ),
+                StarBridgeCheckboxTile(
+                  controlKey: Key(opening ? 'exec-on-open' : 'exec-on-close'),
+                  dense: false,
+                  label: t(opening ? 'onOpen' : 'onClose'),
+                  value: opening ? draft.onOpen : draft.onClose,
+                  onChanged: busy
+                      ? null
+                      : (v) => opening
+                            ? onToggle(onOpen: v)
+                            : onToggle(onClose: v),
                 ),
               ],
             );
@@ -170,16 +164,13 @@ final class ExecHangarReminderEditor extends StatelessWidget {
           },
         ),
         const SizedBox(height: 12),
-        execHangarCheckbox(
-          CheckboxListTile(
-            key: const Key('exec-leave-rule'),
-            controlAffinity: ListTileControlAffinity.leading,
-            contentPadding: EdgeInsets.zero,
-            title: Text(t('leaveRule')),
-            subtitle: Text(t('leaveRuleHint')),
-            value: draft.leaveWarning,
-            onChanged: busy ? null : (v) => onToggle(leaveWarning: v),
-          ),
+        StarBridgeCheckboxTile(
+          controlKey: const Key('exec-leave-rule'),
+          dense: false,
+          label: t('leaveRule'),
+          subtitle: t('leaveRuleHint'),
+          value: draft.leaveWarning,
+          onChanged: busy ? null : (v) => onToggle(leaveWarning: v),
         ),
         Text(
           t(draft.autoDuringGame ? 'autoGameSave' : 'saveOnly'),
@@ -191,7 +182,6 @@ final class ExecHangarReminderEditor extends StatelessWidget {
         ),
         if (deliveryState == 'windowsDisabled') Text(t('windowsDisabled')),
         if (deliveryState == 'failed') Text(t('deliveryFailed')),
-        if (conflict) Text(t('changedElsewhere')),
       ],
     ),
   );
@@ -201,19 +191,16 @@ final class ExecHangarReminderEditor extends StatelessWidget {
     String label,
     TextEditingController controller,
     bool enabled,
-    ValueChanged<bool?> change,
+    ValueChanged<bool> change,
   ) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Expanded(
-        child: execHangarCheckbox(
-          CheckboxListTile(
-            controlAffinity: ListTileControlAffinity.leading,
-            contentPadding: EdgeInsets.zero,
-            title: Text(label),
-            value: enabled,
-            onChanged: busy ? null : change,
-          ),
+        child: StarBridgeCheckboxTile(
+          dense: false,
+          label: label,
+          value: enabled,
+          onChanged: busy ? null : change,
         ),
       ),
       SizedBox(width: context.tokens.space.sm),

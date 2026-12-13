@@ -17,7 +17,7 @@ void main() {
     for (final input in ['pointer', 'keyboard', 'reader', 'ime']) {
       for (final result in ['accepted', 'refused', 'error']) {
         testWidgets(
-          '$suite $input $result actual detached friend search retains transport owner',
+          '$suite $input $result detached add searches in window with local filter isolation',
           (t) async {
             const channel = MethodChannel('starbridge/friends-surface');
             final calls = <MethodCall>[];
@@ -43,13 +43,45 @@ void main() {
               size(t, const Size(600, 900));
               await t.pumpWidget(const FriendsWindowApp());
               await t.pumpAndSettle();
-              final field = find.byKey(
-                const ValueKey('friends-account-search'),
-              );
-              await t.enterText(field, 'Alpha');
+              final beforeFilter = calls.length;
+              // D573: local filtering never becomes a remote account search.
+              await t.tap(find.byKey(const ValueKey('friends-filter-toggle')));
+              await t.pumpAndSettle();
+              final field = find.byKey(const ValueKey('friends-filter'));
+              await t.enterText(field, '北');
               await t.pump();
               final controller = t.widget<TextField>(field).controller!;
+              expect(calls, hasLength(beforeFilter));
+              expect(
+                find.byKey(const ValueKey('friend-row-f1')),
+                findsOneWidget,
+              );
+              expect(find.byKey(const ValueKey('friend-row-f2')), findsNothing);
               expect(calls.where((c) => c.method == 'action'), isEmpty);
+              if (input == 'ime') {
+                await t.testTextInput.receiveAction(TextInputAction.done);
+                await t.pump();
+                expect(calls.where((c) => c.method == 'action'), isEmpty);
+              }
+              await fire(
+                t,
+                input == 'ime' ? 'keyboard' : input,
+                find.byKey(const ValueKey('friends-add-toggle')),
+              );
+              await t.pumpAndSettle();
+              // Adding folds the local filter and restores the full roster;
+              // opening the editor itself never sends a host command.
+              expect(field, findsNothing);
+              expect(controller.text, isEmpty);
+              expect(
+                find.byKey(const ValueKey('friend-row-f2')),
+                findsOneWidget,
+              );
+              expect(calls.where((c) => c.method == 'action'), isEmpty);
+              final account = find.byKey(
+                const ValueKey('friends-account-search'),
+              );
+              await t.enterText(account, '  新朋友  ');
               if (input == 'ime') {
                 await t.testTextInput.receiveAction(TextInputAction.search);
               } else {
@@ -68,9 +100,11 @@ void main() {
                 'scope': 'friends1',
                 'action': 'search',
                 'key': '',
-                'value': 'Alpha',
+                'value': '新朋友',
                 'motionSource': input == 'pointer' ? 'pointer' : 'keyboard',
               });
+              // The host receives the actual search origin, including IME
+              // submission and the accessibility action's keyboard fallback.
               await t.tapAt(
                 t.getCenter(find.byKey(const ValueKey('friends-search'))),
               );
@@ -88,8 +122,25 @@ void main() {
                 find.text('操作未确认，请刷新列表核对后再试。'),
                 result == 'accepted' ? findsNothing : findsOneWidget,
               );
+              expect(t.widget<TextField>(account).controller!.text, '  新朋友  ');
+              final beforeCollapse = calls.length;
+              await t.tap(find.byKey(const ValueKey('friends-filter-toggle')));
+              await t.pumpAndSettle();
+              expect(account, findsNothing);
               expect(t.widget<TextField>(field).controller, same(controller));
-              expect(controller.text, 'Alpha');
+              expect(controller.text, isEmpty);
+              await t.enterText(field, '北');
+              await t.pump();
+              expect(find.byKey(const ValueKey('friend-row-f2')), findsNothing);
+              await t.tap(find.byKey(const ValueKey('friends-filter-toggle')));
+              await t.pumpAndSettle();
+              expect(field, findsNothing);
+              expect(controller.text, isEmpty);
+              expect(calls, hasLength(beforeCollapse));
+              expect(
+                find.byKey(const ValueKey('friend-row-f2')),
+                findsOneWidget,
+              );
               expect(calls.where((c) => c.method == 'action'), hasLength(1));
               expect(t.takeException(), isNull);
             } finally {
@@ -108,7 +159,7 @@ void main() {
     }
     for (final boundary in ['scope', 'disposed']) {
       testWidgets(
-        '$suite actual detached query $boundary retires editor or late UI',
+        '$suite actual detached filter/search $boundary retires editor or late UI',
         (t) async {
           const channel = MethodChannel('starbridge/friends-surface');
           final calls = <MethodCall>[];
@@ -134,13 +185,37 @@ void main() {
             size(t, const Size(600, 900));
             await t.pumpWidget(const FriendsWindowApp());
             await t.pumpAndSettle();
-            final field = find.byKey(const ValueKey('friends-account-search'));
-            await t.enterText(field, 'PrivateDraft');
+            await t.tap(find.byKey(const ValueKey('friends-filter-toggle')));
+            await t.pumpAndSettle();
+            final field = find.byKey(const ValueKey('friends-filter'));
+            await t.enterText(field, '北');
+            await t.pump();
             final oldController = t.widget<TextField>(field).controller;
+            expect(calls.where((c) => c.method == 'action'), isEmpty);
+            await t.tap(find.byKey(const ValueKey('friends-add-toggle')));
+            await t.pumpAndSettle();
+            final account = find.byKey(
+              const ValueKey('friends-account-search'),
+            );
+            await t.enterText(account, '新朋友');
+            await t.tap(find.byKey(const ValueKey('friends-search')));
+            await t.pump();
+            final action = calls.singleWhere((c) => c.method == 'action');
+            expect((action.arguments as Map)['action'], 'search');
+            expect((action.arguments as Map)['value'], '新朋友');
+            expect((action.arguments as Map)['scope'], 'friends1');
             if (boundary == 'scope') {
               await native(t.binding, channel.name, 'snapshot', payload(2, 2));
               await t.pump();
               await t.pump();
+              expect(field, findsNothing);
+              expect(account, findsNothing);
+              pending.completeError(
+                PlatformException(code: 'synthetic-late-rejection'),
+              );
+              await t.pumpAndSettle();
+              await t.tap(find.byKey(const ValueKey('friends-filter-toggle')));
+              await t.pumpAndSettle();
               expect(
                 t.widget<TextField>(field).controller,
                 isNot(same(oldController)),
@@ -150,11 +225,11 @@ void main() {
               await t.pump();
               await t.pump();
               expect(t.widget<TextField>(field).controller!.text, isEmpty);
-              expect(calls.where((c) => c.method == 'action'), isEmpty);
+              expect(
+                find.byKey(const ValueKey('friend-row-f2')),
+                findsOneWidget,
+              );
             } else {
-              await t.testTextInput.receiveAction(TextInputAction.search);
-              await t.pump();
-              expect(calls.where((c) => c.method == 'action'), hasLength(1));
               await t.pumpWidget(const SizedBox());
               pending.completeError(
                 PlatformException(code: 'synthetic-late-rejection'),
@@ -162,7 +237,11 @@ void main() {
               await t.pump();
               await t.pump();
               expect(find.byType(FriendsWindowApp), findsNothing);
+              expect(field, findsNothing);
+              expect(account, findsNothing);
             }
+            expect(find.text('操作未确认，请刷新列表核对后再试。'), findsNothing);
+            expect(calls.where((c) => c.method == 'action'), hasLength(1));
             expect(t.takeException(), isNull);
           } finally {
             if (!pending.isCompleted) pending.complete(false);

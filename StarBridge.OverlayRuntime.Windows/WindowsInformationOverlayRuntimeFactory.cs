@@ -1,6 +1,8 @@
 namespace StarBridge.OverlayRuntime.Windows;
 
 using StarBridge.HostRuntime.Overlay;
+using StarBridge.HostRuntime;
+using StarBridge.HostRuntime.Notifications;
 using StarBridge.HostRuntime.Presence;
 
 /// <summary>
@@ -16,8 +18,8 @@ public static class WindowsInformationOverlayRuntimeFactory
         try { return StarBridge.HostRuntime.Presence.SharedGameProcesses.Startup(); }
         catch { return new("unknown"); }
     }
-    public static StarBridge.HostRuntime.Notifications.IDesktopNotificationSink CreateDesktopNotifications(int parentProcessId) =>
-        new StarBridge.Desktop.NativeDesktopNotificationRuntime(parentProcessId);
+    public static StarBridge.HostRuntime.Notifications.IDesktopNotificationSink CreateDesktopNotifications(int parentProcessId, GlobalQuietRuntime? quiet = null) =>
+        new StarBridge.Desktop.NativeDesktopNotificationRuntime(parentProcessId, quiet);
 
     public static bool SystemAllowsNotifications() => StarBridge.Desktop.DesktopNotificationEnvironment.SuppressionReason().Length == 0;
     public static string SystemNotificationSuppressionReason()
@@ -43,7 +45,8 @@ public static class WindowsInformationOverlayRuntimeFactory
         Func<InformationOverlayRuntimeWorkspace, InformationOverlayModuleReadResult>? moduleProvider = null,
         string? installedAppearanceDataRoot = null,
         IInstalledAppearanceProgress? installedAppearanceProgress = null,
-        IInformationOverlayLocalSource? localSource = null) =>
+        IInformationOverlayLocalSource? localSource = null, GlobalQuietRuntime? quiet = null,
+        NativeAccountRuntimeBinding? accountBinding = null) =>
         new StarBridge.Desktop.NativeInformationOverlayRuntime(
             sessionProvider,
             entitlementProvider,
@@ -57,5 +60,11 @@ public static class WindowsInformationOverlayRuntimeFactory
             moduleProvider,
             installedAppearanceDataRoot,
             installedAppearanceProgress,
-            localSource);
+            localSource,
+            quiet,
+            accountBinding: accountBinding)
+        {
+            // 夜幕之声's music: the system media session and this computer's sound, read only while that look is shown
+            VisorMusicSourceFactory = () => new StarBridge.OverlayRuntime.Windows.Music.OverlayVisorMusicSource(),
+        };
 }

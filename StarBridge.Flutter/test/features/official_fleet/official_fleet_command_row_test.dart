@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_tooltip.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -195,10 +196,20 @@ void main() {
         _member('Nova', OfficialFleetMemberPresence.online),
       ], online: 1),
     );
-    expect(find.byTooltip('Nova'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is StarBridgeTooltip && w.message == 'Nova',
+      ),
+      findsOneWidget,
+    );
     final held = await height(_held());
     expect(held, shown, reason: 'The page below must not move.');
-    expect(find.byTooltip('Nova'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is StarBridgeTooltip && w.message == 'Nova',
+      ),
+      findsNothing,
+    );
     expect(find.text('暂时无法显示'), findsOneWidget);
     expect(OfficialFleetCommandRow.available(_held()), isFalse);
     expect(OfficialFleetCommandRow.holdsPlace(_held()), isTrue);
@@ -225,7 +236,7 @@ void main() {
     await tester.pump();
     expect(find.text('此刻在线'), findsOneWidget);
     // Invisible and sharing-paused members count as offline, never as online.
-    expect(find.byType(Tooltip), findsNWidgets(4));
+    expect(find.byType(StarBridgeTooltip), findsNWidgets(4));
     // Complete pages derive counts from visible rows, even with stale metrics.
     expect(find.text('+8'), findsNothing);
     expect(find.text('多米诺 和 Kestrel 在 斯坦顿 · 新巴贝奇'), findsOneWidget);

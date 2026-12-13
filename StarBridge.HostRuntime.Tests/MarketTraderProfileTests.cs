@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading.Channels;
 using StarBridge.Core.Profiles;
 using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Account;
@@ -75,6 +76,125 @@ internal static class MarketTraderProfileTests
         Console.WriteLine("PASS " + label);
     }
     private static void Check(bool value) { if (!value) throw new InvalidOperationException("Market trader assertion failed."); }
+
+    internal static Task HallBlockedCounterpartyReference()
+    {
+        var trade = BridgePayload.From(new
+        {
+            @event = "created", transactionNumber = "T-21", actorRole = "seller", transactionStatus = 1, deliveryStatus = 0,
+            snapshot = new { creatorType = 1, tradinger = new { userId = Peer, userName = "Requester" } }
+        });
+        var blocked = BridgePayload.From(ScmHallProjection.Trade(trade, id => id == Peer,
+            _ => throw new InvalidOperationException("A blocked counterparty must not be issued a reference.")));
+        Check(!blocked.GetProperty("row").TryGetProperty("counterpartyRef", out _));
+
+        var allowed = BridgePayload.From(ScmHallProjection.Trade(trade, _ => false, id => id == Peer ? Subject : null));
+        Check(allowed.GetProperty("row").GetProperty("counterpartyRef").GetString() == Subject);
+        return Task.CompletedTask;
+    }
+
+    internal static async Task HallTradeReferences()
+    {
+        const long blockedReviewer = 123456789987;
+        var root = Directory.CreateTempSubdirectory("starbridge-hall-profile-fixture-");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var socket = new ScmHallRealtimeTests.FakeTransport();
+        try
+        {
+            using var f = new Fixture(cacheRoot: root.FullName, hallTransport: () => socket);
+            var patches = Channel.CreateUnbounded<JsonElement>();
+            f.Host.HallRealtimeChanged += (_, patch) =>
+            {
+                var projected = BridgePayload.From(patch);
+                if (projected.GetProperty("kind").GetString() == "trade")
+                    patches.Writer.TryWrite(projected.GetProperty("row"));
+            };
+            await f.Host.GetCurrentAsync(deadline.Token);
+            await socket.Sent.Reader.ReadAsync(deadline.Token);
+            var session = (ScmOAuthSession)Field(f.Host, "_session").GetValue(f.Host)!;
+            f.OAuth.BlockReference(OAuthPkceClient.ChatOwner(session), blockedReviewer);
+
+            async Task<JsonElement> Push(string kind, string role, object snapshot)
+            {
+                var frame = new
+                {
+                    type = "transaction-event",
+                    content = new { @event = kind, actorRole = role, snapshot, transactionNumber = "T-21",
+                        transactionStatus = 1, deliveryStatus = 0 }
+                };
+                await socket.Inbound.Writer.WriteAsync(JsonSerializer.Serialize(frame), deadline.Token);
+                var row = await patches.Reader.ReadAsync(deadline.Token);
+                var json = row.GetRawText();
+                Check(!json.Contains(Peer.ToString()) && !json.Contains(blockedReviewer.ToString()) &&
+                    !json.Contains("userId", StringComparison.OrdinalIgnoreCase));
+                return row;
+            }
+
+            var requester = await Push("created", "seller", new { creatorType = 1,
+                tradinger = new { userId = Peer, userName = "Requester" }, orderOwner = new { userId = Viewer } });
+            var owner = await Push("created", "buyer", new { creatorType = 1,
+                tradinger = new { userId = Viewer }, orderOwner = new { userId = Peer, userName = "Owner" } });
+            Check(requester.GetProperty("counterpartyName").GetString() == "Requester" &&
+                owner.GetProperty("counterpartyName").GetString() == "Owner");
+            await CheckMarketReference(f, requester, "counterpartyRef");
+            await CheckMarketReference(f, owner, "counterpartyRef");
+            var missing = await Push("created", "seller", new { creatorType = 1, tradinger = new { userName = "Requester" } });
+            Check(!missing.TryGetProperty("counterpartyRef", out _));
+
+            var reviews = await Push("commented", "buyer", new { commentsPair = new
+            {
+                buyerComment = new { reviewerName = "Buyer", reviewerUserId = Peer },
+                sellerComment = new { reviewerName = "Blocked", reviewerUserId = blockedReviewer }
+            } });
+            await CheckMarketReference(f, reviews, "buyerReviewerRef");
+            Check(reviews.GetProperty("sellerReviewerName").GetString() == "Blocked" &&
+                !reviews.TryGetProperty("sellerReviewerRef", out _));
+            var otherReviews = await Push("commented", "buyer", new { commentsPair = new
+            {
+                buyerComment = new { reviewerName = "Missing ID" },
+                sellerComment = new { reviewerName = "Seller", reviewerUserId = Peer }
+            } });
+            await CheckMarketReference(f, otherReviews, "sellerReviewerRef");
+            Check(!otherReviews.TryGetProperty("buyerReviewerRef", out _));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    internal static async Task ChatConversationReferences()
+    {
+        using var f = new Fixture();
+        f.Http.ChatRows =
+        [
+            new { id = 1, otherUserId = Peer, otherUserNickname = "Peer" },
+            new { id = 2, otherUserId = Peer + 1, isBlockedByOther = true },
+            new { id = 3, otherUserId = Peer + 2, hasBlockedOther = true },
+        ];
+        var response = await f.Chat();
+        Check(response.Status == "ok");
+        var rows = response.Payload.GetProperty("data").GetProperty("rows");
+        Check(rows.GetArrayLength() == 3 && rows[0].GetProperty("name").GetString() == "Peer");
+        await CheckMarketReference(f, rows[0], "traderRef");
+        Check(rows[0].GetProperty("traderRef").GetString() != rows[0].GetProperty("ref").GetString());
+        Check(rows[1].GetProperty("blockedMe").GetBoolean() && !rows[1].TryGetProperty("traderRef", out _));
+        Check(rows[2].GetProperty("blockedByMe").GetBoolean() && !rows[2].TryGetProperty("traderRef", out _));
+        var json = rows.GetRawText();
+        Check(!json.Contains(Peer.ToString()) && !json.Contains((Peer + 1).ToString()) &&
+            !json.Contains((Peer + 2).ToString()) && !json.Contains("otherUserId"));
+
+        var missing = BridgePayload.From(MarketplaceChat.Conversation(BridgePayload.From(new { otherUserNickname = "Peer" }),
+            "chat-peer", locallyBlocked: false, () => throw new InvalidOperationException("Unexpected block reference"),
+            _ => throw new InvalidOperationException("Unexpected profile reference for missing member")));
+        Check(!missing.TryGetProperty("traderRef", out _));
+    }
+
+    private static async Task CheckMarketReference(Fixture f, JsonElement row, string field)
+    {
+        var reference = row.GetProperty(field).GetString();
+        Check(reference is { Length: 32 } && Guid.TryParseExact(reference, "N", out _) && !reference.Contains(Peer.ToString()));
+        var profile = await f.Profile(reference!);
+        Check(profile.Status == "ok" && !profile.Payload.GetProperty("editable").GetBoolean());
+    }
+
     private static object Target(string reference, string? context = null) =>
         new { schemaVersion = 1, source = "market", reference, contextRef = context };
     private static JsonElement Quote(object? creator = null, string order = "ORDER", long owner = Viewer) =>
@@ -622,14 +742,19 @@ internal static class MarketTraderProfileTests
         internal readonly OAuthPkceClient OAuth;
         internal readonly AccountBridgeDispatcher Dispatcher;
         private readonly AccountBridgeRuntime _runtime;
-        internal Fixture(bool noTradeScope = false)
+        internal Fixture(bool noTradeScope = false, string? cacheRoot = null, Func<IScmChatTransport>? hallTransport = null)
         {
             var uri = new Uri("https://fixture.invalid/");
             var oauth = OAuth = new OAuthPkceClient(new ScmHttpClient(Http), new NoVault(),
                 new ScmOAuthOptions("fixture", uri, uri, uri, "fixture", "fixture", "profile.read trade.read", "/callback"));
-            Host = new(oauth, new ScmProfileCacheStore(HostDataRoot.CurrentRoot), "fixture", () => null,
+            if (hallTransport is not null)
+            {
+                OAuth.HallRealtimeTransport = hallTransport;
+                Http.HallEnabled = true;
+            }
+            Host = new(oauth, new ScmProfileCacheStore(cacheRoot ?? HostDataRoot.CurrentRoot), "fixture", () => null,
                 initialSession: new("fixture", "opaque-viewer-subject", "Synthetic", "synthetic",
-                    DateTimeOffset.UtcNow.AddHours(1), noTradeScope ? ["profile.read"] : ["profile.read", "trade.read"]),
+                    DateTimeOffset.UtcNow.AddHours(1), noTradeScope ? ["profile.read"] : ["profile.read", "trade.read", "social.chat.read", "social.chat.write"]),
                 initialGeneration: 1, publicOrganizationLogos: new PublicOrganizationLogoReader((sid, _) =>
                     Task.FromResult(JsonDocument.Parse(JsonSerializer.Serialize(new { id = 7, sid, image = FakeHttp.Logo })))))
                 { MarketTraderClock = () => Now };
@@ -640,6 +765,9 @@ internal static class MarketTraderProfileTests
         internal async Task<BridgeEnvelope> Quotes(string operation) => (await _runtime.DispatchAsync(BridgeEnvelope.Request(
             "marketplace.read", Guid.NewGuid().ToString("N"), Host.Generation,
             new { schemaVersion = 1, operation, id = 17 }, Host.CurrentContext))).Response;
+        internal async Task<BridgeEnvelope> Chat() => (await _runtime.DispatchAsync(BridgeEnvelope.Request(
+            "marketplace.chat", Guid.NewGuid().ToString("N"), Host.Generation,
+            new { schemaVersion = 1, operation = "conversations" }, Host.CurrentContext))).Response;
         internal Task<Func<JsonElement, string?>?> Projector(CancellationToken token = default) =>
             Host.PrepareMarketTraderReferencesAsync(Host.CurrentContext!, Host.Generation, token);
         internal void ChangeOwner(bool account)
@@ -683,6 +811,8 @@ internal static class MarketTraderProfileTests
         internal int TradeCode, TradeCodeOnPage;
         internal Action? OnTradeCode;
         internal Func<int, object[]> TradeRows = _ => [];
+        internal object[]? ChatRows;
+        internal bool HallEnabled;
         internal int ViewerReads, ProfileReads, Writes;
         internal long ViewerId = Viewer;
         internal Action? BeforeUnauthorized;
@@ -703,7 +833,14 @@ internal static class MarketTraderProfileTests
                     body.RootElement.GetProperty("scmUserId").GetInt64() == Peer);
                 ProfileRequests.Add(request);
             }
+            else if (HallEnabled && path == "/app-api/member/websocket/ticket")
+            {
+                Check(request.Method == HttpMethod.Post);
+                return Json(HttpStatusCode.OK, new { code = 0, data = "fixture-ticket" });
+            }
             else if (request.Method != HttpMethod.Get) { Writes++; throw new InvalidOperationException("Unexpected write"); }
+            if (path == "/app-api/member/chat/conversations/list" && ChatRows is { } rows)
+                return Json(HttpStatusCode.OK, new { code = 0, data = rows });
             if (path == "/app-api/member/user/get")
             {
                 Interlocked.Increment(ref ViewerReads);

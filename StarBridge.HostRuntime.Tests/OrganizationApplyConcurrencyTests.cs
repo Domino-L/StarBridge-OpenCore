@@ -11,8 +11,8 @@ internal static class OrganizationApplyConcurrencyTests
 
     private static async Task ConcurrentChange(bool pause)
     {
-        // Cover both existing consent and the unasked official-only behavior.
-        foreach (var consented in new[] { false, true })
+        // CONSENT-STATE #1: automatic defaults need existing consent to reach admission.
+        const bool consented = true;
         {
             using var fixture = new Fixture(consented);
             using var admission = await fixture.Store.PositiveAdmission.EnterAsync(default);
@@ -44,7 +44,8 @@ internal static class OrganizationApplyConcurrencyTests
 
     internal static async Task NoConcurrentChange()
     {
-        foreach (var consented in new[] { false, true })
+        // CONSENT-STATE #1: the control exercises publication with existing consent.
+        const bool consented = true;
         {
             using var fixture = new Fixture(consented);
             using var admission = await fixture.Store.PositiveAdmission.EnterAsync(default);
@@ -52,8 +53,7 @@ internal static class OrganizationApplyConcurrencyTests
             Check(!applying.IsCompleted, "Control must also wait at admission.");
             admission.Dispose();
             await applying.WaitAsync(TimeSpan.FromSeconds(5));
-            // Explicit automatic four-field defaults may grant unasked consent.
-            // Concurrent metadata must still prevent that grant.
+            // Existing consent survives an unchanged admission and permits publication.
             Check(fixture.Store.HasPublicationConsent(Owner) && !fixture.Store.IsPublicationPaused(Owner) &&
                 fixture.Store.Read(Owner).Revision == fixture.Revision && fixture.Sends == 1,
                 "Without a concurrent change, organization apply retains its existing behavior.");
@@ -79,7 +79,7 @@ internal static class OrganizationApplyConcurrencyTests
             Store = new(Root);
             var target = new OfficialFleetRealtimeTarget("synthetic", 7, "TEST", "scm-observed-membership-row-v1:1");
             var settings = new LocalPrivacySettings(true, new(PlayerSharedStateFields.None, false, false, []),
-                new(PlayerSharedStateFields.None, false),
+                RoomPrivacySettings.FirstUseDefaults, // JOIN-SHARING FIX6
                 OfficialFleet: new(target, CommunityRealtimeScope.SupportedFields, "initial", Guid.NewGuid().ToString("N")));
             Revision = Store.Save(Owner, 0, Guid.NewGuid().ToString("N"), settings, () => true).Revision;
             if (consented) Store.SetPublicationConsent(Owner, Revision, true, () => true);

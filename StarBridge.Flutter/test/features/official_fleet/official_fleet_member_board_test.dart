@@ -1,7 +1,10 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_menu_anchor.dart';
 import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/features/common/organization_member_board.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
@@ -272,20 +275,28 @@ void main() {
   }
 
   testWidgets(
-    'four identities across three raw states keep identity separate from presence',
+    'identity and blocked profile actions stay separate from presence',
     (tester) async {
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      for (final identity in ['visible', 'private', 'unlinked', 'restricted']) {
+      for (final identity in [
+        'visible',
+        'blocked',
+        'blocked and moderated',
+        'unlinked',
+        'restricted',
+      ]) {
         for (final raw in [
           OfficialFleetMemberPresence.inGame,
           OfficialFleetMemberPresence.offline,
           OfficialFleetMemberPresence.unknown,
         ]) {
-          final linked = identity == 'visible';
-          final restricted = identity == 'private' || identity == 'restricted';
+          final linked = identity == 'visible' || identity == 'blocked';
+          final blocked = identity.startsWith('blocked');
+          final restricted =
+              identity == 'restricted' || identity == 'blocked and moderated';
           final reference = 'a' * 64;
           final row = OfficialFleetMember(
             memberRef: reference,
@@ -303,18 +314,25 @@ void main() {
                 : restricted
                 ? OfficialFleetMemberIdentityState.restricted
                 : OfficialFleetMemberIdentityState.scm,
-            profileTargetRef: linked ? reference : null,
+            profileTargetRef: linked && !blocked ? reference : null,
+            profileEntryAllowed: !blocked,
           );
           await tester.pumpWidget(
             app(
               Center(
                 child: SizedBox(
                   width: 1250,
-                  child: OfficialFleetMemberRow(
-                    member: row,
-                    wide: true,
-                    sourceRef: 'officialFleet:7',
-                    onOpen: () => fail('Only the identity may open a menu'),
+                  child: Builder(
+                    builder: (context) => OrganizationMemberRow(
+                      entry: officialFleetMemberEntry(
+                        context,
+                        row,
+                        sourceRef: 'officialFleet:7',
+                        contextMenu: const [],
+                      ),
+                      columns: const OrganizationMemberColumns.all(),
+                      roleLabel: 'Rank',
+                    ),
                   ),
                 ),
               ),
@@ -339,16 +357,62 @@ void main() {
           );
           expect(
             find.byType(UserAvatarMenu),
-            linked ? findsOneWidget : findsNothing,
+            linked || blocked ? findsOneWidget : findsNothing,
           );
-          expect(
-            find.text('资料受限的成员'),
-            restricted ? findsOneWidget : findsNothing,
-          );
+          // 调度 11-30: profile visibility gates page modules only, not identity
+          expect(find.text('资料受限的成员'), findsNothing);
+          expect(find.text('Name $identity'), findsOneWidget);
           expect(
             find.text('Game $identity'),
             restricted ? findsNothing : findsOneWidget,
           );
+          if (blocked) {
+            final profile = shared.entry.contextEntries.singleWhere(
+              (entry) => entry.id == 'profile-$reference',
+            );
+            expect(profile.onActivate, isNull);
+            expect(profile.disabledReason, '无法打开对方的个人页');
+            if (raw == OfficialFleetMemberPresence.unknown) {
+              final menu = find.byType(UserAvatarMenu);
+              final avatarAnchor = tester.widget<StarBridgeMenuAnchor>(
+                find.descendant(
+                  of: menu,
+                  matching: find.byType(StarBridgeMenuAnchor),
+                ),
+              );
+              final avatarProfile = avatarAnchor.entries.singleWhere(
+                (entry) => entry.id == 'avatar-view-profile',
+              );
+              expect(avatarProfile.onActivate, isNull);
+              expect(avatarProfile.disabledReason, profile.disabledReason);
+
+              final name = find.text('Name $identity');
+              final avatar = find.descendant(
+                of: menu,
+                matching: find.text('N'),
+              );
+              for (final trigger in [avatar, name]) {
+                await tester.tap(trigger);
+                await tester.pumpAndSettle();
+                expect(find.text('查看资料'), findsOneWidget);
+                expect(find.text(profile.disabledReason!), findsOneWidget);
+                await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+                await tester.pumpAndSettle();
+              }
+
+              final gesture = await tester.startGesture(
+                tester.getCenter(name),
+                kind: PointerDeviceKind.mouse,
+                buttons: kSecondaryMouseButton,
+              );
+              await gesture.up();
+              await tester.pumpAndSettle();
+              expect(find.text('查看资料'), findsOneWidget);
+              expect(find.text(profile.disabledReason!), findsOneWidget);
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              await tester.pumpAndSettle();
+            }
+          }
           expect(shared.entry.roleColor, isNull);
           expect(shared.entry.actions, isNull);
           expect(find.text('隐身'), findsNothing);

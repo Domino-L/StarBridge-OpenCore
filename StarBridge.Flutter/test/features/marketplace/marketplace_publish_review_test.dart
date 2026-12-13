@@ -133,6 +133,47 @@ void main() {
     c.dispose();
   });
 
+  // User 11-22: the review values form one left-aligned column, whatever
+  // the label length (类型 vs 单价 × 数量 vs 交易时段).
+  for (final side in ['sell', 'barter']) {
+    testWidgets('confirmation values share one left edge ($side)', (
+      tester,
+    ) async {
+      final c = MarketplaceListingsController(ListingsFixture());
+      final draft = ListingDraft(
+        item: {'id': 1, 'name': 'Fixture'},
+        side: side,
+        price: '100,000',
+        wanted: 'Wanted fixture',
+      );
+      await tester.pumpWidget(
+        preview(
+          ListingPublishDialog(c, draft, initialStep: 3),
+          AppearanceMode.dark,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final values = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<(String, int)> &&
+            (w.key! as ValueKey<(String, int)>).value.$1 ==
+                'listing-confirm-value',
+      );
+      expect(values.evaluate().length, greaterThanOrEqualTo(6));
+      final lefts = {
+        for (final e in values.evaluate())
+          tester.getTopLeft(find.byWidget(e.widget)).dx,
+      };
+      expect(lefts, hasLength(1), reason: 'every value starts at the same x');
+      for (final e in values.evaluate()) {
+        expect((e.widget as Text).textAlign, TextAlign.left);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      c.dispose();
+    });
+  }
+
   for (final multiple in [true, false]) {
     testWidgets('LS11 bundle publish hint only when a line is above 1 ($multiple)', (
       tester,

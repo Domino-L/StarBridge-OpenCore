@@ -9,7 +9,12 @@ namespace StarBridge.Desktop;
 public sealed partial class NativeInformationOverlayRuntime
 {
     private readonly Func<InformationOverlayRuntimeWorkspace, InformationOverlayModuleReadResult>? _moduleProvider;
+
+    private InformationOverlayModuleReadResult? ReadAccountModules(InformationOverlayRuntimeWorkspace workspace) =>
+        ReadFrameAccount<InformationOverlayModuleReadResult?>(owner => owner.ReadOverlayModules(workspace),
+            () => _moduleProvider?.Invoke(workspace), null);
     private OverlayModulePresentation? _lastRenderedModules;
+    private readonly OverlayChatSourceAssignments _chatSourceAssignments = new();
     private string? _moduleFailure;
     private bool ModuleFailureRetryable => _moduleFailure is not null and not ("overlay.sources_limit_exceeded" or "overlay.workspace_invalid_preset");
     private DispatcherTimer? _moduleExpiryTimer;
@@ -45,16 +50,20 @@ public sealed partial class NativeInformationOverlayRuntime
         GameLogSessionSnapshot session, PlayerPresenceKind? presence)
     {
         _moduleFailure = null;
-        if (!workspace.UsesModuleSources) return null;
+        if (!workspace.UsesModuleSources)
+        {
+            _chatSourceAssignments.Clear();
+            return null;
+        }
         try
         {
             var local = ReadLocalSource();
             var result = workspace.HasInvalidConfiguration
                 ? new InformationOverlayModuleReadResult(null, "overlay.workspace_invalid_preset")
-                : local is not null ? local.ReadModules(workspace) : _moduleProvider?.Invoke(workspace);
+                : local is not null ? local.ReadModules(workspace) : ReadAccountModules(workspace);
             var now = DateTimeOffset.UtcNow;
             if (result is { Frame: { } frame, FailureCode: null })
-                return ExplainModules(ApplyModuleSync(ProjectModules(frame, workspace.Language, now, session, presence, local?.Read()),
+                return ExplainModules(ApplyModuleSync(ProjectModules(frame, workspace.Language, now, session, presence, local?.Read(), _chatSourceAssignments),
                     workspace.Language, now), workspace);
             _moduleFailure = result?.FailureCode ?? "overlay.source_unavailable";
         }
@@ -63,6 +72,7 @@ public sealed partial class NativeInformationOverlayRuntime
             // Never render the old single-source data after a v2 read fails.
             _moduleFailure = "overlay.source_unavailable";
         }
+        _chatSourceAssignments.Clear();
         var empty = new OverlayModuleScene(new([], false, OverlaySceneContext.Local(OverlayScenePreference.Auto)),
             BuildCommandState(workspace.Language) with { NoticeTitle = "", NoticeText = "" }, [], null, false, null)
         { EmptyMessage = OverlayModuleSourceCopy.Generic(workspace.Language) };

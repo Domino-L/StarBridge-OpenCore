@@ -89,6 +89,111 @@ internal sealed partial class ScmAccountBridgeHost
         return url;
     }
 
+    private sealed record CommunityRosterCache(string SourceRef, CommunityRosterPages Pages, DateTimeOffset Expires);
+    private readonly SemaphoreSlim _communityRosterRead = new(1, 1);
+    private readonly Dictionary<(BridgeAccountContext Owner, long Generation, string Sid), CommunityRosterCache> _communityRosterCache = [];
+    private DateTimeOffset _communityRosterNextRead;
+
+    // A validated community reference provides the SID. The SCM public profile
+    // verifies that SID independently of the user's bound official-fleet source.
+    private async Task<IReadOnlyDictionary<string, string>?> ReadCommunityRosterHandleCasesAsync(
+        BridgeAccountContext context, long generation, string code, CancellationToken token)
+    {
+        string sid = code.ToUpperInvariant();
+        if (sid.Length is < 2 or > 32 || sid.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
+            return null;
+        if (!await _communityRosterRead.WaitAsync(0, token)) return null;
+        var key = (context, generation, sid);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            RequireFleetReadOwner(context, generation);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var old in _communityRosterCache.Where(entry =>
+                entry.Key.Generation != generation || entry.Value.Expires <= now).ToArray())
+                _communityRosterCache.Remove(old.Key);
+            _communityRosterCache.TryGetValue(key, out var cached);
+            if (cached?.Pages.Complete == true || now < _communityRosterNextRead)
+                return cached?.Pages.Cases;
+            _communityRosterNextRead = now.AddSeconds(2);
+            if (cached is null)
+            {
+                using var profile = await _oauth.ReadPublicOrganizationAsync(
+                    "get?sid=" + Uri.EscapeDataString(sid), budget.Token).ConfigureAwait(false);
+                var sourceRef = OfficialFleetConnectedContract.SourceRef(
+                    OfficialFleetPublicId.Read(profile.RootElement.GetProperty("id")));
+                _ = OfficialFleetReadModel.Profile(profile.RootElement, sourceRef, sid);
+                RequireFleetReadOwner(context, generation);
+                if (_communityRosterCache.Count >= 8)
+                    _communityRosterCache.Remove(_communityRosterCache.MinBy(entry => entry.Value.Expires).Key);
+                _communityRosterCache[key] = cached = new(sourceRef, new(), now.AddMinutes(2));
+            }
+            for (var i = 0; i < 4 && !cached.Pages.Complete; i++)
+            {
+                var request = Roster.Bind(new(cached.SourceRef, "", cached.Pages.Next, 100, cached.Pages.Pin), sid);
+                using var data = await _oauth.ReadPublicOrganizationAsync(PublicRosterUrl(request), budget.Token)
+                    .ConfigureAwait(false);
+                RequireFleetReadOwner(context, generation);
+                if (!cached.Pages.Add(Roster.Decode(data.RootElement, request).Page))
+                {
+                    _communityRosterCache.Remove(key);
+                    return null;
+                }
+            }
+            return cached.Pages.Cases;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception error) when (error is AccountBridgeHostException or HttpRequestException or IOException or
+            JsonException or InvalidOperationException or OperationCanceledException or ArgumentException or TimeoutException or
+            KeyNotFoundException or FormatException or OverflowException)
+        {
+            if (error is OperationCanceledException && generation == Generation &&
+                _communityRosterCache.TryGetValue(key, out var partial)) return partial.Pages.Cases;
+            _communityRosterCache.Remove(key);
+            return null;
+        }
+        finally { _communityRosterRead.Release(); }
+    }
+
+    internal sealed class CommunityRosterPages
+    {
+        private readonly Dictionary<string, string> _cases = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _ambiguous = new(StringComparer.OrdinalIgnoreCase);
+        internal int Next { get; private set; } = 1;
+        internal Roster.Pin? Pin { get; private set; }
+        internal bool Complete { get; private set; }
+        internal IReadOnlyDictionary<string, string> Cases =>
+            new Dictionary<string, string>(_cases, StringComparer.OrdinalIgnoreCase);
+
+        internal bool Add(Roster.Page? page)
+        {
+            if (page is null || page.Snapshot.Freshness != Roster.Freshness.Fresh ||
+                page.Query.PageNumber != Next || (Pin is not null && Pin != page.Snapshot.Pin)) return false;
+            Pin = page.Snapshot.Pin;
+            foreach (var row in page.Members.Where(row => row.Visibility == Roster.Visibility.Visible &&
+                         !string.IsNullOrEmpty(row.Handle)))
+            {
+                var handle = row.Handle!;
+                if (_ambiguous.Contains(handle)) continue;
+                if (_cases.TryGetValue(handle, out var original) && original != handle)
+                {
+                    _cases.Remove(handle);
+                    _ambiguous.Add(handle);
+                }
+                else _cases.TryAdd(handle, handle);
+            }
+            Complete = Next++ >= page.TotalPages;
+            return true;
+        }
+    }
+
+    internal static IReadOnlyDictionary<string, string> CommunityRosterHandleCases(IEnumerable<Roster.Row> rows) =>
+        rows.Where(row => row.Visibility == Roster.Visibility.Visible && !string.IsNullOrEmpty(row.Handle))
+            .GroupBy(row => row.Handle!, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Select(row => row.Handle).Distinct(StringComparer.Ordinal).Count() == 1)
+            .ToDictionary(group => group.Key, group => group.Key, StringComparer.OrdinalIgnoreCase);
+
     private static Roster.Query ParsePublicRosterQuery(JsonElement payload)
     {
         try {

@@ -24,6 +24,7 @@ public sealed class ExecHangarGameOverlay : IDisposable
     private bool _pinned, _disposed;
     private string _position = "topLeft";
     private long _owner, _epoch;
+    internal event Action? PinChanged;
     public ExecHangarGameOverlay(Func<CancellationToken, Task<ExecHangarSnapshot>> read,
         IExecHangarGameOverlaySink sink, Func<long> generation)
     { _read = read; _sink = sink; _generation = generation; }
@@ -43,12 +44,13 @@ public sealed class ExecHangarGameOverlay : IDisposable
             ++_epoch; _owner = _generation(); _pinned = position is not null;
             if (position is not null) _position = position;
             _sink.Clear();
+            PinChanged?.Invoke();
             return new(1, _pinned, _position);
         }
     }
     private void RetireChangedOwner()
     {
-        if (_pinned && _owner != _generation()) { _pinned = false; ++_epoch; _sink.Clear(); }
+        if (_pinned && _owner != _generation()) { _pinned = false; ++_epoch; _sink.Clear(); PinChanged?.Invoke(); }
     }
     public async Task TickAsync(CancellationToken token = default)
     {
@@ -85,7 +87,7 @@ public sealed class ExecHangarGameOverlay : IDisposable
     }
     public void Dispose()
     {
-        lock (_gate) { if (_disposed) return; _disposed = true; _pinned = false; ++_epoch; _sink.Clear(); }
+        lock (_gate) { if (_disposed) return; _disposed = true; _pinned = false; ++_epoch; _sink.Clear(); PinChanged?.Invoke(); }
         _sink.Dispose();
     }
 }
@@ -94,15 +96,43 @@ public sealed class ExecHangarGameOverlayDriver : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _work;
-    public ExecHangarGameOverlayDriver(ExecHangarGameOverlay overlay) => _work = Run(overlay);
-    private async Task Run(ExecHangarGameOverlay overlay)
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private readonly ExecHangarGameOverlay _overlay;
+    public ExecHangarGameOverlayDriver(ExecHangarGameOverlay overlay, TimeProvider? clock = null)
+    {
+        _overlay = overlay;
+        overlay.PinChanged += Wake;
+        _work = Run(overlay, clock ?? TimeProvider.System);
+    }
+    private void Wake() { try { _wake.Release(); } catch (SemaphoreFullException) { } }
+    private async Task Run(ExecHangarGameOverlay overlay, TimeProvider clock)
     {
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            while (await timer.WaitForNextTickAsync(_stop.Token)) await overlay.TickAsync(_stop.Token);
+            while (!_stop.IsCancellationRequested)
+            {
+                if (!overlay.Read().Pinned) { await _wake.WaitAsync(_stop.Token); continue; }
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), clock);
+                while (overlay.Read().Pinned)
+                {
+                    using var waiting = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                    var tick = timer.WaitForNextTickAsync(waiting.Token).AsTask();
+                    var changed = _wake.WaitAsync(waiting.Token);
+                    var completed = await Task.WhenAny(tick, changed);
+                    waiting.Cancel();
+                    try { await Task.WhenAll(tick, changed); }
+                    catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { }
+                    if (completed == tick && tick.IsCompletedSuccessfully && tick.Result)
+                        await overlay.TickAsync(_stop.Token);
+                }
+            }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }
-    public void Dispose() { _stop.Cancel(); _ = _work.ContinueWith(_ => _stop.Dispose(), TaskScheduler.Default); }
+    public void Dispose()
+    {
+        _overlay.PinChanged -= Wake;
+        _stop.Cancel();
+        _ = _work.ContinueWith(_ => _stop.Dispose(), TaskScheduler.Default);
+    }
 }

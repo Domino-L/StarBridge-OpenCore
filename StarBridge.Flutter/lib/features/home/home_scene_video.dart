@@ -1,17 +1,62 @@
-import '../../design_system/styles/home_scene_palette.dart';
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../design_system/styles/home_scene_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'home_scene.dart';
 
+/// A process-cached, fail-closed gate, injectable without creating a player.
+class HomeVideoCapability {
+  HomeVideoCapability(this.query, {this.timeout});
+
+  final Future<Object?> Function() query;
+
+  /// Optional bound for injected queries. The platform query has none: the
+  /// engine always answers a channel call (a missing handler fails at once),
+  /// and a pending timer would outlive every widget test that builds home.
+  final Duration? timeout;
+  Future<bool>? _cached;
+  static final platform = HomeVideoCapability(
+    () =>
+        const MethodChannel('starbridge/window-chrome')
+            .invokeMethod<Object?>('videoPlaybackSupported'),
+  );
+
+  @visibleForTesting
+  static void debugResetPlatformCache() {
+    platform._cached = null;
+  }
+
+  Future<bool> get supported => _cached ??= _read();
+
+  Future<bool> _read() async {
+    try {
+      final pending = Future<Object?>.sync(query);
+      final limit = timeout;
+      final result = limit == null
+          ? await pending
+          : await pending.timeout(limit);
+      return result is bool && result;
+    } on Object {
+      return false;
+    }
+  }
+}
+
 class HomeSceneVideo extends StatefulWidget {
-  const HomeSceneVideo({this.scene = HomeScenes.orisonNight, super.key});
+  const HomeSceneVideo({
+    this.scene = HomeScenes.orisonNight,
+    this.capability,
+    this.controllerFactory,
+    super.key,
+  });
 
   final HomeScene scene;
+  final HomeVideoCapability? capability;
+  final VideoPlayerController Function(String asset)? controllerFactory;
 
   @override
   State<HomeSceneVideo> createState() => _HomeSceneVideoState();
@@ -27,33 +72,59 @@ class _HomeSceneVideoState extends State<HomeSceneVideo>
   bool _failed = false;
   bool _reduceMotion = false;
   bool _foreground = true;
+  bool _onScreen = true;
+  bool? _playing;
+
+  /// Performance rule (调度 12-05): the scene plays and decodes only while
+  /// the home page is on screen and the window is in front. Minimized, hidden
+  /// to the tray, behind the window that took the foreground (the window is
+  /// then inactive), or under another page, it pauses; back on home and in
+  /// front, it carries on from where it stopped.
+  bool get _shouldPlay => !_reduceMotion && _foreground && _onScreen;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    // Started hidden in the tray: wait for the window before playing.
+    _foreground = state == null || state == AppLifecycleState.resumed;
     if (!_posterOnly) unawaited(_initialize());
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduced =
+    _reduceMotion =
         MediaQuery.disableAnimationsOf(context) ||
         context.tokens.motion.surfaceEnter == Duration.zero;
-    if (reduced == _reduceMotion) return;
-    _reduceMotion = reduced;
+    // Another page pushed over home, or home leaving in a page switch.
+    _onScreen =
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    _apply();
+  }
+
+  void _apply() {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    if (reduced || !_foreground) {
-      unawaited(controller.pause());
-    } else {
-      unawaited(controller.play());
-    }
+    final play = _shouldPlay;
+    if (_playing == play) return;
+    _playing = play;
+    unawaited(play ? controller.play() : controller.pause());
   }
 
   Future<void> _initialize() async {
-    final controller = VideoPlayerController.asset(widget.scene.videoAsset);
+    final supported =
+        await (widget.capability ?? HomeVideoCapability.platform).supported;
+    if (!mounted) return;
+    if (!supported) {
+      setState(() => _failed = true);
+      return;
+    }
+    final controller =
+        widget.controllerFactory?.call(widget.scene.videoAsset) ??
+        VideoPlayerController.asset(widget.scene.videoAsset);
     _controller = controller;
     try {
       await controller.initialize();
@@ -62,7 +133,7 @@ class _HomeSceneVideoState extends State<HomeSceneVideo>
       if (!mounted) return;
       await controller.setVolume(0);
       if (!mounted) return;
-      if (!_reduceMotion && _foreground) await controller.play();
+      _apply();
       if (mounted) setState(() {});
     } on Object {
       if (!mounted) return;
@@ -75,11 +146,7 @@ class _HomeSceneVideoState extends State<HomeSceneVideo>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return;
-    unawaited(
-      _foreground && !_reduceMotion ? controller.play() : controller.pause(),
-    );
+    _apply();
   }
 
   @override
@@ -92,29 +159,33 @@ class _HomeSceneVideoState extends State<HomeSceneVideo>
 
   @override
   Widget build(BuildContext context) {
-    if (_posterOnly) return _HomeSceneFallback(scene: widget.scene);
     final controller = _controller;
-    if (_failed || controller == null || !controller.value.isInitialized) {
+    if (_posterOnly ||
+        _failed ||
+        controller == null ||
+        !controller.value.isInitialized) {
       return _HomeSceneFallback(scene: widget.scene);
     }
-    final size = controller.value.size;
     return ColoredBox(
       color: HomeScenePalette.base,
-      child: ClipRect(
-        child: SizedBox.expand(
-          child: FittedBox(
-            fit: BoxFit.cover,
-            clipBehavior: Clip.hardEdge,
-            child: SizedBox(
-              width: size.width,
-              height: size.height,
-              child: VideoPlayer(controller),
-            ),
-          ),
-        ),
+      child: SizedBox.expand(
+        child: _HomeSceneCover(child: VideoPlayer(controller)),
       ),
     );
   }
+}
+
+class _HomeSceneCover extends StatelessWidget {
+  const _HomeSceneCover({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.cover,
+    clipBehavior: Clip.hardEdge,
+    child: SizedBox(width: 2560, height: 1440, child: child),
+  );
 }
 
 class _HomeSceneFallback extends StatelessWidget {
@@ -141,10 +212,12 @@ class _HomeSceneFallback extends StatelessWidget {
           ),
         ),
       ),
-      Image.asset(
-        scene.posterAsset,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      _HomeSceneCover(
+        child: Image.asset(
+          scene.posterAsset,
+          fit: BoxFit.fill,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
       ),
     ],
   );

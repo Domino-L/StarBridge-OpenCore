@@ -10,6 +10,9 @@ import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/game_log/game_log_controller.dart';
+import 'package:starbridge_flutter/features/onboarding/bridge_connection_mode_adapter.dart';
+import 'package:starbridge_flutter/features/onboarding/connection_mode_controller.dart';
+import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
 
 AccountHostSnapshot _signedIn(String name) => AccountHostSnapshot(
   generation: 1,
@@ -22,7 +25,64 @@ AccountHostSnapshot _signedIn(String name) => AccountHostSnapshot(
   timeZoneOptions: const [],
 );
 
+class _ModePort implements ConnectionModePort {
+  @override
+  bool get supported => true;
+  @override
+  Stream<void> get invalidations => const Stream.empty();
+  String state = 'signInRequired';
+  int reads = 0;
+  @override
+  Future<ConnectionModeSnapshot> read() async {
+    reads++;
+    return ConnectionModeWire.parse({
+      'schemaVersion': 1,
+      'revision': 4,
+      'state': state,
+      'activeMode': state == 'online' ? 'online' : 'local',
+      'publicationSuspended': state != 'online',
+      'canEnterOffline': state == 'online',
+    }, 7);
+  }
+
+  @override
+  Future<ConnectionModeSnapshot> enterOffline(int revision) =>
+      throw StateError('No mode write in this test.');
+}
+
 void main() {
+  test(
+    'D822: an observed mode is read again when a sign-in finishes',
+    () async {
+      final adapter = InMemoryAccountAdapter();
+      final module = createAccountModule(adapter);
+      addTearDown(module.dispose);
+      await module.initialize();
+      final port = _ModePort();
+      final mode = ConnectionModeController(port);
+      addTearDown(mode.dispose);
+      await mode.refresh();
+      expect(mode.allowsOnlineTraffic, isFalse);
+      final chrome = AccountShellChrome(
+        base: InMemoryShellChrome(
+          initial: InMemoryShellChrome.connectedProjection,
+        ),
+        account: module,
+      );
+      addTearDown(chrome.dispose);
+      chrome.observeConnectionMode(mode);
+      final before = port.reads;
+      port.state = 'online';
+      await module.beginLogin();
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(module.projection.value.isSignedIn, isTrue);
+      expect(port.reads, before + 1);
+      expect(mode.allowsOnlineTraffic, isTrue);
+    },
+  );
+
   test('a poll that found nothing new notifies nobody', () async {
     final module = createAccountModule(
       InMemoryAccountAdapter(initial: _signedIn('Commander')),
@@ -188,13 +248,13 @@ void main() {
   test(
     'failed account read remains visible while retry is in flight',
     () async {
-      final adapter =
-          InMemoryAccountAdapter.forReview(AccountReviewState.signedIn)
-            ..nextFailure = const AccountFailure(
-              code: 'bridge.timeout',
-              messageKey: 'account.error.timeout',
-              retryable: true,
-            );
+      // 12-08 rule (调度): a first read that fails with no remembered account
+      // is treated as signed out and shows no failure. The visible-failure
+      // contract is for a known account, so the failure follows a signed-in
+      // read here.
+      final adapter = InMemoryAccountAdapter.forReview(
+        AccountReviewState.signedIn,
+      );
       final module = createAccountModule(adapter);
       final chrome = AccountShellChrome(
         base: InMemoryShellChrome(
@@ -207,6 +267,12 @@ void main() {
         module.dispose();
       });
       await module.initialize();
+      adapter.nextFailure = const AccountFailure(
+        code: 'bridge.timeout',
+        messageKey: 'account.error.timeout',
+        retryable: true,
+      );
+      await module.refresh();
       final issue = chrome.projection.value.connectionIssue;
       expect(issue, isNotNull);
       final retry = module.refresh();

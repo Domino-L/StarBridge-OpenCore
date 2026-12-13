@@ -32,6 +32,7 @@ import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3i_test.dart' show scopedApp, route, dialogAction;
 import 'interaction_batch3m_test.dart' show activate;
 import 'interaction_batch3b_test.dart' show semanticTap;
+import 'interaction_batch3fl_shell_test.dart' show input, navTarget;
 import '../../features/communities/community_holo_test_support.dart';
 
 class Harness extends StatefulWidget {
@@ -568,7 +569,7 @@ void main() {
               .interaction,
           NavigationInteraction.keyboard,
         );
-        await activate(t, primary('/tools'), 'keyboard');
+        await input(t, await navTarget(t, 'tools', 'keyboard'), 'keyboard');
         expect(route(t).animation!.value, 1);
         await activate(t, dialogAction('继续编辑'), 'keyboard');
         await t.pumpAndSettle();

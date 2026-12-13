@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../design_system/icons/favorite_icon.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_copy.dart';
@@ -56,10 +57,19 @@ Widget marketItemFavorite(BuildContext context, MarketplaceController c, MarketR
                 messenger.showOnly(starBridgeTimedSnackBar(content: Text(limit)));
                 return;
               }
+              if (c.preferencesFailed) {
+                messenger.showOnly(starBridgeTimedSnackBar(
+                  tone: ActionTone.danger,
+                  content: Text(marketText(context, 'preferencesFailed')),
+                ));
+                return;
+              }
               final now = c.favorites.contains(id);
               messenger.showOnly(
                 // QualityPass ②: 2.5 s, paused while pointed at so 撤销 stays reachable.
                 starBridgeTimedSnackBar(
+                  // Added to the watch list: success; removed: info.
+                  tone: now ? ActionTone.success : ActionTone.info,
                   content: Text(now ? added : removed),
                   action: SnackBarAction(
                     label: now ? view : undo,

@@ -1,5 +1,8 @@
 import 'achievement_catalog.dart';
 import 'achievement_collection_port.dart';
+import 'scm_achievement_key.dart';
+
+export 'scm_achievement_key.dart' show scmDisplayTitle;
 
 /// Assemble a pinned, account-fenced snapshot before publishing any rows.
 /// The callback owns authentication/mode checks for every subsequent page.
@@ -79,7 +82,7 @@ Future<AchievementCollection> readScmAchievementPages(
         invalid();
       }
       final name = text(raw, 'name', 160, required: true);
-      final title = text(raw, 'title', 300);
+      final title = raw['title'] is String ? text(raw, 'title', 300) : null;
       final description = text(raw, 'description', 4000);
       final condition = text(raw, 'condition', 4000);
       final url = text(raw, 'imageUrl', 2048);
@@ -123,6 +126,7 @@ Future<AchievementCollection> readScmAchievementPages(
       ].contains(type)) {
         invalid();
       }
+      final displayTitle = (title == null ? null : scmDisplayTitle(title)) ?? name;
       definitions.add(
         AchievementDefinition(
           id: id,
@@ -134,12 +138,9 @@ Future<AchievementCollection> readScmAchievementPages(
           source: AchievementSource.scm,
           groupId: 'scm-$type',
           groupNameKey: 'achievements.group.scm.$type',
-          serverName: scmDisplayTitle(title) ?? name,
-          serverCondition: condition.isNotEmpty
-              ? scmDisplayText(condition)
-              : description.isNotEmpty
-              ? scmDisplayText(description)
-              : null,
+          serverName: displayTitle,
+          scmKey: scmAchievementKey(type as String, displayTitle),
+          serverCondition: condition.isEmpty ? null : scmDisplayText(condition),
           serverMemory: scmDisplayText(description),
           remoteImageUrl: url.isEmpty ? null : url,
           rarity: rarity,
@@ -165,16 +166,6 @@ Future<AchievementCollection> readScmAchievementPages(
     cachedAtUtc: cachedAt,
     synchronizedAtUtc: readAt,
   );
-}
-
-/// SCM 的标题偶尔带着多余的符号，例如“×星际劳模”“⚒星际劳模”。显示和取图都用
-/// 清过的名字；只去掉首尾的记号和空白，不碰标题本身的字。清完是空的就返回 null。
-String? scmDisplayTitle(String raw) {
-  const marks = r'[\s\p{So}\p{Sk}\uFE0F×*·•\-–—_~|]+';
-  final cleaned = raw
-      .replaceFirst(RegExp('^$marks', unicode: true), '')
-      .replaceFirst(RegExp('$marks\$', unicode: true), '');
-  return cleaned.isEmpty ? null : cleaned;
 }
 
 /// SCM 的成就说明写“登录网站”。客户端里只说登录，其余文字不动。

@@ -23,10 +23,12 @@ String overlaySourceLabel(OverlaySceneProjection view, AppStrings strings) {
       : resolved;
 }
 
-String overlaySourceHint(OverlaySceneProjection view) =>
-    view.selectionOrigin == 'preset'
-    ? 'overlay.source.planFixedHint'
-    : 'overlay.source.hint';
+String overlaySourceHint(OverlaySceneProjection view) {
+  if (view.actualSceneId == 'local') return 'overlay.source.local';
+  return view.selectionOrigin == 'preset'
+      ? 'overlay.source.planFixedHint'
+      : 'overlay.source.hint';
+}
 
 String overlaySourceOptionLabel(
   OverlaySceneProjection view,

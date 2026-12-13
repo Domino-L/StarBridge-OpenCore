@@ -146,7 +146,8 @@ void main() {
   test('strict parsing and original community scope', () {
     final v = PlayerActivityValue.parse(data());
     expect(v.position, 3);
-    expect(v.settings.includeOfficialFleet, true);
+    expect(v.settings.includeOrganization, true);
+    expect(v.settings.includeOfficialFleet, isNull);
     expect(v.settings.includeFriends, false);
     for (final invalid in [
       {...data(), 'extra': true},
@@ -178,6 +179,34 @@ void main() {
     expect(sent!.length, 11);
     expect(c.current!.position, 1);
   });
+  test('new Host reads and saves main fleet separately from scope', () async {
+    final c = PlayerActivityController(
+      (name, payload) async {
+        if (name == 'playerActivity.read') {
+          expect(payload['includeOfficialFleetActivity'], isTrue);
+          return {...data(), 'notifyOfficialFleetActivity': true};
+        }
+        expect(payload['scope'], 2);
+        expect(payload['notifyOfficialFleetActivity'], isFalse);
+        return {...data(), 'notifyOfficialFleetActivity': false};
+      },
+      generation: () => 1,
+      supportsOfficialFleet: () => true,
+    );
+    addTearDown(c.dispose);
+    expect(await c.refresh(), isTrue);
+    expect(c.current!.settings.includeOfficialFleet, isTrue);
+    expect(
+      await c.save(
+        c.current!.settings.copyWith(includeOfficialFleet: false),
+        3,
+      ),
+      isTrue,
+    );
+    expect(c.current!.settings.includeOrganization, isTrue);
+    expect(c.current!.settings.includeOfficialFleet, isFalse);
+  });
+
   test('conflict locks writes until explicit read, no retry', () async {
     var writes = 0;
     final c = PlayerActivityController((n, p) async {
@@ -251,6 +280,10 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('社区组织成员'), findsOneWidget);
       expect(
+        find.byKey(const Key('notification-activity-official-fleet')),
+        findsNothing,
+      );
+      expect(
         find.byWidgetPredicate((w) => w is DropdownButtonFormField<int>),
         findsOneWidget,
       );
@@ -269,6 +302,27 @@ void main() {
     expect(find.byType(PlayerActivityNotificationPanel), findsNothing);
     expect(find.textContaining('private'), findsNothing);
   });
+  for (final (locale, fleetLabel) in [
+    (const Locale('zh', 'CN'), '主舰队成员'),
+    (const Locale('zh', 'TW'), '主艦隊成員'),
+    (const Locale('en', 'US'), 'Main fleet members'),
+  ]) {
+    testWidgets('main fleet audience is localized for $locale', (t) async {
+      final c = PlayerActivityController(
+        (_, _) async => {...data(), 'notifyOfficialFleetActivity': true},
+        generation: () => 1,
+        supportsOfficialFleet: () => true,
+      );
+      addTearDown(c.dispose);
+      await t.pumpWidget(app(c, locale: locale));
+      await t.pumpAndSettle();
+      expect(find.text(fleetLabel), findsOneWidget);
+      expect(
+        find.byKey(const Key('notification-activity-official-fleet')),
+        findsOneWidget,
+      );
+    });
+  }
   for (final locale in [
     const Locale('zh', 'CN'),
     const Locale('zh', 'TW'),

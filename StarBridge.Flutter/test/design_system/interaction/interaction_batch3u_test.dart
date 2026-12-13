@@ -312,11 +312,11 @@ void main() {
           size(t, const Size(1280, 900));
           final handle = t.ensureSemantics();
           // 0.7.3 overlay v2: the earlier appearances are put away and not
-          // offered to try on; the visor and a fixture-only appearance give the
-          // menu something to switch to.
+          // offered to try on. The port already lists the visor (archive B);
+          // a fixture-only appearance gives the menu something to switch to.
           final base = EntryPort(
             configurations: [],
-            extraAppearances: [appearance('Visor'), appearance('FutureTrial')],
+            extraAppearances: [appearance('FutureTrial')],
           );
           final port = ProtectedPort(base);
           final module = OverlayWorkspaceModule(base);

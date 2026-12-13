@@ -25,6 +25,7 @@ import '../../app/social_windows/social_window_test.dart' show native, Port;
 import '../../app/friends_window/friends_window_binding_test.dart' as friends;
 import '../../app/friends_window/friends_window_app_test.dart' as roster;
 import 'interaction_batch3b_test.dart' show exposedNodes;
+import 'interaction_batch3ca_test.dart' show fire;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3dl_test.dart' show waitData;
 import 'interaction_batch3dj_test.dart' show visibleFrames, remove;
@@ -52,6 +53,7 @@ void main() {
                   preferences: preferences,
                   create: (publish) => MenuFriendsSession(friendPort, publish),
                   openChat: (_, _) async {},
+                  onOpeningFailed: () {},
                   openMessages: (_) async {},
                   openProfile: (_) async {},
                 )
@@ -159,7 +161,7 @@ void main() {
           } else {
             final node = exposedNodes(t).singleWhere(
               (n) =>
-                  n.getSemanticsData().label.startsWith('北辰 · 打开聊天') &&
+                  n.getSemanticsData().label.startsWith('北辰 的更多操作') &&
                   n.getSemanticsData().hasAction(SemanticsAction.tap),
             );
             t.binding.renderViews.single.owner!.semanticsOwner!.performAction(
@@ -167,6 +169,9 @@ void main() {
               SemanticsAction.tap,
             );
           }
+          await visibleFrames(t);
+          expect(calls.where((c) => c.method == 'action'), isEmpty);
+          await fire(t, source, find.byKey(const Key('friend-chat-f1')));
           await visibleFrames(t);
           final sent = calls.where((c) => c.method == 'action').toList();
           expect(sent, hasLength(1));

@@ -49,6 +49,7 @@ public sealed partial class AccountBridgeRuntime
     {
         bool Current() => !token.IsCancellationRequested && !_disposed && !_firstUseCandidate && !_requestRetirement.IsClosed &&
             generation == Generation && owner == _host.CurrentContext;
+        RecordOrganizations(owner, generation, after, next, rows, Current);
         try { if (Current()) _offlineAccount?.ObserveOrganizations(owner, generation, after, next, rows, Current, lease); }
         catch (Exception error) when (CacheFailure(error)) { }
     }

@@ -13,7 +13,7 @@ internal static partial class AccountSessionRestoreTests
             (HttpStatusCode.BadRequest, "{\"error\":\"invalid_grant\"}"),
         })
         {
-            var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+            var options = RelayTestOptions.From(CreateEnvironmentSettings());
             var vault = new MemoryTokenVault();
             vault.SaveRefreshToken($"{options.AuthorityId}:subject-1", "synthetic-refresh");
             var calls = 0;
@@ -51,7 +51,7 @@ internal static partial class AccountSessionRestoreTests
         })
         {
             var settings = CreateEnvironmentSettings();
-            var options = ScmOAuthOptions.Create(settings);
+            var options = RelayTestOptions.From(settings);
             var accountKey = $"{options.AuthorityId}:subject-1";
             var vault = new MemoryTokenVault();
             vault.SaveRefreshToken(accountKey, "synthetic-refresh");

@@ -96,7 +96,7 @@ void main() {
     const Locale('zh', 'TW'),
     const Locale('en'),
   ]) {
-    testWidgets('missing rank uses explicit localized copy $locale', (
+    testWidgets('missing star value shows the official title alone $locale', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -117,13 +117,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // The Host has no verified star count for SCM ranks: no "unavailable /
+      // refresh" copy and no empty star bar, only the title (hero + source).
+      expect(find.text('Master'), findsNWidgets(2));
       expect(
-        find.text(
-          AppStrings.resolve(locale).text('officialFleet.rank.unavailable'),
-        ),
-        findsNWidgets(2),
+        find.byKey(const Key('official-fleet-rank-title')),
+        findsOneWidget,
       );
-      expect(find.textContaining('Master · —'), findsNothing);
+      expect(find.byKey(const Key('official-fleet-rank-stars')), findsNothing);
+      expect(find.textContaining('★'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

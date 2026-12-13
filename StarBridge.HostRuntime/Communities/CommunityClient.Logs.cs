@@ -50,12 +50,13 @@ internal sealed partial class CommunityClient
             if (type != "All" && !string.Equals(type, rowType, StringComparison.OrdinalIgnoreCase)) throw Invalid();
             var logRef = Guid.NewGuid().ToString("N");
             if (canDelete) pending[logRef] = new(id, version, target.Code, scope, DateTimeOffset.UtcNow.AddMinutes(5));
-            return new
+            // Flutter requires both time keys; unknown history is null (null-field audit 11-23).
+            return StarBridge.NativeBridge.BridgePayload.KeepNulls(new
             {
                 logRef, timestamp, endTimestamp = end, type = rowType,
                 title = Text(row, "title", 8192, true), detail = Text(row, "detail", 32768, true),
                 occurrenceCount = Number(row, "occurrenceCount", 1, int.MaxValue)
-            };
+            });
         }).ToArray();
         if (matched > total || offset > matched || items.Length != Math.Min(20, matched - offset) ||
             next != (offset + items.Length < matched ? offset + items.Length : null)) throw Invalid();

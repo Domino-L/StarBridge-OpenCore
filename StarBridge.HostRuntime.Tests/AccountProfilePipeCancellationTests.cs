@@ -142,19 +142,21 @@ internal static partial class AccountPreferenceActionTests
         public void Dispose() => Release.TrySetResult();
     }
 
-    private sealed class ProfilePipe : IAsyncDisposable
+    internal sealed class ProfilePipe : IAsyncDisposable
     {
         private readonly (IBridgeConnection Left, IBridgeConnection Right) _pair = InMemoryBridgeConnection.CreatePair();
         private readonly CancellationTokenSource _lifetime = new(TimeSpan.FromSeconds(15));
         private readonly ConcurrentDictionary<string, TaskCompletionSource<BridgeEnvelope>> _responses = new();
         private readonly Task _server, _reader;
         internal TaskCompletionSource<BridgeEnvelope> AccountChanged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<BridgeEnvelope> RestoreDisplay { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal ProfilePipe(IBridgeRequestDispatcher dispatcher)
         {
             _server = NativeHostPipeServer.ServeConnectionAsync(_pair.Right, dispatcher, _lifetime.Token);
             _reader = Task.Run(async () => {
                 await foreach (var envelope in _pair.Left.ReadAllAsync(_lifetime.Token)) {
                     if (envelope.MessageType == BridgeMessageTypes.Event && envelope.Name == "account.changed") AccountChanged.TrySetResult(envelope);
+                    if (envelope.MessageType == BridgeMessageTypes.Event && envelope.Name == "account.restoreDisplay") RestoreDisplay.TrySetResult(envelope);
                     if (envelope.CorrelationId is { } id && _responses.TryRemove(id, out var response)) response.TrySetResult(envelope);
                 }
             });

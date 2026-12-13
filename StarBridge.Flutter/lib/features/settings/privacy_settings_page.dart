@@ -5,6 +5,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import 'help_support_action.dart';
@@ -169,30 +170,28 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
         final result = await showStarBridgeDialog<String>(
           context,
           barrierDismissible: false,
-          builder: (context) => AlertDialog(
+          builder: (context) => StarBridgeAlertDialog(
             key: const Key('privacy-leave-dialog'),
-            title: Text(t('leaveTitle')),
-            content: Text(strings.text('settings.privacy.page.leave')),
+            title: t('leaveTitle'),
+            message: strings.text('settings.privacy.page.leave'),
             actions: [
-              HelpSupportAction(
+              StarBridgeDialogAction.close(
+                label: t('stay'),
                 controlKey: const Key('privacy-leave-cancel'),
-                onActivate: (source) => dismissStarBridgeDialog<String>(
-                  context,
-                  source: source,
-                  result: 'cancel',
-                ),
-                child: Text(t('stay')),
+                result: 'cancel',
               ),
-              HelpSupportAction(
+              StarBridgeDialogAction(
+                label: t('discard'),
                 controlKey: const Key('privacy-leave-discard'),
+                kind: StarBridgeActionKind.danger,
                 onActivate: (source) => dismissStarBridgeDialog<String>(
                   context,
                   source: source,
                   result: 'discard',
                 ),
-                child: Text(t('discard')),
               ),
-              HelpSupportAction(
+              StarBridgeDialogAction(
+                label: strings.text('settings.privacy.page.save'),
                 controlKey: const Key('privacy-leave-save'),
                 kind: StarBridgeActionKind.primary,
                 onActivate: (source) => dismissStarBridgeDialog<String>(
@@ -200,7 +199,6 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
                   source: source,
                   result: 'save',
                 ),
-                child: Text(strings.text('settings.privacy.page.save')),
               ),
             ],
           ),

@@ -175,6 +175,10 @@ abstract interface class PartyRoomsPreviewControl {
   void selectPreviewScene(String scene);
 }
 
+/// A port read only by the home shelf's foreground refresh and by explicit
+/// refreshes, never by the room session's background timer (D381).
+abstract interface class HomeShelfOnlyRoomsPort implements PartyRoomsPort {}
+
 final class UnavailablePartyRoomsPort implements PartyRoomsPort {
   @override
   Stream<void> get invalidations => const Stream.empty();
@@ -244,14 +248,15 @@ final class PartyRoomsModule extends ChangeNotifier {
 
   final activityCount = ValueNotifier<int>(0);
   final pendingCount = ValueNotifier<int>(0);
+  PartyRoom? get currentRoom => directory?.rooms
+      .where((room) => room.id == directory?.currentRoomId)
+      .firstOrNull;
   int get invitationCount => state == RoomReadState.ready
       ? directory?.receivedInvitations.length ?? 0
       : 0;
   int get applicationCount {
     if (state != RoomReadState.ready) return 0;
-    final current = directory?.rooms
-        .where((room) => room.id == directory?.currentRoomId)
-        .firstOrNull;
+    final current = currentRoom;
     return current?.viewerIsHost == true
         ? current!.pendingApplications.length
         : 0;
@@ -307,6 +312,9 @@ final class PartyRoomsModule extends ChangeNotifier {
   }
 
   void setForeground(bool value) => chat?.setForeground(value);
+
+  /// The rooms live elsewhere (SCM Core); this module only drives reminders.
+  bool get homeShelfOnly => _port is HomeShelfOnlyRoomsPort;
   final Duration refreshInterval;
   final DateTime Function() _now;
   DateTime? _lastSuccessfulRead;
@@ -316,7 +324,8 @@ final class PartyRoomsModule extends ChangeNotifier {
     if ((!_active && !_sessionStarted) ||
         _disposed ||
         state == RoomReadState.signedOut ||
-        _port is PartyRoomsPreviewControl) {
+        _port is PartyRoomsPreviewControl ||
+        _port is HomeShelfOnlyRoomsPort) {
       return;
     }
     _refreshTimer = Timer(refreshInterval, () {
@@ -631,6 +640,21 @@ final class PartyRoomsModule extends ChangeNotifier {
     if (_disposed) return false;
     await refresh();
     return !_disposed && !busy && state == RoomReadState.ready;
+  }
+
+  static const homeRefreshInterval = Duration(seconds: 30);
+  DateTime? _lastHomeRefresh;
+
+  /// The home shelf does not acquire the room page's faster refresh lease.
+  Future<void> refreshForHome() async {
+    if (_disposed || busy || _active || _refreshTimer?.isActive == true) return;
+    final now = _now();
+    final previous = _lastHomeRefresh;
+    if (previous != null && now.isBefore(previous.add(homeRefreshInterval))) {
+      return;
+    }
+    _lastHomeRefresh = now;
+    await refresh(reuseFresh: true);
   }
 
   /// Navigation alone may reuse recent data; commands and explicit refreshes

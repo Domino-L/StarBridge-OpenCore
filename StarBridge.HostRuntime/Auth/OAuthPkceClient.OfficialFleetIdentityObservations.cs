@@ -34,6 +34,7 @@ public sealed partial class OAuthPkceClient
                 using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
                 { Content = JsonContent.Create(new { schemaVersion = 2, sourceRef, memberIds }) };
                 request.Headers.Add("X-StarBridge-Member-Identity-Version", "2");
+                request.Headers.Add(OfficialFleetMemberIdentity.CapabilityHeader, OfficialFleetMemberIdentity.BlockedEntryCapability);
                 request.Headers.CacheControl = new() { NoCache = true, NoStore = true };
                 var started = _identityClock.Start();
                 current?.Invoke();
@@ -43,7 +44,7 @@ public sealed partial class OAuthPkceClient
                 await ScmHttpClient.EnsureSuccessAsync(response, "读取舰队成员可见资料", budget.Token);
                 using var json = await LegacyPasswordRecoveryClient.ReadBoundedJsonAsync(response.Content, budget.Token, 512 * 1024);
                 var result = OfficialFleetMemberIdentityObservation.Parse(json.RootElement, sourceRef, memberIds,
-                    OfficialFleetIdentityObservationClock.GetUtcNow(), checkTime: false);
+                    OfficialFleetIdentityObservationClock.GetUtcNow(), checkTime: false, blockedEntrySupported: true);
                 // Only a successful, bounded, structurally valid response from this exact trusted resource route is a sample.
                 _identityClock.Observe(started, response, json.RootElement, endpoint);
                 try { OfficialFleetMemberIdentityObservation.EnsureCurrent(result.Values, _identityClock); return result; }

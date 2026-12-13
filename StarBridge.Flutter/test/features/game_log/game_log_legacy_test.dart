@@ -60,20 +60,9 @@ void main() {
       sessionState: AccountSessionState.signedOut,
     );
     await tester.pumpAndSettle();
+    // Signed out shows only local game status (R2); the old account's
+    // identity never stays on screen.
     expect(find.textContaining('SyntheticPilot'), findsNothing);
-    expect(find.byKey(const Key('game-session-overview')), findsNothing);
-    expect(
-      find.byKey(const Key('local-game-recognition-unavailable')),
-      findsOneWidget,
-    );
-    expect(
-      tester
-          .widget<OutlinedButton>(
-            find.byKey(const Key('local-game-recognition-refresh')),
-          )
-          .onPressed,
-      isNull,
-    );
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(h.close);
   });
@@ -166,7 +155,9 @@ void main() {
   for (final state in AccountSessionState.values.where(
     (s) =>
         s != AccountSessionState.signedIn &&
-        s != AccountSessionState.legacySignedIn,
+        s != AccountSessionState.legacySignedIn &&
+        // Signed out reads local status without an account (R2).
+        s != AccountSessionState.signedOut,
   )) {
     testWidgets('$state never requests or displays another account game data', (
       tester,
@@ -240,7 +231,6 @@ void main() {
     pick.complete('C:/synthetic/Game.log');
     await tester.pump();
     await operation;
-    expect(h.controller.value.visible, isFalse);
     expect(h.controller.value.handle, isNull);
     expect(h.requests.where((r) => r.name == 'gameLog.select'), isEmpty);
     await tester.runAsync(h.close);

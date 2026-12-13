@@ -71,59 +71,17 @@ class ManualPresenceController extends ChangeNotifier {
   final ConnectionModeControl? connectionMode;
   late Object _scope;
   bool _busy = false, _failed = false, _disposed = false;
-  bool _restoring = false;
-  Future<bool> Function()? _restoreOnline;
   int _request = 0;
-  bool get busy => _busy || _restoring || (connectionMode?.busy ?? false);
+  bool get busy => _busy || (connectionMode?.busy ?? false);
   bool get failed => _failed || (connectionMode?.failed ?? false);
   bool get canChange =>
       write != null &&
       source.value.canChange &&
       !busy &&
       (connectionMode?.allowsOnlineTraffic ?? true);
-  bool get canEnterOffline =>
-      OfficialClientProfile.newOfflineSelection &&
-      !busy &&
-      (connectionMode?.canEnterOffline ?? false);
   bool get isOffline =>
       OfficialClientProfile.connectionModes &&
       (connectionMode?.snapshot.isOffline ?? false);
-  bool get canRestoreOnline =>
-      OfficialClientProfile.connectionModes &&
-      !_disposed &&
-      !busy &&
-      connectionMode?.failed != true &&
-      (isOffline || connectionMode?.snapshot.needsOnlineRecovery == true) &&
-      _restoreOnline != null;
-  VoidCallback bindOnlineRestore(Future<bool> Function() restore) {
-    _restoreOnline = restore;
-    notifyListeners();
-    return () {
-      if (!_disposed && identical(_restoreOnline, restore)) {
-        _restoreOnline = null;
-        notifyListeners();
-      }
-    };
-  }
-
-  Future<bool> restoreOnline() async {
-    if (!canRestoreOnline) return false;
-    final scope = snapshot.scope;
-    final restore = _restoreOnline!;
-    _restoring = true;
-    _failed = false;
-    notifyListeners();
-    try {
-      return await restore();
-    } on Object {
-      if (!_disposed && snapshot.scope == scope) _failed = true;
-      return false;
-    } finally {
-      _restoring = false;
-      if (!_disposed) notifyListeners();
-    }
-  }
-
   String get selfKey => isOffline
       ? 'presence.manualOffline'
       : connectionMode != null && !connectionMode!.allowsOnlineTraffic
@@ -131,11 +89,6 @@ class ManualPresenceController extends ChangeNotifier {
       : snapshot.selfKey;
   void _onMode() {
     if (!_disposed) notifyListeners();
-  }
-
-  Future<bool> selectOffline() async {
-    if (!canEnterOffline) return false;
-    return connectionMode!.enterOffline();
   }
 
   ManualPresenceSnapshot get snapshot => source.value;

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/features/communities/community_ship_report_controller.dart';
 import 'package:starbridge_flutter/features/communities/community_ship_report_port.dart';
 
 import 'bridge_communities_test.dart' show CommunityHarness;
@@ -23,6 +24,48 @@ Map<String, Object?> receipt() => {
   'error': null,
 };
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets(
+      'Organization ship image report timeout before dispatch=$beforeDispatch',
+      (tester) async {
+        const command = 'communities.reportShipImage';
+        final held = <String>{};
+        final host = CommunityHarness(capabilities: [command], holdNames: held);
+        addTearDown(host.close);
+        final report = intent();
+        final model = CommunityShipReportController(
+          host.adapter,
+          report.targetRef,
+          report.shipRef,
+          report.version,
+        );
+        addTearDown(model.dispose);
+        model.edit(report.reason, report.details);
+        host.requests.clear();
+        held.add(beforeDispatch ? 'account.getCurrent' : command);
+        final pending = model.submit();
+        await tester.pump();
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        await tester.pump(const Duration(seconds: 16));
+        await pending;
+        final outcome = model.outcome;
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        expect(outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+        expect(
+          outcome?.error,
+          beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+        );
+        expect(model.editable, beforeDispatch);
+        expect(model.canCheck, !beforeDispatch);
+      },
+    );
+  }
   test(
     'recovery sends a read-only flag for the unchanged original intent',
     () async {

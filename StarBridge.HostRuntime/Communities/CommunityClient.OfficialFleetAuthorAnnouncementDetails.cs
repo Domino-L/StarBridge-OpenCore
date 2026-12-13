@@ -10,6 +10,7 @@ internal sealed partial class CommunityClient
         Target target, AnnouncementTarget entry, string scope, int offset, string? byteVersion, Action current, CancellationToken token)
     {
         var publicationToken = token; var operationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        var displayEpoch = CaptureOfficialChatDisplayEpoch(scope);
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(token); operation.CancelAfter(TimeSpan.FromSeconds(12)); token = operation.Token;
         var expectedAuthor = ExpectedAuthorVersion(body, "expectedAuthorIdentityVersion"); var expectedEditor = ExpectedAuthorVersion(body, "expectedEditorIdentityVersion");
         var source = "officialFleet:" + target.Code["OFFICIALFLEET:".Length..];
@@ -35,6 +36,7 @@ internal sealed partial class CommunityClient
         foreach (var id in new[] { detail.Author.AccountId, detail.Editor.AccountId }) if (OfficialBid(id)) ids.Add(id);
         var hintValid = TryAuthorRefresh(root, out var refresh);
         var identities = hintValid ? AuthorIdentities(root, ids, detail: true) : new Dictionary<string, OfficialAuthorObservation>();
+        RecordRevokedOfficialChatAuthors(scope, displayEpoch, operationStarted, identities);
         var first = identities.GetValueOrDefault(detail.Author.AccountId) ?? new OfficialAuthorObservation("unavailable");
         var second = identities.GetValueOrDefault(detail.Editor.AccountId) ?? new OfficialAuthorObservation("unavailable");
         refresh = refresh || !first.Current(_identityClock.GetUtcNow()) || !second.Current(_identityClock.GetUtcNow()) ||

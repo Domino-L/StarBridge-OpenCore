@@ -1,3 +1,6 @@
+import '../../design_system/interaction/starbridge_checkbox_tile.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
+
 import 'package:flutter/material.dart';
 
 import 'official_fleet_governance_management.dart';
@@ -88,7 +91,10 @@ class _RankState extends State<OfficialFleetRankSettings> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _writer,
+    listenable: Listenable.merge([
+      _writer,
+      fleetGovernanceActivityGate(widget.port),
+    ]),
     builder: (context, _) {
       String t(String key) => fleetGovernanceText(context, key);
       final editable =
@@ -98,6 +104,12 @@ class _RankState extends State<OfficialFleetRankSettings> {
           _writer.pending == null &&
           !_writer.retired;
       final writable = editable && !_readFailed;
+      final activities =
+          _draft.length == 5 &&
+          (fleetGovernanceActivityGate(widget.port)?.visible ?? true);
+      final permissions = activities
+          ? allEditableGovernancePermissions
+          : governancePermissions;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -107,37 +119,54 @@ class _RankState extends State<OfficialFleetRankSettings> {
             scrollDirection: Axis.horizontal,
             child: DataTable(
               columns: [
-                DataColumn(label: Text(t('ranks'))),
-                for (final key in governancePermissions)
-                  DataColumn(label: Text(t(key))),
+                DataColumn(label: Text(t('rankColumn'))),
+                for (final key in permissions) DataColumn(label: Text(t(key))),
               ],
               rows: [
-                DataRow(
-                  key: const ValueKey('governance-rank-1'),
-                  cells: [
-                    const DataCell(Text('5★')),
-                    DataCell(Text(t('fixed'))),
-                    const DataCell(SizedBox.shrink()),
-                    const DataCell(SizedBox.shrink()),
-                  ],
-                ),
-                for (final row in _draft)
+                if (!activities)
+                  DataRow(
+                    key: const ValueKey('governance-rank-1'),
+                    cells: [
+                      const DataCell(Text('5★')),
+                      DataCell(Text(t('fixed'))),
+                      const DataCell(SizedBox.shrink()),
+                      const DataCell(SizedBox.shrink()),
+                    ],
+                  ),
+                for (final row in _draft.where(
+                  (row) => activities || row['rankValue'] != 1,
+                ))
                   DataRow(
                     cells: [
                       DataCell(Text('${6 - (row['rankValue'] as int)}★')),
-                      for (final key in ['announcements', 'rally', 'audit'])
-                        DataCell(
-                          Checkbox(
-                            key: ValueKey('rank-${row['rankValue']}-$key'),
-                            value: row[key] as bool,
-                            onChanged: writable
-                                ? (v) => setState(() {
-                                    _dirty = true;
-                                    row[key] = v!;
-                                  })
-                                : null,
+                      for (final key in [
+                        'announcements',
+                        'rally',
+                        'audit',
+                        if (activities) ...['polls', 'events'],
+                      ])
+                        if (row['rankValue'] == 1 &&
+                            key != 'polls' &&
+                            key != 'events')
+                          const DataCell(SizedBox.shrink())
+                        else
+                          DataCell(
+                            StarBridgeCheckboxTile(
+                              label:
+                                  '${6 - (row['rankValue'] as int)}★ · ${t(key)}',
+                              rowBuilder: (control) => control,
+                              controlKey: ValueKey(
+                                'rank-${row['rankValue']}-$key',
+                              ),
+                              value: row[key] as bool,
+                              onChanged: writable
+                                  ? (v) => setState(() {
+                                      _dirty = true;
+                                      row[key] = v;
+                                    })
+                                  : null,
+                            ),
                           ),
-                        ),
                     ],
                   ),
               ],
@@ -148,28 +177,49 @@ class _RankState extends State<OfficialFleetRankSettings> {
           if (_writer.result case final result?) Text(t(result)),
           if (_readFailed) ...[
             Text(t('unavailable')),
-            TextButton(
-              onPressed: _writer.busy ? null : _reload,
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.quiet,
+              onActivate: _writer.busy ? null : (_) => _reload(),
               child: Text(t('refresh')),
             ),
           ],
           Wrap(
             spacing: 8,
             children: [
-              FilledButton(
-                key: const Key('rank-save'),
-                onPressed: writable || _writer.pending != null && !_writer.busy
-                    ? () => _writer.submit('writeRankPolicy', {
+              StarBridgeActionButton(
+                kind: StarBridgeActionKind.primary,
+                controlKey: const Key('rank-save'),
+                // D11: nothing changed, nothing to write (no empty policy
+                // revision, no empty audit row); a pending retry still can.
+                onActivate:
+                    writable && _dirty ||
+                        _writer.pending != null && !_writer.busy
+                    ? (_) => _writer.submit('writeRankPolicy', {
                         'expectedPolicyRevision': _page['policyRevision'],
-                        'rows': _draft,
+                        'rows': activities
+                            ? _draft
+                            : [
+                                for (final row in _draft)
+                                  if (row['rankValue'] != 1)
+                                    {
+                                      for (final field in [
+                                        'rankValue',
+                                        'announcements',
+                                        'rally',
+                                        'audit',
+                                      ])
+                                        field: row[field],
+                                    },
+                              ],
                       })
                     : null,
                 child: Text(t(_writer.pending == null ? 'save' : 'retry')),
               ),
-              OutlinedButton(
-                key: const Key('rank-discard'),
-                onPressed: writable
-                    ? () => setState(() {
+              StarBridgeActionButton(
+                kind: StarBridgeActionKind.secondary,
+                controlKey: const Key('rank-discard'),
+                onActivate: writable && _dirty
+                    ? (_) => setState(() {
                         _dirty = false;
                         _draft = _rows();
                       })

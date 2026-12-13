@@ -3,33 +3,53 @@ namespace StarBridge.HostRuntime.Lifecycle;
 using StarBridge.NativeBridge;
 using StarBridge.HostRuntime.Account;
 
-// Per connection, register before the bounded pipe queue. Only explicitly
-// audited read requests participate; this never cancels login or a write.
+// Register explicitly audited requests before the bounded pipe queues. This never
+// cancels login. Current account lookup, update preparation (download and verify
+// before handoff) and the ordered device-local hangar requests are registered
+// without an account context. Hangar writes honor cancellation up to the durable commit.
 internal sealed class BridgeReadCancellation(CancellationToken lifetime) : IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly Dictionary<(long Generation, string Id), Entry> _entries = [];
-    private static bool IsRead(string name) => BridgeRequestPolicy.IsActivityWait(name) || name is
+    private static readonly AsyncLocal<Entry?> HangarRequest = new();
+    private enum RequestLane { None, Ordinary, Wait, OrganizationActivities, ExecHangar }
+
+    private static RequestLane Lane(string name) => BridgeRequestPolicy.IsActivityWait(name) ? RequestLane.Wait : name switch
+    {
+        AccountBridgeRequestNames.GetCurrent or
         AccountBridgeRequestNames.ReadProfileDisplayCache or AccountBridgeRequestNames.GetProfileDisplayData or
         AccountBridgeRequestNames.GetProfileTimeZoneDirectory or AccountBridgeRequestNames.GetProfile or
         AccountBridgeRequestNames.GetGameIdentityPolicy or AccountBridgeRequestNames.GetCompatibilityState or
-        AccountBridgeRequestNames.ReadAvatar;
+        AccountBridgeRequestNames.ReadAvatar or Updates.FlutterUpdateBridgeDispatcher.PrepareRequestName => RequestLane.Ordinary,
+        ActivityBridgeRequestNames.ReadOrganizationActivities or ActivityBridgeRequestNames.ReadCommunityActivityPermissions or
+        ActivityBridgeRequestNames.ResolveActivityNotification => RequestLane.OrganizationActivities,
+        _ when Tools.ExecHangarBridgeDispatcher.RequiresOrderedDispatch(name) => RequestLane.ExecHangar,
+        _ => RequestLane.None
+    };
+    private static bool IsAccountAgnostic(string name) => name is
+        AccountBridgeRequestNames.GetCurrent or Updates.FlutterUpdateBridgeDispatcher.PrepareRequestName;
 
     internal bool Register(BridgeEnvelope request)
     {
-        if (!IsRead(request.Name)) return true;
+        var lane = Lane(request.Name);
+        if (lane == RequestLane.None) return true;
         try {
             BridgeEnvelopeValidator.ValidateWireShape(request);
             BridgeEnvelopeValidator.RequireCurrentVersion(request);
         } catch (BridgeProtocolException) { return true; } // Owning dispatcher reports malformed input.
-        if (request.MessageType != BridgeMessageTypes.Request || request.AccountContext is null) return true;
+        var accountAgnostic = lane == RequestLane.ExecHangar || IsAccountAgnostic(request.Name);
+        if (request.MessageType != BridgeMessageTypes.Request ||
+            (request.AccountContext is null) != accountAgnostic) return true;
         lock (_gate)
         {
             var key = (request.SessionGeneration, request.CorrelationId!);
-            // Wait registration must not consume ordinary reads' existing budget.
-            var activity = BridgeRequestPolicy.IsActivityWait(request.Name);
-            var limit = activity ? NativeHostPipeServer.ActivityWaitCapacity : BridgeProtocol.DefaultQueueCapacity + 16;
-            if (_entries.Values.Count(e => BridgeRequestPolicy.IsActivityWait(e.Request.Name) == activity) >= limit ||
+            var limit = lane switch
+            {
+                RequestLane.Wait => NativeHostPipeServer.ActivityWaitCapacity,
+                RequestLane.ExecHangar => NativeHostPipeServer.ExecHangarQueueCapacity + 1,
+                _ => BridgeProtocol.DefaultQueueCapacity + 16
+            };
+            if (_entries.Values.Count(e => Lane(e.Request.Name) == lane) >= limit ||
                 _entries.ContainsKey(key)) return false;
             _entries.Add(key, new(request, CancellationTokenSource.CreateLinkedTokenSource(lifetime)));
             return true;
@@ -57,6 +77,18 @@ internal sealed class BridgeReadCancellation(CancellationToken lifetime) : IAsyn
     {
         lock (_gate) return Find(request)?.Token ?? lifetime;
     }
+
+    internal async ValueTask<BridgeDispatchBatch> DispatchExecHangarAsync(IBridgeRequestDispatcher dispatcher,
+        BridgeEnvelope request, CancellationToken token)
+    {
+        var previous = HangarRequest.Value;
+        lock (_gate) HangarRequest.Value = Find(request);
+        try { return await dispatcher.DispatchAsync(request, token).ConfigureAwait(false); }
+        finally { HangarRequest.Value = previous; }
+    }
+
+    internal static bool TryBeginExecHangarCommit(CancellationToken token) =>
+        HangarRequest.Value is not { } entry || entry.Token != token || entry.TryBeginCommit();
 
     private Entry? Find(BridgeEnvelope request) => request.CorrelationId is { } id &&
         _entries.TryGetValue((request.SessionGeneration, id), out var entry) && ReferenceEquals(entry.Request, request)
@@ -86,18 +118,29 @@ internal sealed class BridgeReadCancellation(CancellationToken lifetime) : IAsyn
     {
         private readonly object _gate = new();
         private Task? _cancellation;
+        private bool _commitStarted;
         private bool _disposed;
         internal BridgeEnvelope Request { get; } = request;
         internal CancellationToken Token { get; } = source.Token;
         internal bool Cancel()
         {
             lock (_gate) try {
-                if (_disposed) return false;
+                if (_disposed || _commitStarted) return false;
                 // CancelAsync marks the token synchronously but runs callbacks
                 // away from the pipe reader. The actual work retains its slot.
                 _cancellation ??= Observe(source.CancelAsync());
                 return true;
             } catch (ObjectDisposedException) { return false; }
+        }
+        internal bool TryBeginCommit()
+        {
+            lock (_gate)
+            {
+                if (_disposed || Token.IsCancellationRequested) return false;
+                // Every replacement by this request shares the first claim.
+                _commitStarted = true;
+                return true;
+            }
         }
         private static async Task Observe(Task cancellation)
         {

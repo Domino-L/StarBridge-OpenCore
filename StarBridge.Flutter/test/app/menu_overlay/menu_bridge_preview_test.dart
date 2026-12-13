@@ -198,7 +198,18 @@ void main() {
         '参考图',
         '浏览器',
       ]) {
-        expect(find.text(label), findsWidgets);
+        if (find.text(label).evaluate().isNotEmpty) continue;
+        // D378: what does not fit on this screen stays pinned and is one
+        // click away in 全部工具 (+N on its cell).
+        expect(
+          find.byKey(const ValueKey('menu-all-tools-more')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('menu-tool-allTools')));
+        await tester.pumpAndSettle();
+        expect(find.text(label), findsWidgets, reason: label);
+        await tester.tap(find.byKey(const ValueKey('menu-tool-allTools')));
+        await tester.pumpAndSettle();
       }
       expect(find.byKey(const ValueKey('menu-local-clock')), findsOneWidget);
       expect(

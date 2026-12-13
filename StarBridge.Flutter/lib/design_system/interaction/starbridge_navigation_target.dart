@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../appearance/appearance_scope.dart';
+import '../tokens/color_tokens.dart';
 import '../tokens/starbridge_tokens.dart';
 import 'starbridge_interaction_theme.dart';
 
@@ -69,7 +71,9 @@ class _StarBridgeNavigationTargetState
             builder: (context, child) => Material(
               color: chrome
                   ? tokens.surfaces.selected.fill
-                  : native || widget.brand
+                  : widget.brand
+                  ? context.frameSurfaceFill(SurfaceRole.navigation)
+                  : native
                   ? tokens.surfaces.navigation.fill
                   : Colors.transparent,
               borderRadius: widget.brand

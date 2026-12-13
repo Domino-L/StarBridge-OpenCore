@@ -9,6 +9,7 @@ import '../settings/help_support_waiting.dart';
 import 'local_hangar_port.dart';
 import 'local_hangar_copy.dart';
 import 'hangar_read_diagnostics.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Read status presentation; all IO and failure classification stay in owners.
 class LocalHangarReadStatus extends StatelessWidget {
@@ -21,6 +22,8 @@ class LocalHangarReadStatus extends StatelessWidget {
     required this.failed,
     required this.onRetry,
     this.showSaved = true,
+    this.waitNotice,
+    this.failureMessage,
     this.readSource = InteractionSource.programmatic,
     this.favoriteSource = InteractionSource.programmatic,
     this.readPhase = 0,
@@ -33,13 +36,15 @@ class LocalHangarReadStatus extends StatelessWidget {
 
   /// Off when the overview line above already says when the hangar was saved.
   final bool showSaved;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
+  final String? waitNotice, failureMessage;
   final InteractionSource readSource, favoriteSource;
   final int readPhase, favoritePhase;
   final bool inheritReadOpeningSource;
   @override
   Widget build(BuildContext context) {
     final c = LocalHangarCopy(context), tokens = context.tokens;
+    final retry = onRetry;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -64,6 +69,15 @@ class LocalHangarReadStatus extends StatelessWidget {
               label: snapshot == null ? c.loading : c.refreshing,
               source: readSource,
               inheritOpeningSource: inheritReadOpeningSource,
+            ),
+          ),
+        if (waitNotice != null)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              waitNotice!,
+              key: const Key('hangar-wait-notice'),
+              style: TextStyle(color: tokens.colors.warning),
             ),
           ),
         if (saved && snapshot!.partial)
@@ -98,13 +112,13 @@ class LocalHangarReadStatus extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  c.readFailure,
+                  failureMessage ?? c.readFailure,
                   style: TextStyle(color: tokens.colors.warning),
                 ),
                 StarBridgeActionButton(
                   controlKey: const Key('local-hangar-retry'),
                   kind: StarBridgeActionKind.quiet,
-                  onActivate: (_) => onRetry(),
+                  onActivate: retry == null ? null : (_) => retry(),
                   child: Text(c.retry),
                 ),
                 if (HangarReadDiagnostics.enabled)
@@ -112,6 +126,7 @@ class LocalHangarReadStatus extends StatelessWidget {
                     'DIAGNOSTIC BUILD — NOT FOR RELEASE\n'
                     '${HangarReadDiagnostics.entries.join('\n')}',
                     key: const Key('hangar-read-diagnostics'),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
               ],
             ),

@@ -334,15 +334,15 @@ void main() {
             );
             await t.enterText(
               find.byKey(const Key('community-ships-search-field')),
-              ' retained query ',
+              ' shared ship ',
             );
             await t.pump();
             await action(t, const Key('community-ships-search'), source);
-            expect(owner.query.text, 'retained query');
+            expect(owner.query.text, 'shared ship');
             expect(
               port.reads
                   .lastWhere(
-                    (r) => r.query.text == 'retained query' && r.offset == 0,
+                    (r) => r.query.text == 'shared ship' && r.offset == 0,
                   )
                   .source,
               source == 'pointer'
@@ -356,18 +356,20 @@ void main() {
             expect(owner.query.descending, false);
             await action(t, const Key('community-ships-direction'), source);
             expect(owner.query.descending, true);
+            await action(t, const Key('community-ships-direction'), source);
+            expect(owner.query.descending, false);
             await t.pumpAndSettle();
-            expect(owner.page!.offset, 20);
+            // The whole library is held (statistics), so the grid shows the
+            // client view of all matches: no further server page is read
+            // for this query (build113 filter fix).
+            expect(owner.page!.offset, 0);
             expect(
-              port.reads
-                  .lastWhere(
-                    (r) => r.query.text == 'retained query' && r.offset == 20,
-                  )
-                  .revision,
-              revision,
+              port.reads.where(
+                (r) => r.query.text == 'shared ship' && r.offset == 20,
+              ),
+              isEmpty,
             );
-            // Pages accumulate (option D, 2026-10-29): page 1 is still shown
-            // and the first ship's details reauthorize its own page.
+            // The first ship's details reauthorize its own page.
             expect(find.text('Shared ship 1'), findsOneWidget);
             final originalQuery = owner.query;
             await action(t, firstDetail, source);
@@ -375,7 +377,7 @@ void main() {
             // The first page's details read without the old revision, so a
             // moved revision answers instead of refusing (2026-11-15).
             final selected = port.reads.lastWhere(
-              (r) => r.query.text == 'retained query' && r.offset == 0,
+              (r) => r.query.text == 'shared ship' && r.offset == 0,
             );
             expect(selected.revision, isNull);
             expect(selected.query, originalQuery);
@@ -415,18 +417,20 @@ void main() {
             addTearDown(port.changes.close);
             try {
               await openSharing(t, port, suite, source, local: local);
-              final edit = port.editRef;
+              final openedEdit = port.editRef;
               await check(t, Key('hangar-share-target-${ref(2)}'), source);
               expect(port.writes, isEmpty);
               expect(port.saved, [ref(1)]);
               await check(t, const Key('hangar-share-images'), source);
               expect(port.writes, isEmpty);
               await action(t, const Key('hangar-sharing-save'), source);
+              // CONSENT-STATE #9: 保存前重读，使用最新编辑引用合并改动。
+              expect(port.editRef, isNot(openedEdit));
               final written = port.writes.single;
               expect(
                 (written.editRef, written.images, written.source),
                 (
-                  edit,
+                  port.editRef,
                   true,
                   source == 'pointer'
                       ? InteractionSource.pointer
@@ -435,7 +439,7 @@ void main() {
               );
               expect(written.selected, [ref(1), ref(2)]);
               expect(find.byType(CommunityHangarSharingDialog), findsNothing);
-              expect(port.sharingReads, 1);
+              expect(port.sharingReads, 2);
               expect(t.takeException(), isNull);
               await t.pumpWidget(const SizedBox());
             } finally {
@@ -791,9 +795,9 @@ void main() {
         await action(t, const Key('hangar-sharing-save'), 'keyboard');
         expect(port.writes.length, 1);
         expect(find.byKey(const Key('hangar-sharing-save')), findsNothing);
-        expect(port.sharingReads, 1);
+        expect(port.sharingReads, 2); // CONSENT-STATE #9: save rereads first
         await action(t, const Key('hangar-sharing-refresh'), 'keyboard');
-        expect(port.sharingReads, 2);
+        expect(port.sharingReads, 3);
         expect(port.editRef, isNot(old));
         expect(port.writes.length, 1);
         expect(

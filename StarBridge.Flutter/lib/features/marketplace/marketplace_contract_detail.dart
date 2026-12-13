@@ -1,6 +1,12 @@
+import '../../app/routing/chat_window_entry.dart';
+
+import 'marketplace_control_label.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'marketplace_change_text.dart';
 
 import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/styles/marketplace_palette.dart';
@@ -13,12 +19,15 @@ import 'marketplace_contracts_page.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_diagonal.dart';
 import 'marketplace_port.dart';
+import 'marketplace_recovery.dart';
 import 'marketplace_records_page.dart' show marketRecordTime;
 import 'marketplace_surfaces.dart';
 import 'marketplace_trade_feedback.dart';
 import 'marketplace_trade_style.dart';
 import 'marketplace_widgets.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// The contract in the right-side panel (approved preview, 合约详情): progress,
 /// reward and slots, description, milestones, participants and the publisher;
@@ -136,8 +145,9 @@ class _Detail extends StatelessWidget {
             titleSize: 13.5,
             trailing: trailing == null
                 ? null
-                : Text(
+                : MarketChangeText(
                     trailing,
+                    numeric: true,
                     style: TextStyle(
                       fontSize: 11.5,
                       color: t.colors.textSecondary,
@@ -177,6 +187,7 @@ class _Detail extends StatelessWidget {
             fontWeight: FontWeight.w700,
             height: 1.35,
           ),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
         const SizedBox(height: 12),
         _Steps(status),
@@ -193,8 +204,9 @@ class _Detail extends StatelessWidget {
                   ('报酬', ContractReward(contract, size: 14) as Widget),
                   (
                     '名额',
-                    Text(
+                    MarketChangeText(
                       '${contract['taken'] ?? 0} / ${contract['slots'] ?? '—'}',
+                      numeric: true,
                       style: _mono(context),
                     ),
                   ),
@@ -256,6 +268,7 @@ class _Detail extends StatelessWidget {
               SelectableText(
                 '${contract['description'] ?? '—'}',
                 style: const TextStyle(fontSize: 13, height: 1.65),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
               if (contract['requirements'] != null ||
                   contract['location'] != null) ...[
@@ -381,7 +394,10 @@ class _Detail extends StatelessWidget {
                   TextButton(
                     onPressed: () =>
                         _message(context, '${contract['creatorChat']}'),
-                    child: Text(contractText(context, '私信')),
+                    child: Text(
+                      ChatWindowScope.disabledReason(context) ??
+                          contractText(context, '私信'),
+                    ),
                   ),
                 ),
             ],
@@ -437,23 +453,32 @@ class _Detail extends StatelessWidget {
             style: TextStyle(fontSize: 12, color: t.colors.textSecondary),
           ),
           if (contract['mine'] == true &&
-              contract['status'] != 3 && contract['status'] != 4 &&
+              contract['status'] != 3 &&
+              contract['status'] != 4 &&
               const [1, 3, 4, 5].contains(p['status']))
             marketButtonAction(
-              key: ValueKey<(String, String)>(('market-contract-remove', '${p['reference']}')),
+              key: ValueKey<(String, String)>((
+                'market-contract-remove',
+                '${p['reference']}',
+              )),
               TextButton(
-                onPressed: c.acting != null || c.needsReconcile ? null : () => _remove(context, p),
+                onPressed: c.acting != null || c.needsReconcile
+                    ? null
+                    : () => _remove(context, p),
                 child: Text(contractText(context, '移出参与者')),
               ),
             ),
           if (contract['mine'] == true &&
-              completed && p['status'] == 4 &&
+              completed &&
+              p['status'] == 4 &&
               p['reviewedByCreator'] != true) ...[
             const SizedBox(width: 6),
             marketButtonAction(
               key: ValueKey(('market-contract-review', '${p['reference']}')),
               TextButton(
-                onPressed: c.acting != null || c.needsReconcile ? null : () => _review(context, p['reference'] as String),
+                onPressed: c.acting != null || c.needsReconcile
+                    ? null
+                    : () => _review(context, p['reference'] as String),
                 child: Text(contractText(context, '去评价')),
               ),
             ),
@@ -471,8 +496,7 @@ class _Detail extends StatelessWidget {
         ? (data['me'] as Map).cast<String, Object?>()
         : null;
     final myState = (me?['status'] as num?)?.toInt();
-    final joined =
-        me != null && const [1, 3, 4, 5].contains(myState);
+    final joined = me != null && const [1, 3, 4, 5].contains(myState);
     final busy = c.acting != null || c.needsReconcile;
     final actions = <(String, String, bool, Future<void> Function())>[
       if (!mine && (status == 1 || status == 2) && !joined)
@@ -485,7 +509,10 @@ class _Detail extends StatelessWidget {
         ('start', '开始合约', true, () => _act(context, 'start')),
       if (mine && status == 2 && ((contract['taken'] as num?) ?? 0) > 0)
         ('complete', '完成合约', true, () => _act(context, 'complete')),
-      if (!mine && myState == 4 && status == 3 && me!['reviewedByParticipant'] != true)
+      if (!mine &&
+          myState == 4 &&
+          status == 3 &&
+          me!['reviewedByParticipant'] != true)
         (
           'review',
           '去评价',
@@ -506,18 +533,26 @@ class _Detail extends StatelessWidget {
         spacing: 8,
         runSpacing: 8,
         children: [
-          if (c.needsReconcile) ...[
-            Text(contractText(context, '操作结果不确定，请刷新核对参与者状态，再决定下一步。')),
-            TextButton(onPressed: c.detailLoading ? null : c.refreshDetail,
-              child: Text(contractText(context, '刷新核对'))),
-          ],
+          MarketControlLabel(
+            c.acting != null ? contractText(context, 'processing') : '',
+            reserve: [contractText(context, 'processing')],
+          ),
+          if (c.pendingDetail case final write?)
+            MarketplacePendingActions(
+              onCheck: c.detailLoading ? null : c.refreshDetail,
+              onAbandon: () => c.abandonUncertainWrite(write),
+            ),
           for (final (key, label, primary, run) in actions)
             primary
                 ? marketButtonAction(
                     key: ValueKey(('market-contract-action', key)),
                     FilledButton(
                       style: tradePrimaryStyle(context),
-                      onPressed: busy || key == 'apply' && contract['eligible'] == false ? null : run,
+                      onPressed:
+                          busy ||
+                              key == 'apply' && contract['eligible'] == false
+                          ? null
+                          : run,
                       child: Text(contractText(context, label)),
                     ),
                   )
@@ -525,7 +560,11 @@ class _Detail extends StatelessWidget {
                     key: ValueKey(('market-contract-action', key)),
                     OutlinedButton(
                       style: tradeCancelStyle(),
-                      onPressed: busy || key == 'apply' && contract['eligible'] == false ? null : run,
+                      onPressed:
+                          busy ||
+                              key == 'apply' && contract['eligible'] == false
+                          ? null
+                          : run,
                       child: Text(contractText(context, label)),
                     ),
                   ),
@@ -543,29 +582,42 @@ class _Detail extends StatelessWidget {
     if (!context.mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showOnly(
       starBridgeTimedSnackBar(
+        tone: ok
+            ? ActionTone.success
+            : c.resultUnknown
+            ? ActionTone.info
+            : ActionTone.danger,
         content: Text(
-          contractText(
-            context,
-            ok ? '操作已完成。' : c.resultUnknown
-                ? '操作结果不确定，请刷新核对参与者状态，再决定下一步。'
-                : '操作未发送，请检查授权或连接后重试。',
-          ),
+          ok || c.resultUnknown
+              ? contractText(
+                  context,
+                  ok ? '操作已完成。' : '操作结果不确定，请刷新核对参与者状态，再决定下一步。',
+                )
+              : marketText(context, 'contractWriteRejected'),
         ),
       ),
     );
   }
 
   Future<void> _remove(BuildContext context, MarketRow person) async {
-    final reason = await tradeMotionDialog<String>(context, (dialog) =>
-      ContractTextDialog(
-        title: contractText(context, '移出 {name}', {'name': '${person['name'] ?? ''}'}),
+    final reason = await tradeMotionDialog<String>(
+      context,
+      (dialog) => ContractTextDialog(
+        title: contractText(context, '移出 {name}', {
+          'name': '${person['name'] ?? ''}',
+        }),
         message: contractText(context, '对方会被移出这个合约，名额释放；对方会在 SCM 看到被移除和原因。'),
         hint: contractText(context, '可选，例如联系不上或中途退出'),
-        required: false, maxLength: 200, danger: true,
-      ));
+        required: false,
+        maxLength: 200,
+        danger: true,
+      ),
+    );
     if (reason == null || !context.mounted) return;
-    await _act(context, 'remove', {'participantRef': person['reference'],
-      if (reason.trim().isNotEmpty) 'reason': reason.trim()});
+    await _act(context, 'remove', {
+      'participantRef': person['reference'],
+      if (reason.trim().isNotEmpty) 'reason': reason.trim(),
+    });
   }
 
   Future<void> _apply(BuildContext context) async {
@@ -618,9 +670,11 @@ class _Detail extends StatelessWidget {
   );
 
   Future<void> _message(BuildContext context, String reference) async {
-    market.tradeChat?.requestOpen(reference);
-    await Navigator.of(context).maybePop();
-    market.openDestination?.call('/messages');
+    if (ChatWindowScope.disabledReason(context) != null) return;
+    await ChatWindowScope.open(
+      context,
+      OpenChatWindowIntent(trade: true, tradeReference: reference),
+    );
   }
 
   static TextStyle _mono(BuildContext context) => TextStyle(

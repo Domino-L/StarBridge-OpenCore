@@ -1,11 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_preview_guide_port.dart';
@@ -14,10 +10,7 @@ import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_m
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_configuration.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_module.dart';
 
-import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_controls.dart';
-
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_port.dart';
-import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_rules.dart';
 import 'package:starbridge_flutter/platform/window/overlay_editor_window_port.dart';
 
 import 'package:starbridge_flutter/features/overlay_settings/overlay_appearance_live_session.dart';
@@ -28,7 +21,7 @@ import 'overlay_saved_snapshot.dart';
 
 import 'package:starbridge_flutter/features/overlay_settings/overlay_color_picker.dart';
 
-import '../friends/social_layout_test.dart' show app, size, loadFonts;
+import '../friends/social_layout_test.dart' show app, size;
 
 // Use actual workspace Module/projection/save semantics with a finite storage
 // fixture. Native renderer/regions are covered separately in the native suite.
@@ -38,14 +31,7 @@ OverlayWorkspaceAppearance appearance(
   bool? supportsBloom,
 }) => OverlayWorkspaceAppearance(
   id: id,
-  displayNameZh:
-      const {
-        'Default': '舰队标准',
-        'NightShadow': '夜影',
-        'Verdict': '裁决',
-        'HajiCitizen': '哈基公民',
-      }[id] ??
-      id,
+  displayNameZh: const {'Default': '舰队标准', 'Visor': '面罩投影'}[id] ?? id,
   displayNameEn: id,
   summaryZh: 'fixture',
   summaryEn: 'fixture',
@@ -54,12 +40,12 @@ OverlayWorkspaceAppearance appearance(
   previewSurface: '#102020',
   previewPrimary: '#5599AA',
   previewSecondary: '#FFFFFF',
-  locksTheme: locksTheme ?? id != 'Default',
-  supportsBloom: supportsBloom ?? (id == 'NightShadow' || id == 'Verdict'),
+  locksTheme: locksTheme ?? !const {'Default', 'Visor'}.contains(id),
+  supportsBloom: supportsBloom ?? false,
   startupTransition: 'None',
-  requiresEntitlement: id != 'Default',
-  isReleased: id != 'HajiCitizen',
-  isAvailable: id == 'Default',
+  requiresEntitlement: !const {'Default', 'Visor'}.contains(id),
+  isReleased: true,
+  isAvailable: const {'Default', 'Visor'}.contains(id),
   isPreviewAvailable: true,
 );
 
@@ -80,16 +66,18 @@ final class Workspace implements OverlayWorkspacePort, OverlayPreviewGuidePort {
     guideSeen = true;
   }
 
-  Workspace({List<OverlayAppearanceConfiguration> configurations = const []}) {
+  Workspace({
+    List<OverlayAppearanceConfiguration> configurations = const [],
+    List<OverlayWorkspaceAppearance>? appearances,
+  }) {
     final s = settings();
     snapshot = OverlayWorkspaceSnapshot.available(
       revision: 1,
       storageState: 'ready',
       activePresetId: 'fixture',
       renderMode: 'DirectComposition',
-      appearances: [
-        for (final id in ['Default', 'NightShadow', 'Verdict', 'HajiCitizen'])
-          appearance(id),
+      appearances: appearances ?? [
+        for (final id in ['Default', 'Visor']) appearance(id),
       ],
       hotkey: const OverlayWorkspaceHotkey(
         binding: 'Alt+O',
@@ -230,18 +218,6 @@ final class Preview
   }
 }
 
-Future<OverlayAppearanceConfiguration> installedHajiDescriptor() async {
-  final assembly = Platform.environment['STARBRIDGE_LIVE_PREVIEW_REGRESSION'];
-  if (assembly == null) {
-    throw StateError('Set STARBRIDGE_LIVE_PREVIEW_REGRESSION.');
-  }
-  final result = await Process.run('dotnet', [assembly, '--describe-haji']);
-  expect(result.exitCode, 0);
-  return OverlayAppearanceConfiguration.fromMap(
-    jsonDecode(result.stdout as String) as Map<String, Object?>,
-  );
-}
-
 void main() {
   testWidgets(
     'guide waits for native protection before display and acknowledgement',
@@ -293,7 +269,7 @@ void main() {
             OverlayAppearancePreviewPage(
               module: module,
               port: port,
-              appearanceId: 'HajiCitizen',
+              appearanceId: 'Visor',
             ),
           ),
         );
@@ -364,7 +340,7 @@ void main() {
         OverlayAppearancePreviewPage(
           module: module,
           port: Preview(),
-          appearanceId: 'NightShadow',
+          appearanceId: 'Visor',
         ),
       ),
     );
@@ -377,52 +353,6 @@ void main() {
   });
   // Installed-metadata checks need the explicitly built native DLL. Skipping
   // without it is not native proof and must not use a private schema fixture.
-  final nativeUnavailable =
-      Platform.environment['STARBRIDGE_LIVE_PREVIEW_REGRESSION'] == null;
-  for (final id in ['Default', 'NightShadow', 'Verdict', 'HajiCitizen']) {
-    testWidgets(
-      '$id preview fields follow installed capabilities without altering the applied draft',
-      (tester) async {
-        size(tester, const Size(1280, 900));
-        final storage = Workspace(), port = Preview();
-        final module = OverlayWorkspaceModule(storage);
-        await module.initialize();
-        await tester.pumpWidget(
-          app(
-            OverlayAppearancePreviewPage(
-              module: module,
-              port: port,
-              appearanceId: id,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final group = tester
-            .widgetList<OverlayWorkspaceSettingsGroup>(
-              find.byType(OverlayWorkspaceSettingsGroup),
-            )
-            .singleWhere((g) => g.group == 'appearance');
-        final fields = group.fields.map((f) => f.field);
-        final capability = appearance(id);
-        expect(fields.contains('theme'), !capability.locksTheme);
-        expect(fields.contains('autoThemeByShip'), !capability.locksTheme);
-        expect(fields.contains('nightShadowBloom'), capability.supportsBloom);
-        if (capability.locksTheme) {
-          expect(
-            find.byKey(const Key('overlay-appearance-fixed-palette')),
-            findsOneWidget,
-          );
-        }
-        expect(module.projection.value.settings!['skin'], 'Default');
-        expect(storage.mutations, isEmpty);
-        await tester.pumpWidget(const SizedBox());
-        await tester.pumpAndSettle();
-        module.dispose();
-      },
-      // 0.7.3 overlay v2: a hidden appearance is no longer previewed (only the visor is offered) until v2.
-      skip: overlayAppearancesHiddenUntilV2.contains(id),
-    );
-  }
   testWidgets(
     'finite playback controls use the session without saving, applying or pet commands',
     (tester) async {
@@ -443,7 +373,7 @@ void main() {
           OverlayAppearancePreviewPage(
             module: module,
             port: port,
-            appearanceId: 'HajiCitizen',
+            appearanceId: 'Visor',
           ),
         ),
       );
@@ -495,7 +425,7 @@ void main() {
           OverlayAppearancePreviewPage(
             module: module,
             port: port,
-            appearanceId: 'Verdict',
+            appearanceId: 'Visor',
           ),
         ),
       );
@@ -533,95 +463,6 @@ void main() {
       await tester.pumpAndSettle();
       module.dispose();
     },
-  );
-  testWidgets(
-    'installed Haji descriptor edits black background live with no default decorations or Apply',
-    (tester) async {
-      size(tester, const Size(1280, 900));
-      final configuration = await tester.runAsync(installedHajiDescriptor);
-      final storage = Workspace(configurations: [configuration!]),
-          port = Preview();
-      final module = OverlayWorkspaceModule(storage);
-      await module.initialize();
-      await tester.pumpWidget(
-        app(
-          OverlayAppearancePreviewPage(
-            module: module,
-            port: port,
-            appearanceId: 'HajiCitizen',
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final field = find.byKey(
-        const Key('appearance-config-global-blackBackground'),
-      );
-      await tester.ensureVisible(field);
-      await tester.pumpAndSettle();
-      await tester.tap(field);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('黑色').last);
-      await tester.pumpAndSettle();
-      final profile = port.updates.last.options.profile(
-        configuration.profileId,
-      )!;
-      expect((profile['values'] as Map)['blackBackground'], true);
-      expect((profile['values'] as Map)['decorations'], isEmpty);
-      expect(storage.mutations, isEmpty);
-      expect(module.projection.value.settings!['skin'], 'Default');
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpAndSettle();
-      module.dispose();
-    },
-    skip: nativeUnavailable,
-  );
-  testWidgets(
-    'render main-window inspector at physical 2K for visual QA, not a native skin substitute',
-    (tester) async {
-      final destination =
-          Platform.environment['STARBRIDGE_LIVE_INSPECTOR_CAPTURE'];
-      if (destination == null) {
-        throw StateError('Inspector capture destination missing.');
-      }
-      size(tester, const Size(2560, 1440));
-      await loadFonts();
-      final configuration = await tester.runAsync(installedHajiDescriptor);
-      final module = OverlayWorkspaceModule(
-        Workspace(configurations: [configuration!]),
-      );
-      await module.initialize();
-      final port = Preview(), key = GlobalKey();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: key,
-          child: app(
-            OverlayAppearancePreviewPage(
-              module: module,
-              port: port,
-              appearanceId: 'HajiCitizen',
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        final image =
-            await (key.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary)
-                .toImage();
-        final data = await image.toByteData(format: ui.ImageByteFormat.png);
-        if (data == null) throw StateError('Inspector render failed.');
-        await File(destination).parent.create(recursive: true);
-        await File(destination).writeAsBytes(data.buffer.asUint8List());
-        image.dispose();
-      });
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpAndSettle();
-      module.dispose();
-    },
-    skip:
-        nativeUnavailable ||
-        Platform.environment['STARBRIDGE_LIVE_INSPECTOR_CAPTURE'] == null,
   );
   testWidgets('latest actual draft is retained while native open is pending', (
     tester,
@@ -798,7 +639,7 @@ void main() {
           OverlayAppearancePreviewPage(
             module: module,
             port: port,
-            appearanceId: 'HajiCitizen',
+            appearanceId: 'Visor',
           ),
         ),
       );
@@ -887,7 +728,7 @@ void main() {
           OverlayAppearancePreviewPage(
             module: module,
             port: port,
-            appearanceId: 'HajiCitizen',
+            appearanceId: 'Visor',
           ),
         ),
       );

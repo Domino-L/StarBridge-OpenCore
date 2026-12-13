@@ -24,6 +24,7 @@ final class MenuLivePresentationFeeds {
 
   bool get active => _attention != null || _notices != null;
   bool get hasNotices => _notices != null;
+  void holdNotice(int sequence) => _notices?.hold(sequence);
   void updateSettings(Map settings) {
     // Geometry-only preference updates arrive while a window is dragged; only
     // an actual settings change may dismiss the visible notice.
@@ -86,7 +87,8 @@ final class MenuLivePresentationFeeds {
         void update() {
           if (current()) {
             publish(
-              messages.value?.toMap() ?? const {'title': '', 'message': ''},
+              messages.value?.toMap() ??
+                  const {'title': '', 'message': '', 'sequence': 0},
               'noticeView',
             );
           }

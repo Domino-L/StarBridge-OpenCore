@@ -1,63 +1,63 @@
+import 'menu_surface_presentation.dart';
+import 'menu_surface_tool_ports.dart';
 import '../runtime/frame_governor.dart';
 import 'menu_overlay_locale.dart';
+
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'menu_surface_loading.dart';
 import 'menu_surface_app_frame.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart'
     show InteractionSource;
-import '../../platform/window/menu_interaction_presentation.dart';
 import 'menu_read_source_argument.dart';
 import 'menu_exec_hangar_snapshot_cache.dart';
+import 'menu_profile_social.dart' show menuProfileActionArguments;
 import 'menu_profile_update.dart';
+import 'menu_profile_chat_open.dart';
 import 'menu_bridge_preview.dart';
 import 'menu_local_tools.dart';
 import 'menu_native_popup.dart';
 import 'menu_friends_view.dart';
-import 'menu_comms_view.dart';
 import 'menu_profile_view.dart';
 import 'menu_feature_view.dart';
 import 'menu_relay_pages.dart';
 import 'menu_page_relay.dart';
+import 'menu_relay_external_browser_preferences.dart';
 import 'menu_surface_features.dart';
 import '../../platform/window/menu_window_preferences.dart';
 import 'menu_layout_sync.dart';
 import 'menu_recovery_prompt.dart';
-import '../../platform/window/menu_shortcut_settings.dart';
-import '../../platform/window/surface_menu_shortcut_settings.dart';
-import '../../platform/window/menu_attention.dart';
-import '../../platform/window/menu_notice.dart';
-import '../../platform/window/menu_browser_resume.dart';
-import '../../platform/window/surface_menu_browser_resume.dart';
-import '../../platform/window/menu_screenshot_directory.dart';
-import '../../platform/window/surface_menu_screenshot_directory.dart';
-import '../../platform/window/menu_exec_hangar_summary.dart';
 export 'menu_surface_entry.dart' show runMenuOverlaySurface;
+
 class MenuOverlaySurfaceApp extends StatefulWidget {
   const MenuOverlaySurfaceApp({super.key, this.workspacePreview = false});
   final bool workspacePreview;
   @override
   State<MenuOverlaySurfaceApp> createState() => _MenuOverlaySurfaceAppState();
 }
+
 class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
+  final _presentation = MenuSurfacePresentation();
   final _nativePopups = MenuNativePopupObserver();
   static const _channel = MethodChannel('starbridge/menu-surface');
   final _pageRelay = MenuPageRelay(_channel);
   late final _pages = MenuRelayPages(_pageRelay);
+  late final _externalBrowser = MenuRelayExternalBrowserPreferences(
+    _pageRelay,
+    // The client's menu preview opens without live data or a page relay.
+    preview: () => _wanted && _labels['liveFriends'] != true,
+  );
   int _opening = -1;
   bool _wanted = false;
   late final _layoutSync = MenuLayoutSync(_savePreferences);
   bool _workspacePreview = false;
   Map<Object?, Object?> _labels = const {};
-  MenuFriendsView _friends = const MenuFriendsView('idle');
-  int _friendsRevision = -1;
   Timer? _friendsAck;
-  MenuCommsView _comms = const MenuCommsView('idle');
-  int _commsRevision = -1;
-  bool _commsDisconnected = false;
   final _profileRevisions = <String, int>{};
   final _profiles = <String, MenuProfileView>{};
   Map<String, Object?>? _windowLayout;
@@ -66,7 +66,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
   final _featureTimers = <String, Timer>{};
   final _featureVisible = <String>{};
   late final _featureData = MenuSurfaceFeatures(
-    locale: () => menuOverlayLocale(_interaction.value.language),
+    locale: () => menuOverlayLocale(_presentation.interaction.value.language),
     features: _features,
     revisions: _featureRevisions,
     visible: _featureVisible,
@@ -78,22 +78,12 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
   );
   MenuWindowPreferences _preferences = MenuWindowPreferences.defaults;
   bool _preferencesFailed = false;
-  final _interaction = MenuInteractionReceiver();
   bool _recoveryPending = false, _recoveryBusy = false, _recoveryFailed = false;
   InteractionSource _recoveryFeedbackSource = InteractionSource.programmatic;
   int _recoveryRevision = 0;
-  List<String>? _contextValues;
-  int _contextRevision = -1;
-  MenuAttention _attention = const MenuAttention();
-  int _attentionRevision = -1;
-  MenuNotice? _notice;
-  int _noticeRevision = -1;
   MenuLocalToolsController? _localTools;
   int? _localToolsEpoch;
-  MenuShortcutSettingsPort? _shortcutSettings;
-  MenuBrowserResumePort? _browserResume;
-  MenuScreenshotDirectoryPort? _screenshotDirectory;
-  MenuExecHangarSummaryPort? _hangar;
+  MenuSurfaceToolPorts? _toolPorts;
   final _hangarCache = MenuExecHangarSnapshotCache();
   bool _hangarOpenFailed = false;
   bool _hangarOpening = false;
@@ -119,6 +109,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       }
     }
   }
+
   Future<Object?> _localToolCall(
     String action,
     Map<String, Object?> arguments,
@@ -137,87 +128,21 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
     }
     return result;
   }
+
   @override
   void initState() {
     super.initState();
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'snapshot') _accept(call.arguments);
       if (call.method == 'bridgeEvent') _pageRelay.accept(call.arguments);
-      if (call.method == 'interactionPresentation' &&
-          _interaction.accept(call.arguments)) {
-        performanceModePreference.value = _interaction.value.performanceMode;
-        setState(() {});
-      }
-      if (call.method == 'noticeView' && call.arguments is Map) {
-        final args = call.arguments as Map;
-        if (_wanted &&
-            _labels['liveFriends'] == true &&
-            args['opening'] == _opening &&
-            args['revision'] is int &&
-            (args['revision'] as int) > _noticeRevision) {
-          final next = MenuNotice.parse(args['payload']);
-          if (next != null) {
-            setState(() {
-              _notice = next.title.isEmpty ? null : next;
-              _noticeRevision = args['revision'] as int;
-            });
-          }
-        }
-      }
-      if (call.method == 'attentionView' && call.arguments is Map) {
-        final args = call.arguments as Map;
-        if (_wanted &&
-            _labels['liveFriends'] == true &&
-            args['opening'] == _opening &&
-            args['revision'] is int &&
-            (args['revision'] as int) > _attentionRevision) {
-          final next = MenuAttention.parse(args['payload']);
-          if (next != null) {
-            setState(() {
-              _attention = next;
-              _attentionRevision = args['revision'] as int;
-            });
-          }
-        }
-      }
-      if ((call.method == 'preferencesState' || call.method == 'contextView') &&
-          call.arguments is Map) {
-        final args = call.arguments as Map;
-        if (_wanted &&
-            args['opening'] == _opening &&
-            args['payload'] is String) {
-          try {
-            final data = jsonDecode(args['payload'] as String);
-            if (call.method == 'preferencesState' &&
-                data is Map &&
-                data['failed'] == true) {
-              setState(() => _preferencesFailed = true);
-            }
-            if (call.method == 'contextView' &&
-                args['revision'] is int &&
-                (args['revision'] as int) > _contextRevision &&
-                data is List &&
-                (data.length == 5 || data.length == 6) &&
-                data.every((v) => v is String && v.length <= 512) &&
-                (data.length == 5 ||
-                    const {
-                      'presence.online',
-                      'presence.inGame',
-                      'presence.invisible',
-                      'presence.away',
-                      'presence.offline',
-                      'presence.unknown',
-                    }.contains(data[5]))) {
-              setState(() {
-                _contextRevision = args['revision'] as int;
-                _contextValues = List<String>.from(data);
-              });
-            }
-          } on Object {
-            /* Invalid presentation is ignored. */
-          }
-        }
-      }
+      _presentation.accept(
+        call,
+        opening: _opening,
+        wanted: _wanted,
+        liveFriends: _labels['liveFriends'] == true,
+        update: (apply) => setState(apply),
+        preferencesFailed: () => _preferencesFailed = true,
+      );
       if (call.method == 'featureView') {
         _featureData.accept(call);
       }
@@ -241,39 +166,19 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
           });
         }
       }
-      if (call.method == 'commsView') {
-        final data = call.arguments;
-        if (data is Map &&
-            _wanted &&
-            _labels['liveComms'] == true &&
-            data['opening'] == _opening &&
-            data['revision'] is int &&
-            (data['revision'] as int) > _commsRevision) {
-          setState(() {
-            _commsRevision = data['revision'] as int;
-            _commsDisconnected = false;
-            _comms = MenuCommsView.parse(data['payload']);
-          });
-        }
-      }
-      if (call.method == 'friendsView') {
-        final data = call.arguments;
-        if (data is Map &&
-            _wanted &&
-            _labels['liveFriends'] == true &&
-            data['opening'] == _opening &&
-            data['revision'] is int &&
-            (data['revision'] as int) > _friendsRevision) {
-          setState(() {
-            _friendsAck?.cancel();
-            _friendsRevision = data['revision'] as int;
-            _friends = MenuFriendsView.parse(data['payload']);
-          });
-        }
-      }
+      _presentation.acceptSocial(
+        call,
+        opening: _opening,
+        wanted: _wanted,
+        liveComms: _labels['liveComms'] == true,
+        liveFriends: _labels['liveFriends'] == true,
+        update: (apply) => setState(apply),
+        acknowledgeFriends: () => _friendsAck?.cancel(),
+      );
     });
     unawaited(MenuSurfaceLoading.ready(_channel, _accept));
   }
+
   void _accept(Object? value) {
     if (!mounted || value is! Map) return;
     final opening = value['opening'];
@@ -307,7 +212,8 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
         if (wanted && value['nativeTools'] == true) {
           _localTools ??= MenuLocalToolsController(
             _localToolCall,
-            locale: () => menuOverlayLocale(_interaction.value.language),
+            locale: () =>
+                menuOverlayLocale(_presentation.interaction.value.language),
           );
           _localTools!.screenshotDirectoryAvailable =
               value['screenshotDirectory'] == true;
@@ -322,8 +228,13 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       _featureData.adopt(value['resourceEpoch'] ?? 0);
       _wanted = wanted;
       _workspacePreview = value['workspacePreview'] == true;
-      _interaction.open(opening, wanted, value['interactionPresentation']);
-      performanceModePreference.value = _interaction.value.performanceMode;
+      _presentation.interaction.open(
+        opening,
+        wanted,
+        value['interactionPresentation'],
+      );
+      performanceModePreference.value =
+          _presentation.interaction.value.performanceMode;
       _labels = wanted ? Map<Object?, Object?>.from(value) : const {};
       _pageRelay.fromSnapshot(opening, wanted, value);
       if (newOpening || !wanted) {
@@ -336,57 +247,18 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
         _recoveryBusy = false;
         _recoveryFailed = false;
         _recoveryFeedbackSource = InteractionSource.programmatic;
-        _shortcutSettings = wanted && value['shortcutSettings'] == true
-            ? SurfaceMenuShortcutSettings(
-                _channel,
-                opening,
-                () =>
-                    mounted &&
-                    _wanted &&
-                    opening == _opening &&
-                    _labels['shortcutSettings'] == true,
-              )
-            : null;
-        _contextValues = null;
-        _hangar = wanted && value['execHangar'] == true
-            ? SurfaceMenuExecHangarSummary(
-                _channel,
-                opening,
-                () =>
-                    mounted &&
-                    _wanted &&
-                    opening == _opening &&
-                    _labels['execHangar'] == true,
-                gameOverlayAvailable: value['execHangarGameOverlay'] == true,
-              )
-            : null;
-        _browserResume = wanted && value['browserResume'] == true
-            ? SurfaceMenuBrowserResume(
-                _channel,
-                opening,
-                () =>
-                    mounted &&
-                    _wanted &&
-                    opening == _opening &&
-                    _labels['browserResume'] == true,
-              )
-            : null;
-        _contextRevision = -1;
-        _screenshotDirectory = wanted && value['screenshotDirectory'] == true
-            ? SurfaceMenuScreenshotDirectory(
-                _channel,
-                opening,
-                () =>
-                    mounted &&
-                    _wanted &&
-                    opening == _opening &&
-                    _labels['screenshotDirectory'] == true,
-              )
-            : null;
-        _attention = const MenuAttention();
-        _attentionRevision = -1;
-        _notice = null;
-        _noticeRevision = -1;
+        _toolPorts = MenuSurfaceToolPorts(
+          _channel,
+          opening,
+          wanted,
+          value,
+          (flag) =>
+              mounted &&
+              _wanted &&
+              opening == _opening &&
+              _labels[flag] == true,
+        );
+        _presentation.reset();
         if (newOpening && wanted) {
           try {
             final prefs = value['preferences'];
@@ -416,11 +288,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
         _features.clear();
         _featureVisible.clear();
         _friendsAck?.cancel();
-        _friendsRevision = -1;
-        _friends = const MenuFriendsView('idle');
-        _commsRevision = -1;
-        _commsDisconnected = false;
-        _comms = const MenuCommsView('idle');
+        _presentation.resetSocial();
         _profileRevisions.clear();
         _profiles.clear();
       }
@@ -433,6 +301,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       });
     }
   }
+
   Future<void> _notify(String method, [Object? argument]) async {
     final opening = _opening;
     argument = menuReadSourceArgument(method, argument);
@@ -459,7 +328,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
           mounted &&
           _wanted &&
           opening == _opening) {
-        setState(() => _commsDisconnected = true);
+        setState(() => _presentation.commsDisconnected = true);
       }
       if (method == 'profileAction' &&
           mounted &&
@@ -477,7 +346,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
           mounted &&
           _wanted &&
           opening == _opening) {
-        setState(() => _commsDisconnected = true);
+        setState(() => _presentation.commsDisconnected = true);
       }
       if (method == 'profileAction' &&
           mounted &&
@@ -488,6 +357,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       // Native lifetime ended. Do not launch another client to recover.
     }
   }
+
   void _profileFailure(Object? argument) {
     if (argument is Map && _profiles.containsKey(argument['window'])) {
       setState(
@@ -497,6 +367,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       );
     }
   }
+
   void _featureFailure(int opening, Object? argument) {
     if (!mounted || !_wanted || opening != _opening || argument is! Map) return;
     final tool = argument['tool'];
@@ -509,22 +380,24 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       ),
     );
   }
+
   void _friendsFailure(int opening) {
     if (!mounted || !_wanted || opening != _opening) return;
     _friendsAck?.cancel();
     setState(
-      () => _friends = MenuFriendsView(
-        _friends.state,
-        rows: _friends.rows,
-        incoming: _friends.incoming,
+      () => _presentation.friends = MenuFriendsView(
+        _presentation.friends.state,
+        rows: _presentation.friends.rows,
+        incoming: _presentation.friends.incoming,
         interactive: true,
-        section: _friends.section,
-        query: _friends.query,
+        section: _presentation.friends.section,
+        query: _presentation.friends.query,
         feedback: 'unknown',
         requiresRefresh: true,
       ),
     );
   }
+
   void _profileAction(String action, String window, String source, String key) {
     // The preview owns opaque window keys only; account references stay primary.
     if (action == 'close') {
@@ -533,16 +406,16 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
     } else if (action == 'open') {
       _profiles[window] = const MenuProfileView('loading');
     }
-    unawaited(
-      _notify('profileAction', {
-        'opening': _opening,
-        'action': action,
-        'window': window,
-        'source': source,
-        'key': key,
-      }),
+    final args = menuProfileActionArguments(
+      _opening,
+      action,
+      window,
+      source,
+      key,
     );
+    unawaited(_notify('profileAction', args));
   }
+
   @override
   void dispose() {
     for (final timer in _featureTimers.values) {
@@ -556,6 +429,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
     _nativePopups.dispose();
     super.dispose();
   }
+
   Future<void> _chooseRecovery(String action) async {
     if (!_wanted || !_recoveryPending || _recoveryBusy) return;
     final opening = _opening;
@@ -595,6 +469,7 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       }
     }
   }
+
   void _savePreferences() {
     if (!_wanted || _recoveryPending || _labels['preferences'] is! String) {
       return;
@@ -608,11 +483,12 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
       }),
     );
   }
+
   @override
   Widget build(BuildContext context) => MenuSurfaceLoading.content(
     wanted: _wanted,
     child: MenuSurfaceAppFrame(
-      interaction: _interaction.value,
+      interaction: _presentation.interaction.value,
       observer: _nativePopups,
       toolPages: MenuToolPageOpener(_channel, () => _wanted ? _opening : null),
       child: TickerMode(
@@ -636,30 +512,36 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
                     }.contains(_labels['startupMode'])
                     ? _labels['startupMode'] as String
                     : 'normal',
-                attention: _attention,
-                hangar: _hangar,
+                attention: _presentation.attention,
+                hangar: _toolPorts?.hangar,
                 hangarOpenFailed: _hangarOpenFailed,
                 hangarInitial: _hangarCache.current,
                 onHangarSnapshot: _hangarCache.accept,
-                onOpenHangar: _hangar == null
+                onOpenHangar: _toolPorts?.hangar == null
                     ? null
                     : () => unawaited(_openHangar()),
-                notice: _notice,
+                notice: _presentation.notice,
+                onNoticeHold: _labels['liveFriends'] == true
+                    ? (sequence) => unawaited(
+                        _notify('noticeHold', {
+                          'opening': _opening,
+                          'sequence': sequence,
+                        }),
+                      )
+                    : null,
                 initialSettings: _preferences.settings,
-                shortcutSettings: _shortcutSettings,
-                browserResume: _browserResume,
-                screenshotDirectory: _screenshotDirectory,
+                scmWebsiteRoot: _preferences.scmWebsiteRoot,
+                shortcutSettings: _toolPorts?.shortcutSettings,
+                browserResume: _toolPorts?.browserResume,
+                screenshotDirectory: _toolPorts?.screenshotDirectory,
+                externalBrowser: _externalBrowser,
                 system24Hour: _labels['system24Hour'] is bool
                     ? _labels['system24Hour'] as bool
                     : null,
                 preferencesFailed: _preferencesFailed,
-                contextValues: _contextValues,
+                contextValues: _presentation.contextValues,
                 onSettingsChanged: (settings) {
-                  _preferences = MenuWindowPreferences(
-                    _preferences.revision,
-                    _preferences.layout,
-                    settings,
-                  );
+                  _preferences = _preferences.withSettingsPatch(settings);
                   _savePreferences();
                 },
                 localCall: _labels['nativeTools'] == true
@@ -675,8 +557,12 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
                   _layoutSync.changed();
                 },
                 profiles: Map.unmodifiable(_profiles),
+                ownerWallpaperLookup: _pageRelay.active
+                    ? _pageRelay.readOwnerWallpaper
+                    : null,
                 features: Map.unmodifiable(_features),
                 relayPages: _pages.pages,
+                onRelayPageOpen: _pages.explicitOpen,
                 onFeatureVisible: _labels['liveFeatures'] == true
                     ? (tool, visible) {
                         visible
@@ -732,24 +618,28 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
                 onProfileAction: _labels['liveFriends'] == true
                     ? _profileAction
                     : null,
-                friends: _labels['liveFriends'] == true ? _friends : null,
-                comms: _labels['liveComms'] == true ? _comms : null,
-                commsDisconnected: _commsDisconnected,
-                onCommsVisible: _labels['liveComms'] == true
-                    ? (visible) => unawaited(
-                        _notify('commsVisible', {
-                          'opening': _opening,
-                          'visible': visible,
-                        }),
-                      )
+                friends: _labels['liveFriends'] == true
+                    ? _presentation.friends
+                    : null,
+                comms: _labels['liveComms'] == true
+                    ? _presentation.comms
+                    : null,
+                commsDisconnected: _presentation.commsDisconnected,
+                onCommsVisibilityChanged: _labels['liveComms'] == true
+                    ? menuCommsVisibilityNotifier(_notify, () => _opening)
                     : null,
                 onCommsAction: _labels['liveComms'] == true
                     ? (action, key) => unawaited(
-                        _notify('commsAction', {
-                          'opening': _opening,
-                          'action': action,
-                          'key': key,
-                        }),
+                        _notify(
+                          'commsAction',
+                          menuCommsActionArguments(_opening, action, key),
+                        ),
+                      )
+                    : null,
+                onProfileMessage: _labels['liveComms'] == true
+                    ? menuProfileChatRequest(
+                        _channel,
+                        () => mounted && _wanted ? _opening : null,
                       )
                     : null,
                 onCommsCompose: _labels['liveComms'] == true

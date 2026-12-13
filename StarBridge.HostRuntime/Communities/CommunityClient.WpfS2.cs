@@ -178,7 +178,8 @@ internal sealed partial class CommunityClient
 
     private async Task<JsonElement> WpfS2Workspace(string bearer, Target target, string query, int offset, CancellationToken token,
         Action<Notifications.PlayerActivitySourceSnapshot>? observed = null, Action<JsonElement[]>? deferredActivity = null,
-        Action<JsonElement>? completeRoster = null, bool includeManagement = true)
+        Action<JsonElement>? completeRoster = null, bool includeManagement = true, string? selfHandle = null,
+        IReadOnlyDictionary<string, string>? rosterHandles = null)
     {
         var membership = await ReadWpfS2MembershipShared(bearer, target.Scope, token);
         var fleet = membership.SingleOrDefault(row =>
@@ -186,7 +187,7 @@ internal sealed partial class CommunityClient
         if (fleet.ValueKind == JsonValueKind.Undefined) throw new AccountBridgeHostException("communities.notAllowed");
         var ownership = includeManagement ? await ReadWpfS2Ownership(bearer, fleet, target.WpfS2ViewerId!, token) : WpfS2Ownership.Unknown;
         var canEditProfile = WpfS2HasPermissionId(fleet, target.WpfS2ViewerId!, "fleet.profile.edit", ownership);
-        var members = ProjectWpfS2Roster(fleet, target.WpfS2ViewerId!);
+        var members = ProjectWpfS2Roster(fleet, target.WpfS2ViewerId!, selfHandle, rosterHandles);
         var matched = members.Where(row => query.Length == 0 || WpfText(row, "callsign", 512).Contains(query, StringComparison.OrdinalIgnoreCase) ||
             WpfText(row, "gameName", 512).Contains(query, StringComparison.OrdinalIgnoreCase) || WpfText(row, "roleTitle", 128).Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (offset > matched.Length) throw Invalid();
@@ -228,7 +229,8 @@ internal sealed partial class CommunityClient
         return result;
     }
 
-    private static JsonElement[] ProjectWpfS2Roster(JsonElement fleet, string viewerId)
+    private static JsonElement[] ProjectWpfS2Roster(JsonElement fleet, string viewerId, string? selfHandle = null,
+        IReadOnlyDictionary<string, string>? rosterHandles = null)
     {
         // Preserve only the roster returned by Relay. No reconstruction from local
         // game handles, profile affiliation, public counts, or unrelated players.
@@ -274,11 +276,12 @@ internal sealed partial class CommunityClient
                     if (candidate.Length == 7 && candidate[0] == '#' && candidate.Skip(1).All(Uri.IsHexDigit)) color = candidate;
                 }
             }
+            var isSelf = string.Equals(accountId, viewerId, StringComparison.OrdinalIgnoreCase);
             return new
             {
-                memberId, gameName = WpfText(row, "gameName", 512), callsign = WpfText(row, "callsign", 512),
-                roleTitle = role, roleColor = color,
-                isSelf = string.Equals(accountId, viewerId, StringComparison.OrdinalIgnoreCase),
+                memberId, gameName = DisplayRosterHandle(WpfText(row, "gameName", 512), isSelf, selfHandle, rosterHandles),
+                callsign = WpfText(row, "callsign", 512),
+                roleTitle = role, roleColor = color, isSelf,
                 isOwner = WpfMemberIsOwner(fleet, row),
                 online = !offline && rawOnline, liveStatus = offline ? "Offline" : rawStatus,
                 hasAvatar = mediaId is not null && !string.IsNullOrEmpty(Optional(row, "avatarImageData", 1024 * 1024)),

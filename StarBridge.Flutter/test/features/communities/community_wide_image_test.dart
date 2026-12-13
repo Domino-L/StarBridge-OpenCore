@@ -18,7 +18,7 @@ void main() {
     'status': 'selected',
     'source': {
       'sourceRef': 'a' * 32,
-      'previewImageData': preview ?? 'data:image/png;base64,AQ==',
+      'previewImageData': preview ?? 'data:image/jpeg;base64,AQ==',
       'width': width,
       'height': 1080,
     },
@@ -128,10 +128,12 @@ void main() {
     expect((await picking)!.sourceRef, 'a' * 32);
   });
   for (final response in [
-    selected(preview: 'x' * 700001),
+    selected(preview: 'data:image/jpeg;base64,${'A' * (2796236 - 22)}'),
     selected(width: 0),
     selected(width: 16777217),
-    selected(preview: 'data:image/png;base64,???'),
+    selected(preview: 'data:image/jpeg;base64,???'),
+    // Wide previews are JPEG only; PNG stays for logos and avatars.
+    selected(preview: 'data:image/png;base64,AQ=='),
     {'schemaVersion': 1, 'status': 'cropped'},
   ]) {
     test('malformed selected preview rejected ${response.hashCode}', () async {
@@ -205,10 +207,11 @@ void main() {
   }
 
   test(
-    'crop response permits 2 MiB base64 while save request retains 8 MiB',
+    'crop and preview responses permit 2 MiB base64; save request keeps 8 MiB',
     () {
       for (final envelope in [
         frame('communities.cropWideImage', 'response', 2796236),
+        frame('communities.pickWideImage', 'response', 2796236),
         frame('communities.saveProfile', 'request', 6 * 1024 * 1024),
       ]) {
         final decoded = BridgeFrameCodec.decode(
@@ -219,12 +222,14 @@ void main() {
     },
   );
   test(
-    'frame exception is scoped to crop response name, direction and 4 MiB',
+    'frame exception is scoped to wide image response names, direction and 4 MiB',
     () {
       for (final envelope in [
         frame('communities.cropWideImage', 'request', 2 * 1024 * 1024),
         frame('communities.cropWideImage', 'event', 2 * 1024 * 1024),
-        frame('communities.pickWideImage', 'response', 2 * 1024 * 1024),
+        frame('communities.pickWideImage', 'request', 2 * 1024 * 1024),
+        frame('communities.pickWideImage', 'response', 4 * 1024 * 1024),
+        frame('communities.pickLogo', 'response', 2 * 1024 * 1024),
         frame('communities.saveProfile', 'response', 2 * 1024 * 1024),
         frame('communities.cropWideImage', 'response', 4 * 1024 * 1024),
       ]) {

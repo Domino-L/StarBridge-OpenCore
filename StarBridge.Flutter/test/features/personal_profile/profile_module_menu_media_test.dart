@@ -228,7 +228,7 @@ void main() {
         (detail.image as AssetImage).assetName,
         'assets/ships/catalog-carrack.jpg',
       );
-      expect(detail.fit, BoxFit.contain);
+      expect(detail.fit, BoxFit.cover);
       expect(find.textContaining('建议机组'), findsNothing);
       expect(tester.takeException(), isNull);
     },

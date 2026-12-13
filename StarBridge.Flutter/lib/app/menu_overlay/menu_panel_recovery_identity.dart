@@ -1,13 +1,10 @@
-import 'menu_bridge_dock.dart';
 import 'menu_workspace_controller.dart';
+import 'tools/menu_tools.dart';
 
-/// Read-only identity projection for context-menu retirement. Unknown panel ids
-/// remain owned by the workspace and are deliberately not converted to tools.
-/// No layout, persistence or window command is performed here.
-Map<BridgePreviewPanel, Object> menuPanelRecoveryIdentities(
+/// The workspace owns the leases. The dock only exposes registered tools.
+Map<String, Object> menuPanelRecoveryIdentities(
   Iterable<MenuPanelLease> leases,
 ) => {
-  for (final panel in BridgePreviewPanel.values)
-    for (final lease in leases)
-      if (lease.id == panel.name) panel: lease,
+  for (final lease in leases)
+    if (menuToolsById.containsKey(lease.id)) lease.id: lease,
 };

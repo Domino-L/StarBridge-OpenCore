@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../features/common/last_online_days.dart';
 import '../../platform/window/menu_read_feedback.dart';
 
 import 'menu_friend_details.dart';
@@ -15,6 +16,8 @@ final class MenuFriendsView {
   const MenuFriendsView(
     this.state, {
     this.incoming = 0,
+    this.retrying = false,
+    this.identityUnavailable = const {},
     this.rows = const [],
     this.requests = const [],
     this.identity,
@@ -29,24 +32,38 @@ final class MenuFriendsView {
     this.feedback = '',
     this.actions = const {},
     this.chatKeys = const {},
+    this.notMigratedChatKeys = const {},
     this.self,
-    this.confirmation,
     this.details = const {},
     this.gameIds = const {},
+    this.lastOnlineDays = const {},
+    this.relations = const {},
+    this.results = const {},
+    this.kept = const {},
     this.matched = 0,
     this.notAddable = const {},
-    this.canEnterOffline = false,
-    this.canRestoreOnline = false,
   });
   final String state;
-  final bool canEnterOffline;
-  final bool canRestoreOnline;
   final String scope;
   final int incoming;
+  final bool retrying;
+  final Set<MenuFriend> identityUnavailable;
   final List<MenuFriend> rows;
   final List<MenuFriend> requests;
   final Map<String, MenuFriendDetails> details;
   final Map<String, String> gameIds;
+
+  /// Days since an offline friend was last online, by row key (user 11-27).
+  final Map<String, int> lastOnlineDays;
+
+  /// friend / incoming / outgoing / blocked / none, by row key.
+  final Map<String, String> relations;
+
+  /// The last command's result on its own row, by row key.
+  final Map<String, ({String action, String? error})> results;
+
+  /// Rows kept in place after the person left this list (display only).
+  final Set<String> kept;
 
   /// In a search, how many of the first rows are friends it also applies to.
   final int matched;
@@ -58,9 +75,19 @@ final class MenuFriendsView {
   final String section, query, feedback;
   final Map<String, List<String>> actions;
   final Set<String> chatKeys;
+  final Set<String> notMigratedChatKeys;
   final ({String key, String status, bool change, bool busy, bool failed})?
   self;
-  final ({String token, String name, String action})? confirmation;
+
+  /// Row-level refusals (kept in step with menuFriendRowErrors).
+  static const rowErrors = {
+    'busy',
+    'rateLimited',
+    'cooldown',
+    'tooManyPending',
+    'rejected',
+    'targetChanged',
+  };
   static const commandNames = {
     'send',
     'accept',
@@ -99,7 +126,6 @@ final class MenuFriendsView {
       final busy = interactive ? data['busy'] : false;
       final refresh = interactive ? data['requiresRefresh'] : false;
       final allowed = <String, List<String>>{};
-      ({String token, String name, String action})? confirmation;
       if (!const {
             'friends',
             'incoming',
@@ -139,26 +165,11 @@ final class MenuFriendsView {
             entry.value as List,
           );
         }
-        final pending = data['confirmation'];
-        if (pending != null) {
-          if (pending is! Map ||
-              pending['token'] is! String ||
-              !RegExp(r'^confirm[1-9][0-9]{0,12}$')
-                  .hasMatch(pending['token'] as String) ||
-              pending['name'] is! String ||
-              (pending['name'] as String).length > 128 ||
-              !commandNames.contains(pending['action'])) {
-            throw const FormatException();
-          }
-          confirmation = (
-            token: pending['token'] as String,
-            name: pending['name'] as String,
-            action: pending['action'] as String,
-          );
-        }
       }
       final ready = data['state'] == 'ready';
-      final rows = ready ? data['rows'] : const [],
+      final retrying =
+          data['state'] == 'unavailable' && data['retrying'] == true;
+      final rows = ready || retrying ? data['rows'] : const [],
           incoming = ready ? data['incoming'] : 0;
       if (rows is! List ||
           rows.length > 5000 ||
@@ -167,31 +178,94 @@ final class MenuFriendsView {
         throw const FormatException();
       }
       final parsed = [for (final row in rows) _row(row)];
+      final identityUnavailable = <MenuFriend>{};
+      for (var i = 0; i < parsed.length; i++) {
+        if ((rows[i] as Map)['identityUnavailable'] == true) {
+          final row = parsed[i];
+          if (row.key != null ||
+              row.avatar != null ||
+              row.presence != 'unknown') {
+            throw const FormatException();
+          }
+          identityUnavailable.add(row);
+        }
+      }
+      if (retrying &&
+          parsed.any(
+            (row) =>
+                row.key != null ||
+                row.avatar != null ||
+                row.presence != 'unknown',
+          )) {
+        throw const FormatException();
+      }
       final matched = ready ? data['matched'] ?? 0 : 0;
       if (matched is! int || matched < 0 || matched > parsed.length) {
         throw const FormatException();
       }
       final details = <String, MenuFriendDetails>{};
       final gameIds = <String, String>{};
+      final lastOnline = <String, int>{};
       final notAddable = <String>{};
+      final relations = <String, String>{};
+      final results = <String, ({String action, String? error})>{};
+      final kept = <String>{};
       final listed = section == 'friends' || section == 'search';
+      void info(MenuFriend row, Map raw) {
+        final key = row.key;
+        if (key == null) return;
+        final gameId = raw['gameId'];
+        if (gameId != null) {
+          if (gameId is! String ||
+              gameId.length > 128 ||
+              gameId.runes.any((code) => code < 32 || code == 127)) {
+            throw const FormatException();
+          }
+          gameIds[key] = gameId;
+        }
+        final days = readLastOnlineDays(raw['lastOnlineDays']);
+        if (days != null && row.presence == 'offline') lastOnline[key] = days;
+        final relation = raw['relation'];
+        if (relation != null) {
+          if (!const {
+            'friend',
+            'incoming',
+            'outgoing',
+            'blocked',
+            'none',
+          }.contains(relation)) {
+            throw const FormatException();
+          }
+          relations[key] = relation as String;
+        }
+        final result = raw['result'];
+        if (result != null) {
+          final error = result is Map ? result['error'] : null;
+          if (result is! Map ||
+              result.keys.any((k) => k != 'action' && k != 'error') ||
+              !commandNames.contains(result['action']) ||
+              (error != null && !rowErrors.contains(error))) {
+            throw const FormatException();
+          }
+          results[key] = (
+            action: result['action'] as String,
+            error: error as String?,
+          );
+        }
+        final keptFlag = raw['kept'];
+        if (keptFlag != null && keptFlag is! bool) {
+          throw const FormatException();
+        }
+        if (keptFlag == true) kept.add(key);
+      }
+
       for (var i = 0; i < parsed.length; i++) {
         final row = parsed[i];
         final raw = rows[i] as Map;
         if (raw['notAddable'] == true && row.key != null) {
           notAddable.add(row.key!);
         }
-        if (listed && row.key != null) {
-          final gameId = raw['gameId'];
-          if (gameId != null) {
-            if (gameId is! String ||
-                gameId.length > 128 ||
-                gameId.runes.any((code) => code < 32 || code == 127)) {
-              throw const FormatException();
-            }
-            gameIds[row.key!] = gameId;
-          }
-        }
+        info(row, raw);
         if (row.presence == 'inGame' && row.key != null && listed) {
           final detail = MenuFriendDetails.parse(
             raw['details'],
@@ -205,6 +279,9 @@ final class MenuFriendsView {
         throw const FormatException();
       }
       final parsedRequests = [for (final row in requests) _row(row)];
+      for (var i = 0; i < parsedRequests.length; i++) {
+        info(parsedRequests[i], requests[i] as Map);
+      }
       final keys = <String>{};
       if ([
         ...parsed,
@@ -219,6 +296,18 @@ final class MenuFriendsView {
         throw const FormatException();
       }
       final own = data['self'];
+      final notMigrated = data['notMigratedChatKeys'] ?? const [];
+      if (notMigrated is! List ||
+          notMigrated.length > 5000 ||
+          notMigrated.any(
+            (key) =>
+                key is! String ||
+                !keys.contains(key) ||
+                relations[key] != 'friend' ||
+                chats.contains(key),
+          )) {
+        throw const FormatException();
+      }
       final identity = data['identity'];
       MenuFriend? identityRow;
       if (identity != null) {
@@ -247,23 +336,19 @@ final class MenuFriendsView {
               own['failed'] is! bool)) {
         throw const FormatException();
       }
-      if (data.containsKey('canEnterOffline') &&
-          data['canEnterOffline'] is! bool) {
-        throw const FormatException();
-      }
-      if (data.containsKey('canRestoreOnline') &&
-          data['canRestoreOnline'] is! bool) {
-        throw const FormatException();
-      }
       return MenuFriendsView(
         data['state'] as String,
         incoming: incoming,
-        canEnterOffline: data['canEnterOffline'] == true,
-        canRestoreOnline: data['canRestoreOnline'] == true,
+        retrying: retrying,
+        identityUnavailable: Set.unmodifiable(identityUnavailable),
         scope: scope,
         rows: List.unmodifiable(parsed),
         details: Map.unmodifiable(details),
         gameIds: Map.unmodifiable(gameIds),
+        lastOnlineDays: Map.unmodifiable(lastOnline),
+        relations: Map.unmodifiable(relations),
+        results: Map.unmodifiable(results),
+        kept: Set.unmodifiable(kept),
         matched: matched,
         notAddable: Set.unmodifiable(notAddable),
         requests: List.unmodifiable(parsedRequests),
@@ -283,8 +368,10 @@ final class MenuFriendsView {
         readFeedback: MenuReadFeedback.parse(data['readFeedback']),
         requiresRefresh: refresh,
         actions: Map.unmodifiable(allowed),
-        confirmation: confirmation,
         chatKeys: Set<String>.unmodifiable(chats.cast<String>()),
+        notMigratedChatKeys: Set<String>.unmodifiable(
+          notMigrated.cast<String>(),
+        ),
         self: own == null
             ? null
             : (

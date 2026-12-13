@@ -13,6 +13,7 @@ class StarBridgeTooltip extends StatelessWidget {
     this.waitDuration = const Duration(milliseconds: 450),
     this.onVisibilityChanged,
     this.consumeEscape = true,
+    this.placement = SuiteTooltipPlacement.below,
     super.key,
   });
 
@@ -23,6 +24,9 @@ class StarBridgeTooltip extends StatelessWidget {
   final ValueChanged<bool>? onVisibilityChanged;
   final bool consumeEscape;
 
+  /// Below by default; the sidebar's icon rail puts names beside it.
+  final SuiteTooltipPlacement placement;
+
   @override
   Widget build(BuildContext context) => StarBridgeInteractionRegion(
     child: SuiteTooltip(
@@ -31,6 +35,7 @@ class StarBridgeTooltip extends StatelessWidget {
       waitDuration: waitDuration,
       onVisibilityChanged: onVisibilityChanged,
       consumeEscape: consumeEscape,
+      placement: placement,
       showDuration:
           TooltipTheme.of(context).showDuration ??
           const Duration(milliseconds: 1500),

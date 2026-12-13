@@ -54,25 +54,20 @@ void main() {
     },
   );
 
-  test(
-    'hidden ordinary changes mark stale, preserving snapshot and viewport',
-    () async {
-      final loaded = session.activate();
-      _complete(port, 0, earned: true);
-      await loaded;
-      final epoch = session.viewEpoch;
-      session.rememberScroll(300, expectedEpoch: epoch);
-      port.content.add(null);
-      expect(port.requests, hasLength(1));
-      expect(session.collection.value.isEarned('first-entry'), isTrue);
-      expect(session.scrollOffset, 300);
-      expect(session.viewEpoch, epoch);
-      final reopened = session.activate();
-      expect(port.requests, hasLength(2));
-      _complete(port, 1, earned: true);
-      await reopened;
-    },
-  );
+  test('hidden ordinary changes mark stale, preserving snapshot and presentation epoch', () async {
+    final loaded = session.activate();
+    _complete(port, 0, earned: true);
+    await loaded;
+    final epoch = session.viewEpoch;
+    port.content.add(null);
+    expect(port.requests, hasLength(1));
+    expect(session.collection.value.isEarned('first-entry'), isTrue);
+    expect(session.viewEpoch, epoch);
+    final reopened = session.activate();
+    expect(port.requests, hasLength(2));
+    _complete(port, 1, earned: true);
+    await reopened;
+  });
 
   test(
     'visible notifications join in-flight read and queue only one followup',
@@ -96,36 +91,27 @@ void main() {
     },
   );
 
-  test(
-    'hard invalidation clears hidden data and rejects old scroll and response',
-    () async {
-      final loaded = session.activate();
-      _complete(port, 0, earned: true);
-      await loaded;
-      final epoch = session.viewEpoch;
-      session.rememberScroll(300, expectedEpoch: epoch);
-      final pending = session.collection.refresh();
-      port.hard.add(null);
-      expect(session.collection.value.earnedAt, isEmpty);
-      expect(session.scrollOffset, 0);
-      expect(session.viewEpoch, greaterThan(epoch));
-      session.rememberScroll(999, expectedEpoch: epoch);
-      expect(session.scrollOffset, 0);
-      _complete(port, 1, earned: true);
-      await pending;
-      expect(session.collection.value.isReady, isFalse);
-      expect(port.requests, hasLength(2));
-    },
-  );
+  test('hard invalidation clears hidden data and advances presentation epoch and rejects old response', () async {
+    final loaded = session.activate();
+    _complete(port, 0, earned: true);
+    await loaded;
+    final epoch = session.viewEpoch;
+    final pending = session.collection.refresh();
+    port.hard.add(null);
+    expect(session.collection.value.earnedAt, isEmpty);
+    expect(session.viewEpoch, greaterThan(epoch));
+    _complete(port, 1, earned: true);
+    await pending;
+    expect(session.collection.value.isReady, isFalse);
+    expect(port.requests, hasLength(2));
+  });
 
   test('generation and retained selection changes erase content without eager hidden reads', () async {
     final loaded = session.activate();
     _complete(port, 0, earned: true);
     await loaded;
-    session.rememberScroll(300, expectedEpoch: session.viewEpoch);
     account.value = achievementTestAccount(2, retainedReadId: 'first');
     expect(session.collection.value.earnedAt, isEmpty);
-    expect(session.scrollOffset, 0);
     expect(port.requests, hasLength(1));
     final next = session.activate();
     final epoch = session.viewEpoch;

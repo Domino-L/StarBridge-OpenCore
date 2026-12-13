@@ -70,7 +70,7 @@ internal static class JourneyAchievementCelebrationTests
         var started = new List<string>(); var surfaces = new List<Surface>(); var allowed = true;
         using var playback = new AchievementCelebrationPlayback(n => {
             started.Add(n.AchievementId); var surface = new Surface(); surfaces.Add(surface); return surface;
-        }, () => allowed, check => check(), () => { });
+        }, () => allowed, (_, check) => check(), () => { });
         foreach (var id in JourneyAchievementPolicy.AwardIds)
             playback.Submit(new(id, DateTimeOffset.UtcNow, 1, () => true, Receipt: "synthetic-" + id));
         playback.Advance(250); playback.Advance(500);

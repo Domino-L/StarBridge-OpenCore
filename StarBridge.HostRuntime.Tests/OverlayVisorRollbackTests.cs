@@ -37,7 +37,8 @@ internal static class OverlayVisorRollbackTests
     {
         // The only fields 0.7.3 adds are the four visor ones, and none of them reaches a v2 document.
         var current = OverlayWorkspaceWireProjection.Settings(OverlayDisplaySettings.Default).Keys.ToHashSet(StringComparer.Ordinal);
-        Check(current.Except(Fields072).ToHashSet().SetEquals(OverlayPresetDocument.VisorFields), "0.7.3 adds exactly the visor fields");
+        Check(current.Except(Fields072).ToHashSet().SetEquals(OverlayPresetDocument.VisorFields.Append("contractEventTypes")),
+            "workspace wire adds visor and contract fields while stored v2 documents retain the legacy shape");
 
         // A visor save: every document still reads in 0.7.2.1.
         WithRoot(root =>
@@ -109,8 +110,47 @@ internal static class OverlayVisorRollbackTests
                 state.Settings.EffectiveRequestedSkin == OverlaySkin.NightShadow, "a damaged sidecar does not block the preset");
         });
 
+        WithRoot(Background074Rollback);
         Console.WriteLine("PASS 0.7.3 visor rollback: v2 documents stay 0.7.2.1-readable, the sidecar carries the visor, nothing switches on read");
         return Task.CompletedTask;
+    }
+
+    private static void Background074Rollback(string root)
+    {
+        var store = new OverlayWorkspaceStore(root, enableSourcePresets: true);
+        var state = store.Load();
+        var background = Path.Combine(root, OverlayWorkspaceStore.Background074File);
+        Check(!File.Exists(background) && state.Settings.EventNotificationBackgroundOpacity == 0.35 &&
+            state.Layout.All(item => item.BackgroundOpacity == 0.35), "new installations start at 35% without writing a sidecar");
+
+        var settings = state.Settings with
+        {
+            Skin = OverlaySkin.Visor, RequestedSkin = OverlaySkin.Visor, EventNotificationBackgroundOpacity = 0.5
+        };
+        state = store.Apply(Save(state, settings));
+        var main = Path.Combine(root, $"overlay.{state.ActivePresetId}.workspace.json");
+        Check(File.Exists(background) && Directory.Exists(Path.Combine(root, "overlay.workspace-backup-background-074")),
+            "first write stages the opacity sidecar and creates the backup");
+        Check(state.Settings.EventNotificationBackgroundOpacity == 0.5, "write and reload preserve 50% on the new scale");
+        AllOldReadable(root, "after a 0.7.4 background save");
+        var rollback = OverlayPresetDocument.Parse(File.ReadAllText(main), null);
+        Check(rollback.Settings.EventNotificationBackgroundOpacity == 0.51, "the older reader gets the inverse of 50% (51%)");
+        Check(OverlayDisplaySettings.Parse(File.ReadAllText(Path.Combine(root, "overlay.settings"))).EventNotificationBackgroundOpacity == 0.51,
+            "the CSV reader gets the same inverse");
+
+        var before = File.ReadAllBytes(background);
+        var visorFile = Path.Combine(root, $"overlay.{state.ActivePresetId}.visor.json");
+        var oldPreset = OverlayPresetDocument.Parse(File.ReadAllText(main), File.ReadAllText(visorFile));
+        var edited = oldPreset with { Settings = oldPreset.Settings with { EventNotificationBackgroundOpacity = 0.6 } };
+        var oldPayload = edited.Serialize();
+        File.WriteAllText(main, oldPayload);
+        File.WriteAllText(visorFile, edited.SerializeVisor(oldPayload));
+        var reopened = new OverlayWorkspaceStore(root, enableSourcePresets: true).Load();
+        Check(reopened.Settings.EventNotificationBackgroundOpacity == 0.59,
+            "a changed value from 0.7.3 wins over the matching preset's stale sidecar");
+        Check(File.ReadAllBytes(background).SequenceEqual(before), "reading stale data does not rewrite the sidecar");
+        reopened = store.Apply(Save(reopened, reopened.Settings));
+        Check(reopened.Settings.EventNotificationBackgroundOpacity == 0.59, "a second save does not convert the value twice");
     }
 
     /// <summary>0.7.2.1's v2 rules: exact root, schema 2, settings a subset of its fields, skins it knows.</summary>

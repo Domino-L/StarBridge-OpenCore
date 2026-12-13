@@ -12,6 +12,18 @@ abstract interface class OrganizationHangarImageConsentPort {
   );
 }
 
+abstract interface class OfficialHangarInventoryStatusPort {
+  Stream<void> get localInventoryChanges;
+  Future<OrganizationSharingDraft> refreshInventory(
+    String? sourceRef, {
+    String? scopeRef,
+  });
+
+  /// [refresh] re-reads the hangar snapshot for the held edit without
+  /// repeating the sharing read (which can change relay records).
+  Future<String> recheckInventory(String editRef, {bool refresh = false});
+}
+
 abstract interface class OrganizationHangarSharingPort {
   Stream<void> get invalidations;
   bool get available;
@@ -143,6 +155,7 @@ final class OrganizationSharingDraft {
     this.scopes = const [],
     this.scopeRef,
     this.inventoryState = 'complete',
+    this.serverInventory = 'unknown',
     this.canGrant = true,
     this.canPublish = true,
     this.canReduce = true,
@@ -155,7 +168,7 @@ final class OrganizationSharingDraft {
     this.canClearImages = false,
   });
   final OrganizationSharingMode mode;
-  final String editRef, state, inventoryState;
+  final String editRef, state, inventoryState, serverInventory;
   final String? sourceRef, strategy, scopeRef;
   final OrganizationSharingPage page;
   final List<String> selectedRefs;
@@ -185,6 +198,7 @@ final class OrganizationSharingDraft {
       'state',
       if (value.containsKey('strategy')) 'strategy',
       'inventoryState',
+      if (value.containsKey('serverInventory')) 'serverInventory',
       'canGrant',
       'canPublish',
       'canReduce',
@@ -299,6 +313,7 @@ final class OrganizationSharingDraft {
       state: state as String,
       strategy: strategy as String?,
       inventoryState: inventory as String,
+      serverInventory: parseServerInventory(value['serverInventory']),
       canGrant: canGrant,
       canPublish: canPublish,
       canReduce: canReduce,
@@ -317,6 +332,11 @@ final class OrganizationSharingDraft {
       canClearImages: imageProtocolSupported && canClearImages,
     );
   }
+
+  static String parseServerInventory(Object? raw) => switch (raw) {
+    'synced' || 'notSynced' || 'notApplicable' => raw as String,
+    _ => 'unknown',
+  };
 }
 
 bool validOrganizationSharingReference(Object? value) => _ref(value);

@@ -13,8 +13,13 @@ public sealed partial class NativeInformationOverlayRuntime
         var traditional = language.Equals("zh-TW", StringComparison.OrdinalIgnoreCase) ||
             language.Equals("zh-Hant", StringComparison.OrdinalIgnoreCase);
         var title = traditional ? "艦隊召集" : zh ? "舰队召集" : "Fleet rally";
-        var hint = traditional ? "Ctrl+Alt+Y 馬上到 · Ctrl+Alt+N 來不了" : zh ? "Ctrl+Alt+Y 马上到 · Ctrl+Alt+N 来不了"
-            : "Ctrl+Alt+Y on my way · Ctrl+Alt+N can't make it";
+        var accept = rally.AcceptBinding;
+        var decline = rally.DeclineBinding;
+        // R1 P1: no pair could be used (both collide with the information or menu key): never show keys that do nothing
+        var hint = string.IsNullOrEmpty(accept) || string.IsNullOrEmpty(decline)
+            ? traditional ? "按鍵不可用，請在通知設定中修改" : zh ? "按键不可用，请在通知设置中修改" : "Keys unavailable. Change them in notification settings."
+            : traditional ? $"{accept} 馬上到 · {decline} 來不了" : zh ? $"{accept} 马上到 · {decline} 来不了"
+            : $"{accept} on my way · {decline} can't make it";
         var body = rally.Sample
             ? traditional ? "（範例）這是一則範例召集" : zh ? "（示例）这是一条示例召集" : "(sample) This is a sample rally"
             : reminder.Preview == "hiddenDetails" || string.IsNullOrWhiteSpace(rally.Text)

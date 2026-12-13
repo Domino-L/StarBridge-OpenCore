@@ -55,6 +55,7 @@ final class PersonalProfileOwnerLock {
   (int, String?)? _importVersion;
   final _rejectedTogether = <String, String>{};
   final _deferred = <String, String>{};
+  final _lossyGroups = <String>{};
   PersonalProfileSnapshot? _confirmation;
 
   /// A read that overlapped a writer may have captured old local content.
@@ -83,9 +84,12 @@ final class PersonalProfileOwnerLock {
       _importVersion = version;
       _rejectedTogether.clear();
       _deferred.clear();
+      _lossyGroups.clear();
     }
     final candidates = edits.entries.where(
-      (entry) => _deferred[entry.key] != jsonEncode(entry.value),
+      (entry) =>
+          !_lossyGroups.contains(entry.key) &&
+          _deferred[entry.key] != jsonEncode(entry.value),
     );
     final changed = Map.fromEntries(
       candidates.where(
@@ -101,7 +105,12 @@ final class PersonalProfileOwnerLock {
   void defer(
     Map<String, Map<String, Object?>> edits, {
     required bool uncertain,
+    required bool fieldLossy,
   }) {
+    if (fieldLossy) {
+      _lossyGroups.addAll(edits.keys);
+      return;
+    }
     final target = uncertain || edits.length == 1
         ? _deferred
         : _rejectedTogether;

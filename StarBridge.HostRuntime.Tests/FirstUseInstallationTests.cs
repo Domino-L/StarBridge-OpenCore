@@ -1,3 +1,4 @@
+using System.Net;
 using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Overlay;
 using StarBridge.HostRuntime.Privacy;
@@ -5,6 +6,54 @@ using StarBridge.NativeBridge;
 
 internal static partial class FirstUseBusinessOwnerTests
 {
+    internal static async Task InstallationReadsPointsOwnershipOnce()
+    {
+        using var f = new Fixture();
+        f.Original.Clock.AllowTimers = true;
+        var entered = Signal();
+        var release = Signal();
+        const string item = "visor.verdict-v2";
+        f.Original.Transport.PointsOwnedRequest = async token =>
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    {"schemaVersion":1,"items":[{"itemId":"visor.verdict-v2","quantity":1,"source":"redeem","acquiredAtUtc":"2026-01-01T00:00:00Z"}]}
+                    """)
+            };
+        };
+        await f.Start();
+        using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
+        var (prepared, callbacks, sources) = await AdmissionPreparation(f, native);
+        var install = prepared.StageInstallation(callbacks, sources)!;
+        var owner = install.Owner;
+        var changes = 0;
+        owner.PointsOwnership.Changed += (_, _) => Interlocked.Increment(ref changes);
+        _ = owner.PointsOwnership.OwnedItemIds; // the overlay asks before activation
+        try
+        {
+            Check(install.Configure(_ => { }) && owner.PointsOwnershipRefresh == Task.CompletedTask &&
+                Volatile.Read(ref f.Original.Transport.PointsOwnedRequests) == 0,
+                "Candidate login and dormant configuration do not schedule an ownership read.");
+            Check(install.TryActivate(), "The original online installation activates.");
+            var read = owner.PointsOwnershipRefresh;
+            await Finish(entered.Task);
+            Check(install.TryActivate() && owner.PointsOwnershipRefresh == read &&
+                owner.PointsOwnership.OwnedItemIds is null && Volatile.Read(ref changes) == 0,
+                "Repeated activation leaves the original read pending without publishing.");
+            release.TrySetResult();
+            await Finish(read);
+            Check(Volatile.Read(ref f.Original.Transport.PointsOwnedRequests) == 1 &&
+                owner.PointsOwnership.OwnedItemIds?.SetEquals([item]) == true && Volatile.Read(ref changes) == 1,
+                "The installed owner publishes one snapshot and raises Changed once.");
+        }
+        finally { release.TrySetResult(); }
+        Check(await Finish(install.RetireAsync()) && (await f.Original.Cancel()).State == "local",
+            "The original installation retires normally.");
+    }
+
     private static async Task InstallationDormant()
     {
         using var f = new Fixture(); await f.Start();
@@ -142,8 +191,9 @@ internal static partial class FirstUseBusinessOwnerTests
         Check(!exit.IsCompleted && f.Coordinator.Token.IsCancellationRequested && !install.IsActive &&
             f.Original.Vault.LoadActiveAccountKey() is not null, "Independent request admission owns its original physical IO.");
         f.Coordinator.Release.TrySetResult();
-        Check((await Finish(request)).Response.Status == BridgeResponseStatuses.Cancelled && await Finish(exit),
-            "A late original request cannot return a business reply after retirement.");
+        var late = await Finish(request);
+        Check(late.Response.Status == BridgeResponseStatuses.Cancelled && !late.Events.Any() && await Finish(exit),
+            "A late original request cannot return a business reply or revive events after retirement.");
         Check(f.Original.Vault.LoadActiveAccountKey() is null && f.Original.Clock.Created.All(timer => timer.Disposed) &&
             (await f.Original.Cancel()).State == "local", "Request and graph exit permit credential clear.");
     }
@@ -190,6 +240,7 @@ internal static partial class FirstUseBusinessOwnerTests
         var (prepared, callbacks, sources) = await AdmissionPreparation(f, native);
         var install = prepared.StageInstallation(callbacks, sources)!;
         Check(install.Configure(_ => { }) && install.TryActivate(), "Original sampler must activate.");
+        await Finish(install.Owner.PointsOwnershipRefresh);
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var sampler = typeof(AccountBridgeRuntime).GetField("_gameLog", flags)!.GetValue(install.Owner)!;
         var work = (StarBridge.HostRuntime.Lifecycle.AsyncWorkRetirement)sampler.GetType().GetField("_samplingWork", flags)!.GetValue(sampler)!;

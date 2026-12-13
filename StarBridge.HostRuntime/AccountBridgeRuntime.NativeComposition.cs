@@ -24,16 +24,21 @@ public sealed partial class AccountBridgeRuntime
         private readonly IAchievementCelebrationSink _celebration;
         private readonly NotificationSettingsBridgeDispatcher _notifications;
         private readonly NotificationAudioBridgeDispatcher _audio;
+        private readonly ContractCollaborationNotices? _contractNotices;
+        private readonly ILocalGameOverlayEventSink? _contractOverlay;
+        private readonly GlobalQuietRuntime? _quiet;
 
         internal NativeBusinessComposition(string dataRoot, Func<ICommunityLogoPicker> images,
             IGameplayExportPicker export, Func<AccountBridgeRuntime, PlayerActivityRuntime> activity,
             IInformationOverlayLiveUpdateSink? overlay, ISharedActivitySink? shared,
             IAchievementCelebrationSink celebration, NotificationSettingsBridgeDispatcher notifications,
-            NotificationAudioBridgeDispatcher audio)
+            NotificationAudioBridgeDispatcher audio, ContractCollaborationNotices? contractNotices = null,
+            ILocalGameOverlayEventSink? contractOverlay = null, GlobalQuietRuntime? quiet = null)
         {
             _dataRoot = dataRoot; _images = images; _export = export; _activity = activity;
             _overlay = overlay; _shared = shared; _celebration = celebration;
             _notifications = notifications; _audio = audio;
+            _contractNotices = contractNotices; _contractOverlay = contractOverlay; _quiet = quiet;
             Configure = ConfigureCore; // Stable identity for the one physical installation.
         }
 
@@ -54,8 +59,9 @@ public sealed partial class AccountBridgeRuntime
             Current(); InstallImage(owner.ConfigureAchievementIdeaImagePicker);
             Current(); owner.ConfigureGameplayExportPicker(_export, _dataRoot);
             Current(); owner.ConfigureOverlayCommunitySource(_dataRoot);
+            Current(); if (_contractNotices is not null) owner._gameLog?.ConfigureContractCollaboration(_contractNotices, _contractOverlay);
             Current(); if (_overlay is not null) owner.ConfigureLiveOverlayUpdates(_overlay);
-            Current(); if (_shared is not null) owner.ConfigureSharedActivity(_shared);
+            Current(); if (_shared is not null) owner.ConfigureSharedActivity(_shared, _quiet);
             Current();
             var activity = _activity(owner);
             try
@@ -66,6 +72,12 @@ public sealed partial class AccountBridgeRuntime
             }
             catch { activity.Dispose(); throw; }
             Current(); owner.ConfigureTradeNotifications(_notifications);
+            Current();
+            if (owner._host is Account.ScmAccountBridgeHost activities)
+                activities.ConfigureActivityReminders(_dataRoot,
+                    () => !owner._disposed && !owner._localBusinessRetired && !owner.FirstUseBusinessUnavailable,
+                    _notifications.PresentActivityReminderAsync,
+                    eventRemindersEnabled: _notifications.EventRemindersEnabled);
             Current(); owner.ConfigureAchievementCelebration(_celebration);
             Current();
             if (!owner.ConfigureCommunityNotifications(_notifications, _audio))

@@ -18,6 +18,7 @@ public sealed class GameLogSettingsStore(string root)
     private BridgeAccountContext StorageOwner(BridgeAccountContext owner)
     {
         try { return ResolveOwner?.Invoke(owner) ?? owner; }
+        catch (Privacy.LocalPrivacyOwnerUnavailableException) { throw; }
         catch (Privacy.LocalPrivacyException error) { throw new IOException("Business ownership is not verified.", error); }
     }
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "game-log-local-v1");
@@ -46,7 +47,7 @@ public sealed class GameLogSettingsStore(string root)
         CheckTree(path + ".lock");
         var lease = new Lease(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
             EnsureOwnerCurrent = () => {
-                if (StorageOwner(authentication) != owner) throw new IOException("Business ownership changed.");
+                if (StorageOwner(authentication) != owner) throw new Privacy.LocalPrivacyOwnerUnavailableException();
             }
         };
         try { lease.ValidateOwner(); return lease; }

@@ -67,8 +67,10 @@ internal sealed record OverlaySkinResolution(
 
 internal static partial class OverlaySkinCatalog
 {
-    public const string NightShadowEntitlement = "overlay.skin.night-shadow";
-    public const string VerdictEntitlement = "overlay.skin.verdict";
+    public const string NightShadowEntitlement = OverlayVisorAppearanceTable.NightShadowEntitlement;
+    public const string VerdictEntitlement = OverlayVisorAppearanceTable.VerdictEntitlement;
+
+    public static IReadOnlyList<OverlayVisorAppearanceEntry> AppearanceTable => OverlayVisorAppearanceTable.Entries;
 
     private static readonly IReadOnlyList<OverlaySkinProfile> Profiles = BuildProfiles();
 
@@ -148,42 +150,82 @@ internal static partial class OverlaySkinCatalog
     /// appearances stay registered, listed and entitled, and a saved choice of one is kept, but the overlay
     /// draws the visor until each is redone for v2. Listing and qualification are unchanged on purpose.
     /// </summary>
-    public static readonly IReadOnlySet<OverlaySkin> HiddenUntilV2 = new HashSet<OverlaySkin>
-    {
-        OverlaySkin.Default, OverlaySkin.NightShadow, OverlaySkin.Verdict, OverlaySkin.HajiCitizen,
-    };
+    public static readonly IReadOnlySet<OverlaySkin> HiddenUntilV2 =
+        new[] { OverlaySkin.Default, OverlaySkin.NightShadow, OverlaySkin.Verdict, OverlaySkin.HajiCitizen }
+            .Except(AppearanceTable.Select(entry => entry.SavedSkin)).ToHashSet();
 
     public static bool IsHiddenUntilV2(OverlaySkin skin) => HiddenUntilV2.Contains(skin);
+
+    /// <summary>
+    /// Visor appearances (0.7.4 W5): chosen in the appearance center and saved as 0.7.3 already knows them, the current
+    /// appearance the visor and the requested one the chosen look. D441 adds NightfallSignal as a saved visor look.
+    /// The overlay draws the visor renderer with the mapped look.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<OverlaySkin, OverlayVisorAppearance> VisorAppearances =
+        AppearanceTable.Where(entry => entry.SavedSkin != OverlaySkin.Visor)
+            .ToDictionary(entry => entry.SavedSkin, entry => Enum.Parse<OverlayVisorAppearance>(entry.RenderKind));
+
+    internal static OverlayDisplaySettings WithSelectedAppearance(OverlayDisplaySettings settings, OverlaySkin skin) =>
+        settings with
+        {
+            Skin = VisorAppearances.ContainsKey(skin) ? OverlaySkin.Visor : skin,
+            RequestedSkin = skin
+        };
+
+    /// <summary>A visor appearance this build has (the open-core export registers none: the visor is drawn).</summary>
+    public static bool IsVisorAppearance(OverlaySkin skin) => VisorAppearances.ContainsKey(skin) && ProfilesById.ContainsKey(skin);
+
+    /// <summary>
+    /// Settings rebuilt from controls that only know the current appearance (the WPF skin box: the visor) keep the visor
+    /// appearance chosen before, while the visor stays current; choosing another appearance replaces it.
+    /// </summary>
+    public static OverlayDisplaySettings KeepVisorAppearance(OverlayDisplaySettings previous, OverlayDisplaySettings next) =>
+        next.Skin == OverlaySkin.Visor && previous.Skin == OverlaySkin.Visor &&
+        VisorAppearances.ContainsKey(previous.EffectiveRequestedSkin) && !VisorAppearances.ContainsKey(next.EffectiveRequestedSkin)
+            ? next with { RequestedSkin = previous.EffectiveRequestedSkin }
+            : next;
+
+    /// <summary>The visor look of drawn settings: a visor appearance's own look when one is requested, else the visor's.</summary>
+    public static OverlayVisorAppearance VisorAppearanceOf(OverlayDisplaySettings drawn) =>
+        drawn.Skin == OverlaySkin.Visor && IsVisorAppearance(drawn.EffectiveRequestedSkin)
+            ? VisorAppearances[drawn.EffectiveRequestedSkin]
+            : OverlayVisorAppearance.Default;
 
     /// <summary>
     /// What the overlay draws (never what is saved): <see cref="Resolve"/>, then a hidden appearance becomes the
     /// visor. Saving, importing and exporting keep using <see cref="Resolve"/>, so a saved choice is never
     /// rewritten to the visor and resolving again still finds it.
     /// </summary>
-    public static OverlaySkinResolution ResolveForDrawing(OverlayDisplaySettings requested, IEnumerable<string>? entitlements)
+    public static OverlaySkinResolution ResolveForDrawing(OverlayDisplaySettings requested, IEnumerable<string>? entitlements,
+        Func<IReadOnlySet<string>?>? readPoints = null)
     {
-        var resolution = Resolve(requested, entitlements);
-        if (!IsHiddenUntilV2(resolution.EffectiveSkin)) return resolution;
-        var visor = Get(OverlaySkin.Visor);
-        return resolution with { EffectiveSkin = OverlaySkin.Visor, Profile = visor, Settings = ForDrawing(resolution.Settings, requested) };
-    }
-
-    /// <summary>
-    /// Settings as drawn while their appearance is hidden: the visor's own look and startup, and the user's
-    /// palette unless it is a hidden appearance's locked palette (that palette would start that appearance's
-    /// own startup and colours). Drawing only; never saved.
-    /// </summary>
-    public static OverlayDisplaySettings ForDrawing(OverlayDisplaySettings settings, OverlayDisplaySettings? requested = null)
-    {
-        if (!IsHiddenUntilV2(settings.Skin)) return settings;
-        var visor = Get(OverlaySkin.Visor);
-        var wanted = requested ?? settings;
-        return ApplyLocks(settings with
+        if (readPoints is not null)
         {
-            Skin = OverlaySkin.Visor,
-            Theme = HiddenLockedThemes.Contains(wanted.Theme) ? visor.DefaultTheme : wanted.Theme,
-            AutoThemeByShip = wanted.AutoThemeByShip,
+            var points = new Lazy<IReadOnlySet<string>?>(readPoints);
+            readPoints = () => points.Value;
+        }
+        var resolution = Resolve(requested, entitlements, readPoints);
+        var visor = Get(OverlaySkin.Visor);
+        var chosen = resolution.Settings.EffectiveRequestedSkin;
+        if (VisorAppearances.ContainsKey(chosen))
+        {
+            var available = (chosen != OverlaySkin.Verdict || requested.Skin == OverlaySkin.Visor) && CanUse(chosen, entitlements, readPoints);
+            var drawn = ApplyLocks(resolution.Settings with
+            {
+                Skin = OverlaySkin.Visor,
+                RequestedSkin = available ? chosen : OverlaySkin.Visor,
+                Theme = DrawnTheme(requested.Theme),
+                AutoThemeByShip = requested.AutoThemeByShip,
+            }, visor);
+            return new OverlaySkinResolution(chosen, OverlaySkin.Visor, visor, drawn, available);
+        }
+        if (!IsHiddenUntilV2(resolution.EffectiveSkin)) return resolution;
+        var fallback = ApplyLocks(resolution.Settings with
+        {
+            Theme = DrawnTheme(requested.Theme),
+            AutoThemeByShip = requested.AutoThemeByShip,
         }, visor);
+        return resolution with { EffectiveSkin = OverlaySkin.Visor, Profile = visor, Settings = fallback };
     }
 
     /// <summary>
@@ -272,33 +314,43 @@ internal static partial class OverlaySkinCatalog
                 StringComparison.OrdinalIgnoreCase) == true);
     }
 
-    public static bool CanUse(OverlaySkin skin, IEnumerable<string>? entitlements)
+    public static bool CanUse(OverlaySkin skin, IEnumerable<string>? entitlements,
+        Func<IReadOnlySet<string>?>? readPoints = null)
     {
         if (!ProfilesById.TryGetValue(skin, out var profile))
         {
             return false;
         }
 
+        // Usable = owned (ledger, earlier entitlement or the free-during-beta switch; see OverlayAppearanceOwnership).
         var entitlement = profile.Entitlement;
         return profile.IsReleased &&
                (entitlement is null ||
+               OverlayAppearanceOwnership.Owns(skin, entitlements, readPoints) ||
                (entitlements ?? []).Any(value =>
                    entitlement.Equals(value?.Trim(), StringComparison.OrdinalIgnoreCase)));
     }
 
     public static OverlaySkinResolution Resolve(
         OverlayDisplaySettings requested,
-        IEnumerable<string>? entitlements)
+        IEnumerable<string>? entitlements,
+        Func<IReadOnlySet<string>?>? readPoints = null)
     {
         var requestedSkin = ResolveRequestedSkin(requested);
         var unavailableRequest = ContainsUnavailableAppearanceRequest(requested, requestedSkin);
         var requestedProfile = Get(requestedSkin);
-        var available = !unavailableRequest && CanUse(requestedSkin, entitlements);
+        var available = !unavailableRequest && CanUse(requestedSkin, entitlements, readPoints);
         var effectiveSkin = available
             ? requestedSkin
             : requestedProfile.FallbackSkin;
         var profile = Get(effectiveSkin);
-        var effectiveRequest = requested with { RequestedSkin = requestedSkin };
+        // A visor appearance chosen on the visor stays requested (saving keeps the choice; drawing maps it).
+        var effectiveRequest = requested with
+        {
+            RequestedSkin = requestedSkin == OverlaySkin.Visor && VisorAppearances.ContainsKey(requested.EffectiveRequestedSkin)
+                ? requested.EffectiveRequestedSkin
+                : requestedSkin,
+        };
         if (unavailableRequest)
         {
             effectiveRequest = effectiveRequest with
@@ -369,6 +421,15 @@ internal static partial class OverlaySkinCatalog
 
     private static OverlaySkin ResolveRequestedSkin(OverlayDisplaySettings settings)
     {
+        // Honor the explicit visor variant carried by a legacy Verdict preset.
+        if (settings.Skin == OverlaySkin.Verdict &&
+            settings.RequestedSkin is { } chosen &&
+            chosen != OverlaySkin.Verdict &&
+            VisorAppearances.ContainsKey(chosen))
+        {
+            return chosen;
+        }
+
         if (settings.Skin != OverlaySkin.Default &&
             settings.Skin != settings.EffectiveRequestedSkin &&
             IsSelectable(settings.Skin))
@@ -377,7 +438,7 @@ internal static partial class OverlaySkinCatalog
         }
 
         if (settings.EffectiveRequestedSkin != OverlaySkin.Default &&
-            IsSelectable(settings.EffectiveRequestedSkin))
+            IsRecognizedRequest(settings.EffectiveRequestedSkin))
         {
             return settings.EffectiveRequestedSkin;
         }
@@ -387,6 +448,9 @@ internal static partial class OverlaySkinCatalog
                    profile.IsReleased)?.Id
                ?? OverlaySkin.Default;
     }
+
+    private static bool IsRecognizedRequest(OverlaySkin skin) =>
+        IsHiddenUntilV2(skin) || IsSelectable(skin);
 
     private static bool IsSelectable(OverlaySkin skin) =>
         ProfilesById.TryGetValue(skin, out var profile) &&

@@ -24,6 +24,13 @@ abstract interface class MissionRecordsPort implements Listenable {
   void dispose();
 }
 
+/// A records port for [session], or none once it has closed (sign-out,
+/// reconnect, exit): registering on a closed session throws.
+MissionRecordsPort? openMissionRecords(
+  BridgeClientSession session,
+  ConnectionModeControl? mode,
+) => session.isClosed ? null : BridgeMissionRecordsPort(session, mode);
+
 /// These RPCs read local Host storage; they never use the catalogue budget.
 final class BridgeMissionRecordsPort extends ChangeNotifier
     implements MissionRecordsPort {

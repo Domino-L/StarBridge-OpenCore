@@ -13,8 +13,8 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts;
 import '../../app/tray_surface_test.dart' show native;
+import '../../support/tray_brand_images.dart';
 import 'interaction_batch3ct_geometry_test.dart' show pixels;
-import 'interaction_batch3cz_actions_test.dart' show fire;
 import 'interaction_batch3cz_presence_test.dart' show menuSurface;
 
 Future<void> capture(WidgetTester t, GlobalKey key, String name) async {
@@ -40,7 +40,7 @@ void main() {
     for (final light in [false, true]) {
       for (final scale in [1.0, 2.0]) {
         testWidgets(
-          '$suite light=$light scale=$scale actual tray relay updates open popup and becomes static',
+          '$suite light=$light scale=$scale actual tray relay updates the panel and becomes static',
           (t) async {
             const channel = MethodChannel('starbridge/tray-surface');
             final calls = <MethodCall>[];
@@ -72,24 +72,17 @@ void main() {
               return call.method == 'ready' ? initial : null;
             });
             try {
+              await t.pumpWidget(const SizedBox.shrink());
+              await precacheTrayBrandImages(
+                t,
+                t.element(find.byType(SizedBox)),
+                const Locale('zh', 'CN'),
+              );
               await t.pumpWidget(
                 RepaintBoundary(key: boundary, child: const TraySurfaceApp()),
               );
               await t.pumpAndSettle();
               expect(find.byType(TrayQuickPanel), findsOneWidget);
-              await t.runAsync(() async {
-                final context = t.element(find.byType(TrayQuickPanel));
-                await Future.wait([
-                  for (final brightness in ['dark', 'light'])
-                    precacheImage(
-                      AssetImage(
-                        'assets/brand/small_icons/${brightness}_surface/36.png',
-                      ),
-                      context,
-                    ),
-                ]);
-              });
-              await t.pumpAndSettle();
               final name = '${suite.name}-${light ? 'light' : 'dark'}-$scale';
               await capture(t, boundary, '$name-initial');
               final idle = await pixels(t, boundary);
@@ -103,15 +96,13 @@ void main() {
               await press.cancel();
               await t.pumpAndSettle();
               expect(calls.where((c) => c.method == 'action'), isEmpty);
-              await fire(t, 'pointer', 'tray-presence-menu');
-              await t.pump();
-              await t.pump();
-              expect(menuSurface(), findsOneWidget);
-              expect(
-                t.widget<SuiteSurfaceTransition>(menuSurface()).animation.value,
-                lessThan(1),
+              // 0.7.4 tray B: presence is a segmented row in the panel, so a
+              // live style change re-themes the panel itself (no popup).
+              expect(menuSurface(), findsNothing);
+              final segment = find.byKey(
+                const Key('tray-manual-presence-online'),
               );
-              await t.pump(const Duration(milliseconds: 50));
+              expect(segment, findsOneWidget);
               final next = InteractionSuite.values[(suite.index + 1) % 4];
               await native(t.binding, channel.name, 'snapshot', {
                 ...initial,
@@ -122,12 +113,8 @@ void main() {
               });
               await t.pump();
               await t.pump();
-              expect(menuSurface(), findsOneWidget);
-              expect(
-                t.widget<SuiteSurfaceTransition>(menuSurface()).animation.value,
-                1,
-              );
-              final effective = InteractionScope.of(t.element(menuSurface()));
+              await t.pumpAndSettle();
+              final effective = InteractionScope.of(t.element(segment));
               expect(effective.suite, next);
               expect(effective.reduceMotion, isTrue);
               expect(calls.where((c) => c.method == 'action'), isEmpty);
@@ -136,14 +123,11 @@ void main() {
               final still = await pixels(t, boundary);
               await t.pump(const Duration(milliseconds: 80));
               expect(await pixels(t, boundary), orderedEquals(still));
-              final rect = t.getRect(menuSurface());
+              final rect = t.getRect(
+                find.byKey(const Key('tray-presence-segments')),
+              );
               expect(rect.left, greaterThanOrEqualTo(8));
               expect(rect.right, lessThanOrEqualTo(352));
-              await t.sendKeyEvent(LogicalKeyboardKey.escape);
-              await t.pump();
-              await t.pump();
-              expect(menuSurface(), findsNothing);
-              expect(calls.where((c) => c.method == 'dismiss'), isEmpty);
               await t.sendKeyEvent(LogicalKeyboardKey.escape);
               await t.pump();
               expect(calls.where((c) => c.method == 'dismiss'), hasLength(1));

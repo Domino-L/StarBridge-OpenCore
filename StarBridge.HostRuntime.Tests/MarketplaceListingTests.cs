@@ -10,6 +10,8 @@ internal static class MarketplaceListingTests
     internal static async Task Run()
     {
         WriteDataRegression();
+        PublishReceiptRegression();
+        ListingIdentityRegression();
         void Check(bool value, string reason) { if (!value) throw new InvalidOperationException(reason); }
         foreach (var (days, expected) in new[] { (7, 0), (14, 1), (0, 2) })
         {
@@ -106,7 +108,7 @@ internal static class MarketplaceListingTests
             Check(handler.Methods.Count == 1 && handler.Methods[0] == HttpMethod.Get, "Unknown side never writes: " + (creator ?? "null"));
         }
         var projected = JsonSerializer.Serialize(MarketplaceListingProjection.Order(BridgePayload.From(new {
-            orderNumber = "ORDER1", itemName = "Fixture", orderOwnerId = 123, userMobile = "private", status = 1
+            orderNumber = "ORDER1", itemName = "Fixture", orderOwnerId = 123, userMobile = "private", status = 1, displayType = 1
         })));
         Check(!projected.Contains("private") && !projected.Contains("orderOwnerId"), "Private fields are not projected");
         Check(projected.Contains("\"checklist\":false"), "Single-item listing is not a checklist");
@@ -116,6 +118,77 @@ internal static class MarketplaceListingTests
         Check(checklist.Contains("\"checklist\":true"), "Checklist listing is marked for the crate art");
         Console.WriteLine("PASS listing request translation, rejection codes, exact visibility route, no replay and projection");
     }
+    private static void PublishReceiptRegression()
+    {
+        var identifierOnly = BridgePayload.From(MarketplaceListingProjection.Receipt(
+            BridgePayload.From(new { orderNumber = "L3" }), "L3"));
+        if (identifierOnly.GetProperty("orderNumber").GetString() != "L3" ||
+            identifierOnly.EnumerateObject().Count() != 1)
+            throw new InvalidOperationException("An ID-only publish receipt must not fabricate a row.");
+
+        var partial = BridgePayload.From(MarketplaceListingProjection.Receipt(
+            BridgePayload.From(new { orderNumber = "L3", remainingQuantity = 4 }), "L3"));
+        if (partial.GetProperty("complete").GetBoolean() ||
+            partial.GetProperty("row").TryGetProperty("visible", out _))
+            throw new InvalidOperationException("Absent visibility must remain absent.");
+
+        var complete = BridgePayload.From(MarketplaceListingProjection.Receipt(BridgePayload.From(new {
+            orderNumber = "L3", itemName = "Fixture", displayType = 1, creatorType = 1, status = 0,
+            remainingQuantity = 4, availableQuantity = 2, unitPrice = 12, itemDetails = new[] { new { itemId = 7 } },
+        }), "L3"));
+        var row = complete.GetProperty("row");
+        if (!complete.GetProperty("complete").GetBoolean() || row.GetProperty("visible").GetBoolean() ||
+            row.GetProperty("availableQuantity").GetInt32() != 2)
+            throw new InvalidOperationException("A full receipt must preserve explicit visibility and availability.");
+    }
+
+    private static void ListingIdentityRegression()
+    {
+        const string fullId = "9223372036854775807";
+        foreach (var id in new object[] { long.MaxValue, fullId })
+        {
+            var row = MarketplaceListingProjection.Order(BridgePayload.From(new {
+                id, orderNumber = "L3", creatorId = 101, userId = 102,
+            }));
+            if (!Equals(row["scmListingId"], fullId) || row.ContainsKey("creatorId") || row.ContainsKey("userId"))
+                throw new InvalidOperationException("Only the listing's own Long enters the listing projection.");
+        }
+        foreach (var id in new object[] { -1, 0, 1.25, "9223372036854775808", new { id = 7 }, "+7", " 7", "7\0" })
+        {
+            var row = MarketplaceListingProjection.Order(BridgePayload.From(new { id }));
+            if (row.ContainsKey("scmListingId"))
+                throw new InvalidOperationException("Invalid listing IDs must be omitted.");
+        }
+
+        JsonElement Result(object value, string operation = "create") =>
+            // A null result is omitted when the payload is serialized; read it back as JSON null.
+            BridgePayload.From(ScmAccountBridgeHost.ProjectListingWrite(new { result = value }, operation))
+                .TryGetProperty("result", out var result) ? result : JsonDocument.Parse("null").RootElement;
+
+        if (Result(long.MaxValue).GetProperty("scmListingId").GetString() != fullId ||
+            Result(9223372036854775808UL).ValueKind != JsonValueKind.Null ||
+            Result(-1).ValueKind != JsonValueKind.Null || Result(0).ValueKind != JsonValueKind.Null ||
+            Result(1.25).ValueKind != JsonValueKind.Null)
+            throw new InvalidOperationException("Only valid numeric create receipts project a listing ID.");
+        if (Result("L3").GetString() != "L3" || Result("CSDD123").GetString() != "CSDD123" ||
+            Result("123", "update").GetString() != "123" || Result(123, "listCreate").GetInt32() != 123)
+            throw new InvalidOperationException("Legacy string and non-listing-create receipts must remain intact.");
+        // SCM writes Long values from 2^53 on as strings; an all-digit create result is the internal ID.
+        if (Result("9007199254740993").GetProperty("scmListingId").GetString() != "9007199254740993" ||
+            Result("123").GetProperty("scmListingId").GetString() != "123" ||
+            Result("0").ValueKind != JsonValueKind.Null || Result("9223372036854775808").ValueKind != JsonValueKind.Null)
+            throw new InvalidOperationException("All-digit string create receipts must project only as an internal listing ID.");
+        var identifier = Result(new { id = 7, orderNumber = "L3", creatorId = 101, userId = 102 });
+        if (identifier.GetProperty("orderNumber").GetString() != "L3" || identifier.EnumerateObject().Count() != 1)
+            throw new InvalidOperationException("An object receipt still projects the identifier-only shape.");
+        var partial = Result(new { id = 7, orderNumber = "L3", remainingQuantity = 4, creatorId = 101, userId = 102 });
+        var projected = partial.GetProperty("row");
+        if (partial.GetProperty("complete").GetBoolean() ||
+            projected.GetProperty("quantity").GetInt32() != 4 ||
+            projected.EnumerateObject().Count() != 2)
+            throw new InvalidOperationException("An object receipt still projects its existing allowlisted fields.");
+    }
+
     private static void WriteDataRegression()
     {
         void Check(bool value, string reason) { if (!value) throw new InvalidOperationException(reason); }

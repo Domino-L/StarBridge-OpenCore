@@ -114,18 +114,20 @@ class _LocalHangarSavePanelState extends State<LocalHangarSavePanel> {
       final partial = widget.view['phase'] == 'needsReview';
       final count = m.shipCount, previous = m.current?.ships.length ?? 0;
       String pick(String cn, String tw, String en) => c.pick(cn, tw, en);
+      final requiresConfirmation =
+          count == 0 ||
+          m.movesToFormer == null ||
+          (!partial && (m.removals.isNotEmpty || m.movesToFormer == true));
       final confirmation = count == 0
           ? pick(
               '确认清空本机机库',
               '確認清空本機機庫',
               'Confirm emptying this device’s hangar',
             )
-          : partial
-          ? pick('确认保留已有舰船并保存', '確認保留已有艦船並儲存', 'Keep existing ships and save')
           : pick(
-              '确认更新本机机库',
-              '確認更新本機機庫',
-              'Confirm updating this device’s hangar',
+              '确认移除不在机库里的舰船',
+              '確認移除不在機庫裡的艦船',
+              'Confirm removing ships no longer in the hangar',
             );
       final message = switch (m.phase) {
         'loading' => pick(
@@ -220,23 +222,25 @@ class _LocalHangarSavePanelState extends State<LocalHangarSavePanel> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 12,
                 children: [
-                  StarBridgeCheckboxTile(
-                    controlKey: const Key('local-hangar-confirm'),
-                    value: _confirmed,
-                    onChanged: (value) => setState(() => _confirmed = value),
-                    label: confirmation,
-                    rowBuilder: (control) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        control,
-                        Flexible(child: Text(confirmation)),
-                      ],
+                  if (requiresConfirmation)
+                    StarBridgeCheckboxTile(
+                      controlKey: const Key('local-hangar-confirm'),
+                      value: _confirmed,
+                      onChanged: (value) => setState(() => _confirmed = value),
+                      label: confirmation,
+                      rowBuilder: (control) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          control,
+                          Flexible(child: Text(confirmation)),
+                        ],
+                      ),
                     ),
-                  ),
                   StarBridgeActionButton(
                     controlKey: const Key('local-hangar-save'),
                     kind: StarBridgeActionKind.primary,
-                    onActivate: !_confirmed || !m.canSave
+                    onActivate:
+                        !m.canSave || (requiresConfirmation && !_confirmed)
                         ? null
                         : (source) {
                             _waitFrom(source);

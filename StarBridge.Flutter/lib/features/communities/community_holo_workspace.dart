@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../common/user_avatar_menu.dart';
+
 import 'package:flutter/scheduler.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -6,12 +9,14 @@ import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../shared/inline_image_cache.dart';
 import '../common/organization_chat_preview.dart';
 import '../common/organization_holo_art.dart';
 import '../common/organization_holo_deck.dart';
 import '../official_fleet/official_fleet_models.dart';
 import '../official_fleet/official_fleet_section_rail.dart';
 import '../official_fleet/organization_holo_shell.dart';
+import 'community_activity_section.dart';
 import 'community_announcements_dialog.dart';
 import 'community_announcements_port.dart';
 import 'community_admissions_port.dart';
@@ -21,6 +26,7 @@ import 'community_workspace_controller.dart';
 import 'community_workspace_copy.dart';
 import 'community_ship_owner_avatar.dart';
 import 'community_ships_copy.dart';
+import 'community_sidebar_status.dart';
 import 'community_workspace_image.dart';
 import 'community_workspace_information.dart';
 import 'community_workspace_port.dart';
@@ -93,6 +99,9 @@ class CommunityHoloWorkspace extends StatelessWidget {
     required this.onDetails,
     required this.information,
     this.actions,
+    this.activityOpen,
+    this.organizationKey,
+    this.listLogo,
     super.key,
   });
 
@@ -115,6 +124,15 @@ class CommunityHoloWorkspace extends StatelessWidget {
 
   /// Membership commands (leave, …) from the community page.
   final Widget? actions;
+  final int? activityOpen;
+
+  /// Stable organization identity. A same-organization reference renewal
+  /// keeps the shell (and its art) mounted instead of rebuilding it.
+  final String? organizationKey;
+
+  /// The joined-list row's logo (inline image data). It stands in while the
+  /// workspace logo is still downloading, so the deck never shows no logo.
+  final String? listLogo;
 
   // The broadcast tile names the same current announcement as the deck's
   // bar (user report 2026-10-28: the bar showed one, the tile said none).
@@ -139,13 +157,10 @@ class CommunityHoloWorkspace extends StatelessWidget {
   Widget _shell(BuildContext context) {
     String t(String key) => workspaceText(context, key);
     String fleet(String key) => AppStrings.of(context).text(key);
-    final online = workspace.members.where((member) => member.online).length;
-    final inGame = workspace.members
-        .where(
-          (member) =>
-              member.online && member.liveStatus.toLowerCase() == 'ingame',
-        )
-        .length;
+    // Same count as the sidebar row: the bridge's viewer projection, where
+    // hidden members count as offline (build112 feedback, 调度 11-24).
+    final presence = countCommunitySidebarPresence(workspace.members);
+    final online = presence?.online ?? 0, inGame = presence?.inGame ?? 0;
     final announcements =
         port is CommunityAnnouncementsPort &&
         (port as CommunityAnnouncementsPort).announcementsAvailable;
@@ -167,7 +182,13 @@ class CommunityHoloWorkspace extends StatelessWidget {
       name: workspace.name,
       code: workspace.code,
       banner: banner,
-      logo: OrganizationHoloArt.fromBytes(model.image('logo')),
+      logo:
+          OrganizationHoloArt.fromBytes(model.image('logo')) ??
+          (workspace.hasLogo
+              ? OrganizationHoloArt.fromBytes(
+                  InlineImageCacheScope.resolve(context, listLogo)?.bytes,
+                )
+              : null),
       tag: owner ? t('owner') : null,
       line: announcements
           ? (_) => CommunityAnnouncementEntry(
@@ -243,7 +264,7 @@ class CommunityHoloWorkspace extends StatelessWidget {
           model: model,
           members: [
             for (final member in workspace.members)
-              if (member.online) member,
+              if (member.publicOnline) member,
           ],
           tally: fleet('officialFleet.tile.presence')
               .replaceAll('{inGame}', '$inGame')
@@ -304,7 +325,8 @@ class CommunityHoloWorkspace extends StatelessWidget {
       ),
     ];
     return OrganizationHoloShell(
-      key: ValueKey('community-holo:${model.targetRef}'),
+      flushSurface: section == 'broadcast' && communityPollsVisible(port),
+      key: ValueKey('community-holo:${organizationKey ?? model.targetRef}'),
       deck: deck,
       // The page background prefers the dedicated background image.
       backdrop:
@@ -314,6 +336,7 @@ class CommunityHoloWorkspace extends StatelessWidget {
           communityHoloSections[section] ??
           OfficialFleetWorkspaceSection.members,
       onSection: (value) => onSection(_sectionId(value)),
+      openLower: activityOpen,
       tabs: tabs,
       body: body,
       actions: Row(
@@ -392,14 +415,28 @@ class _OnlineAvatars extends StatelessWidget {
                     ),
                     child: SizedBox.square(
                       dimension: 24,
-                      child: CommunityWorkspaceImage(
-                        bytes: model.image(member.memberRef),
-                        decoder: model.avatars.images.decode,
-                        peek: model.avatars.images.peek,
-                        maxWidth: 48,
-                        loading: model.imageLoading(member.memberRef),
-                        loadFailed: model.imageFailed(member.memberRef),
-                        icon: StandardIconSemantic.person,
+                      // D554/D565: each face opens that member's profile.
+                      child: UserAvatarMenu(
+                        key: ValueKey('holo-online-${member.memberRef}'),
+                        name: member.displayName,
+                        listPresenceKey: 'presence.${member.publicPresence}',
+                        isSelf: member.isSelf,
+                        includeNameInHint: true,
+                        target: UserTarget.community(
+                          model.targetRef,
+                          member.memberRef,
+                          query: member.gameName,
+                        ),
+                        avatarBytes: model.image(member.memberRef),
+                        child: CommunityWorkspaceImage(
+                          bytes: model.image(member.memberRef),
+                          decoder: model.avatars.images.decode,
+                          peek: model.avatars.images.peek,
+                          maxWidth: 48,
+                          loading: model.imageLoading(member.memberRef),
+                          loadFailed: model.imageFailed(member.memberRef),
+                          icon: StandardIconSemantic.person,
+                        ),
                       ),
                     ),
                   ),

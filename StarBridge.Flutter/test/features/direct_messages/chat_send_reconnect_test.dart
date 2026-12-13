@@ -6,17 +6,13 @@ import 'package:starbridge_flutter/features/direct_messages/chat_connection_noti
 import 'package:starbridge_flutter/features/direct_messages/direct_message_outgoing_bubble.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
 import 'package:starbridge_flutter/features/direct_messages/example_direct_messages.dart';
-import 'package:starbridge_flutter/features/friends/friends_module.dart';
 
-import '../friends/friends_test.dart' as fixtures;
+import '../../_support/social_test_app.dart';
 
 // User choice 2026-10-21 "A2+B1" (StarBridge-DesignPreviews/ChatSendAndReconnect).
 
 Widget _app(Widget child, {bool reduceMotion = false}) {
-  final base = fixtures.page(
-    const Locale('zh', 'CN'),
-    UnavailableFriendsPort.new,
-  ) as MaterialApp;
+  final base = socialTestApp(const Locale('zh', 'CN'), const SizedBox());
   return MaterialApp(
     locale: const Locale('zh', 'CN'),
     supportedLocales: base.supportedLocales,
@@ -159,7 +155,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('发送失败'), findsNothing);
+      expect(find.text('没发出去，草稿已保留'), findsNothing);
       expect(retries, 0);
       await tester.pumpWidget(const SizedBox());
     });
@@ -184,7 +180,7 @@ void main() {
       );
       await tester.pump();
       expect(find.text('草稿内容'), findsOneWidget, reason: 'nothing is lost');
-      expect(find.text('发送失败'), findsOneWidget);
+      expect(find.text('没发出去，草稿已保留'), findsOneWidget);
       await tester.tap(find.byKey(ValueKey('chat-send-retry-${message.id}')));
       await tester.tap(find.byKey(ValueKey('chat-send-alert-${message.id}')));
       expect(retries, 2);

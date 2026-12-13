@@ -35,14 +35,15 @@ internal sealed record OverlayOverviewProjectionResult(
 {
     // Organization sources only; rooms keep their sentence layout.
     public OverlayOverviewFacts? Facts { get; init; }
+    public int? RoomSameServerCount { get; init; }
     /// <summary>Every member's realtime state is unknown (the source read went stale): "实时状态未知".</summary>
     public bool RealtimeStatusUnknown { get; init; }
 }
 
 /// <summary>
 /// Projects an already-authorized, closed player set into the overview copy used by
-/// every overlay renderer. Local self state is authoritative unless the scene is
-/// a complete shared-fields-only privacy projection. It deliberately has no squad input:
+/// every overlay renderer. Local presence is authoritative for the verified viewer;
+/// shared-only scenes use authorized member fields for the region summary. It deliberately has no squad input:
 /// fleet and party-room overviews are derived from presence plus the active scene context.
 /// </summary>
 internal static class OverlayOverviewProjection
@@ -79,8 +80,9 @@ internal static class OverlayOverviewProjection
             return new(sceneContext.Kind == OverlaySceneKind.PartyRoom ? zh ? "房间概况" : "ROOM OVERVIEW"
                     : zh ? "组织概况" : "ORGANIZATION OVERVIEW",
                 zh ? "实时状态未知" : "Realtime status unknown",
-                zh ? $"成员 {players.Length}" : $"Members {players.Length}", "—", "", "", "—", "",
-                StatusPalette.DisabledBrush, [], ShowsPlaceholder: false) { RealtimeStatusUnknown = true };
+                zh ? $"成员 {players.Length}" : $"Members {players.Length}", "—",
+                sceneContext.SharedFieldsOnly ? OfficialFleetOverlayRealtime.SameServerUnconfirmed(language) : "", "", "—", "",
+                StatusPalette.DisabledBrush, [], ShowsPlaceholder: false) { RealtimeStatusUnknown = true, RoomSameServerCount = sceneContext.Kind == OverlaySceneKind.PartyRoom ? 0 : null };
         if (!hasFleet && sceneContext.Kind is OverlaySceneKind.Community or OverlaySceneKind.PartyRoom)
         {
             var organization = sceneContext.Kind == OverlaySceneKind.Community;
@@ -93,7 +95,7 @@ internal static class OverlayOverviewProjection
         }
         if (sceneContext.Kind == OverlaySceneKind.Community)
         {
-            var organization = ProjectFleet(players, hasFleet, localPresence, localShard, language, zh, sceneContext.SharedFieldsOnly, sceneContext.LocalOwnPlace);
+            var organization = ProjectFleet(players, hasFleet, localPresence, localShard, language, zh, sceneContext);
             return organization with
             {
                 Title = zh ? "组织概况" : "ORGANIZATION OVERVIEW",
@@ -114,39 +116,51 @@ internal static class OverlayOverviewProjection
         string? localShard,
         string? language,
         bool zh,
-        bool sharedFieldsOnly = false,
-        string? localOwnPlace = null)
+        OverlaySceneContext? context = null)
     {
-        var online = players.Count(player =>
-            PlayerPresence.IsOnline(ResolveFleetPresence(player, localPresence, sharedFieldsOnly)));
-        var inGame = players.Count(player =>
-            ResolveFleetPresence(player, localPresence, sharedFieldsOnly) == PlayerPresenceKind.InGame);
+        var sharedFieldsOnly = context?.SharedFieldsOnly == true;
+        var viewerPreferenceKey = context?.ViewerPreferenceKey;
+        var countRows = sharedFieldsOnly ? OfficialFleetOverlayRealtime.UniquePeople(players) : players;
+        var usesRuntimeIdentity = context is { SharedFieldsOnly: true } &&
+            OfficialFleetOverlayRealtime.UsesRuntimeIdentity(context, players);
+        var comparableShard = sharedFieldsOnly
+            ? OfficialFleetOverlayRealtime.ViewerShard(players, viewerPreferenceKey, localPresence, localShard, usesRuntimeIdentity)
+            : localShard;
+        int? sharedPeerCount = sharedFieldsOnly
+            ? countRows.Count(player => OfficialFleetOverlayRealtime.IsSameServer(player, comparableShard,
+                viewerPreferenceKey, usesRuntimeIdentity)) : null;
+        var ownShardForDisplay = usesRuntimeIdentity ? comparableShard : localShard;
+        var facts = ProjectFacts(countRows, localPresence, ownShardForDisplay, language, zh, sharedFieldsOnly,
+            context?.LocalOwnPlace, viewerPreferenceKey, sharedPeerCount);
+        // D487 B: directory rows all stay visible, so the total is the directory row
+        // count; online / in-game / same-shard count each runtime person once.
+        if (sharedFieldsOnly) facts = facts with { Total = players.Count };
+        var online = facts.Online;
+        var inGame = facts.InGame;
         var hasComparableLocalServer =
             localPresence == PlayerPresenceKind.InGame &&
-            FleetServerRelationship.IsRecognizedShard(localShard);
-        var sameServer = !hasComparableLocalServer
-            ? 0
-            : players.Count(player =>
-                FleetServerRelationship.Resolve(
-                    player.SharedPresence,
-                    player.IsSelf,
-                    player.ServerShard,
-                    localPresence,
-                    localShard) == FleetServerRelationshipKind.SameServer);
+            FleetServerRelationship.IsRecognizedShard(comparableShard);
+        var sameServer = sharedPeerCount ?? facts.OwnShard?.Count ?? 0;
+        // The legacy fleet can use a recognized server identifier such as US-1
+        // that has no public-shard label. This still requires a verified viewer row.
+        if (!sharedFieldsOnly && facts.OwnShard is null && hasComparableLocalServer && players.Any(player => OfficialFleetOverlayRealtime.IsViewer(player, viewerPreferenceKey)))
+            sameServer = players.Count(player => FleetServerRelationship.Resolve(player.SharedPresence,
+                OfficialFleetOverlayRealtime.IsViewer(player, viewerPreferenceKey), player.ServerShard, localPresence, localShard) == FleetServerRelationshipKind.SameServer);
         var sameShardSummary = hasComparableLocalServer
             ? zh ? $"与你同分线 {Number(sameServer)} 人" : $"Same shard as you {Number(sameServer)}"
-            : zh ? "你尚未进入服务器" : "You are not in a server";
+            : sharedFieldsOnly ? OfficialFleetOverlayRealtime.SameServerUnconfirmed(language)
+                : zh ? "你尚未进入服务器" : "You are not in a server";
         var busiestServerSummary = ProjectBusiestServerSummary(
-            players,
+            countRows,
             localPresence,
-            localShard,
+            comparableShard,
             inGame,
             zh,
             sharedFieldsOnly);
         var topLocations = ProjectTopLocations(
-            players,
+            countRows,
             localPresence,
-            localShard,
+            comparableShard,
             hasComparableLocalServer,
             language,
             online,
@@ -189,8 +203,8 @@ internal static class OverlayOverviewProjection
         return new OverlayOverviewProjectionResult(
             zh ? "舰队总览" : "FLEET OVERVIEW",
             zh
-                ? $"在线 {Number(online)} / {Number(players.Count)}"
-                : $"Online {Number(online)} / {Number(players.Count)}",
+                ? $"在线 {Number(online)} / {Number(facts.Total)}"
+                : $"Online {Number(online)} / {Number(facts.Total)}",
             zh
                 ? $"游戏中 {Number(inGame)} / {Number(online)}"
                 : $"In game {Number(inGame)} / {Number(online)}",
@@ -205,17 +219,15 @@ internal static class OverlayOverviewProjection
                     ? $"该地点 - / {Number(online)}"
                     : $"At location - / {Number(online)}"
                 : "",
-            ResolveStatusBrush(players, online),
+            ResolveStatusBrush(countRows, online),
             topLocations,
             ShowsPlaceholder: false)
-        { Facts = ProjectFacts(players, localPresence, localShard, language, zh, sharedFieldsOnly, localOwnPlace) };
+        { Facts = facts };
     }
 
     /// <summary>
-    /// The same closed, authorized rows as facts. Organization totals follow the same
-    /// rule as the rest of the overview: a shared-fields-only self row stays as shared.
-    /// The viewer's own shard and place always come from local evidence, because that
-    /// line and the "people on your shard" count only ever appear on their own screen.
+    /// Presence totals use local state for the verified viewer and shared state for peers.
+    /// Place counts use the source's authorized fields.
     /// </summary>
     private static OverlayOverviewFacts ProjectFacts(
         IReadOnlyCollection<PlayerRow> players,
@@ -224,30 +236,34 @@ internal static class OverlayOverviewProjection
         string? language,
         bool zh,
         bool sharedFieldsOnly,
-        string? localOwnPlace)
+        string? localOwnPlace,
+        string? viewerPreferenceKey,
+        int? sharedPeerCount)
     {
-        PlayerPresenceKind Presence(PlayerRow player) => ResolveFleetPresence(player, localPresence, sharedFieldsOnly);
-        string? Shard(PlayerRow player) => player.IsSelf && !sharedFieldsOnly ? localShard : player.ServerShard;
-        var self = players.FirstOrDefault(player => player.IsSelf);
+        bool Viewer(PlayerRow player) => OfficialFleetOverlayRealtime.IsViewer(player, viewerPreferenceKey);
+        PlayerPresenceKind Presence(PlayerRow player) => Viewer(player) ? localPresence : player.SharedPresence;
+        var self = players.FirstOrDefault(Viewer);
         var inGame = players.Where(player => Presence(player) == PlayerPresenceKind.InGame).ToArray();
         var viewerInGame = localPresence == PlayerPresenceKind.InGame;
-        var localShardValid = PublicShardId.IsValid(localShard);
-        var ownShardId = !viewerInGame ? null
-            : localShardValid ? localShard
-            : self is not null && !sharedFieldsOnly ? Shard(self) : null;
-        // A self row hidden from the organization still counts on the viewer's own shard.
-        var selfCountedOnOwnShard = self is not null && inGame.Contains(self) &&
-            string.Equals(Shard(self)?.Trim(), ownShardId?.Trim(), StringComparison.OrdinalIgnoreCase);
-        // A stale shared self row must not count the viewer a second time on another shard.
-        var selfMovedAway = sharedFieldsOnly && viewerInGame && localShardValid && !selfCountedOnOwnShard;
+        var ownShardId = viewerInGame ? localShard : null;
         var shardRows = inGame
-            .Where(player => !(player.IsSelf && selfMovedAway))
-            .Select(player => (Shard(player), player.IsSelf && !sharedFieldsOnly ? (string?)null : player.ServerRegion));
-        if (PublicShardId.IsValid(ownShardId) && !selfCountedOnOwnShard) shardRows = shardRows.Append((ownShardId, null));
-        var shards = OverlayShardPresentation.Group(shardRows, ownShardId, zh);
+            .Where(player => !Viewer(player))
+            .Select(player => (player.ServerShard, player.ServerRegion));
+        var online = players.Count(player => PlayerPresence.IsOnline(Presence(player)));
+        var onlineCount = Math.Min(online, players.Count);
+        var inGameCount = Math.Min(inGame.Length, onlineCount);
+        // Without a verified viewer row, a matching shard may belong to the viewer.
+        var maxSameServer = sharedPeerCount ?? (self is null ? 0 : Math.Max(0, inGameCount - (viewerInGame ? 1 : 0)));
+        var groups = OverlayShardPresentation.Group(shardRows, ownShardId, zh);
+        var shards = groups.Select(shard => shard.IsOwn && shard.Count > maxSameServer
+            ? shard with { Count = maxSameServer } : shard).ToArray();
+        System.Diagnostics.Debug.Assert(inGameCount <= onlineCount && onlineCount <= players.Count &&
+            (shards.FirstOrDefault(shard => shard.IsOwn)?.Count ?? 0) <= maxSameServer,
+            "Overview counts must satisfy same-shard peers <= in-game peers <= online <= total.");
         var ownPlace = !viewerInGame ? null
             : localOwnPlace ?? (self is not null && !sharedFieldsOnly && inGame.Contains(self) ? FleetLocationProjection.Resolve(self, language)?.DisplayName : null);
-        var placeNames = inGame
+        var placeNames = players.Where(player =>
+                (Viewer(player) && !sharedFieldsOnly ? localPresence : player.SharedPresence) == PlayerPresenceKind.InGame)
             .Where(player => !player.IsSelf || localOwnPlace is null)
             .Select(player => FleetLocationProjection.Resolve(player, language))
             .Where(location => location.HasValue)
@@ -262,9 +278,9 @@ internal static class OverlayOverviewProjection
             .ThenBy(place => place.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return new OverlayOverviewFacts(
-            players.Count(player => PlayerPresence.IsOnline(Presence(player))),
+            onlineCount,
             players.Count,
-            inGame.Length,
+            inGameCount,
             players.Count(player => Presence(player) == PlayerPresenceKind.AppOnline),
             players.Count(player => Presence(player) == PlayerPresenceKind.Away),
             players.Count(player => !PlayerPresence.IsOnline(Presence(player))),
@@ -351,7 +367,8 @@ internal static class OverlayOverviewProjection
                 : "",
             ResolveStatusBrush(players, online),
             topLocations,
-            ShowsPlaceholder: false);
+            ShowsPlaceholder: false)
+        { RoomSameServerCount = hasCompleteServerEvidence ? sameServer : 0 };
     }
 
     private static IReadOnlyList<OverlayOverviewLocationCount> ProjectTopLocations(

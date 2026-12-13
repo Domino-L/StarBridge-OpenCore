@@ -187,10 +187,16 @@ void main() {
     );
     // 0.7.3 overlay v2 shows every saved look as the visor, so a locked palette
     // is reached only through an appearance's own rule until v2 brings it back.
+    // The old 夜影/裁决 rules were archived (archive B); any appearance that locks
+    // its palette still gets the same localized reason.
     final fixed = overlayWorkspaceFieldDisabledReason(
       'theme',
       settings({'skin': 'Verdict'}),
-      appearanceRule: overlayWorkspaceAppearanceRules['Verdict'],
+      appearanceRule: const OverlayWorkspaceAppearanceRule(
+        theme: 'Verdict',
+        startupTransition: 'BridgeTerminal',
+        locksTheme: true,
+      ),
     )!;
     expect(fixed, endsWith('.fixedPalette'));
     for (final locale in AppStrings.supportedLocales) {

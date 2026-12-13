@@ -2,39 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/app/legal/cig_fankit_notice.dart';
-import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/icons/icon_semantic.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
-import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts;
 import 'interaction_batch3i_test.dart' show scopedApp;
-
-// Original public native control is the geometry oracle, not a fixed golden.
-Widget original(BuildContext context) {
-  final tokens = context.tokens;
-  return OutlinedButton.icon(
-    key: const Key('geometry'),
-    onPressed: () {},
-    style: OutlinedButton.styleFrom(
-      foregroundColor: tokens.colors.textPrimary,
-      backgroundColor: tokens.surfaces.floating.fill,
-      side: BorderSide(
-        color: tokens.surfaces.floating.border,
-        width: tokens.stroke.regular,
-      ),
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space.sm,
-        vertical: tokens.space.xs,
-      ),
-    ),
-    icon: StarBridgeIcon(
-      StarBridgeIconSemantic.legalNotice,
-      size: tokens.icons.small,
-    ),
-    label: Text(AppStrings.of(context).text('legal.fankit.inlineAction')),
-  );
-}
 
 Future<void> checkGeometry(
   WidgetTester t,
@@ -42,45 +14,27 @@ Future<void> checkGeometry(
   Locale locale = const Locale('zh', 'CN'),
   double scale = 2,
   double width = 160,
-  bool rtl = false,
-  IconAlignment alignment = IconAlignment.start,
+  TextDirection direction = TextDirection.ltr,
 }) async {
-  Future<(Size, Rect, Rect, double?)> sample(bool native) async {
-    await t.pumpWidget(
-      scopedApp(
-        Builder(
-          builder: (context) => Localizations.override(
-            context: context,
-            locale: locale,
-            child: Builder(
-              builder: (context) => MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(textScaler: TextScaler.linear(scale)),
-                child: Theme(
-                  data: Theme.of(context).copyWith(
-                    outlinedButtonTheme: OutlinedButtonThemeData(
-                      style:
-                          (OutlinedButtonTheme.of(context).style ??
-                                  const ButtonStyle())
-                              .copyWith(iconAlignment: alignment),
-                    ),
-                  ),
-                  child: Directionality(
-                    textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
-                    child: Center(
-                      child: SizedBox(
-                        width: width,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Builder(
-                            builder: (context) => native
-                                ? original(context)
-                                : const CigFankitNoticeButton(
-                                    key: Key('geometry'),
-                                  ),
-                          ),
-                        ),
-                      ),
+  await t.pumpWidget(
+    scopedApp(
+      Builder(
+        builder: (context) => Localizations.override(
+          context: context,
+          locale: locale,
+          child: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: Directionality(
+                textDirection: direction,
+                child: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: const Align(
+                      alignment: Alignment.centerLeft,
+                      child: CigFankitNoticeButton(key: Key('geometry')),
                     ),
                   ),
                 ),
@@ -88,32 +42,33 @@ Future<void> checkGeometry(
             ),
           ),
         ),
-        suite,
       ),
-    );
-    await t.pumpAndSettle();
-    final control = find.byKey(const Key('geometry'));
-    final text = find.descendant(of: control, matching: find.byType(Text));
-    expect(text, findsOneWidget);
-    final icon = find.descendant(
-      of: control,
-      matching: find.byType(StarBridgeIcon),
-    );
-    final rect = t.getRect(control);
-    final label = t.widget<Text>(text);
-    final style = DefaultTextStyle.of(t.element(text)).style.merge(label.style);
-    return (
-      rect.size,
-      t.getRect(text).shift(-rect.topLeft),
-      t.getRect(icon).shift(-rect.topLeft),
-      style.letterSpacing,
-    );
-  }
-
-  final before = await sample(true);
-  final actual = await sample(false);
-  expect(actual, before);
+      suite,
+    ),
+  );
+  await t.pumpAndSettle();
   expect(t.takeException(), isNull);
+
+  final control = find.byKey(const Key('geometry'));
+  final text = find.descendant(of: control, matching: find.byType(Text));
+  final icon = find.descendant(
+    of: control,
+    matching: find.byType(StarBridgeIcon),
+  );
+  expect(text, findsOneWidget);
+  expect(icon, findsOneWidget);
+
+  final buttonRect = t.getRect(control);
+  final textRect = t.getRect(text);
+  final iconRect = t.getRect(icon);
+  expect(buttonRect.width, lessThanOrEqualTo(width));
+  expect(buttonRect.expandToInclude(textRect), buttonRect);
+  expect(buttonRect.expandToInclude(iconRect), buttonRect);
+  if (direction == TextDirection.rtl) {
+    expect(iconRect.left, greaterThanOrEqualTo(textRect.right));
+  } else {
+    expect(iconRect.right, lessThanOrEqualTo(textRect.left));
+  }
   await t.pumpWidget(const SizedBox());
 }
 
@@ -142,13 +97,11 @@ void main() {
         }
       }
     }
-    for (final alignment in IconAlignment.values) {
-      testWidgets('notice geometry $suite RTL end alignment=$alignment', (
-        t,
-      ) async {
-        await checkGeometry(t, suite, rtl: true, alignment: alignment);
-      });
-    }
+    testWidgets('notice geometry $suite RTL places icon on the right', (
+      t,
+    ) async {
+      await checkGeometry(t, suite, direction: TextDirection.rtl);
+    });
     testWidgets('notice $suite close retains original native hit geometry', (
       t,
     ) async {

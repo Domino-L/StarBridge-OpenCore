@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/appearance/appearance_layers.dart';
 import 'package:starbridge_flutter/design_system/appearance/appearance_scope.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/user_background.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
@@ -12,7 +13,8 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 void main() {
   final dark = FutureRestraintStyle.resolve(AppearanceMode.dark);
   final light = FutureRestraintStyle.resolve(AppearanceMode.light);
-  final holiday = AppearanceLayers(holiday: xmasHolidayTheme);
+  // 圣诞自 BG17 起用整幅外框背景替代印花；印花规则用万圣节验证。
+  final holiday = AppearanceLayers(holiday: halloweenHolidayTheme);
 
   test('平时：颜色不变，不印花，图标是默认的', () {
     const layers = AppearanceLayers.standard;
@@ -41,7 +43,7 @@ void main() {
     expect(tokens.surfaces.floating.fill, dark.surfaces.floating.fill);
     expect(tokens.density, dark.density);
     expect(tokens.typography, dark.typography);
-    expect(holiday.iconVariant, 'xmas');
+    expect(holiday.iconVariant, 'halloween');
     // 浅色模式也有一套。
     final lightTokens = holiday.tokensFor(light);
     expect(lightTokens.isDark, isFalse);

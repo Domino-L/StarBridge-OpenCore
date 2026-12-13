@@ -284,42 +284,39 @@ class _CompactOverviewState extends State<_CompactOverview> {
         final stack =
             constraints.maxWidth <
             MediaQuery.textScalerOf(context).scale(130) * panels.length;
-        return Scrollbar(
+        return SingleChildScrollView(
           controller: _scroll,
-          child: SingleChildScrollView(
-            controller: _scroll,
-            primary: false,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (stack)
-                  for (var i = 0; i < panels.length; i++) ...[
-                    if (i > 0) SizedBox(height: tokens.space.xs),
-                    panels[i],
-                  ]
-                else
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var i = 0; i < panels.length; i++) ...[
-                          if (i > 0) SizedBox(width: tokens.space.sm),
-                          Expanded(child: panels[i]),
-                        ],
+          primary: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (stack)
+                for (var i = 0; i < panels.length; i++) ...[
+                  if (i > 0) SizedBox(height: tokens.space.xs),
+                  panels[i],
+                ]
+              else
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < panels.length; i++) ...[
+                        if (i > 0) SizedBox(width: tokens.space.sm),
+                        Expanded(child: panels[i]),
                       ],
-                    ),
+                    ],
                   ),
-                if (span >= 2 && summary.syncedAtLabel.isNotEmpty) ...[
-                  SizedBox(height: tokens.space.xs),
-                  Text(
-                    '${strings.text(sourceKey)} · ${sourceKey.startsWith('profile.local.') ? '' : strings.text('profile.hangar.syncedAt')} ${summary.syncedAtLabel}',
-                    key: const Key('profile-hangar-sync-footer'),
-                    style: _caption(context)
-                        ?.copyWith(color: tokens.colors.textSecondary),
-                  ),
-                ],
+                ),
+              if (span >= 2 && summary.syncedAtLabel.isNotEmpty) ...[
+                SizedBox(height: tokens.space.xs),
+                Text(
+                  '${strings.text(sourceKey)} · ${sourceKey.startsWith('profile.local.') ? '' : strings.text('profile.hangar.syncedAt')} ${summary.syncedAtLabel}',
+                  key: const Key('profile-hangar-sync-footer'),
+                  style: _caption(context)
+                      ?.copyWith(color: tokens.colors.textSecondary),
+                ),
               ],
-            ),
+            ],
           ),
         );
       },
@@ -450,7 +447,10 @@ class _CompositionPanel extends StatelessWidget {
                               '${strings.text(populated[index].labelKey)} '
                               '${populated[index].count}',
                           style: TextStyle(
-                            color: profileShipSliceColor(context, populated[index]),
+                            color: profileShipSliceColor(
+                              context,
+                              populated[index],
+                            ),
                           ),
                         ),
                       ],

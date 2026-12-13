@@ -2,6 +2,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+
+import 'interaction_batch3cx_test.dart' show friendsFirstToolbar;
+
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,11 +18,12 @@ import 'interaction_batch3ct_test.dart' show host, detach;
 import 'interaction_batch3cx_actions_test.dart' show bridgeFocus;
 
 Widget dock({
-  required ValueChanged<BridgePreviewPanel> toggle,
-  required ValueChanged<BridgePreviewPanel> recover,
+  required ValueChanged<String> toggle,
+  required ValueChanged<String> recover,
 }) => BridgePreviewDock(
-  selected: BridgePreviewPanel.friends,
-  openPanels: const {BridgePreviewPanel.friends},
+  preferences: friendsFirstToolbar,
+  selected: 'friends',
+  openPanels: const {'friends'},
   onToggle: toggle,
   onRecover: recover,
 );
@@ -97,8 +101,8 @@ void main() {
             await t.pumpWidget(
               host(
                 BridgePreviewDock(
-                  selected: BridgePreviewPanel.execHangar,
-                  openPanels: const {BridgePreviewPanel.execHangar},
+                  selected: 'execHangar',
+                  openPanels: const {'execHangar'},
                   execHangarEnabled: false,
                   onToggle: (_) => opened++,
                   onRecover: (_) => recovered++,
@@ -277,13 +281,9 @@ void main() {
                     child: NativeViewportScope(
                       active: active,
                       child: BridgePreviewDock(
-                        selected: opened ? BridgePreviewPanel.friends : null,
-                        openPanels: opened
-                            ? const {BridgePreviewPanel.friends}
-                            : const {},
-                        recoveryIdentities: {
-                          BridgePreviewPanel.friends: identity,
-                        },
+                        selected: opened ? 'friends' : null,
+                        openPanels: opened ? const {'friends'} : const {},
+                        recoveryIdentities: {'friends': identity},
                         onToggle: (_) {},
                         onRecover: (_) => calls++,
                       ),
@@ -334,8 +334,7 @@ void main() {
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(1200, 900);
-      final primary = <BridgePreviewPanel>[],
-          secondary = <BridgePreviewPanel>[];
+      final primary = <String>[], secondary = <String>[];
       try {
         await t.pumpWidget(
           host(
@@ -347,7 +346,7 @@ void main() {
         bridgeFocus(t, friend).requestFocus();
         await t.pump();
         await t.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(primary, [BridgePreviewPanel.friends]);
+        expect(primary, ['friends']);
         await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
         await t.sendKeyEvent(LogicalKeyboardKey.f10);
         await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
@@ -359,7 +358,7 @@ void main() {
         await t.pump();
         await t.pump();
         expect(find.text('移回当前屏幕'), findsNothing);
-        expect(primary, [BridgePreviewPanel.friends]);
+        expect(primary, ['friends']);
       } finally {
         await detach(t);
         t.view.reset();

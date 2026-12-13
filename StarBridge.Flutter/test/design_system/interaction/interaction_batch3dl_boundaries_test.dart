@@ -212,6 +212,7 @@ void main() {
               expect(current(), isTrue);
               await record();
             },
+            onOpeningFailed: () {},
             openMessages: (current) async {
               expect(current(), isTrue);
               await record();

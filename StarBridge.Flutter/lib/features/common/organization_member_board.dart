@@ -7,6 +7,7 @@ import 'organization_holo.dart';
 import 'organization_member_controls.dart';
 import 'organization_member_copy.dart';
 import 'organization_member_row.dart';
+import 'organization_presence_flash.dart';
 export 'organization_member_controls.dart';
 export 'organization_member_copy.dart';
 export 'organization_member_row.dart';
@@ -34,6 +35,7 @@ class OrganizationMemberBoard extends StatefulWidget {
     this.onFilter,
     this.pagination = const OrganizationMemberPagination(),
     this.loading = false,
+    this.visibleRefresh,
     this.refreshing = false,
     this.loadingIndicator,
     this.refreshingIndicator,
@@ -70,6 +72,12 @@ class OrganizationMemberBoard extends StatefulWidget {
   final OrganizationMemberPagination pagination;
   final bool loading, refreshing;
 
+  /// A refresh the user can see (manual refresh, reload). Values that arrive
+  /// with it land without row light (0.7.4 TODO 42). Defaults to
+  /// [refreshing]; a source whose background reads also set [refreshing]
+  /// passes the visible part here.
+  final bool? visibleRefresh;
+
   /// Optional presentation slots; loading, reads and paging remain source-owned.
   /// Omitting these retains the existing shared board presentation.
   final Widget? loadingIndicator, refreshingIndicator;
@@ -92,12 +100,110 @@ class OrganizationMemberBoard extends StatefulWidget {
 class _MemberBoardState extends State<OrganizationMemberBoard> {
   ScrollPosition? _position;
 
+  // 0.7.4 TODO 42 (OrgPresenceMotion/说明.md): which rows really changed.
+  Map<String, Object>? _rowStates;
+  Object? _view;
+  Map<String, OrganizationPresenceFlashSignal> _signals = const {};
+  int _serial = 0;
+
+  /// The language the compared cell texts were written in. Server, ship and
+  /// location reach the board already translated, so a language switch is
+  /// treated like another page: values land directly (R2 P1-2).
+  Locale? _locale;
+  bool _localeSeen = false;
+
+  /// More changed rows than this in one update (a reconnect or a batch sync)
+  /// land without row light; only the header counts move.
+  static const _batchLimit = 3;
+
+  static Map<String, Object> _states(List<OrganizationMemberEntry> rows) => {
+    for (final row in rows)
+      row.reference: () {
+        final presence = organizationVisiblePresence(row.presence);
+        return (
+          presence,
+          presence == OrganizationMemberPresence.inGame
+              ? (row.server, row.ship, row.location)
+              : null,
+        );
+      }(),
+  };
+
+  /// The page the rows belong to: first entry, page, filter and search all
+  /// show values directly.
+  Object _viewOf(OrganizationMemberBoard board) => (
+    board.namespace,
+    board.filter,
+    board.pagination.page,
+    board.pagination.pageSize,
+    board.searchController.text.trim(),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _rowStates = _states(widget.rows);
+    _view = _viewOf(widget);
+  }
+
+  @override
+  void didUpdateWidget(OrganizationMemberBoard old) {
+    super.didUpdateWidget(old);
+    final next = _states(widget.rows);
+    final previous = _rowStates;
+    final view = _viewOf(widget);
+    final locale = Localizations.maybeLocaleOf(context);
+    final sameView = view == _view && locale == _locale;
+    _rowStates = next;
+    _view = view;
+    _locale = locale;
+    // Values that arrive while a visible refresh runs, or with its end, land
+    // without light (R1 P1-2: the whole refresh, not only its end).
+    final visibleRefresh =
+        (old.visibleRefresh ?? old.refreshing) ||
+        (widget.visibleRefresh ?? widget.refreshing);
+    if (!sameView || widget.loading || old.loading) {
+      // Another page, filter or search: drop every light at once.
+      if (_signals.isNotEmpty) _signals = const {};
+      return;
+    }
+    if (previous == null) return;
+    final changed = [
+      for (final entry in next.entries)
+        if (previous.containsKey(entry.key) &&
+            previous[entry.key] != entry.value)
+          entry.key,
+    ];
+    if (changed.isEmpty) return;
+    if (visibleRefresh || changed.length > _batchLimit) {
+      // These values land directly; a light still playing would otherwise
+      // carry on in the new state's colour (R1 P1-2).
+      if (_signals.isNotEmpty) _signals = const {};
+      return;
+    }
+    _signals = {
+      for (final entry in _signals.entries)
+        if (next.containsKey(entry.key)) entry.key: entry.value,
+      for (final reference in changed)
+        reference: OrganizationPresenceFlashSignal(
+          ++_serial,
+          (next[reference]! as (OrganizationMemberPresence, Object?)).$1,
+        ),
+    };
+  }
+
   // The containing page owns the viewport. Observe it only when the source
   // needs scroll restoration; a second viewport here makes short pages tall
   // and splits wheel/keyboard scrolling on long pages.
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Only the first language is taken here; later switches are compared in
+    // didUpdateWidget, together with the rows written in the new language.
+    if (!_localeSeen) {
+      _localeSeen = true;
+      _locale = Localizations.maybeLocaleOf(context);
+    }
     final position = widget.onScroll == null
         ? null
         : Scrollable.maybeOf(context)?.position;
@@ -320,27 +426,30 @@ class _MemberBoardState extends State<OrganizationMemberBoard> {
             ),
           ),
           if (!holo) const SizedBox(height: 8),
-          Column(
-            key: Key('${widget.namespace}-rows'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < widget.rows.length; i++) ...[
-                if (i > 0 && !holo) const SizedBox(height: 8),
-                widget.rowBuilder?.call(
-                      widget.rows[i],
-                      widget.columns,
-                      widget.roleLabel,
-                      actions,
-                    ) ??
-                    OrganizationMemberRow(
-                      key: ValueKey('member-row-${widget.rows[i].reference}'),
-                      entry: widget.rows[i],
-                      columns: widget.columns,
-                      roleLabel: widget.roleLabel,
-                      showActions: actions,
-                    ),
+          OrganizationPresenceFlashScope(
+            signals: _signals,
+            child: Column(
+              key: Key('${widget.namespace}-rows'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < widget.rows.length; i++) ...[
+                  if (i > 0 && !holo) const SizedBox(height: 8),
+                  widget.rowBuilder?.call(
+                        widget.rows[i],
+                        widget.columns,
+                        widget.roleLabel,
+                        actions,
+                      ) ??
+                      OrganizationMemberRow(
+                        key: ValueKey('member-row-${widget.rows[i].reference}'),
+                        entry: widget.rows[i],
+                        columns: widget.columns,
+                        roleLabel: widget.roleLabel,
+                        showActions: actions,
+                      ),
+                ],
               ],
-            ],
+            ),
           ),
         ],
         SizedBox(height: holo ? 16 : 12),

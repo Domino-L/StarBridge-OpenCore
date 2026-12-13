@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../platform/storage/starbridge_data_root.dart';
+
 import 'frame_pace_log.dart';
 import 'frame_pace_summary.dart';
 
@@ -22,7 +24,8 @@ typedef GameActivity = ({
 /// device only, as a marker file next to the log.
 final class FramePaceRecorder {
   FramePaceRecorder({
-    required this.directory,
+    required Directory directory,
+    StarBridgeDataRoot? dataRoot,
     Future<GameActivity?> Function()? readActivity,
     void Function(TimingsCallback)? addTimings,
     void Function(TimingsCallback)? removeTimings,
@@ -31,14 +34,16 @@ final class FramePaceRecorder {
     int Function()? clockUs,
     this.interval = const Duration(minutes: 1),
     int maxBytes = 1024 * 1024,
-  }) : _readActivity = readActivity ?? readNativeGameActivity,
+  }) : _source = directory,
+       _dataRoot = dataRoot ?? StarBridgeDataRoot.device,
+       _readActivity = readActivity ?? readNativeGameActivity,
        _addTimings = addTimings ?? WidgetsBinding.instance.addTimingsCallback,
        _removeTimings =
            removeTimings ?? WidgetsBinding.instance.removeTimingsCallback,
        _windowSize = windowSize ?? _primaryWindowSize,
        _now = now ?? DateTime.now,
        _clockUs = clockUs ?? (() => Timeline.now),
-       log = FramePaceLog(directory, maxBytes: maxBytes) {
+       log = FramePaceLog(directory, maxBytes: maxBytes, dataRoot: dataRoot) {
     var on = false;
     try {
       on = _marker.existsSync();
@@ -48,7 +53,8 @@ final class FramePaceRecorder {
 
   /// Only the real client records; tests and review shells get no recorder.
   static FramePaceRecorder? fromEnvironment(Map<String, String> environment) {
-    final local = environment['LOCALAPPDATA'];
+    final dataRoot = StarBridgeDataRoot(environment: environment);
+    final local = dataRoot.bootstrap;
     if (local == null ||
         local.isEmpty ||
         environment.containsKey('FLUTTER_TEST') ||
@@ -57,15 +63,16 @@ final class FramePaceRecorder {
     }
     final separator = Platform.pathSeparator;
     return FramePaceRecorder(
-      directory: Directory(
-        '$local${separator}StarBridge${separator}Diagnostics',
-      ),
+      dataRoot: dataRoot,
+      directory: Directory('$local${separator}Diagnostics'),
     );
   }
 
   static const markerName = 'frame-pace.on';
 
-  final Directory directory;
+  final Directory _source;
+  final StarBridgeDataRoot _dataRoot;
+  Directory get directory => _dataRoot.resolveDirectory(_source);
   final Duration interval;
   final FramePaceLog log;
   final Future<GameActivity?> Function() _readActivity;
@@ -90,8 +97,9 @@ final class FramePaceRecorder {
 
   ValueListenable<bool> get enabled => _enabled;
 
-  File get _marker =>
-      File('${directory.path}${Platform.pathSeparator}$markerName');
+  File get _marker => _dataRoot.resolveFile(
+    File('${_source.path}${Platform.pathSeparator}$markerName'),
+  );
 
   /// The shell's current page; a plain field write while recording is off.
   set page(String value) {

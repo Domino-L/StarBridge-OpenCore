@@ -141,7 +141,7 @@ internal static partial class OfficialFleetReadTests
             Require(ids.SequenceEqual(new[] { PublicLargeId }), "The authenticated G1 request receives the exact int64, never a rounded double");
             lookups.Add(ids);
             return PublicIdResponse(JsonSerializer.Serialize(new { schemaVersion = 1, sourceRef = "officialFleet:7", members = new[] {
-                new OfficialFleetMemberIdentity(PublicLargeId, "visible", PublicIdSubject, "Bridge Pilot")
+                new { memberId = PublicLargeId, state = "visible", businessSubjectId = PublicIdSubject, callsign = "Bridge Pilot" }
             } }, Json));
         }
         handler.Failure = (request, token) => {

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import 'community_invitation_send_controller.dart';
 import 'community_invitation_send_copy.dart';
@@ -52,23 +53,17 @@ class _OutboxState extends State<CommunityInvitationOutboxDialog> {
       useRootNavigator: false,
       builder: (_) => AnimatedBuilder(
         animation: model,
-        builder: (context, _) => AlertDialog(
-          title: Text(t('retryTitle')),
-          content: Text(
-            t(model.invalidated ? 'identityUnavailable' : 'retryBody'),
-          ),
+        builder: (context, _) => StarBridgeAlertDialog(
+          title: t('retryTitle'),
+          message: t(model.invalidated ? 'identityUnavailable' : 'retryBody'),
           actions: [
-            StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+            StarBridgeDialogAction.close(
+              label: t('cancel'),
+              result: false,
               controlKey: const Key('community-outbox-retry-cancel'),
-              onActivate: (source) => dismissStarBridgeDialog(
-                context,
-                source: source,
-                result: false,
-              ),
-              child: Text(t('cancel')),
             ),
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: t('retry'),
               kind: StarBridgeActionKind.primary,
               controlKey: const Key('community-outbox-retry-confirm'),
               onActivate: model.invalidated
@@ -78,7 +73,6 @@ class _OutboxState extends State<CommunityInvitationOutboxDialog> {
                       source: source,
                       result: true,
                     ),
-              child: Text(t('retry')),
             ),
           ],
         ),
@@ -97,8 +91,9 @@ class _OutboxState extends State<CommunityInvitationOutboxDialog> {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: model,
-    builder: (context, _) => AlertDialog(
-      title: Text(t('records')),
+    builder: (context, _) => StarBridgeAlertDialog(
+      title: t('records'),
+      maxWidth: 660,
       content: SizedBox(
         width: 660,
         height: 430,
@@ -163,18 +158,14 @@ class _OutboxState extends State<CommunityInvitationOutboxDialog> {
         ),
       ),
       actions: [
-        StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
+        StarBridgeDialogAction(
+          label: t('refresh'),
           controlKey: const Key('community-outbox-refresh'),
           onActivate: model.locked ? null : (_) => model.load(),
-          child: Text(t('refresh')),
         ),
-        StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
+        StarBridgeDialogAction.close(
+          label: t('close'),
           controlKey: const Key('community-outbox-close'),
-          onActivate: (source) =>
-              dismissStarBridgeDialog(context, source: source),
-          child: Text(t('close')),
         ),
       ],
     ),

@@ -60,20 +60,28 @@ class LocalHangarPageHeader extends StatelessWidget {
     required this.onSize,
     required this.onClearFilters,
     this.cloud,
+    this.waitNotice,
+    this.failureMessage,
     super.key,
   });
+
+  /// Why the cached ships are shown without reading; null when not waiting.
+  final String? waitNotice;
+
+  /// Replaces the generic read failure line when the cause is known.
+  final String? failureMessage;
 
   /// Account copy bar (switch + where the hangar is kept); null = local only.
   final Widget? cloud;
   final bool showRead, former, favoritesOnly, grid, compact, byMaker;
   final bool saved, guided, loading, failed, favoriteBusy, favoriteFailed;
   final bool inheritReadOpeningSource;
-  final VoidCallback? onRead, onRefresh;
+  final VoidCallback? onRead, onRefresh, onRetry;
   final Widget? extraAction;
   final TextEditingController search;
   final FocusNode searchFocus;
   final ValueChanged<String> onQuery, onSort;
-  final VoidCallback onClearQuery, onRetry, onClearFilters;
+  final VoidCallback onClearQuery, onClearFilters;
   final String sort;
   final String? category, status, size;
   final ValueChanged<bool> onFormer, onFavorites, onGrid, onCompact, onByMaker;
@@ -134,16 +142,17 @@ class LocalHangarPageHeader extends StatelessWidget {
           onGrid: onGrid,
           onCompact: onCompact,
           onByMaker: onByMaker,
-          filters: source.isEmpty
-              ? const []
-              : localHangarRoleChoices(
-                  context,
-                  roles: inventory.roles,
-                  category: category,
-                  status: status,
-                  onCategory: onCategory,
-                  onStatus: onStatus,
-                ),
+          filters: [
+            if (source.isNotEmpty)
+              ...localHangarRoleChoices(
+                context,
+                roles: inventory.roles,
+                category: category,
+                status: status,
+                onCategory: onCategory,
+                onStatus: onStatus,
+              ),
+          ],
           sizeFilters: source.isEmpty
               ? const []
               : [
@@ -202,6 +211,8 @@ class LocalHangarPageHeader extends StatelessWidget {
           favoriteBusy: favoriteBusy,
           favoriteFailed: favoriteFailed,
           failed: failed,
+          waitNotice: waitNotice,
+          failureMessage: failureMessage,
           readSource: readSource,
           readPhase: readPhase,
           inheritReadOpeningSource: inheritReadOpeningSource,

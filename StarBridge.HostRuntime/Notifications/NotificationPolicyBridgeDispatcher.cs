@@ -49,7 +49,10 @@ public sealed class NotificationPolicyBridgeDispatcher(NotificationSettingsBridg
             if (official != null) sources.Add(official);
             if (!Current()) return Error("account_changed");
             if (sources.Select(row => row.SourceRef).Distinct().Count() != sources.Count) return Error("sources_unavailable");
-            var valid = sources.Select(row => row.SourceRef).Concat(["room", "friends", "directMessages"]).ToHashSet(StringComparer.Ordinal);
+            const string groups = NotificationPolicySnapshot.GroupsSource;
+            const string spaceMessages = NotificationPolicySnapshot.SpaceMessagesSource;
+            var valid = sources.Select(row => row.SourceRef).Concat(["room", "friends", "directMessages", groups, spaceMessages])
+                .ToHashSet(StringComparer.Ordinal);
             var snapshot = settings.ReadPolicies(context.Context);
             if (save) {
                 var input = body.GetProperty("rules");
@@ -58,7 +61,7 @@ public sealed class NotificationPolicyBridgeDispatcher(NotificationSettingsBridg
                     NotificationPolicyWire.ValidateRow(row, v3);
                     var key = row.GetProperty("sourceRef").GetString() ?? throw new JsonException();
                     if (!valid.Contains(key)) throw new JsonException();
-                    if (v3 && key is "room" or "friends" or "directMessages" &&
+                    if (v3 && key is "room" or "friends" or "directMessages" or groups or spaceMessages &&
                         (row.TryGetProperty("typeRules", out _) || row.TryGetProperty("quietHours", out _))) throw new JsonException();
                     return new NotificationPolicyRule(key, row.GetProperty("mode").GetString() switch {
                         "normal" => NotificationSourceMode.Normal,
@@ -76,12 +79,14 @@ public sealed class NotificationPolicyBridgeDispatcher(NotificationSettingsBridg
                     var fresh = await ReadOfficialSource(context.Context, context.Generation, Current, cancellationToken);
                     if (fresh?.SourceRef != official?.SourceRef) return Error("sources_unavailable");
                 }
-                // V1 cannot represent official rules. Saving an older editor
-                // must not silently reset an official source to normal. Keep
-                // inactive official preferences as well; these grant no access.
-                rules = [.. rules, .. snapshot.Rules.Where(rule => NotificationPolicyStore.IsOfficialFleetKey(rule.Source) &&
-                    (!v2 || !valid.Contains(rule.Source)))];
-                snapshot = settings.SavePolicies(context.Context, expected, operation, rules, Current, extended: v3);
+                // D389: the group invitation mode is stored beside the rules, never as a rule.
+                NotificationSourceMode? groupMode = rules.FirstOrDefault(rule => rule.Source == groups)?.Mode;
+                // D413: so is the group and room message mode.
+                NotificationSourceMode? spaceMessageMode = rules.FirstOrDefault(rule => rule.Source == spaceMessages)?.Mode;
+                rules = rules.Where(rule => rule.Source != groups && rule.Source != spaceMessages).ToArray();
+                // An editor can replace rules only for sources it currently sees.
+                rules = [.. rules, .. snapshot.Rules.Where(rule => !valid.Contains(rule.Source))];
+                snapshot = settings.SavePolicies(context.Context, expected, operation, rules, Current, extended: v3, groupMode, spaceMessageMode);
             }
             if (!Current()) return Error("account_changed");
             string Mode(string source) => snapshot.For(source) switch {
@@ -94,7 +99,8 @@ public sealed class NotificationPolicyBridgeDispatcher(NotificationSettingsBridg
                     logoImageData = row.LogoImageData, mode = Mode(row.SourceRef),
                     typeRules = v3 ? NotificationPolicyWire.TypeOutput(snapshot.Rule(row.SourceRef)) : null,
                     quietHours = v3 ? NotificationPolicyWire.QuietOutput(snapshot.Rule(row.SourceRef)) : null }),
-                roomMode = Mode("room"), friendMode = Mode("friends"), directMessageMode = Mode("directMessages")
+                roomMode = Mode("room"), friendMode = Mode("friends"), directMessageMode = Mode("directMessages"),
+                groupMode = Mode(groups), spaceMessageMode = Mode(spaceMessages)
             }), []);
         } catch (NotificationPolicySaveException) { return Error("save_failed"); }
         catch (NotificationSettingsConflictException) { return Error("write_conflict"); }

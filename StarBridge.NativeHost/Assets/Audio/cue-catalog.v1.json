@@ -10,6 +10,30 @@
       "sha256": "acce64cef4b0539512f00e119a6de109eb7a3326423f867c65446d4cff62d6e9"
     },
     {
+      "assetId": "achievement-steel-074",
+      "cueId": "achievement.unlock.steel",
+      "fileName": "achievement.unlock.steel.wav",
+      "tier": "approved",
+      "priority": 320,
+      "sha256": "d044db8677ca0826a740024127dd0bbd22651e7d72e0355073e3f9cfa63e354c"
+    },
+    {
+      "assetId": "achievement-cyan-074",
+      "cueId": "achievement.unlock.cyan",
+      "fileName": "achievement.unlock.cyan.wav",
+      "tier": "approved",
+      "priority": 320,
+      "sha256": "d4801d999a29c1af91f5498aafe207d1932853a4b1e96552edd7c82fe0e1b2da"
+    },
+    {
+      "assetId": "achievement-gold-074",
+      "cueId": "achievement.unlock.gold",
+      "fileName": "achievement.unlock.gold.wav",
+      "tier": "approved",
+      "priority": 320,
+      "sha256": "0cdd3b7e564f7f53a6ddae0db815ef6cdc605ecb8d3ae6b5d8f5b2df648ebbff"
+    },
+    {
       "assetId": "soft-approved-v1",
       "cueId": "notify.soft",
       "fileName": "notify.soft.wav",
@@ -18,12 +42,36 @@
       "sha256": "2ff1ead9863e3238e155d169b74d6b9aca859fe64b11e301aa0f887c25e1ef81"
     },
     {
+      "assetId": "invite-approved-a2",
+      "cueId": "notify.invite",
+      "fileName": "notify.invite.wav",
+      "tier": "approved",
+      "priority": 320,
+      "sha256": "98991973c2c9a20dc65af2d543a86094d2679105dd927de0eb798fc4e4d41ea8"
+    },
+    {
+      "assetId": "message-approved-b1",
+      "cueId": "notify.message",
+      "fileName": "notify.message.wav",
+      "tier": "approved",
+      "priority": 320,
+      "sha256": "4d0c5d7bc3e1b6b6655c39d7e8221945e799a057e3f10e774e78a4c0b9d16758"
+    },
+    {
       "assetId": "trade-approved-p4",
       "cueId": "notify.trade",
       "fileName": "notify.trade.wav",
       "tier": "approved",
       "priority": 320,
       "sha256": "3ed700222039e1de4fded04a6a055462fdc8a7d781579a08aeca30510b84cefc"
+    },
+    {
+      "assetId": "rally-approved-n",
+      "cueId": "notify.rally",
+      "fileName": "notify.rally.wav",
+      "tier": "approved",
+      "priority": 340,
+      "sha256": "7e94bb889674aea48f732c51c8154b5108e87fb5a01be81c8b8217528247d21d"
     },
     {
       "assetId": "action-candidate-a",

@@ -94,7 +94,9 @@ void main() {
     String ref(int i) => i.toRadixString(16).padLeft(32, '0');
     expect(find.byType(CommunityShipColumnHeader), findsNothing);
     final first = find.byKey(ValueKey('community-ship-card-image-${ref(0)}'));
-    final second = find.byKey(ValueKey('community-ship-card-image-${ref(1)}'));
+    // Once the whole library is held the grid uses the client order (size,
+    // then name like the server): "Shared ship 10" follows "Shared ship 1".
+    final second = find.byKey(ValueKey('community-ship-card-image-${ref(9)}'));
     expect(first, findsOneWidget);
     expect(second, findsOneWidget);
     // Side by side in one grid row.
@@ -169,26 +171,29 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('a filter reads its list once; statistics stay and do not reread', (
-    tester,
-  ) async {
-    final port = _Port();
-    addTearDown(port.changes.close);
-    await _openShips(tester, port, const Locale('zh', 'CN'));
-    final reads = port.requests.length;
-    await tester.tap(find.byKey(const ValueKey('community-ship-filter-large')));
-    await tester.pump();
-    expect(find.text('正在读取全库统计…'), findsNothing);
-    await tester.pumpAndSettle();
-    expect(find.text('正在读取全库统计…'), findsNothing);
-    expect(port.requests.length, reads + 1, reason: 'Only the list.');
-    expect(port.requests.last.query.filter, 'large');
-    expect(port.requests.last.offset, 0);
-    await tester.tap(find.byKey(const ValueKey('community-ship-filter-all')));
-    await tester.pumpAndSettle();
-    expect(port.requests.length, reads + 2, reason: 'Back again, the same.');
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'a filter reads its list once; statistics stay and do not reread',
+    (tester) async {
+      final port = _Port();
+      addTearDown(port.changes.close);
+      await _openShips(tester, port, const Locale('zh', 'CN'));
+      final reads = port.requests.length;
+      await tester.tap(
+        find.byKey(const ValueKey('community-ship-filter-large')),
+      );
+      await tester.pump();
+      expect(find.text('正在读取全库统计…'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('正在读取全库统计…'), findsNothing);
+      expect(port.requests.length, reads + 1, reason: 'Only the list.');
+      expect(port.requests.last.query.filter, 'large');
+      expect(port.requests.last.offset, 0);
+      await tester.tap(find.byKey(const ValueKey('community-ship-filter-all')));
+      await tester.pumpAndSettle();
+      expect(port.requests.length, reads + 2, reason: 'Back again, the same.');
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('statistics reread when the inventory really changed', (
     tester,

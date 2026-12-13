@@ -26,7 +26,6 @@ import 'interaction_batch3ac_test.dart' show LiveState;
 import 'interaction_batch3ae_test.dart' show mount, action;
 import 'interaction_batch3at_test.dart' show icon;
 import 'interaction_batch3at_test.dart' as module_grid show Grid, GridState, a;
-import 'package:starbridge_flutter/shared/ships/ship_art_ratio.dart';
 import 'interaction_batch3ar_test.dart' show Profile;
 import '../../features/friends/social_layout_test.dart' show loadFonts;
 import '../../features/communities/community_image_test_support.dart'
@@ -142,7 +141,6 @@ Future<(ShelfState, LiveState, Profile)> shelf(
     UserInteractionScope(
       navigation: UserPageNavigation(),
       port: port,
-      messagePage: null,
       child: Shelf(key: key, initial: initial),
     ),
     suite,
@@ -456,7 +454,7 @@ void main() {
         expect(find.byKey(const Key('profile-ship-data-name')), findsOneWidget);
         expect(identical(route(t), current), true);
         final hero = t.getRect(find.byKey(const Key('profile-ship-data-hero')));
-        expect(hero.width / hero.height, closeTo(shipArtCardAspectRatio, .01));
+        expect(hero.width / hero.height, closeTo(2.4, .01));
         t.view.physicalSize = const Size(1280, 1000);
         await settleCommunityImages(t);
         expect(identical(route(t), current), true);
@@ -488,18 +486,18 @@ void main() {
           await settleCommunityImages(t);
           expect(fact('克拉克 a'), findsOneWidget);
           expect(fact('Carrack a'), findsOneWidget);
-          expect(fact('Anvil'), findsOneWidget);
-          expect(fact('\$600'), findsOneWidget);
+          expect(fact('Anvil Aerospace'), findsOneWidget);
+          expect(fact('\$600 USD'), findsOneWidget);
           expect(fact('曾拥有'), findsOneWidget);
           expect(fact('Never invent a crew fact'), findsNothing);
           final hero = t.getRect(
             find.byKey(const Key('profile-ship-data-hero')),
           );
-          expect(hero.width / hero.height, closeTo(shipArtCardAspectRatio, .01));
+          expect(hero.width / hero.height, closeTo(2.4, .01));
           expect(hero.center.dx, closeTo(t.getRect(detail).center.dx, 1));
           expect(
-            t.getRect(find.byKey(const Key('profile-ship-data-facts'))).top,
-            greaterThan(hero.bottom),
+            t.getRect(find.byKey(const Key('ship-info-footer'))).top,
+            greaterThanOrEqualTo(hero.bottom),
           );
           expect(port.targets, isEmpty);
           expect(port.commands, 0);
@@ -631,7 +629,7 @@ void main() {
           (t.widget<Image>(hero).image as AssetImage).assetName,
           'assets/ships/catalog-carrack.png',
         );
-        expect(t.widget<Image>(hero).fit, BoxFit.contain);
+        expect(t.widget<Image>(hero).fit, BoxFit.cover);
         expect(
           t.getRect(find.byKey(const Key('profile-ship-data-hero'))),
           geometry,
@@ -710,8 +708,8 @@ void main() {
       );
       await open(t, 'pointer');
       expect(fact('克拉克 a'), findsOneWidget);
-      expect(fact('Anvil'), findsOneWidget);
-      expect(fact('\$600'), findsOneWidget);
+      expect(fact('Anvil Aerospace'), findsOneWidget);
+      expect(fact('\$600 USD'), findsOneWidget);
       await close(t, 'keyboard');
       expect(t.takeException(), isNull);
     });

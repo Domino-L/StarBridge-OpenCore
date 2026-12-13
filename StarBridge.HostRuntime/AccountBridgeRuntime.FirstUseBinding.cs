@@ -25,6 +25,15 @@ public sealed partial class AccountBridgeRuntime
         scm.RequireFirstUseGameIdentity(_firstUseGameIdentityReady);
     }
 
+    // A candidate whose online installation is live and whose installed identity
+    // is still current is an installed session: like a cold start it keeps its
+    // owner and records only when the account page's identity check matches.
+    // Without a game source (sign-in on a finished device) the guide's binding
+    // is never written, and its review must not hold the owner forever.
+    private bool InstalledCandidate => _firstUseCandidate && _firstUseInstallation is { CanRenewOwner: true };
+    private bool GuideReviewsGameIdentity => _firstUseCandidate && !InstalledCandidate;
+    private bool AccountReviewsGameIdentity => InstalledCandidate || !_firstUseCandidate && _firstUseGameIdentityReady is not null;
+
     private bool FirstUseGameIdentityReady
     {
         get { try { return _firstUseGameIdentityReady?.Invoke() ?? true; } catch { return false; } }
@@ -36,7 +45,7 @@ public sealed partial class AccountBridgeRuntime
         // confirmed" silently). Only a first-use candidate still loses its owner to
         // the guide's review; an installed session keeps its owner, so the saved
         // settings stay readable, and recording waits on GameRecordingIdentityReady.
-        if (_firstUseCandidate && !FirstUseGameIdentityReady)
+        if (GuideReviewsGameIdentity && !FirstUseGameIdentityReady)
         {
             NoteGameplayOwner("code=none reason=game-identity-not-ready");
             return (null, _host.Generation);
@@ -57,7 +66,7 @@ public sealed partial class AccountBridgeRuntime
     {
         get
         {
-            if (_firstUseCandidate || _firstUseGameIdentityReady is null) return FirstUseGameIdentityReady;
+            if (!AccountReviewsGameIdentity) return FirstUseGameIdentityReady;
             var state = GameRecordingIdentityState();
             NoteGameRecordingIdentity(state);
             return state == "match";
@@ -112,7 +121,7 @@ public sealed partial class AccountBridgeRuntime
         var identity = "identity";
         try
         {
-            if (_firstUseCandidate || _firstUseGameIdentityReady is null)
+            if (!AccountReviewsGameIdentity)
                 identity = FirstUseGameIdentityReady ? "match" : "identity";
             else
             {
@@ -130,7 +139,7 @@ public sealed partial class AccountBridgeRuntime
     private Presence.GameplayContinuity GameplayContinuityState()
     {
         var state = GameplayOwnerContinuity();
-        if (state.Identity == "identity" || _firstUseCandidate || _firstUseGameIdentityReady is null)
+        if (state.Identity == "identity" || !AccountReviewsGameIdentity)
             return state with { IdentityRejectionVersion = _gameLog?.IdentityRejectionVersion ?? 0 };
         var check = GameLogIdentityCheckForTests is { } probe ? probe() : _gameLog?.IdentityPolicyState;
         return state with { IdentityRejectionVersion = _gameLog?.IdentityRejectionVersion ?? 0, Identity = check switch {

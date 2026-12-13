@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../platform/bridge/bridge_account_access.dart';
 import '../../platform/bridge/bridge_client_session.dart';
+import 'sharing_consent_view.dart';
 
 class FriendSharingController extends ChangeNotifier {
   FriendSharingController(this.session) {
@@ -36,7 +37,10 @@ class FriendSharingController extends ChangeNotifier {
   String state = 'inactive';
   Map<String, Object?>? snapshot;
   int get fields => snapshot?['fields'] as int? ?? 0;
-  bool get canEdit => !busy && snapshot != null && error == null;
+  bool get canEdit =>
+      !busy &&
+      snapshot != null &&
+      (error == null || sharingBlockedKey(error) != null);
 
   static Map<String, Object?> validate(Map<String, Object?> body) {
     if (body.length != 2 ||
@@ -169,7 +173,7 @@ class FriendSharingController extends ChangeNotifier {
         'fields': next,
       }, epoch);
       final value = validate(body);
-      if (value['revision'] != revision + 1 ||
+      if ((value['revision'] as int) <= revision ||
           value['operationId'] != operation ||
           value['fields'] != next) {
         throw const FormatException();
@@ -184,6 +188,21 @@ class FriendSharingController extends ChangeNotifier {
         error = e is BridgeClientException
             ? e.code
             : 'friendsSharing.write_unconfirmed';
+        if (sharingBlockedKey(error) != null) {
+          try {
+            final body = await _request('friendSharing.read', const {
+              'schemaVersion': 1,
+            }, epoch);
+            final value = validate(body);
+            if (!_closed && epoch == _epoch) {
+              snapshot = value;
+              state = body['state'] as String;
+            }
+          } on Object {
+            // Keep the unsaved choice and the host's reason.
+          }
+          failed = false;
+        }
       }
     } finally {
       if (!_closed && epoch == _epoch) {

@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/features/communities/community_ship_report_controller.dart';
 import 'package:starbridge_flutter/features/communities/community_ship_image_port.dart';
 import 'package:starbridge_flutter/features/communities/community_ship_report_port.dart';
 import 'package:starbridge_flutter/features/communities/community_ships_port.dart';
@@ -9,6 +11,7 @@ import 'package:starbridge_flutter/features/official_fleet/bridge_official_fleet
 import 'package:starbridge_flutter/features/official_fleet/bridge_official_fleet_shared_ships.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 
+import '../communities/bridge_communities_test.dart' show CommunityHarness;
 import 'official_fleet_image_test_support.dart';
 
 // Exact payload bytes exported by actual package-C Dispatcher→Host→local HTTP.
@@ -19,6 +22,62 @@ Map<String, Object?> _read(String name) => (jsonDecode(
 ) as Map).cast<String, Object?>();
 
 void main() {
+  for (final beforeDispatch in [true, false]) {
+    testWidgets(
+      'Official ship report timeout before dispatch=$beforeDispatch',
+      (tester) async {
+        const command = 'officialFleet.reportShipImage';
+        final held = <String>{};
+        final host = CommunityHarness(
+          capabilities: ['officialFleet.ships', ...imageNames],
+          holdNames: held,
+          responses: {'officialFleet.ships': _read('bridge-public-page.json')},
+        );
+        addTearDown(host.close);
+        final scope = ValueNotifier<String?>(source);
+        addTearDown(scope.dispose);
+        final adapter = BridgeOfficialFleetSharedShips(
+          host.session,
+          sourceRef: () => scope.value,
+          sourceChanges: scope,
+        );
+        addTearDown(adapter.close);
+        final request = _read('request-officialFleet-reportShipImage.json');
+        final target = request['targetRef'] as String;
+        await adapter.readShips(target);
+        expect(adapter.shipReportAvailable, isTrue);
+        final model = CommunityShipReportController(
+          adapter,
+          target,
+          request['shipRef'] as String,
+          request['version'] as String,
+        );
+        addTearDown(model.dispose);
+        model.edit(request['reason'] as String, request['details'] as String);
+        host.requests.clear();
+        held.add(beforeDispatch ? 'account.getCurrent' : command);
+        final pending = model.submit();
+        await tester.pump();
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        await tester.pump(const Duration(seconds: 16));
+        await pending;
+        expect(host.requestNames, [
+          'account.getCurrent',
+          if (!beforeDispatch) command,
+        ]);
+        expect(model.outcome?.status, beforeDispatch ? 'rejected' : 'unknown');
+        expect(
+          model.outcome?.error,
+          beforeDispatch ? 'unavailable' : 'outcomeUnknown',
+        );
+        expect(model.editable, beforeDispatch);
+        expect(model.canCheck, !beforeDispatch);
+      },
+    );
+  }
   for (final anonymous in [false, true]) {
     test(
       'actual C ${anonymous ? 'restricted' : 'visible'} public image bytes reach common assembly',

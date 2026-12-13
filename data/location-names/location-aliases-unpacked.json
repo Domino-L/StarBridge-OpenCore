@@ -1,0 +1,415 @@
+{
+  "schemaVersion": 1,
+  "revision": "2026-11-27.2",
+  "gameBuild": "4.10.3-LIVE.13165946",
+  "crossCheckedWith": "5.0.2-PTU.13284307",
+  "about": "Game.log quantum-target and object-container codes linked to existing catalogue locations by scripts/Generate StarBridge Location Aliases.py. Codes only; display names come from the location catalogue. Supplements, never replaces, catalogue aliases.",
+  "aliases": [
+    {
+      "code": "ab_mine_pyro_regiona_med_013",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionA_Medium_13",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regiona_med_013 ≈ AsteroidCluster_MiningBase_Pyro_RegionA_Medium_13（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regiona_med_016",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionA_Medium_16",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regiona_med_016 ≈ AsteroidCluster_MiningBase_Pyro_RegionA_Medium_16（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_001",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_01",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_001 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_01（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_002",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_02",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_002 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_02（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_003",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_03",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_003 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_03（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_004",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_04",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_004 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_04（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_005",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_05",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_005 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_05（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_010",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_10",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_010 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_10（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_014",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_14",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_014 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_14（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_015",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_15",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_015 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_15（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_med_017",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Medium_17",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_med_017 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Medium_17（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_sml_002",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Small_02",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_sml_002 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Small_02（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regionb_sml_004",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionB_Small_04",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regionb_sml_004 ≈ AsteroidCluster_MiningBase_Pyro_RegionB_Small_04（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_pyro_regiond_med_003",
+      "canonicalCode": "AsteroidCluster_MiningBase_Pyro_RegionD_Medium_03",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_pyro_regiond_med_003 ≈ AsteroidCluster_MiningBase_Pyro_RegionD_Medium_03（5 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "ab_mine_stanton1_med_003",
+      "canonicalCode": "AsteroidCluster_MiningBase_Stanton1_Medium_03",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_stanton1_med_003 ≈ AsteroidCluster_MiningBase_Stanton1_Medium_03（3 个词相同，同属 stanton 星系）"
+    },
+    {
+      "code": "ab_mine_stanton1_med_008",
+      "canonicalCode": "AsteroidCluster_MiningBase_Stanton1_Medium_08",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_stanton1_med_008 ≈ AsteroidCluster_MiningBase_Stanton1_Medium_08（3 个词相同，同属 stanton 星系）"
+    },
+    {
+      "code": "ab_mine_stanton1_sml_003",
+      "canonicalCode": "AsteroidCluster_MiningBase_Stanton1_Small_03",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_stanton1_sml_003 ≈ AsteroidCluster_MiningBase_Stanton1_Small_03（3 个词相同，同属 stanton 星系）"
+    },
+    {
+      "code": "ab_mine_stanton2_med_001",
+      "canonicalCode": "AsteroidCluster_MiningBase_Stanton2_Medium_01",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_stanton2_med_001 ≈ AsteroidCluster_MiningBase_Stanton2_Medium_01（3 个词相同，同属 stanton 星系）"
+    },
+    {
+      "code": "ab_mine_stanton3_med_009",
+      "canonicalCode": "AsteroidCluster_MiningBase_Stanton3_Medium_09",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_stanton3_med_009 ≈ AsteroidCluster_MiningBase_Stanton3_Medium_09（3 个词相同，同属 stanton 星系）"
+    },
+    {
+      "code": "ab_mine_stanton4_med_002",
+      "canonicalCode": "AsteroidCluster_MiningBase_Stanton4_Medium_02",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_stanton4_med_002 ≈ AsteroidCluster_MiningBase_Stanton4_Medium_02（3 个词相同，同属 stanton 星系）"
+    },
+    {
+      "code": "ab_mine_stanton4_med_003",
+      "canonicalCode": "AsteroidCluster_MiningBase_Stanton4_Medium_03",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_mine_stanton4_med_003 ≈ AsteroidCluster_MiningBase_Stanton4_Medium_03（3 个词相同，同属 stanton 星系）"
+    },
+    {
+      "code": "ab_pyro_final_set_dungeon_executive-001",
+      "canonicalCode": "AsteroidClusterBase_Pyro_Dungeon_Executive_001",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 ab_pyro_final_set_dungeon_executive-001 ≈ AsteroidClusterBase_Pyro_Dungeon_Executive_001（3 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "Area18_City_objectContainer",
+      "canonicalCode": "Stanton3_Area18",
+      "tier": "B",
+      "rule": "R1b",
+      "evidence": "所在天体 Stanton3 + 容器名 Area18 = 星图地点 Stanton3_Area18"
+    },
+    {
+      "code": "glaciemring_TransitPoint_Alpha",
+      "canonicalCode": "TransitPoint_Glaciem_Alpha",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 glaciemring_TransitPoint_Alpha ≈ TransitPoint_Glaciem_Alpha（2 个词相同，同属 ? 星系）"
+    },
+    {
+      "code": "glaciemring_TransitPoint_Bravo",
+      "canonicalCode": "TransitPoint_Glaciem_Bravo",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 glaciemring_TransitPoint_Bravo ≈ TransitPoint_Glaciem_Bravo（2 个词相同，同属 ? 星系）"
+    },
+    {
+      "code": "GrimHEX_OC",
+      "canonicalCode": "GrimHEX",
+      "tier": "B",
+      "rule": "R1",
+      "evidence": "代号本身就是星图地点 GrimHEX"
+    },
+    {
+      "code": "levski_all-001",
+      "canonicalCode": "Nyx_Levski",
+      "tier": "C",
+      "rule": "R5-reviewed",
+      "evidence": "D326（用户 2026-11-27 无异议）：本机汉化、目录、纯中文版三处一致"
+    },
+    {
+      "code": "LOC_RR_S1_L1",
+      "canonicalCode": "RR_HUR_L1",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_hur-l1 指向 RR_HUR_L1（同属 Stanton1_L1）"
+    },
+    {
+      "code": "LOC_RR_S1_L2",
+      "canonicalCode": "RR_HUR_L2",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_hur-l2 指向 RR_HUR_L2（同属 Stanton1_L2）"
+    },
+    {
+      "code": "LOC_RR_S1_L3",
+      "canonicalCode": "RR_HUR_L3",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_hur-l3 指向 RR_HUR_L3（同属 Stanton1_L3）"
+    },
+    {
+      "code": "LOC_RR_S1_L4",
+      "canonicalCode": "RR_HUR_L4",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_hur-l4 指向 RR_HUR_L4（同属 Stanton1_L4）"
+    },
+    {
+      "code": "LOC_RR_S1_L5",
+      "canonicalCode": "RR_HUR_L5",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_hur-l5 指向 RR_HUR_L5（同属 Stanton1_L5）"
+    },
+    {
+      "code": "LOC_RR_S2_L1",
+      "canonicalCode": "RR_CRU_L1",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_CRU-L1 指向 RR_CRU_L1（同属 Stanton2_L1）"
+    },
+    {
+      "code": "LOC_RR_S2_L4",
+      "canonicalCode": "RR_CRU_L4",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_cru-l4 指向 RR_CRU_L4（同属 Stanton2_L4）"
+    },
+    {
+      "code": "LOC_RR_S2_L5",
+      "canonicalCode": "RR_CRU_L5",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_cru-l5 指向 RR_CRU_L5（同属 Stanton2_L5）"
+    },
+    {
+      "code": "LOC_RR_S3_L1",
+      "canonicalCode": "RR_ARC_L1",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_ARC-L1 指向 RR_ARC_L1（同属 Stanton3_L1）"
+    },
+    {
+      "code": "LOC_RR_S3_L3",
+      "canonicalCode": "RR_ARC_L3",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_ARC-L3 指向 RR_ARC_L3（同属 Stanton3_L3）"
+    },
+    {
+      "code": "LOC_RR_S3_L5",
+      "canonicalCode": "RR_ARC_L5",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_ARC-L5 指向 RR_ARC_L5（同属 Stanton3_L5）"
+    },
+    {
+      "code": "LOC_RR_S4_L1",
+      "canonicalCode": "RR_MIC_L1",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_mic-l1 指向 RR_MIC_L1（同属 Stanton4_L1）"
+    },
+    {
+      "code": "LOC_RR_S4_L2",
+      "canonicalCode": "RR_MIC_L2",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_mic-l2 指向 RR_MIC_L2（同属 Stanton4_L2）"
+    },
+    {
+      "code": "LOC_RR_S4_L3",
+      "canonicalCode": "RR_MIC_L3",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_mic-l3 指向 RR_MIC_L3（同属 Stanton4_L3）"
+    },
+    {
+      "code": "LOC_RR_S4_L4",
+      "canonicalCode": "RR_MIC_L4",
+      "tier": "B",
+      "rule": "R3",
+      "evidence": "容器子树里的 LandingServices_rs_ext_MIC-L4 指向 RR_MIC_L4（同属 Stanton4_L4）"
+    },
+    {
+      "code": "ObjectContainer_Lorville_City",
+      "canonicalCode": "Stanton1_Lorville",
+      "tier": "B",
+      "rule": "R1b",
+      "evidence": "所在天体 Stanton1 + 容器名 Lorville = 星图地点 Stanton1_Lorville"
+    },
+    {
+      "code": "OOC_Stanton2_L3",
+      "canonicalCode": "Stanton2_L3",
+      "tier": "B",
+      "rule": "R1",
+      "evidence": "代号本身就是星图地点 Stanton2_L3"
+    },
+    {
+      "code": "Orison_LOC",
+      "canonicalCode": "Stanton2_Orison",
+      "tier": "B",
+      "rule": "R1b",
+      "evidence": "所在天体 Stanton2 + 容器名 Orison = 星图地点 Stanton2_Orison"
+    },
+    {
+      "code": "P1_L3",
+      "canonicalCode": "RR_P1_L3",
+      "tier": "C",
+      "rule": "R5-reviewed",
+      "evidence": "D326（用户 2026-11-27 无异议）：本机汉化、目录、纯中文版三处一致"
+    },
+    {
+      "code": "P1_L4",
+      "canonicalCode": "Pyro1_L4",
+      "tier": "C",
+      "rule": "R5-reviewed",
+      "evidence": "D326（用户 2026-11-27 无异议）：指向派罗的 L 点本身；原候选指向同名 RR_ 站点，名字匹配不足以确认"
+    },
+    {
+      "code": "P2_L3",
+      "canonicalCode": "RR_P2_L3",
+      "tier": "C",
+      "rule": "R5-reviewed",
+      "evidence": "D326（用户 2026-11-27 无异议）：本机汉化、目录、纯中文版三处一致"
+    },
+    {
+      "code": "P3_L2",
+      "canonicalCode": "Pyro3_L2",
+      "tier": "C",
+      "rule": "R5-reviewed",
+      "evidence": "D326（用户 2026-11-27 无异议）：指向派罗的 L 点本身；原候选指向同名 RR_ 站点，名字匹配不足以确认"
+    },
+    {
+      "code": "P5_L3",
+      "canonicalCode": "RR_P5_L3",
+      "tier": "C",
+      "rule": "R5-reviewed",
+      "evidence": "D326（用户 2026-11-27 无异议）：本机汉化、目录、纯中文版三处一致"
+    },
+    {
+      "code": "RegionA_1base_ab_pyro_final_set_encounter-001",
+      "canonicalCode": "AsteroidCluster_1Base_Pyro_Encounter_RegionA_001",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 RegionA_1base_ab_pyro_final_set_encounter-001 ≈ AsteroidCluster_1Base_Pyro_Encounter_RegionA_001（4 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "RegionA_1base_ab_pyro_final_set_encounter-002",
+      "canonicalCode": "AsteroidCluster_1Base_Pyro_Encounter_RegionA_002",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 RegionA_1base_ab_pyro_final_set_encounter-002 ≈ AsteroidCluster_1Base_Pyro_Encounter_RegionA_002（4 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "RegionA_3base_ab_pyro_final_set_encounter-001",
+      "canonicalCode": "AsteroidCluster_3Bases_Pyro_Encounter_RegionA_001",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 RegionA_3base_ab_pyro_final_set_encounter-001 ≈ AsteroidCluster_3Bases_Pyro_Encounter_RegionA_001（4 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "RegionB_1base_ab_pyro_final_set_encounter-001",
+      "canonicalCode": "AsteroidCluster_1Base_Pyro_Encounter_RegionB_001",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 RegionB_1base_ab_pyro_final_set_encounter-001 ≈ AsteroidCluster_1Base_Pyro_Encounter_RegionB_001（4 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "RegionB_1base_ab_pyro_final_set_encounter-002",
+      "canonicalCode": "AsteroidCluster_1Base_Pyro_Encounter_RegionB_002",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 RegionB_1base_ab_pyro_final_set_encounter-002 ≈ AsteroidCluster_1Base_Pyro_Encounter_RegionB_002（4 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "RegionB_1base_ab_pyro_final_set_encounter-003",
+      "canonicalCode": "AsteroidCluster_1Base_Pyro_Encounter_RegionB_003",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 RegionB_1base_ab_pyro_final_set_encounter-003 ≈ AsteroidCluster_1Base_Pyro_Encounter_RegionB_003（4 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "RegionC_3base_ab_pyro_final_set_encounter-001",
+      "canonicalCode": "AsteroidCluster_3Bases_Pyro_Encounter_RegionC_001",
+      "tier": "C",
+      "rule": "R5",
+      "evidence": "名字词匹配 RegionC_3base_ab_pyro_final_set_encounter-001 ≈ AsteroidCluster_3Bases_Pyro_Encounter_RegionC_001（4 个词相同，同属 pyro 星系）"
+    },
+    {
+      "code": "rs_ext_nyx-castra_jp1",
+      "canonicalCode": "RR_JP_NyxCastra",
+      "tier": "C",
+      "rule": "R5-reviewed",
+      "evidence": "D326（用户 2026-11-27 无异议）：本机汉化、目录、纯中文版三处一致"
+    }
+  ]
+}

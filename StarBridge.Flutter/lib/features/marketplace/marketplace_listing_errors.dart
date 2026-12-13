@@ -7,6 +7,7 @@ import 'marketplace_port.dart';
 import 'marketplace_recovery.dart';
 
 String listingErrorText(BuildContext context, String? code, String fallback) {
+  if (marketplaceRecoveryCopy.containsKey(fallback)) return recoveryText(context, fallback);
   final values = listingErrors[code];
   if (values != null) {
     final locale = marketLocale(context);

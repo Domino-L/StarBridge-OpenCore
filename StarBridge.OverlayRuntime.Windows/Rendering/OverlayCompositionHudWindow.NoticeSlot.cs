@@ -15,14 +15,21 @@ internal sealed partial class OverlayCompositionHudWindow
 
     internal bool ShowRally(OverlayRallySlot rally)
     {
-        if (_disposed) return false;
-        _rally = rally;
-        // Only the "minutes left" text changes while a rally holds the slot.
-        _rallyClock ??= new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background,
-            (_, _) => RefreshRally(), Dispatcher.CurrentDispatcher);
-        _rallyClock.Start();
-        PublishStateToRenderer(forceEventPulse: false);
-        return true;
+        // Under the dispose lock, so a Dispose from another thread either comes first (no clock is started) or sees the clock and
+        // stops it (todo 85). Only the check and the clock happen here; nothing waits on another thread under the lock.
+        lock (_disposeLock)
+        {
+            if (_disposed) return false;
+            _rally = rally;
+            // Only the "minutes left" text changes while a rally holds the slot.
+            _rallyClock ??= new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background,
+                (_, _) => RefreshRally(), Dispatcher.CurrentDispatcher);
+            _rallyClock.Start();
+        }
+        if (PublishStateToRenderer(forceEventPulse: false)) return true;
+        // Not handed to the render thread: not shown (12-03 review P1).
+        ClearRally(rally.Id);
+        return false;
     }
 
     internal void ClearRally(Guid id)
@@ -31,6 +38,17 @@ internal sealed partial class OverlayCompositionHudWindow
         _rally = null;
         _rallyClock?.Stop();
         if (!_disposed) PublishStateToRenderer(forceEventPulse: false);
+    }
+
+    /// <summary>
+    /// Stops and forgets the rally's minute clock and the rally (on the clock's own dispatcher): the window was disposed while it
+    /// held a rally, and the clock would otherwise keep it until its next tick (todo 85).
+    /// </summary>
+    private void StopRallyClock()
+    {
+        _rallyClock?.Stop();
+        _rallyClock = null;
+        _rally = null;
     }
 
     private void RefreshRally()
@@ -77,7 +95,7 @@ internal sealed partial class OverlayCompositionHudWindow
             return state with
             {
                 ShowNotice = true, FleetNoticeTitle = rally.Title, FleetNotice = rally.Body,
-                NoticeTimerLabel = left, NoticeAccent = true, NoticeMeta = more + rally.Hint,
+                NoticeTimerLabel = left, NoticeAccent = true, NoticeMeta = more + rally.Hint, NoticeExpiresAt = rally.ExpiresAt,
                 EmptyStates = state.EmptyStates with { Notice = null },
                 SourceLabels = state.SourceLabels with { Notice = null }
             };

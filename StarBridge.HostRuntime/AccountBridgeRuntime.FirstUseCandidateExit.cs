@@ -15,10 +15,15 @@ public sealed partial class AccountBridgeRuntime
     // it is never exposed as an ordinary account/logout bridge command.
     internal Task<bool> ShutdownFirstUseOnlineCandidateAsync() => BeginFirstUseCandidateExit(preserveSession: true);
 
+    internal Task<bool> SignOutInstalledFirstUseCandidateAsync() =>
+        BeginFirstUseCandidateExit(preserveSession: false, installedSignOut: true);
+
     internal bool HasPreservedFirstUseSessionExit => Volatile.Read(ref _firstUseCandidateExit) is
         { IsCompletedSuccessfully: true, Result: FirstUseCandidateExit.SessionPreserved };
+    internal bool HasSignedOutFirstUseSessionExit => Volatile.Read(ref _firstUseCandidateExit) is
+        { IsCompletedSuccessfully: true, Result: FirstUseCandidateExit.SignedOut };
 
-    private Task<bool> BeginFirstUseCandidateExit(bool preserveSession)
+    private Task<bool> BeginFirstUseCandidateExit(bool preserveSession, bool installedSignOut = false)
     {
         TaskCompletionSource<FirstUseCandidateExit>? completion = null;
         Task<bool> observation;
@@ -35,7 +40,7 @@ public sealed partial class AccountBridgeRuntime
         }
         // Reserve both the physical task and this caller's typed observation
         // before synchronous consumer cancellation can reenter from any thread.
-        if (completion is not null) _ = CompleteFirstUseCandidateExitAsync(completion, preserveSession);
+        if (completion is not null) _ = CompleteFirstUseCandidateExitAsync(completion, preserveSession, installedSignOut);
         return observation;
     }
 
@@ -48,11 +53,11 @@ public sealed partial class AccountBridgeRuntime
     }
 
     private async Task CompleteFirstUseCandidateExitAsync(TaskCompletionSource<FirstUseCandidateExit> completion,
-        bool preserveSession)
+        bool preserveSession, bool installedSignOut)
     {
         try
         {
-            var exited = await RetireFirstUseCandidateCoreAsync(preserveSession).ConfigureAwait(false);
+            var exited = await RetireFirstUseCandidateCoreAsync(preserveSession, installedSignOut).ConfigureAwait(false);
             completion.TrySetResult(!exited ? FirstUseCandidateExit.Failed : preserveSession
                 ? FirstUseCandidateExit.SessionPreserved : FirstUseCandidateExit.SignedOut);
         }

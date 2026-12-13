@@ -1,3 +1,4 @@
+using StarBridge.Core.Achievements;
 using StarBridge.HostRuntime.Achievements;
 using StarBridge.HostRuntime.Notifications;
 using StarBridge.NativeBridge;
@@ -15,10 +16,18 @@ internal static class AchievementCelebrationLiveProbe
 {
     internal static async Task Run(string assetRoot, bool throughGrant = false)
     {
-        var master = Path.Combine(Path.GetFullPath(assetRoot), "achievement.unlock.wav");
-        // F1 replaces G3 per the audio README and cue catalog registered in 7db6e267.
-        Require(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(master))) ==
-            "ACCE64CEF4B0539512F00E119A6DE109EB7A3326423F867C65446D4CFF62D6E9", "Probe uses the approved F1 master");
+        // first-entry is a steel achievement. Same selection as the runtime: the steel cue plays only when
+        // the catalog in this asset root lists it and its file is present; otherwise F1 plays.
+        var steel = Path.Combine(Path.GetFullPath(assetRoot), "achievement.unlock.steel.wav");
+        using var catalogJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetFullPath(assetRoot), "cue-catalog.v1.json")));
+        var steelListed = catalogJson.RootElement.GetProperty("assets").EnumerateArray()
+            .Any(a => a.GetProperty("cueId").GetString() == "achievement.unlock.steel");
+        var useSteel = steelListed && File.Exists(steel);
+        var master = useSteel ? steel : Path.Combine(Path.GetFullPath(assetRoot), "achievement.unlock.wav");
+        Require(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(master))) == (useSteel
+            ? "D044DB8677CA0826A740024127DD0BBD22651E7D72E0355073E3F9CFA63E354C"
+            : "ACCE64CEF4B0539512F00E119A6DE109EB7A3326423F867C65446D4CFF62D6E9"), "Probe verifies the master the runtime will select (steel, or F1 fallback)");
+        var masterName = useSteel ? "steel" : "F1";
         var root = Path.Combine(Path.GetTempPath(), "sb-achievement-live-probe-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -29,10 +38,11 @@ internal static class AchievementCelebrationLiveProbe
                 canNotify: () => false, canPlaySocial: () => false);
             var current = true;
             var played = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            AchievementQuality? playedQuality = null;
             using var runtime = new NativeAchievementCelebrationRuntime(() => "zh-CN", () => false, () => false,
-                owns => { var ok = audio.TryPlayAchievement(owns); played.TrySetResult(ok); return ok; }, audio.StopAchievement);
+                (quality, owns) => { playedQuality = quality; var ok = audio.TryPlayAchievement(quality, owns); played.TrySetResult(ok); return ok; }, audio.StopAchievement);
             var owner = new BridgeAccountContext("test", "scm", "synthetic-live-presentation");
-            using var delivery = new AchievementCelebrationDelivery(() => (current ? owner : null, 1));
+            using var delivery = new AchievementCelebrationDelivery(() => (current ? owner : null, 1), ownStore: new(root));
             delivery.Configure(runtime);
             using var cloud = new LocalGrantReceipt(root);
             var evidence = new FirstEntryEvidence(owner, 1,
@@ -41,7 +51,7 @@ internal static class AchievementCelebrationLiveProbe
             using var achievements = new AchievementRuntime(new(root), cloud, () => (current ? owner : null, 1),
                 () => evidence, _ => { }, startTimer: false,
                 earned: (generation, at) => { earnedCallbacks++; delivery.FirstEntryEarned(generation, at); });
-            Console.WriteLine("LOCAL PRESENTATION TEST: production native card + approved F1 at 70%; no award, account, network or product preference changes.");
+            Console.WriteLine($"LOCAL PRESENTATION TEST: production native card + approved {masterName} at 70%; no award, account, network or product preference changes.");
             await Task.Delay(3000);
             if (throughGrant)
             {
@@ -68,10 +78,11 @@ internal static class AchievementCelebrationLiveProbe
             Require(visible, "Full production runtime must create and show the native card after Submit");
             Require(readable, "Native card must remain visible during its readable hold");
             Require(played.Task.IsCompletedSuccessfully && played.Task.Result,
-                "Native presentation must reach successful verified F1 playback despite ordinary DND guards");
+                "Native presentation must reach successful verified achievement playback despite ordinary DND guards");
+            Require(playedQuality == AchievementQuality.Steel, "first-entry plays at steel quality");
             Require(FindOwnCard() == IntPtr.Zero, "Native runtime must dismiss its card after the presentation lifetime");
-            Console.WriteLine("PASS full native presentation: Submit/STA/visible hold/dismiss + verified F1 playback, DND fixture, zero product writes");
-            if (throughGrant) Console.WriteLine("PASS local grant-to-native chain: validated new receipt / blocked outbox cleanup / one delivery / one real card and F1");
+            Console.WriteLine($"PASS full native presentation: Submit/STA/visible hold/dismiss + verified {masterName} playback, DND fixture, zero product writes");
+            if (throughGrant) Console.WriteLine("PASS local grant-to-native chain: validated new receipt / blocked outbox cleanup / one delivery / one real card and achievement sound");
         }
         finally { Directory.Delete(root, true); }
     }

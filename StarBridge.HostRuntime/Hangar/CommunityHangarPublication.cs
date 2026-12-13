@@ -20,6 +20,7 @@ internal static class CommunityHangarPublication
         var ships = Build(snapshot);
         if (string.IsNullOrWhiteSpace(owner) || approvedImages.Select(row => row.ShipInstanceId).Distinct(StringComparer.Ordinal).Count() != approvedImages.Count)
             throw new LocalHangarStoreException("hangar.image_not_allowed", "Ambiguous image publication.");
+        var catalogOnly = LocalHangarStore.CatalogImageIds(snapshot).ToHashSet(StringComparer.Ordinal);
         var images = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var image in approvedImages)
         {
@@ -27,7 +28,7 @@ internal static class CommunityHangarPublication
             if (image.OwnerAccountId != owner || ship is null || ship.Code != image.ShipCode ||
                 !Guid.TryParseExact(image.MediaId, "N", out _) && !Guid.TryParseExact(image.MediaId, "D", out _))
                 throw new LocalHangarStoreException("hangar.image_not_allowed", "Image does not belong to this publication.");
-            images.Add(ship.Id, image.MediaId);
+            if (!catalogOnly.Contains(ship.Id)) images.Add(ship.Id, image.MediaId);
         }
         return ships.Select(ship => images.TryGetValue(ship.Id, out var id) ? ship with { ImageMediaId = id } : ship).ToArray();
     }

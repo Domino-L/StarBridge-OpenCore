@@ -9,6 +9,7 @@ import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
+import 'overlay_appearance_preview_page_test.dart' show appearance;
 import 'overlay_settings_ux_a_test.dart' show settings;
 
 Map<String, Object?> _payload(String windowState, {bool? visible}) => {
@@ -72,6 +73,17 @@ void main() {
         'overlay.runtimeEvents',
       ]);
       expect(adapter.supportsRuntimeChanges, true);
+    });
+
+    test('signed-out runtime reports the native shortcut state', () async {
+      session.acceptHostCapabilities([
+        'overlay.runtime',
+        'overlay.runtimeEvents',
+      ]);
+      final adapter = BridgeOverlayWorkspaceAdapter(session);
+      final snapshot = adapter.runtimeChanges.first;
+      await event('overlay.runtime.changed', _payload('closed'));
+      expect((await snapshot).hotkeyState, 'registered');
     });
 
     test('emits valid current-generation snapshots only', () async {
@@ -182,6 +194,34 @@ void main() {
       expect(port.changes.hasListener, false);
     });
 
+    test('an ownership push rereads the catalog while the visor is in use', () async {
+      final port = _PushPort()
+        ..appearances = [appearance('Visor'), appearance('NightShadow')];
+      final module = OverlayWorkspaceModule(port);
+      addTearDown(() async {
+        module.dispose();
+        await port.changes.close();
+      });
+      await module.initialize();
+      bool nightShadowAvailable() => module.projection.value.snapshot!.appearances
+          .singleWhere((entry) => entry.id == 'NightShadow')
+          .isAvailable;
+      expect(nightShadowAvailable(), false);
+      port.appearances = [
+        appearance('Visor'),
+        appearance('NightShadow').copyWith(isAvailable: true),
+      ];
+      port.push(OverlayRuntimeSnapshot.fromMap({
+        ..._payload('closed'),
+        'requestedSkin': 'Visor',
+        'effectiveSkin': 'Visor',
+        'appearanceRevision': 1,
+      }));
+      await pumpEventQueue();
+      expect(nightShadowAvailable(), true);
+      expect(module.projection.value.snapshot!.revision, 1);
+    });
+
     test('ports without pushes report no support', () {
       final module = OverlayWorkspaceModule(_PlainPort());
       addTearDown(module.dispose);
@@ -192,6 +232,7 @@ void main() {
 
 class _PlainPort implements OverlayWorkspacePort {
   int revision = 1;
+  List<OverlayWorkspaceAppearance> appearances = const [];
   int runtimeCalls = 0;
   Completer<OverlayRuntimeSnapshot>? nextRuntime;
   Completer<OverlayWorkspaceSnapshot>? nextRead;
@@ -201,7 +242,7 @@ class _PlainPort implements OverlayWorkspacePort {
     storageState: 'ready',
     activePresetId: 'default',
     renderMode: 'NativeComposition',
-    appearances: const [],
+    appearances: appearances,
     presets: [
       OverlayWorkspacePreset(
         id: 'default',

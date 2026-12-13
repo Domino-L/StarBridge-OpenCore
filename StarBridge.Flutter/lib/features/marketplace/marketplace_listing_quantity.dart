@@ -4,6 +4,7 @@ import '../../design_system/interaction/starbridge_native_icon_action.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_listing_copy.dart';
 import 'marketplace_listing_publish_widgets.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Quantity − / + read as part of the field: no fill or outline of their own.
 const _stepperStyle = ButtonStyle(
@@ -82,6 +83,7 @@ class ListingQuantityField extends StatelessWidget {
         suffixIconConstraints: const BoxConstraints(minWidth: 32),
       ),
       onChanged: onChanged,
+      contextMenuBuilder: starBridgeTextContextMenu,
     );
   }
 }

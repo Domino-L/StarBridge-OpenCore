@@ -23,7 +23,7 @@ namespace StarBridge.Desktop.Tests;
 /// roster rows, the visor scene is taken from it, and the visor renderer draws off screen (no window shown).
 /// Pass a backdrop picture path in STARBRIDGE_VISOR_BACKDROP to get preview images.
 /// </summary>
-internal static class OverlayVisorTests
+internal static partial class OverlayVisorTests
 {
     private const string Shard = "pub_use1_fixture_001";
     private static readonly BindingFlags All = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
@@ -59,12 +59,12 @@ internal static class OverlayVisorTests
 
     internal static OverlayCompositionHudWindow Window(int people, double width, double height, string? layoutPayload = null,
         Func<OverlayDisplaySettings, OverlayDisplaySettings>? tweak = null, Func<int, PlayerRow>? row = null, OverlayChatMessage[]? chat = null,
-        int rowLimit = 11)
+        int rowLimit = 11, OverlayRosterSelectionSettings? selectionOverride = null)
     {
         var source = NativeInformationOverlayRuntime.ProjectSource(null, new InformationOverlayCommunityContent("visor", "示例组织", []), OverlayScenePreference.Auto, "zh");
         var settings = OverlayDisplaySettings.Default with { EnableStartupTransition = false, ShowEventNotifications = false, Skin = OverlaySkin.Visor };
         if (tweak is not null) settings = tweak(settings);
-        var selection = new OverlayRosterSelectionSettings(OverflowMode: OverlayRosterOverflowMode.Rotate, UserRowLimit: rowLimit);
+        var selection = selectionOverride ?? new OverlayRosterSelectionSettings(OverflowMode: OverlayRosterOverflowMode.Rotate, UserRowLimit: rowLimit);
         var layout = OverlayLayoutItem.ParseMany(layoutPayload ?? InformationOverlayDefaults.DefaultLayoutPayload).ToArray();
         var rows = Enumerable.Range(0, people).Select(row ?? Player).ToArray();
         var window = new OverlayCompositionHudWindow(new(rows), chat ?? [], layout, settings, selection, "zh", true, source.Command, PlayerPresenceKind.InGame, Shard,
@@ -126,7 +126,10 @@ internal static class OverlayVisorTests
             renderer.Render(overlay, System.Numerics.Vector2.Zero, shown, W, H, 20); // the rally pulse has settled by now
             var before = renderer.Redraws;
             renderer.Render(overlay, System.Numerics.Vector2.Zero, shown, W, H, 30);
-            Check(renderer.Redraws == before && !renderer.Animating(30), $"{people} people: an unchanged, settled scene redraws no group and asks for no frames", new { Redraws = renderer.Redraws - before });
+            var scrolling = renderer.ScrollFields > 0;
+            Check(renderer.Redraws == before && renderer.Animating(30) == scrolling,
+                $"{people} people: a settled scene reuses its groups and requests frames only for overflow",
+                new { Redraws = renderer.Redraws - before, renderer.ScrollFields });
 
             var layoutWidth = W / (H / 1080f);
             var hud = OverlayVisorLayout.GameHud(layoutWidth);
@@ -242,7 +245,15 @@ internal static class OverlayVisorTests
         using (var painter = new OverlayVisorPainter(dc, dw))
         {
             // the member row as drawn: name 13 px, ship and place 12 px
-            var draw = new OverlayVisorDraw(painter, OverlayVisorStyle.FromPalette(new(0.3f, 0.7f, 1, 1), new(1, 1, 1, 1)), true, 0);
+            var style = OverlayVisorStyle.FromPalette(new(0.3f, 0.7f, 1, 1), new(1, 1, 1, 1));
+            var draw = new OverlayVisorDraw(painter, style, true, 0);
+            var single = new OverlayVisorChatLine("Aster", "Ready", 1);
+            var mixed = single with { Who = "远航者联… · Aster", SourceColor = style.Warn };
+            var mixedHeader = (OverlayVisorRun)Call(draw, "ChatWho", mixed)!;
+            Check(mixedHeader.Text == mixed.Who && mixedHeader.Color == style.Warn &&
+                ((OverlayVisorRun)Call(draw, "ChatWho", single)!).Color == style.Accent &&
+                Equals(Call(draw, "ChatText", mixed), Call(draw, "ChatText", single)),
+                "The visor colors the full mixed header, while the single-source header and body keep their original style");
             var runs = draw.GetType().GetMethod("RowRuns", All)!.Invoke(draw, [new OverlayVisorMember("Aster", "Cutlass Black", "Orison", "", OverlayVisorMemberState.InGame, false, true)])!;
             float Px(string field) => OverlayVisorPainter.DrawnSize(((OverlayVisorRun)runs.GetType().GetField(field)!.GetValue(runs)!).Size) * medium1440;
             Check(MathF.Abs(Px("Item1") - 13) < 0.01f && MathF.Abs(Px("Item2") - 12) < 0.01f && MathF.Abs(Px("Item3") - 12) < 0.01f,
@@ -1383,9 +1394,9 @@ internal static class OverlayVisorTests
     /// cards): the shipping visor renderer, off screen, with synthetic sample members, events, chat and a
     /// rally on the cards' neutral opaque backdrop. No account, game or saved data is read.
     /// </summary>
-    internal static void Catalog()
+    internal static void Catalog(string? outputDirectory = null, DateTimeOffset? fixedTime = null)
     {
-        var output = Environment.GetEnvironmentVariable("STARBRIDGE_VISOR_CATALOG") ?? throw new InvalidOperationException("STARBRIDGE_VISOR_CATALOG");
+        var output = outputDirectory ?? Environment.GetEnvironmentVariable("STARBRIDGE_VISOR_CATALOG") ?? throw new InvalidOperationException("STARBRIDGE_VISOR_CATALOG");
         Directory.CreateDirectory(output);
         using var d3d = D3D11.D3D11CreateDevice(DriverType.Hardware, DeviceCreationFlags.BgraSupport, [Vortice.Direct3D.FeatureLevel.Level_11_0]);
         using var dxgi = d3d.QueryInterface<IDXGIDevice>();
@@ -1398,25 +1409,74 @@ internal static class OverlayVisorTests
         var pf = new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied);
         using var overlay = dc.CreateBitmap(new SizeI(W, H), IntPtr.Zero, 0, new BitmapProperties1(pf, 96, 96, BitmapOptions.Target));
         // the card is small: the large visor size on a narrower, taller screen with its empty top and bottom cut off
-        const int SceneW = 1300, SceneH = 1060, Top = 30;
-        using var window = Window(5, SceneW, SceneH, tweak: s => s with { VisorSize = OverlayVisorSize.Large });
-        var scene = (OverlayVisorScene)Call(window, "BuildVisorScene", Call(window, "BuildFrameState")!)!;
-        var shown = scene with
-        {
-            ShowEvents = true, ShowChat = true,
-            Events = [new("到达", "Vega 到达奥里森", "20:41", 1, 1), new("换船", "Lyra 换乘 Cutlass Black", "20:39", 1, 1)],
-            Chat = [new("Aster", "准备完成，正在前往集合点。", 1)],
-            ShowNotice = true, NoticeTitle = "舰队召集", NoticeBody = "今晚八点奥里森集合", NoticeTimer = "剩余 27:30", NoticeHint = "", NoticeIsRally = true,
-        };
+        const int SceneW = ShopCardSceneWidth, SceneH = ShopCardSceneHeight, Top = ShopCardTop;
+        var shown = ShopCardFixture();
         using var renderer = new OverlayVisorRenderer(dc, dw);
         foreach (var t in new[] { 10, 20, 30 }) renderer.Render(overlay, new System.Numerics.Vector2((W - SceneW) / 2f, -Top), shown, SceneW, SceneH, t);
         var path = Path.Combine(output, "Visor.png");
         Save(dc, overlay, null, W, H, path);
         Console.WriteLine($"CATALOG {path}");
+        if (fixedTime is not { } captureTime) return;
+        var verdict = shown with
+        {
+            ModuleMotion = true,
+            Style = shown.Style with { Appearance = OverlayVisorAppearance.Alternate2 },
+        };
+        if (OverlayVisorDraw.DescribeModule(verdict, "team", captureTime)?.Code != "20:50")
+            throw new InvalidOperationException("This capture requires the commercial Verdict renderer and the 20:50 fixture.");
+        using var verdictRenderer = new OverlayVisorRenderer(dc, dw)
+        {
+            Clock = new AppearanceClock { Now = captureTime },
+        };
+        var position = new System.Numerics.Vector2((W - SceneW) / 2f, -Top);
+        foreach (var t in new[] { 10, 20, 30 })
+            verdictRenderer.Render(overlay, position, verdict, SceneW, SceneH, t);
+        Save(dc, overlay, null, W, H, Path.Combine(output, "Verdict.png"));
+
+        const int heroWidth = 2400, heroHeight = 920, fps = 30;
+        using var hero = dc.CreateBitmap(new SizeI(heroWidth, heroHeight), IntPtr.Zero, 0,
+            new BitmapProperties1(pf, 96, 96, BitmapOptions.Target));
+        using var heroRenderer = new OverlayVisorRenderer(dc, dw)
+        {
+            Clock = new AppearanceClock { Now = captureTime },
+        };
+        // Match the shop's right-side specimen layout using crops of rendered
+        // modules, with clear space on the left for the product copy.
+        var modulesScene = verdict with { Events = AppearanceEvents[..3], ModuleMotion = false };
+        verdictRenderer.Render(overlay, position, modulesScene, SceneW, SceneH, 40);
+        verdictRenderer.Render(overlay, position, modulesScene, SceneW, SceneH, 50);
+        dc.Target = hero;
+        dc.BeginDraw();
+        dc.Clear(new Color4(0, 0, 0, 0));
+        void Place(int x, int y, int width, int height, int left, int top, int targetWidth, int targetHeight) =>
+            dc.DrawBitmap(overlay, new Vortice.Mathematics.Rect(left, top, targetWidth, targetHeight),
+                1f, Vortice.Direct2D1.BitmapInterpolationMode.Linear,
+                new Vortice.Mathematics.Rect(x, y, width, height));
+        Place(748, 32, 505, 101, 1145, 22, 1020, 204);
+        Place(1408, 102, 213, 213, 1335, 287, 455, 455);
+        Place(1409, 322, 207, 319, 1871, 246, 457, 648);
+        dc.EndDraw().CheckError();
+        dc.Target = null;
+        Save(dc, hero, null, heroWidth, heroHeight, Path.Combine(output, "Verdict-hero-modules-2400x920.png"));
+
+        var start = 40d;
+        var close = start + 2;
+        var frames = Path.Combine(output, "frames");
+        Directory.CreateDirectory(frames);
+        var end = close + OverlayVisorRenderer.Durations.Close;
+        for (var frame = 0; frame <= (int)Math.Ceiling((end - start) * fps); frame++)
+        {
+            var now = start + frame / (double)fps;
+            var transitioning = verdict with { OpenAt = start, CloseAt = close };
+            heroRenderer.Render(hero, System.Numerics.Vector2.Zero, transitioning, heroWidth, heroHeight, now);
+            Save(dc, hero, null, heroWidth, heroHeight, Path.Combine(frames, $"frame-{frame:D3}.png"));
+            if (frame == 11)
+                Save(dc, hero, null, heroWidth, heroHeight, Path.Combine(output, "Verdict-hero-opening-2400x920.png"));
+        }
     }
 
     /// <summary>Saves the overlay over a backdrop picture (JPEG), or over the cards' neutral colour (PNG) when there is none.</summary>
-    private static void Save(ID2D1DeviceContext dc, ID2D1Bitmap1 overlay, string? backdrop, int w, int h, string path)
+    private static void Save(ID2D1DeviceContext dc, ID2D1Bitmap1 overlay, string? backdrop, int w, int h, string path, bool forcePng = false)
     {
         var pf = new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied);
         using var final = dc.CreateBitmap(new SizeI(w, h), IntPtr.Zero, 0, new BitmapProperties1(pf, 96, 96, BitmapOptions.Target));
@@ -1435,15 +1495,22 @@ internal static class OverlayVisorTests
         }
         dc.DrawImage(overlay);
         dc.EndDraw().CheckError(); dc.Target = null;
+        var px = ReadVisorPixels(dc, final, w, h);
+        BitmapEncoder encoder = backdrop is null || forcePng ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = 90 };
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, w * 4)));
+        using var file = File.Create(path);
+        encoder.Save(file);
+    }
+
+    private static byte[] ReadVisorPixels(ID2D1DeviceContext dc, ID2D1Bitmap1 target, int w, int h)
+    {
+        var pf = new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied);
         using var read = dc.CreateBitmap(new SizeI(w, h), IntPtr.Zero, 0, new BitmapProperties1(pf, 96, 96, BitmapOptions.CpuRead | BitmapOptions.CannotDraw));
-        read.CopyFromBitmap(final);
+        read.CopyFromBitmap(target);
         var map = read.Map(MapOptions.Read);
         var px = new byte[w * h * 4];
         try { for (var y = 0; y < h; y++) Marshal.Copy(map.Bits + y * (int)map.Pitch, px, y * w * 4, w * 4); }
         finally { read.Unmap(); }
-        BitmapEncoder encoder = backdrop is null ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = 90 };
-        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, w * 4)));
-        using var file = File.Create(path);
-        encoder.Save(file);
+        return px;
     }
 }

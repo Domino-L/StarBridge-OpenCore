@@ -29,9 +29,9 @@ inline bool SmallIconUsesDarkForeground() noexcept {
 
 // Runtime icon variant for the window, taskbar and tray only. The EXE
 // resource, desktop shortcuts and the installer keep the default icon.
-// 0 = default, 1 = xmas, 2 = halloween. Set from the Flutter side
+// 0 = default, 1 = xmas, 2 = halloween, 3 = newyear. Set from the Flutter side
 // ("setIconVariant").
-enum class SmallIconVariant : int { kDefault = 0, kXmas = 1, kHalloween = 2 };
+enum class SmallIconVariant : int { kDefault = 0, kXmas = 1, kHalloween = 2, kNewYear = 3 };
 
 inline std::atomic<int>& SmallIconVariantSlot() noexcept {
   static std::atomic<int> slot{0};
@@ -46,6 +46,7 @@ inline SmallIconVariant CurrentSmallIconVariant() noexcept {
 inline SmallIconVariant ParseSmallIconVariant(const std::string& name) noexcept {
   if (name == "xmas") return SmallIconVariant::kXmas;
   if (name == "halloween") return SmallIconVariant::kHalloween;
+  if (name == "newyear") return SmallIconVariant::kNewYear;
   return SmallIconVariant::kDefault;
 }
 
@@ -72,6 +73,9 @@ inline int SmallIconResource(SmallIconVariant variant, bool dark_foreground) noe
     case SmallIconVariant::kHalloween:
       return dark_foreground ? IDI_APP_ICON_HALLOWEEN_LIGHT_SURFACE
                              : IDI_APP_ICON_HALLOWEEN_DARK_SURFACE;
+    case SmallIconVariant::kNewYear:
+      return dark_foreground ? IDI_APP_ICON_NEWYEAR_LIGHT_SURFACE
+                             : IDI_APP_ICON_NEWYEAR_DARK_SURFACE;
     case SmallIconVariant::kDefault:
     default:
       return dark_foreground ? IDI_APP_ICON_LIGHT_SURFACE

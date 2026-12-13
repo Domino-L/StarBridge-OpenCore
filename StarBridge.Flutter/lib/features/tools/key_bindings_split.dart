@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_choice_navigation.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/organization_holo_choice.dart';
@@ -92,9 +93,10 @@ final class KeyBindingsSplitter extends StatelessWidget {
                           ),
                         ),
                       ),
-                      TextButton(
-                        key: const Key('key-bindings-fold'),
-                        onPressed: onToggle,
+                      StarBridgeActionButton(
+                        kind: StarBridgeActionKind.quiet,
+                        controlKey: const Key('key-bindings-fold'),
+                        onActivate: (_) => onToggle(),
                         child: Text(t(open ? 'split.fold' : 'split.unfold')),
                       ),
                     ],

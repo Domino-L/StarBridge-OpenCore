@@ -28,6 +28,8 @@ internal static class OverlayRequestNames
     internal const string AppearancePreviewClose = "overlay.appearancePreview.close";
     internal const string AppearanceProgressRead = "overlay.appearanceProgress.read";
     internal const string VisorNoticeDismiss = "overlay.visorNotice.dismiss";
+    internal const string VerdictNoticeDismiss = "overlay.verdictNotice.dismiss";
+    internal const string NightShadowNoticeDismiss = "overlay.nightShadowNotice.dismiss";
     internal const string EditorPreviewContent = "overlay.editorPreview.content";
 }
 

@@ -51,7 +51,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text(thanks), findsOneWidget);
-      expect(find.text('夜影 · 24小时体验'), findsOneWidget);
+      expect(find.text('overlay.skin.night-shadow'), findsOneWidget);
     },
   );
   testWidgets('unknown mutation only offers readback, never automatic retry', (

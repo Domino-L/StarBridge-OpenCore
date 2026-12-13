@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_tooltip.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -32,7 +34,10 @@ bool officialFleetActivityAvailable(
 
 /// The RSI member count the bar shows: the overview's when available, else
 /// the public profile's.
-int? fleetRsiMemberCount(OfficialFleetModule module, OfficialFleetSummary fleet) {
+int? fleetRsiMemberCount(
+  OfficialFleetModule module,
+  OfficialFleetSummary fleet,
+) {
   final overview = module.overview.projection.value;
   return overview.availability == OfficialFleetOverviewAvailability.available
       ? overview.metrics?.officialMemberCount ?? fleet.profile?.memberCount
@@ -95,7 +100,7 @@ abstract final class OfficialFleetRailPreviews {
                         final OrganizationMemberIdentity identity =>
                           member.publicPresence ==
                                   OfficialFleetMemberPresence.away
-                              ? Tooltip(
+                              ? StarBridgeTooltip(
                                   message:
                                       '${member.callsign} · ${memberBoardText(context, 'away')}',
                                   child: identity.avatar,
@@ -159,9 +164,8 @@ abstract final class OfficialFleetRailPreviews {
             key: const Key('official-fleet-tile-rally'),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: tokens.colors.warning,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.colors.warning),
           );
     if (announcement == null) return rallyLine;
     final text = Theme.of(context).textTheme;
@@ -236,6 +240,7 @@ abstract final class OfficialFleetRailPreviews {
     required bool isOwner,
     required OfficialFleetRallyController rally,
     required bool chatTileOnScreen,
+    bool activityAvailable = false,
     required OfficialFleetShipCount shipCount,
     required CommunityShipsPort? shipsPort,
   }) {
@@ -332,7 +337,9 @@ abstract final class OfficialFleetRailPreviews {
           rally: rallyLive,
         ),
         note: t('officialFleet.tile.broadcastNote'),
-        enabled: officialFleetActivityAvailable(communication, rally),
+        enabled:
+            activityAvailable ||
+            officialFleetActivityAvailable(communication, rally),
         hint: unavailable,
       ),
       OfficialFleetRailItem(

@@ -25,17 +25,28 @@ public sealed record AchievementRarity(int SchemaVersion, int WindowDays, int Ac
 
 internal sealed partial class AchievementRuntime
 {
-    private sealed record RarityPublication(BridgeAccountContext Owner, long Generation, AchievementRarity Value);
+    private sealed record RarityPublication(BridgeAccountContext Owner, long Generation, AchievementRarity? Value);
     private RarityPublication? _rarity;
     private readonly SemaphoreSlim _rarityGate = new(1);
     private (BridgeAccountContext? Context, long Generation) _rarityOwner;
     private long _rarityNextAttempt;
 
-    internal AchievementRarity? ReadRarity((BridgeAccountContext? Context, long Generation) owner)
+    internal AchievementRarity? ReadRarity((BridgeAccountContext? Context, long Generation) owner) =>
+        ReadRarityPublication(owner)?.Value;
+
+    private RarityPublication? ReadRarityPublication((BridgeAccountContext? Context, long Generation) owner)
     {
         var value = Volatile.Read(ref _rarity);
-        return _current() == owner && value is not null && value.Owner == owner.Context && value.Generation == owner.Generation ? value.Value : null;
+        return _current() == owner && value is not null && value.Owner == owner.Context && value.Generation == owner.Generation ? value : null;
     }
+
+    private static string RarityState(RarityPublication? publication) => publication switch
+    {
+        null => "pending",
+        { Value: null } => "unavailable",
+        { Value: { ActiveAccounts: < 50 } } => "sampleTooSmall",
+        _ => "ready"
+    };
 
     // Independent budget and lifecycle: a slow/old backend never delays collection reads.
     internal async Task RefreshRarityAsync((BridgeAccountContext? Context, long Generation) owner)
@@ -55,13 +66,17 @@ internal sealed partial class AchievementRuntime
             try
             {
                 value = await _remote.ReadRarityAsync(owner.Context, owner.Generation, budget.Token).ConfigureAwait(false);
+                budget.Token.ThrowIfCancellationRequested();
                 value?.Validate();
             }
             catch (Exception) when (!work.Token.IsCancellationRequested) { value = null; }
             if (!Current()) return;
-            var previous = ReadRarity(owner);
-            Volatile.Write(ref _rarity, value is null ? null : new(owner.Context, owner.Generation, value));
-            if (previous is not null || value is not null) _changed(owner.Generation);
+            if (value is null) System.Diagnostics.Trace.TraceWarning("Achievement rarity refresh failed.");
+            var previous = ReadRarityPublication(owner);
+            var publication = new RarityPublication(owner.Context, owner.Generation, value);
+            Volatile.Write(ref _rarity, publication);
+            // Same notifications as before: a failed read with nothing shown is picked up by the next read.
+            if (value is not null || previous?.Value is not null) _changed(owner.Generation);
         }
         catch (OperationCanceledException) when (work.Token.IsCancellationRequested) { }
         finally { _rarityGate.Release(); }

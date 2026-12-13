@@ -5,7 +5,7 @@ using StarBridge.NativeBridge;
 
 public sealed partial class NotificationSettingsBridgeDispatcher
 {
-    private sealed record RallyHotkeyOwner(string Id, long Generation, long Lease, Func<bool> Current);
+    private sealed record RallyHotkeyOwner(string Id, long Generation, long Lease, Func<bool> Current, string AcceptBinding, string DeclineBinding);
     private static long _nextRallyHotkeyLease;
     private RallyHotkeyOwner? _rallyHotkeyOwner;
     private Task _rallyHotkeyWork = Task.CompletedTask;
@@ -31,9 +31,9 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                     return;
                 }
                 if (!owner.Current()) return;
-                await hotkeys.ConfigureHostHotkeyAsync(100, TemporaryHotkeyDefaults.Accept, owner.Lease).ConfigureAwait(false);
+                await hotkeys.ConfigureHostHotkeyAsync(100, owner.AcceptBinding, owner.Lease).ConfigureAwait(false);
                 if (!owner.Current()) { await RemoveRallyHotkeysAsync().ConfigureAwait(false); return; }
-                await hotkeys.ConfigureHostHotkeyAsync(101, TemporaryHotkeyDefaults.Decline, owner.Lease).ConfigureAwait(false);
+                await hotkeys.ConfigureHostHotkeyAsync(101, owner.DeclineBinding, owner.Lease).ConfigureAwait(false);
                 if (!owner.Current()) await RemoveRallyHotkeysAsync().ConfigureAwait(false);
             }
             catch (Exception)
@@ -58,9 +58,10 @@ public sealed partial class NotificationSettingsBridgeDispatcher
         }
     }
 
-    private void RegisterRallyHotkeys(string id, long session, DateTimeOffset expiresAt, Func<bool> current)
+    private void RegisterRallyHotkeys(string id, long session, DateTimeOffset expiresAt, Func<bool> current, RallyKeysInUse keys)
     {
         if (hotkeys is null || hostEvent is null) return;
+        if (!AdmitQuiet(QuietKind.RallyHotkeys, id, expiresAt, session)) return;
         if (id.Length != 32 || id.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
         { LogRallyHotkeyFailure(); return; }
         if (!_rallyHotkeySubscribed)
@@ -71,7 +72,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
         // Process-wide and never reset with a dispatcher/session or rally ID.
         var lease = Interlocked.Increment(ref _nextRallyHotkeyLease);
         if (lease <= 0) throw new InvalidOperationException("Host hotkey leases exhausted.");
-        var owner = new RallyHotkeyOwner(id, session, lease, current);
+        var owner = new RallyHotkeyOwner(id, session, lease, () => PeekQuiet(QuietKind.RallyHotkeys) && current(), keys.Accept, keys.Decline);
         _rallyHotkeyOwner = owner;
         var remaining = expiresAt - _rallyTime.GetUtcNow();
         _rallyHotkeyExpiry = _rallyTime.CreateTimer(_ =>
@@ -80,6 +81,16 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 if (ReferenceEquals(_rallyHotkeyOwner, owner)) InvalidateRally();
         }, null, remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
         QueueRallyHotkeys(owner);
+    }
+
+    public void RefreshGlobalQuietRally()
+    {
+        lock (_gate)
+        {
+            if (_disposed || PeekQuiet(QuietKind.RallyHotkeys)) return;
+            ClearRallyHotkeys();
+            ClearRallyBanner(ref _bannerRallyId);
+        }
     }
 
     private void ClearRallyHotkeys()

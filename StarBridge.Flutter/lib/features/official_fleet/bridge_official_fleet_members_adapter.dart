@@ -15,33 +15,59 @@ import 'official_fleet_read_failure.dart';
 /// Consumes only the Host's projection of SCM's registered-member directory.
 /// Account generation and response ownership remain enforced by BridgeSession.
 final class BridgeOfficialFleetMembersAdapter
-    implements OfficialFleetMembersPort, OfficialFleetMembersActivityPort {
+    implements
+        OfficialFleetMembersPort,
+        OfficialFleetMembersActivityPort,
+        OfficialFleetMembersSummaryPort {
   BridgeOfficialFleetMembersAdapter(this._session) {
     _activity = CommunityActivity(
       _session,
       onlineAllowed: () => _mode?.allowsOnlineTraffic != false,
+      visible: () => _runtimeActivityVisible,
     );
     _activity.configureHintStrategy(null);
-    _activityErrors = _activity.errors.stream.listen((_) {
-      _runtimeInvalidations.add(null);
+    _activityErrors = _activity.errors.stream.listen((error) {
+      if (error == 'notAllowed' || error == 'identityUnavailable') {
+        _runtimeInvalidations.add(null);
+      }
     });
+    var runtimeSupported = _session.hostCapabilities.contains(
+      'officialFleet.runtimeMembers',
+    );
     _capabilities = _session.capabilitiesChanged.listen((_) {
       _activity.reconcileAdmission();
-      _runtimeInvalidations.add(null);
+      final supported = _session.hostCapabilities.contains(
+        'officialFleet.runtimeMembers',
+      );
+      if (runtimeSupported && !supported) {
+        _runtimeInvalidations.add(null);
+      } else if (!runtimeSupported && supported) {
+        _activity.changes.add(null);
+      }
+      runtimeSupported = supported;
     });
     _unobserveGeneration = _session.observeGenerationChanges((_, _) {
       retireRuntimeActivity();
       _runtimeInvalidations.add(null);
     });
     _subscription = _session.events.listen((event) {
-      if (event.name == 'account.changed' ||
-          event.name == 'bootstrap.invalidated') {
-        _invalidations.add(null);
+      if (event.name == 'account.changed') {
         retireRuntimeActivity();
+        _runtimeInvalidations.add(null);
+      } else if (event.name == 'bootstrap.invalidated') {
+        _invalidations.add(null);
       }
     });
   }
   final BridgeClientSession _session;
+  bool _runtimeActivityVisible = true;
+  @override
+  void setRuntimeActivityVisible(bool visible) {
+    if (_runtimeActivityVisible == visible) return;
+    _runtimeActivityVisible = visible;
+    _activity.reconcileAdmission();
+  }
+
   late final CommunityActivity _activity;
   late final StreamSubscription<String> _activityErrors;
   late final StreamSubscription<void> _capabilities;
@@ -101,7 +127,17 @@ final class BridgeOfficialFleetMembersAdapter
   @override
   Future<OfficialFleetMemberDirectorySnapshot> read(
     OfficialFleetMemberDirectoryQuery query,
-  ) async {
+  ) => _read(query, watchActivity: true);
+
+  @override
+  Future<OfficialFleetMemberDirectorySnapshot> readSummaryPage(
+    OfficialFleetMemberDirectoryQuery query,
+  ) => _read(query, watchActivity: false);
+
+  Future<OfficialFleetMemberDirectorySnapshot> _read(
+    OfficialFleetMemberDirectoryQuery query, {
+    required bool watchActivity,
+  }) async {
     final key = (
       query.sourceRef,
       query.search,
@@ -109,7 +145,7 @@ final class BridgeOfficialFleetMembersAdapter
       query.pageNumber,
       query.pageSize,
     );
-    if (key != _queryKey) {
+    if (watchActivity && key != _queryKey) {
       _queryKey = key;
       retireRuntimeActivity();
     }
@@ -120,7 +156,7 @@ final class BridgeOfficialFleetMembersAdapter
       final runtime = _session.hostCapabilities.contains(
         'officialFleet.runtimeMembers',
       );
-      if (runtime) {
+      if (watchActivity && runtime) {
         _activity.configureHintStrategy(
           CommunityActivityHintStrategy(
             sourceRef: query.sourceRef,
@@ -136,7 +172,7 @@ final class BridgeOfficialFleetMembersAdapter
             },
           ),
         );
-      } else {
+      } else if (watchActivity) {
         retireRuntimeActivity();
       }
       final account = await _session.request(
@@ -169,8 +205,7 @@ final class BridgeOfficialFleetMembersAdapter
         runtime: runtime,
       );
     } on Object catch (error) {
-      // The worker may still recover through a fresh authorized hint and its
-      // bounded reconciliation. No former rows survive this failed read.
+      // The module retains the same authorized query on transient failures.
       return OfficialFleetMemberDirectorySnapshot.unavailable(
         query: query,
         failureKey: fleetReadFailureKey(error, members: true),
@@ -247,7 +282,7 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
     final reference = wire.requiredString(row, 'memberRef');
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(reference) ||
         !references.add(reference) ||
-        (runtime
+        (runtime && row['identityState'] != 'unavailable'
             ? !const {
                 'offline',
                 'online',
@@ -263,12 +298,30 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
             'scm' => OfficialFleetMemberIdentityState.scm,
             'starBridge' => OfficialFleetMemberIdentityState.starBridge,
             'restricted' => OfficialFleetMemberIdentityState.restricted,
+            'callsignModerated' =>
+              OfficialFleetMemberIdentityState.callsignModerated,
+            'unavailable' => OfficialFleetMemberIdentityState.unavailable,
             _ => throw const BridgeFormatException('Invalid member identity.'),
           }
         : null;
     final linked = identityState == OfficialFleetMemberIdentityState.starBridge;
+    final moderated =
+        identityState == OfficialFleetMemberIdentityState.callsignModerated;
+    final unavailable =
+        identityState == OfficialFleetMemberIdentityState.unavailable;
     final restricted =
-        identityState == OfficialFleetMemberIdentityState.restricted;
+        identityState == OfficialFleetMemberIdentityState.restricted ||
+        moderated;
+    final canMatchRealtime =
+        linked || moderated && row['starBridgeConnected'] == true;
+    final personKey = row['runtimePersonKey'];
+    if (personKey != null &&
+        (!runtime ||
+            !canMatchRealtime ||
+            personKey is! String ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(personKey))) {
+      throw const BridgeFormatException('Invalid runtime person key.');
+    }
     OfficialFleetMemberField field(String key) {
       if (!runtime) {
         return const OfficialFleetMemberField(
@@ -325,11 +378,16 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
     final hiddenReason = runtime ? fact('locationHiddenReason', 32) : null;
     final hasSession = runtime ? row['hasServerSession'] : null;
     final pending = runtime ? row['arrivalPending'] : false;
+    final inactiveState = unavailable
+        ? OfficialFleetMemberFieldState.unknown
+        : OfficialFleetMemberFieldState.notInGame;
     if (runtime &&
         (hasSession != null && hasSession is! bool ||
             pending is! bool ||
             hiddenReason != null && hiddenReason != 'lowConfidence' ||
-            !linked && row['presence'] != 'offline' ||
+            !canMatchRealtime &&
+                row['presence'] != (unavailable ? 'unknown' : 'offline') ||
+            unavailable && row['lastOnlineDays'] != null ||
             server.state == OfficialFleetMemberFieldState.notShared &&
                 (region != null || hasSession != null) ||
             location.state == OfficialFleetMemberFieldState.notShared &&
@@ -337,9 +395,9 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
                     targetCode != null ||
                     hiddenReason != null) ||
             row['presence'] != 'inGame' &&
-                (server.state != OfficialFleetMemberFieldState.notInGame ||
-                    ship.state != OfficialFleetMemberFieldState.notInGame ||
-                    location.state != OfficialFleetMemberFieldState.notInGame ||
+                (server.state != inactiveState ||
+                    ship.state != inactiveState ||
+                    location.state != inactiveState ||
                     region != null ||
                     hasSession != null ||
                     pending == true ||
@@ -350,21 +408,30 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
     final image = row['avatarImageData'];
     final target = row['profileTargetRef'];
     final self = row['isSelf'];
-    if (self != null && (self != true || !linked)) {
+    final entry = row['profileEntryAllowed'];
+    if ((moderated || unavailable) && entry != false ||
+        entry != null &&
+            (entry != false || (!linked && !restricted && !unavailable))) {
+      throw const BridgeFormatException('Invalid member profile entry.');
+    }
+    final profileEntryAllowed = entry != false;
+    if (self != null && (self != true || !linked || !profileEntryAllowed)) {
       throw const BridgeFormatException('Invalid self member.');
     }
-    if (linked
+    if (canMatchRealtime
         ? row['starBridgeConnected'] != true ||
               row['avatarUrl'] != null ||
-              target != reference ||
-              image != null &&
-                  (image is! String ||
-                      image.length > 4096 ||
-                      boundedInlineAvatar(image) == null)
-        : row['starBridgeConnected'] != null ||
-              image != null ||
-              target != null ||
-              restricted && row['avatarUrl'] != null) {
+              target != (linked && profileEntryAllowed ? reference : null)
+        : row['starBridgeConnected'] != null || target != null) {
+      throw const BridgeFormatException('Conflicting member identity fields.');
+    }
+    if (moderated && row['avatarUrl'] != null ||
+        image != null &&
+            ((!linked && !restricted) ||
+                row['avatarUrl'] != null ||
+                image is! String ||
+                image.length > 4096 ||
+                boundedInlineAvatar(image) == null)) {
       throw const BridgeFormatException('Conflicting member identity fields.');
     }
     final avatar = wire.optionalString(row, 'avatarUrl');
@@ -377,16 +444,25 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
         throw const BridgeFormatException('Invalid member avatar.');
       }
     }
+    final callsign = restricted
+        ? wire.optionalString(row, 'callsign') ?? ''
+        : wire.requiredString(row, 'callsign');
     members.add(
       OfficialFleetMember(
         memberRef: reference,
+        runtimePersonKey: personKey as String?,
         lastOnlineDays: readLastOnlineDays(row['lastOnlineDays']),
-        callsign: restricted ? '' : wire.requiredString(row, 'callsign'),
+        callsign: moderated
+            ? '成员'
+            : restricted && callsign == '—'
+            ? ''
+            : callsign,
         gameId: '',
         avatarUrl: avatar,
         identityState: identityState,
         avatarImageData: image as String?,
         profileTargetRef: target as String?,
+        profileEntryAllowed: profileEntryAllowed,
         isSelf: self == true,
         officialRankName: wire.optionalString(row, 'officialRankName'),
         officialRankValue: null,
@@ -397,7 +473,7 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
                     : row['presence'] as String,
               )
             : OfficialFleetMemberPresence.unknown,
-        starBridgeConnected: linked ? true : null,
+        starBridgeConnected: canMatchRealtime ? true : null,
         server: server,
         ship: ship,
         location: location,

@@ -259,7 +259,7 @@ void main() {
     }
 
     testWidgets(
-      '$suite shortcut saved binding and all original status mappings stay unchanged',
+      '$suite shortcut saved binding and status mappings follow the read-only listener',
       (t) async {
         size(t, const Size(1000, 850));
         final strings = AppStrings.resolve(const Locale('zh', 'CN'));
@@ -278,11 +278,10 @@ void main() {
           for (final enabled in [true, false]) {
             final expectedState = !enabled
                 ? 'disabled'
+                // the system-hotkey states (desktopOnly, conflict) left with RegisterHotKey (D75)
                 : switch (state) {
-                    'registered' ||
-                    'gameCompatibleOnly' ||
-                    'desktopOnly' => state,
-                    'conflictWithInformation' || 'conflict' => 'conflict',
+                    'registered' || 'gameCompatibleOnly' => state,
+                    'conflictWithInformation' => 'conflict',
                     'modifierRequired' || 'reserved' || 'invalid' => 'invalid',
                     'failed' => 'failed',
                     _ => 'unavailable',
@@ -309,11 +308,7 @@ void main() {
             expect(find.text('Alt+O'), findsOneWidget);
             expect(
               find.text(message),
-              const {
-                    'registered',
-                    'gameCompatibleOnly',
-                    'desktopOnly',
-                  }.contains(expectedState)
+              const {'registered', 'gameCompatibleOnly'}.contains(expectedState)
                   ? findsNothing
                   : findsOneWidget,
             );

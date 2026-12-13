@@ -1,0 +1,22 @@
+{
+  "off":        { "state": "off" },
+  "empty":      { "state": "empty", "readOnly": false, "record": null, "unassigned": [], "assignedRefs": [] },
+  "ok":         { "state": "ok", "readOnly": false,
+                  "record": { "flown": true, "firstFlown": "2026-10-03", "lastFlown": "2026-12-14",
+                              "boardings": 37, "secondsEstimate": 151200, "destroyed": 2, "places": 14 },
+                  "unassigned": [], "assignedRefs": ["a-77c2e0"] },
+  "unassigned": { "state": "ok", "readOnly": false,
+                  "record": { "flown": true, "firstFlown": "2026-10-03", "lastFlown": "2026-12-14",
+                              "boardings": 37, "secondsEstimate": 151200, "destroyed": 0, "places": null },
+                  "unassigned": [
+                    { "ref": "u-3f9a1c", "label": 1, "firstFlown": "2026-11-02", "lastFlown": "2026-12-01", "boardings": 5 },
+                    { "ref": "u-90be44", "label": 2, "firstFlown": "2026-11-20", "lastFlown": "2026-11-20", "boardings": 1 } ],
+                  "assignedRefs": ["a-77c2e0"] },
+  "removed":    { "state": "ok", "readOnly": true,
+                  "record": { "flown": true, "firstFlown": "2026-06-01", "lastFlown": "2026-09-30",
+                              "boardings": 12, "secondsEstimate": 36000, "destroyed": 1, "places": 5 },
+                  "unassigned": [], "assignedRefs": ["a-1d04f8"] },
+  "neverFlown": { "state": "empty", "readOnly": false, "record": null,
+                  "unassigned": [ { "ref": "u-5c11aa", "label": 1, "firstFlown": "2026-12-01", "lastFlown": "2026-12-01", "boardings": 2 } ],
+                  "assignedRefs": [] }
+}

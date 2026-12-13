@@ -6,6 +6,7 @@ import 'package:starbridge_flutter/features/onboarding/bridge_onboarding_adapter
 import 'package:starbridge_flutter/features/onboarding/onboarding_controller.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_models.dart';
 import 'package:starbridge_flutter/features/onboarding/online_review_controller.dart';
+import 'package:starbridge_flutter/features/onboarding/online_review_failure.dart';
 import 'package:starbridge_flutter/features/onboarding/online_review_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -14,7 +15,101 @@ import 'onboarding_test_support.dart';
 import 'bridge_onboarding_adapter_test.dart' show wire;
 import 'online_review_test_support.dart';
 
+Matcher reviewFailure(String code) => throwsA(
+  isA<OnlineReviewFailure>().having((value) => value.code, 'code', code),
+);
+
 void main() {
+  test(
+    'review classifies finite Host codes and redacts unknown codes',
+    () async {
+      final f = OnlineBridgeFixture();
+      addTearDown(f.close);
+      for (final code in {
+        ...OnlineReviewFailure.hostCodes,
+        'firstUse.unrecognized',
+        'other.unrecognized',
+      }) {
+        f.onRequest = (request) =>
+            f.respond(request, status: 'error', errorCode: code);
+        await expectLater(
+          f.adapter.read(),
+          reviewFailure(
+            OnlineReviewFailure.hostCodes.contains(code)
+                ? 'host:$code'
+                : 'host:other',
+          ),
+        );
+      }
+    },
+  );
+
+  test(
+    'review distinguishes wire shape, schema, and Handle failures',
+    () async {
+      final f = OnlineBridgeFixture();
+      addTearDown(f.close);
+      final cases = {
+        'shape': {...onlineWire()}..remove('revision'),
+        'schema': {...onlineWire(), 'schemaVersion': 4},
+        'handle': onlineWire(local: 'invalid handle'),
+      };
+      for (final entry in cases.entries) {
+        f.payload = entry.value;
+        await expectLater(
+          f.adapter.read(),
+          reviewFailure('client:wire.${entry.key}'),
+        );
+      }
+    },
+  );
+
+  test(
+    'review maps session generation advancement to a client failure',
+    () async {
+      final f = OnlineBridgeFixture();
+      addTearDown(f.close);
+      final entered = Completer<void>();
+      f.onRequest = (_) async => entered.complete();
+      final rejected = expectLater(
+        f.adapter.read(),
+        reviewFailure('client:generation'),
+      );
+      await entered.future;
+      f.session.advanceGeneration(8);
+      await rejected;
+    },
+  );
+
+  testWidgets('review maps the bridge deadline to transport timeout', (
+    tester,
+  ) async {
+    final f = OnlineBridgeFixture();
+    addTearDown(f.close);
+    f.onRequest = (_) async {};
+    final rejected = expectLater(
+      f.adapter.read(),
+      reviewFailure('transport:timeout'),
+    );
+    await tester.pump(const Duration(minutes: 5));
+    await rejected;
+  });
+
+  test('review maps the Host cancellation acknowledgement', () async {
+    final f = OnlineBridgeFixture();
+    addTearDown(f.close);
+    f.onRequest = (request) => f.respond(request, status: 'cancelled');
+    await expectLater(f.adapter.read(), reviewFailure('transport:cancelled'));
+  });
+
+  test('review rejects an ok response that includes an error body', () async {
+    final f = OnlineBridgeFixture();
+    addTearDown(f.close);
+    f.onRequest = (request) =>
+        f.respond(request, errorCode: 'firstUse.invalid_request');
+    await expectLater(f.adapter.read(), reviewFailure('client:status'));
+  });
+
   test(
     'handoff waiting is not identity confirmation and cannot restart review',
     () async {
@@ -210,7 +305,7 @@ void main() {
       }
     };
     final login = f.adapter.execute(OnlineReviewAction.login, 3);
-    final rejected = expectLater(login, throwsStateError);
+    final rejected = expectLater(login, reviewFailure('client:superseded'));
     final request = await entered.future;
     final local = await f.adapter.execute(OnlineReviewAction.cancel, 3);
     await f.respond(request, value: reviewWire());
@@ -233,7 +328,7 @@ void main() {
       entered.complete(request);
     };
     final pending = f.adapter.read();
-    final rejected = expectLater(pending, throwsStateError);
+    final rejected = expectLater(pending, reviewFailure('client:capability'));
     final request = await entered.future;
     f.session.acceptHostCapabilities([]);
     await f.respond(request);
@@ -247,7 +342,7 @@ void main() {
         subject: 'private',
       ),
     );
-    await expectLater(f.adapter.read(), throwsStateError);
+    await expectLater(f.adapter.read(), reviewFailure('client:accountContext'));
   });
   test(
     'opening and polling never authenticates or confirms automatically',
@@ -342,10 +437,12 @@ void main() {
           Future.error(StateError('Synthetic readback failed'));
       await c.execute(OnlineReviewAction.confirm);
       expect(c.value.error, true);
+      expect(c.value.errorCode, 'transport:other');
       expect(c.value.canConfirm, false);
       await c.execute(OnlineReviewAction.confirm);
       expect(port.actions.length, 1);
       await c.refresh();
+      expect(c.value.errorCode, isNull);
       expect(c.value.canConfirm, true);
       expect(c.value.snapshot.identityConfirmed, false);
     },

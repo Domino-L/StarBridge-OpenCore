@@ -182,7 +182,9 @@ void main() {
         await tester.ensureVisible(save);
         await tester.tap(save);
         await tester.pumpAndSettle();
-        expect(find.text('已保存到本机 · 尚未对外生效'), findsWidgets);
+        // D3: the main fleet footer now names the publication state (withdrawn); the
+        // organization footer keeps the local-only wording.
+        expect(find.text(official ? '已撤回共享' : '已保存到本机 · 尚未对外生效'), findsWidgets);
         expect(c.publicationView.state, 'withdrawn');
         expect(localPort.actions.where((a) => a != 'status'), isEmpty);
         expect(officialPort.applies, 0);

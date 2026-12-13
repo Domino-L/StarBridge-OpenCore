@@ -5,26 +5,25 @@ import '../../app/localization/app_strings.dart';
 import '../../app/shell/chrome/presence_color.dart';
 import '../../app/shell/chrome/presence_label.dart';
 import '../../app/shell/chrome/shell_chrome_projection.dart';
-import '../../design_system/styles/profile_showcase_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../achievements/achievement_collection_port.dart';
-import '../common/user_avatar_menu.dart';
-import '../common/user_profile_page.dart';
 import 'personal_profile_achievement_showcase.dart';
 import 'personal_profile_avatar.dart';
-import 'personal_profile_layout.dart';
+import 'personal_profile_header_menu.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_public_facts.dart';
 import 'personal_profile_public_header.dart';
-import 'personal_profile_showcase_bodies.dart';
-import 'personal_profile_main_role.dart';
 import 'personal_profile_showcase_copy.dart';
 import 'personal_profile_showcase_frame.dart';
 
 /// Header of the Steam-style page (accepted preview ProfileSteam): avatar in
 /// one standard frame (never a rank or entitlement mark), name, status and
-/// introduction; on the right the actions, three numbers and the main role.
+/// introduction; on the right the actions, three numbers.
 class PersonalProfileSteamHeader extends StatelessWidget {
+  /// The 11-26 profile review sized the shared rail for both action rows
+  /// and three roughly 100 px statistics cells.
+  static const sideWidth = 320.0;
+
   const PersonalProfileSteamHeader({
     required this.projection,
     required this.isSelf,
@@ -34,7 +33,6 @@ class PersonalProfileSteamHeader extends StatelessWidget {
     this.gameplayHours,
     this.accountFacts,
     this.showAchievementCount = false,
-    this.showMainRoleHint = false,
     super.key,
   });
 
@@ -45,20 +43,9 @@ class PersonalProfileSteamHeader extends StatelessWidget {
 
   /// A visitor outside the visibility: avatar and name only.
   final bool publicOnly;
-
-  /// The owner's total hours, when known, for the numbers.
   final int? gameplayHours;
-
-  /// SCM account facts of a page the viewer may see in full: the service
-  /// time comes from its game registration day.
   final PersonalProfilePublicFacts? accountFacts;
-
-  /// The owner's own view: earned achievements lead the numbers.
   final bool showAchievementCount;
-
-  /// The owner's own view of a page that can save a main role: with none
-  /// set, says so where the main role would be (never to visitors).
-  final bool showMainRoleHint;
 
   /// The same numbers for the owner and every visitor who may see the whole
   /// page (user 11-11): ships, service time and achievements. Each one only
@@ -109,18 +96,6 @@ class PersonalProfileSteamHeader extends StatelessWidget {
   Widget _build(BuildContext context, int? ownCount) {
     final tokens = context.tokens;
     final strings = AppStrings.of(context);
-    // The owner always sees it; visitors and the preview only where the
-    // skilled roles showcase is shown (a hidden one hides it here too).
-    final mainRole =
-        publicOnly ||
-            !showAchievementCount &&
-                !PersonalProfileLayout.normalize(projection.moduleLayout).any(
-                  (item) =>
-                      item.isVisible &&
-                      item.moduleId == PersonalProfileModuleIds.skilledRoles,
-                )
-        ? null
-        : profileMainRole(projection);
     final numbers = _numbers(context, ownCount);
     final avatar = Container(
       width: 124,
@@ -132,17 +107,11 @@ class PersonalProfileSteamHeader extends StatelessWidget {
           color: tokens.colors.textPrimary.withValues(alpha: 0.28),
         ),
       ),
-      child: UserAvatarMenu(
-        name: projection.callSign,
-        avatarImageData: projection.avatarImageData,
-        isSelf: isSelf,
-        target: isSelf ? null : UserProfileTargetScope.of(context),
-        child: PersonalProfileAvatar(
-          callSign: projection.callSign,
-          styleIndex: projection.avatarStyle,
-          imageData: projection.avatarImageData,
-          size: 118,
-        ),
+      child: PersonalProfileAvatar(
+        callSign: projection.callSign,
+        styleIndex: projection.avatarStyle,
+        imageData: projection.avatarImageData,
+        size: 118,
       ),
     );
     final who = Column(
@@ -210,96 +179,38 @@ class PersonalProfileSteamHeader extends StatelessWidget {
         ],
       ],
     );
-    final side = Column(
+    Widget side({required bool narrow}) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (actions != null)
-          Align(alignment: AlignmentDirectional.centerEnd, child: actions),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: narrow ? 0 : tokens.density.controlHeight,
+            ),
+            child: Align(
+              alignment: narrow && !isSelf
+                  ? AlignmentDirectional.centerStart
+                  : AlignmentDirectional.centerEnd,
+              child: actions,
+            ),
+          ),
         if (numbers.isNotEmpty) ...[
           SizedBox(height: tokens.space.md),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var index = 0; index < numbers.length; index++) ...[
-                  if (index > 0) ...[
-                    VerticalDivider(
-                      width: 1,
-                      thickness: 1,
-                      color: profileHairline(context),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: ProfileBigNumber(
-                      value: numbers[index].$1,
-                      label: numbers[index].$2,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-        if (mainRole == null && showMainRoleHint && !publicOnly) ...[
-          SizedBox(height: tokens.space.sm),
-          Container(
-            padding: const EdgeInsets.only(top: 9),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: profileHairline(context))),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  profileShowcaseCopy(context, 'mainRole'),
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: tokens.colors.textSecondary,
-                  ),
-                ),
-                SizedBox(width: tokens.space.sm),
-                const Expanded(child: ProfileMainRoleHint()),
-              ],
-            ),
-          ),
-        ],
-        if (mainRole != null) ...[
-          SizedBox(height: tokens.space.sm),
-          Container(
-            padding: const EdgeInsets.only(top: 9),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: profileHairline(context))),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    profileShowcaseCopy(context, 'mainRole'),
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: tokens.colors.textSecondary,
-                    ),
-                  ),
-                ),
-                // Long role names (English, large text) wrap within half the row.
-                Flexible(
-                  child: Text(
-                    mainRole.displayLabel ?? strings.text(mainRole.labelKey),
-                    key: const Key('profile-steam-main-role'),
-                    textAlign: TextAlign.end,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: ProfileShowcasePalette.mainRole(
-                        Theme.of(context).brightness,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+          // Wide: the numbers span exactly the rail below (game time card),
+          // first one under its text's left edge, last one under its right
+          // edge (user 11-29). Narrow: the rail sits below at full width, so
+          // do they. Owner and visitor share this header.
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: SizedBox(
+              key: const Key('profile-identity-header-stats'),
+              width: narrow ? null : PersonalProfileSteamColumn.railWidth,
+              // Inset like the cards' own text ("游戏时长", "559"), not
+              // on their border (board D475).
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space.md),
+                child: _stats(context, numbers),
+              ),
             ),
           ),
         ],
@@ -308,13 +219,19 @@ class PersonalProfileSteamHeader extends StatelessWidget {
     return LayoutBuilder(
       key: const Key('profile-identity-header'),
       builder: (context, constraints) {
-        final identity = Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            avatar,
-            SizedBox(width: tokens.space.lg),
-            Expanded(child: who),
-          ],
+        // Right-click on the avatar and name: the host's entries (context
+        // menu batch 2); none without a scope, e.g. in the menu overlay.
+        final identity = personalProfileHeaderMenu(
+          context,
+          projection,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              avatar,
+              SizedBox(width: tokens.space.lg),
+              Expanded(child: who),
+            ],
+          ),
         );
         if (constraints.maxWidth < 760) {
           return Column(
@@ -322,7 +239,7 @@ class PersonalProfileSteamHeader extends StatelessWidget {
             children: [
               identity,
               SizedBox(height: tokens.space.md),
-              side,
+              side(narrow: true),
             ],
           );
         }
@@ -331,12 +248,50 @@ class PersonalProfileSteamHeader extends StatelessWidget {
           children: [
             Expanded(child: identity),
             SizedBox(width: tokens.space.lg),
-            SizedBox(width: PersonalProfileSteamColumn.railWidth, child: side),
+            SizedBox(
+              key: const Key('profile-identity-header-side'),
+              width: sideWidth,
+              child: side(narrow: false),
+            ),
           ],
         );
       },
     );
   }
+}
+
+Widget _stats(BuildContext context, List<(String, String)> numbers) {
+  CrossAxisAlignment align(int index) => index == 0
+      ? CrossAxisAlignment.start
+      : index == numbers.length - 1
+      ? CrossAxisAlignment.end
+      : CrossAxisAlignment.center;
+  return IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var index = 0; index < numbers.length; index++) ...[
+          if (index > 0) ...[
+            const SizedBox(width: 8),
+            VerticalDivider(
+              width: 1,
+              thickness: 1,
+              color: profileHairline(context),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: ProfileBigNumber(
+              value: numbers[index].$1,
+              label: numbers[index].$2,
+              alignment: align(index),
+              shrinkToFit: true,
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
 }
 
 class _Status extends StatelessWidget {

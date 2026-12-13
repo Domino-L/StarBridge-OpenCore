@@ -8,6 +8,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_controller.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_trade_feedback.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_timed_snack_bar.dart';
 
 import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
@@ -84,9 +85,11 @@ void main() {
           );
           expect(toastAnimation(tester).value, lessThan(1));
           await tester.pumpAndSettle();
+          // The countdown was always 2.5 s; the 4 s field was Flutter's
+          // default on the wrapper. Style C now carries the real duration.
           expect(
-            tester.widget<SnackBar>(find.byType(SnackBar)).duration,
-            const Duration(seconds: 4),
+            tester.widget<SnackBar>(find.byType(SnackBar).last).duration,
+            starBridgeTransientDuration,
           );
           messenger.hideCurrentSnackBar();
           await tester.pumpAndSettle();

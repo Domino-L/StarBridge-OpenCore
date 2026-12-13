@@ -35,6 +35,10 @@ class Profiles implements MenuProfilesReadLease {
 
   @override
   void refresh(String window) => refreshed++;
+  final commands = <(String, String, String)>[];
+  @override
+  void command(String window, String mode, String command) =>
+      commands.add((window, mode, command));
   @override
   void closeWindow(String window) => closed++;
   @override
@@ -236,5 +240,37 @@ void main() {
     expect(calls.where((c) => c.method == 'handoffProfile'), isEmpty);
     expect((calls.last.arguments as Map)['payload'], contains('unavailable'));
     window.dispose();
+  });
+
+  test('window actions: close, refresh and friend commands only', () {
+    final profiles = Profiles();
+    expect(
+      dispatchMenuProfileWindowAction({
+        'window': 'p1',
+        'action': 'friend',
+        'mode': 'confirm',
+        'command': 'block',
+      }, profiles),
+      isTrue,
+    );
+    expect(
+      dispatchMenuProfileWindowAction({
+        'window': 'p1',
+        'action': 'friend',
+        'mode': 7,
+        'command': 'block',
+      }, profiles),
+      isTrue,
+    );
+    expect(profiles.commands, [('p1', 'confirm', 'block')]);
+    expect(
+      dispatchMenuProfileWindowAction({'window': 'p1', 'action': 'refresh'}, profiles),
+      isTrue,
+    );
+    expect(profiles.refreshed, 1);
+    expect(
+      dispatchMenuProfileWindowAction({'window': 'p1', 'action': 'open'}, profiles),
+      isFalse,
+    );
   });
 }

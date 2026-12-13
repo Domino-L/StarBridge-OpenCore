@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing_dialog.dart';
@@ -195,6 +196,7 @@ void main() {
       (t) async {
         fixture.size(t, const Size(960, 900));
         var tries = 0;
+        var scopeWrites = 0;
         final retry = Completer<bool>();
         final dialog = CommunitySharingDialog(
           target: sharingTarget,
@@ -203,12 +205,25 @@ void main() {
             if (tries == 1) throw StateError('unconfirmed');
             return retry.future;
           },
-          onSave: (_) async => true,
+          onSave: (_) async {
+            scopeWrites++;
+            return true;
+          },
         );
         await openSharing(t, dialog, suite);
         await submit(t, 'pointer');
         await t.pumpAndSettle();
-        expect(find.text('机库设置未能确认，选择已保留。请重试。'), findsOneWidget);
+        // JOIN-SHARING FIX3: 逐项显示失败，重试机库时不再写已保存的共享范围。
+        final strings = AppStrings.of(
+          t.element(find.byType(CommunitySharingDialog)),
+        );
+        expect(
+          find.text(
+            '${strings.text('privacy.local.hangar')} · '
+            '${strings.text('privacy.community.failed')}',
+          ),
+          findsOneWidget,
+        );
         await submit(t, 'keyboard');
         await t.pump();
         final wait = t.widget<HelpSupportWaiting>(
@@ -218,6 +233,7 @@ void main() {
         expect(wait.source, InteractionSource.keyboard);
         expect(find.byType(SuiteProgressBar), findsNothing);
         expect(tries, 2);
+        expect(scopeWrites, 1);
         retry.complete(true);
         await t.pump();
         await t.pump();

@@ -25,6 +25,7 @@ internal sealed partial class CommunityClient
         ChatTarget message, string scope, int offset, string? byteVersion, Action current, CancellationToken token)
     {
         var publicationToken = token; var operationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        var displayEpoch = CaptureOfficialChatDisplayEpoch(scope);
         using var diagnostic = new Privacy.OfficialChatAuthorReadObservation("detail", ChatAuthorDiagnostic);
         diagnostic.Requested(OfficialBid(message.SenderId) ? 1 : 0);
         try
@@ -58,6 +59,7 @@ internal sealed partial class CommunityClient
             var hintValid = TryAuthorRefresh(root, out var refresh);
             if (!hintValid) diagnostic.ParseFailed();
             var identities = hintValid ? AuthorIdentities(root, ids, detail: true, diagnostic: diagnostic, preserveLapsedVisible: true) : new Dictionary<string, OfficialAuthorObservation>();
+            RecordRevokedOfficialChatAuthors(scope, displayEpoch, operationStarted, identities);
             var observation = identities.GetValueOrDefault(message.SenderId) ?? new OfficialAuthorObservation("unavailable");
             refresh = refresh || !observation.Current(_identityClock.GetUtcNow()) || observation.IdentityVersion != expected;
             if (observation.State != "hidden" && observation.IdentityVersion != expected) observation = new("unavailable");

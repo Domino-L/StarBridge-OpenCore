@@ -73,13 +73,13 @@ class NavHarnessState extends State<NavHarness> {
       child: const Text('Nested organization (owner)'),
     ),
   );
-  late final hangar = descriptor(
-    'hangar',
-    '/hangar',
+  late final overlay = descriptor(
+    'overlay',
+    '/overlay',
     NavigationRegion.personal,
     0,
-    'navigation.hangar',
-    StarBridgeIconSemantic.hangar,
+    'navigation.overlay',
+    StarBridgeIconSemantic.overlay,
   );
   late final settings = descriptor(
     'settings',
@@ -105,7 +105,7 @@ class NavHarnessState extends State<NavHarness> {
     rooms,
     communities,
     ...extras,
-    hangar,
+    overlay,
     settings,
   ]);
   late FeatureDescriptor selected = rooms;
@@ -203,6 +203,11 @@ Future<NavHarnessState> mount(WidgetTester t, InteractionSuite suite) async {
 
 SuiteSideNavState motion(WidgetTester t) =>
     t.state<SuiteSideNavState>(find.byType(SuiteSideNav));
+
+// Personal pages are permanent rows, including in a directly mounted pane.
+Future<Finder> personalItem(WidgetTester t, String route) async =>
+    find.byKey(ValueKey(route));
+
 Future<void> steps(WidgetTester t, int milliseconds) async {
   for (var n = 0; n < milliseconds; n += 20) {
     await t.pump(const Duration(milliseconds: 20));
@@ -279,8 +284,13 @@ void main() {
         expect(h.landings, 1);
         expect(h.requests.last.$2, NavigationInteraction.keyboard);
         expect(motion(t).indicatorRect, motion(t).rectOf('/communities'));
+        // Hover a permanent personal row without moving keyboard focus.
+        final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(t.getCenter(find.byKey(const ValueKey('/overlay'))));
+        await t.pump(const Duration(milliseconds: 400));
         final nodes = exposedNodes(t)
-            .where((n) => n.getSemanticsData().label == 'My Hangar')
+            .where((n) => n.getSemanticsData().label == 'Overlay')
             .toList();
         expect(nodes, hasLength(1));
         t.binding.renderViews.single.owner!.semanticsOwner!.performAction(
@@ -289,13 +299,14 @@ void main() {
         );
         await t.pump();
         await t.pump();
-        expect(h.requests.last, ('/hangar', NavigationInteraction.keyboard));
-        expect(motion(t).indicatorRect, motion(t).rectOf('/hangar'));
+        expect(h.requests.last, ('/overlay', NavigationInteraction.keyboard));
+        expect(motion(t).indicatorRect, motion(t).rectOf('/overlay'));
         expect(
           testerFocus(t, '/communities'),
           isTrue,
           reason: 'Reader activation does not steal keyboard focus',
         );
+        await mouse.removePointer();
         expect(t.takeException(), isNull);
       } finally {
         semantics.dispose();
@@ -306,13 +317,13 @@ void main() {
       '$suite primary-personal-home and rapid reversal have one target',
       (t) async {
         final h = await mount(t, suite);
-        await t.tap(find.byKey(const ValueKey('/hangar')));
+        await t.tap(await personalItem(t, '/overlay'));
         await t.pump();
         await steps(t, 80);
         await t.tap(find.byKey(const ValueKey('/communities')));
         await t.pump();
         await steps(t, 40);
-        await t.tap(find.byKey(const ValueKey('/settings')));
+        await t.tap(await personalItem(t, '/settings'));
         await t.pumpAndSettle();
         expect(h.requests.length, 3);
         expect(h.selected, h.settings);
@@ -393,7 +404,7 @@ void main() {
             t.getSize(find.byType(StarBridgeNavigationPane)).width,
             switch (mode) {
               ShellLayoutMode.wide => tokens.density.navigationWide,
-              ShellLayoutMode.compact => tokens.density.navigationCompact,
+              ShellLayoutMode.compact => tokens.density.navigationWide,
               ShellLayoutMode.iconOnly => tokens.density.navigationIconOnly,
             },
           );
@@ -452,7 +463,7 @@ void main() {
         focus.requestFocus();
         await t.pumpAndSettle();
         h.change(() {
-          h.selected = h.hangar;
+          h.selected = h.overlay;
           h.source = NavigationInteraction.pointer;
         });
         await t.pump();
@@ -463,7 +474,7 @@ void main() {
         });
         await t.pump();
         await t.pump();
-        expect(nav.indicatorRect, nav.rectOf('/hangar'));
+        expect(nav.indicatorRect, nav.rectOf('/overlay'));
         expect(focus.hasFocus, true);
         h.change(() {
           h.reduce = false;
@@ -587,16 +598,16 @@ void main() {
         h.textScale = 2;
       });
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const ValueKey('/hangar')));
+      await t.tap(await personalItem(t, '/overlay'));
       await t.pumpAndSettle();
-      expect(motion(t).indicatorRect, motion(t).rectOf('/hangar'));
+      expect(motion(t).indicatorRect, motion(t).rectOf('/overlay'));
       expect(t.takeException(), isNull);
     });
 
     testWidgets('$suite real navigation layout review frames', (t) async {
       final h = await mount(t, suite);
       await capture(t, h.boundary, '${suite.name}-idle');
-      await t.tap(find.byKey(const ValueKey('/hangar')));
+      await t.tap(await personalItem(t, '/overlay'));
       await t.pump();
       await steps(t, 100);
       await capture(t, h.boundary, '${suite.name}-cross-region');

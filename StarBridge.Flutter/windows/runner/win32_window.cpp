@@ -4,6 +4,7 @@
 #include <flutter_windows.h>
 
 #include "resource.h"
+#include "min_track_work_area.h"
 #include "small_application_icon.h"
 
 namespace {
@@ -240,6 +241,8 @@ Win32Window::MessageHandler(HWND hwnd,
       // window/frame can occupy the taskbar despite rcWork-clipped content.
       MONITORINFO monitor_info{};
       monitor_info.cbSize = sizeof(monitor_info);
+      info->ptMinTrackSize.x = static_cast<LONG>(kMinimumWindowWidth * scale);
+      info->ptMinTrackSize.y = static_cast<LONG>(kMinimumWindowHeight * scale);
       if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
                          &monitor_info)) {
         const RECT& work = monitor_info.rcWork;
@@ -248,12 +251,10 @@ Win32Window::MessageHandler(HWND hwnd,
         info->ptMaxPosition.y = work.top - monitor.top;
         info->ptMaxSize.x = work.right - work.left;
         info->ptMaxSize.y = work.bottom - work.top;
+        info->ptMinTrackSize = ClampMinTrackToWork(
+            info->ptMinTrackSize, {work.right - work.left, work.bottom - work.top});
       }
       // Leave ptMaxTrackSize alone: restored resizing and Snap stay native.
-      info->ptMinTrackSize.x =
-          static_cast<LONG>(kMinimumWindowWidth * scale);
-      info->ptMinTrackSize.y =
-          static_cast<LONG>(kMinimumWindowHeight * scale);
       return 0;
     }
 

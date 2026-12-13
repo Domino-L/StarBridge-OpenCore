@@ -1,4 +1,13 @@
 const accountAgnosticRequests = <String>{
+  'wallpapers.manifest',
+  'wallpapers.imageStatus',
+  'wallpapers.packStatus',
+  'wallpapers.downloadImage',
+  'wallpapers.downloadPack',
+  'wallpapers.deletePack',
+  'wallpapers.retry',
+  'wallpapers.readSettings',
+  'wallpapers.saveSettings',
   // Resource owner is resolved by Host, including verified offline scope.
   'imageCache.open', 'imageCache.read', 'imageCache.beginWrite',
   'imageCache.append',
@@ -10,6 +19,8 @@ const accountAgnosticRequests = <String>{
   'host.getGamePresence',
   'host.shutdown',
   'account.getCurrent',
+  // Signed out: Host reads current game status from the chosen local log only (no identity, no network).
+  'gameLog.read',
   // Public market reads and local preferences derive their current owner in Host; generation checks still fence every result and local write.
   'marketplace.read',
   // Anonymous catalogue reads and fixed website intents; Host still fences generation and offline mode.
@@ -19,6 +30,11 @@ const accountAgnosticRequests = <String>{
   'blueprints.detail',
   'blueprints.missions',
   'catalog.openScm',
+  'ships.specifications',
+  'officialFleet.publicOrganization',
+  'users.publicRsiProfile',
+  'publicImages.open',
+  'publicImages.read',
   // Local record RPCs can return signed-out/local-mode gate reasons with no
   // context. Signed-in callers send the Host-resolved owner; Host validates it.
   'missionRecords.summary', 'missionRecords.importStart',
@@ -29,6 +45,7 @@ const accountAgnosticRequests = <String>{
   // Device-local route preference; Host rejects any account context on these.
   'account.scmRouteRead',
   'account.scmRouteSave',
+  'account.scmRouteRedetect',
   'account.sendPasswordResetCode',
   'account.confirmPasswordReset',
   'account.loginLegacy',
@@ -41,10 +58,14 @@ const accountAgnosticRequests = <String>{
   'applicationPreferences.menu.startup',
   'applicationPreferences.menu.begin',
   'applicationPreferences.menu.finish',
+  // Device-local default-browser window choice; never account scoped.
+  'applicationPreferences.menu.externalBrowser.get',
+  'applicationPreferences.menu.externalBrowser.update',
   // Host verifies its current authenticated owner and generation; no account
   // credentials are copied into this process-local shortcut registration.
   'menuHotkey.attach',
   'menuHotkey.window',
+  'menuHotkey.companion',
   'menuHotkey.detach',
   'menuHotkey.settings.get',
   'menuHotkey.settings.update',
@@ -82,6 +103,10 @@ const accountAgnosticRequests = <String>{
   'execHangar.gameOverlay.pin',
   'execHangar.gameOverlay.unpin',
   'playReminder.save',
+  'notificationDnd.read',
+  'notificationDnd.turnOn',
+  'notificationDnd.turnOff',
+  'notificationDnd.save',
   'notificationSettings.read',
   'notificationSettings.save',
   'notificationSettings.presentDesktop',
@@ -96,6 +121,7 @@ const accountAgnosticRequests = <String>{
   'overlay.getState',
   'overlay.getWorkspace',
   'overlay.updateWorkspace',
+  'overlay.nightfallSettings.save',
   'overlay.runtime.getState',
   'overlay.runtime.open',
   'overlay.runtime.close',
@@ -105,6 +131,9 @@ const accountAgnosticRequests = <String>{
   'overlay.appearancePreview.close',
   // Device-local one-time hint after the 0.7.3 visor switch.
   'overlay.visorNotice.dismiss',
+  // Device-local one-time hint after the 0.7.4 switch to the new 夜影.
+  'overlay.nightShadowNotice.dismiss',
+  'overlay.verdictNotice.dismiss',
   // Host checks the current owner and generation; preview sends no credentials.
   'overlay.appearanceLivePreview.open',
   'overlay.appearanceLivePreview.update',
@@ -145,12 +174,16 @@ const accountAgnosticRequests = <String>{
   'helpSupport.feedback',
   'helpSupport.openScm',
   'helpSupport.openRsiOrganization',
+  'helpSupport.openRsiCitizen',
   'helpSupport.openRsiProfileSettings',
   'helpSupport.openGitHub',
   'helpSupport.openWebsite',
   'onboarding.recognition.read',
   'guide.state.read',
   'guide.state.update',
+  // D415: per-profile shop tab, resolved by Host like guide memory.
+  'points.shopTab.read',
+  'points.shopTab.write',
   'diagnostics.getRuntimeFacts',
   'diagnostics.getOverlayRuntimeStatus',
   'diagnostics.getLocalEvents',

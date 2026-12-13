@@ -7,6 +7,7 @@ import '../../app/localization/app_strings.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -236,12 +237,13 @@ class _CommunityMemberVisibilityDialogState
       context,
       source: currentStarBridgeActivationSource,
       onRouteCreated: (value) => _conversion = route = value,
-      builder: (context) => AlertDialog(
-        title: Text(strings.text('privacy.member.convert')),
-        content: Text(strings.text('privacy.member.convertBody')),
+      builder: (context) => StarBridgeAlertDialog(
+        title: strings.text('privacy.member.convert'),
+        message: strings.text('privacy.member.convertBody'),
         actions: [
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+          // Only dismiss while this conversion still owns the current route.
+          StarBridgeDialogAction(
+            label: strings.text('privacy.scope.cancel'),
             controlKey: const Key('privacy-member-convert-cancel'),
             onActivate: (source) {
               if (!_editable ||
@@ -251,9 +253,9 @@ class _CommunityMemberVisibilityDialogState
               }
               dismissStarBridgeDialog(context, result: false, source: source);
             },
-            child: Text(strings.text('privacy.scope.cancel')),
           ),
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: strings.text('privacy.member.convert'),
             kind: StarBridgeActionKind.primary,
             controlKey: const Key('privacy-member-convert-confirm'),
             onActivate: (source) {
@@ -264,7 +266,6 @@ class _CommunityMemberVisibilityDialogState
               }
               dismissStarBridgeDialog(context, result: true, source: source);
             },
-            child: Text(strings.text('privacy.member.convert')),
           ),
         ],
       ),
@@ -342,6 +343,7 @@ class _CommunityMemberVisibilityDialogState
                     enabled: _editable,
                     onChanged: (value) =>
                         setState(() => _query = value.trim().toLowerCase()),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
                 ),
               ),

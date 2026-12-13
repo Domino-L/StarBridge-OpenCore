@@ -9,12 +9,14 @@ internal static partial class HangarImagePublication
         Action current, CancellationToken token)
     {
         var ships = CommunityHangarPublication.Build(snapshot);
+        var catalogOnly = LocalHangarStore.CatalogImageIds(snapshot).ToHashSet(StringComparer.Ordinal);
         var requests = new List<ShipMediaUploadRequestContract>();
         // Validate/read the whole version before any remote write. No arbitrary
         // local path comes from the caller or crosses the publication boundary.
         foreach (var ship in ships)
         {
             current(); token.ThrowIfCancellationRequested();
+            if (catalogOnly.Contains(ship.Id)) continue;
             var data = readImage(ship.Id);
             if (data is null) continue;
             const string prefix = "data:image/png;base64,";

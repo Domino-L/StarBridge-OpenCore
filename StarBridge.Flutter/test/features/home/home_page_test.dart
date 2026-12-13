@@ -1,3 +1,10 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+
+import '../../support/fixed_offset_date_time.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +14,7 @@ import 'package:starbridge_flutter/design_system/appearance/appearance_layers.da
 import 'package:starbridge_flutter/design_system/appearance/appearance_scope.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/features/onboarding/connection_mode_controller.dart';
 
@@ -329,24 +337,29 @@ void main() {
       required AppearanceLayers layers,
       Locale locale = const Locale('zh', 'CN'),
       String account = 'Lin',
+      DateTime? now,
     }) async {
-      await tester.pumpWidget(
-        AppearanceScope(
-          layers: layers,
-          child: _app(
-            HomePage(
-              chrome: InMemoryShellChrome(
-                initial: InMemoryShellChrome.connectedProjection.copyWith(
-                  accountLabel: account,
-                  accountSignedIn: true,
-                ),
+      final page = AppearanceScope(
+        layers: layers,
+        child: _app(
+          HomePage(
+            chrome: InMemoryShellChrome(
+              initial: InMemoryShellChrome.connectedProjection.copyWith(
+                accountLabel: account,
+                accountSignedIn: true,
               ),
-              rooms: rooms,
-              now: DateTime(2026, 10, 31, 20),
-              scene: const ColoredBox(color: Colors.black),
             ),
-            locale: locale,
+            rooms: rooms,
+            now: now ?? DateTime(2026, 10, 31, 20),
+            scene: const ColoredBox(color: Colors.black),
           ),
+          locale: locale,
+        ),
+      );
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const Key('holiday-greeting-capture'),
+          child: page,
         ),
       );
       await tester.pumpAndSettle();
@@ -354,14 +367,109 @@ void main() {
       return tester.widget<Text>(find.byKey(const Key('home-greeting'))).data!;
     }
 
+    testWidgets(
+      'local New Year year and Christmas without year in four zones',
+      (tester) async {
+        for (final hours in [8, -6, -10, 14]) {
+          final offset = Duration(hours: hours);
+          for (final (wall, id, expected) in [
+            (DateTime.utc(2026, 12, 31, 23, 59, 59), 'xmas', '圣诞 / 光灯节快乐 🎄'),
+            (DateTime.utc(2027, 1, 1), 'newyear', '2027 新年快乐！'),
+          ]) {
+            final now = FixedOffsetDateTime.fromInstant(
+              wall.subtract(offset),
+              offset,
+            );
+            final holiday = BuiltInHolidayCalendar().activeOn(now);
+            expect(holiday?.id, id);
+            for (final locale in AppStrings.supportedLocales) {
+              final text = await greeting(
+                tester,
+                layers: AppearanceLayers(holiday: holiday),
+                locale: locale,
+                now: now,
+              );
+              if (id == 'xmas') {
+                expect(text, isNot(matches(RegExp(r'202[67]'))));
+              } else {
+                expect(text, contains('2027'));
+              }
+              if (locale == const Locale('zh', 'CN')) {
+                expect(text, endsWith(expected));
+              }
+            }
+          }
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets('Christmas greeting width report and rendered screenshots', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      // Keep generated evidence inside this feature worktree. The dispatcher
+      // can copy it to the release review directory after sandbox handoff.
+      final output = Directory('_cxbuild/xmas-greeting')
+        ..createSync(recursive: true);
+      final report = <String>[];
+      for (final width in [1280.0, 900.0]) {
+        tester.view.physicalSize = Size(width, 720);
+        for (final locale in AppStrings.supportedLocales) {
+          await greeting(
+            tester,
+            layers: AppearanceLayers(holiday: xmasHolidayTheme),
+            locale: locale,
+            now: DateTime(2026, 12, 31, 12),
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.byKey(const Key('home-greeting')),
+          );
+          final measure = TextPainter(
+            text: paragraph.text,
+            textDirection: paragraph.textDirection,
+            textScaler: paragraph.textScaler,
+            locale: locale,
+          )..layout(maxWidth: paragraph.size.width);
+          final lines = measure.computeLineMetrics().length;
+          final name = '${locale.toLanguageTag()}-${width.toInt()}';
+          final row =
+              '$name: available=${paragraph.size.width.toStringAsFixed(1)}px; lines=$lines; fitsOneLine=${lines == 1}';
+          report.add(row);
+          // ignore: avoid_print
+          print(row);
+          measure.dispose();
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(const Key('holiday-greeting-capture')),
+          );
+          await tester.runAsync(() async {
+            final image = await boundary.toImage(pixelRatio: 1);
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            File('${output.path}/$name.png')
+                .writeAsBytesSync(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        }
+      }
+      File('${output.path}/measurements.txt')
+          .writeAsStringSync(report.join('\n'));
+      await tester.pumpWidget(const SizedBox());
+    });
     testWidgets('every holiday has one in each language', (tester) async {
       const expected = {
         ('halloween', 'zh', 'CN'): '万圣节快乐 🎃',
         ('halloween', 'zh', 'TW'): '萬聖節快樂 🎃',
         ('halloween', 'en', 'US'): 'Happy Halloween 🎃',
-        ('xmas', 'zh', 'CN'): '圣诞和新年快乐 🎄',
-        ('xmas', 'zh', 'TW'): '聖誕和新年快樂 🎄',
-        ('xmas', 'en', 'US'): 'Happy holidays 🎄',
+        ('xmas', 'zh', 'CN'): '圣诞 / 光灯节快乐 🎄',
+        ('xmas', 'zh', 'TW'): '聖誕 / 光燈節快樂 🎄',
+        ('xmas', 'en', 'US'): 'Merry Christmas · Luminalia 🎄',
+        ('newyear', 'zh', 'CN'): '2026 新年快乐！',
+        ('newyear', 'zh', 'TW'): '2026 新年快樂！',
+        ('newyear', 'en', 'US'): 'Happy New Year 2026!',
       };
       for (final theme in BuiltInHolidayCalendar().themes) {
         for (final locale in AppStrings.supportedLocales) {
@@ -375,6 +483,33 @@ void main() {
           expect(text, endsWith(line), reason: '${theme.id} $locale');
         }
       }
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the New Year blessing shows the local year', (
+      tester,
+    ) async {
+      final layers = AppearanceLayers(holiday: newyearHolidayTheme);
+      final cases = {
+        // 本地时间 2027-01-01 00:00 起是 2027。
+        DateTime(2027, 1, 1, 0): '2027',
+        DateTime(2027, 1, 2, 12): '2027',
+        // 本地时间 2028-01-01 00:00 起是 2028；前一分钟还是 2027。
+        DateTime(2027, 12, 31, 23, 59): '2027',
+        DateTime(2028, 1, 1, 0): '2028',
+        DateTime(2028, 1, 1, 12): '2028',
+      };
+      for (final entry in cases.entries) {
+        final text = await greeting(tester, layers: layers, now: entry.key);
+        expect(text, endsWith('${entry.value} 新年快乐！'), reason: '${entry.key}');
+      }
+      final en = await greeting(
+        tester,
+        layers: layers,
+        locale: const Locale('en', 'US'),
+        now: DateTime(2028, 1, 1, 0),
+      );
+      expect(en, endsWith('Happy New Year 2028!'));
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -450,20 +585,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      tester.getSize(find.byKey(const Key('home-hero'))).height,
-      closeTo(720 * .62, .1),
-    );
+    expect(tester.getSize(find.byKey(const Key('home-hero'))).height, 720);
     tester.view.physicalSize = const Size(2560, 1392);
     await tester.pumpAndSettle();
-    expect(
-      tester.getSize(find.byKey(const Key('home-hero'))).height,
-      closeTo(1392 * .62, .1),
-    );
+    expect(tester.getSize(find.byKey(const Key('home-hero'))).height, 1392);
     expect(tester.takeException(), isNull);
     tester.view.physicalSize = const Size(1280, 400);
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byKey(const Key('home-hero'))).height, 250);
+    expect(tester.getSize(find.byKey(const Key('home-hero'))).height, 400);
     expect(tester.takeException(), isNull);
   });
   testWidgets('signed out greeting keeps the title without a substitute name', (
@@ -563,7 +692,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Good morning,'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    expect(find.text('More features in development'), findsOneWidget);
+    expect(find.text('More features in development'), findsNothing);
     expect(find.byKey(const Key('home-fortune-observe')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     rooms.dispose();
@@ -594,7 +723,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('晚上好，domino_CN'), findsOneWidget);
-    expect(find.text('更多功能开发中'), findsOneWidget);
+    expect(find.text('更多功能开发中'), findsNothing);
     expect(find.text('当前房间'), findsNothing);
     expect(find.text('今日星海运势'), findsNothing);
     expect(find.byKey(const Key('home-hero-bottom-fade')), findsOneWidget);
@@ -604,7 +733,7 @@ void main() {
     rooms.dispose();
   });
 
-  testWidgets('home shows development message without room actions', (
+  testWidgets('home shows the tools shelf without a development message', (
     tester,
   ) async {
     final rooms = PartyRoomsModule(
@@ -623,7 +752,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('更多功能开发中'), findsOneWidget);
+    expect(find.text('更多功能开发中'), findsNothing);
+    // Preview hint-v2: a bare V, not the theme's bordered icon button.
+    final hintStyle = tester
+        .widget<IconButton>(
+          find.descendant(
+            of: find.byKey(const Key('home-scroll-hint')),
+            matching: find.byType(IconButton),
+          ),
+        )
+        .style;
+    expect(hintStyle?.side?.resolve(const {}), BorderSide.none);
+    expect(hintStyle?.backgroundColor?.resolve(const {}), Colors.transparent);
+    await tester.tap(find.byKey(const Key('home-scroll-hint')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-shelf-tools')), findsOneWidget);
     expect(find.text('浏览房间'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());

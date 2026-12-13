@@ -110,18 +110,7 @@ class _HelpSupportSettingsPageState extends State<HelpSupportSettingsPage> {
                 scmHost: _scmHost,
               ),
               SizedBox(height: tokens.space.lg),
-              if (FirstUseSetupEntry.of(context) case final open?)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: HelpSupportAction(
-                    controlKey: const Key('first-use-setup-entry'),
-                    onActivate: (_) => open(context),
-                    child: Text(
-                      OnboardingCopy(Localizations.localeOf(context))
-                          .text('entry'),
-                    ),
-                  ),
-                ),
+              _firstUseEntry(context, FirstUseSetupEntry.of(context)),
               LayoutBuilder(
                 builder: (context, constraints) {
                   final wide = constraints.maxWidth >= 860;
@@ -180,7 +169,8 @@ class _HelpSupportSettingsPageState extends State<HelpSupportSettingsPage> {
       if (!mounted || port != widget.scmRoute) return;
       setState(() {
         _scmHost = status.active == ScmRouteActive.domestic
-            ? 'flowcld.xyz' : 'scm.flowcld.com';
+            ? 'flowcld.xyz'
+            : 'scm.flowcld.com';
       });
     } catch (_) {
       if (!mounted || port != widget.scmRoute) return;
@@ -200,6 +190,30 @@ class _HelpSupportSettingsPageState extends State<HelpSupportSettingsPage> {
 
   Future<void> _openScm(InteractionSource source) =>
       _openLink('helpSupport.openScm', _scmHost, source);
+
+  Widget _firstUseEntry(
+    BuildContext context,
+    Future<void> Function(BuildContext)? open,
+  ) {
+    final copy = OnboardingCopy(Localizations.localeOf(context));
+    Widget entry(bool available, String reason) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        HelpSupportAction(
+          controlKey: const Key('first-use-setup-entry'),
+          onActivate: available && open != null ? (_) => open(context) : null,
+          child: Text(copy.text('entry')),
+        ),
+        if (!available || open == null) Text(copy.text(reason)),
+      ],
+    );
+    final available = FirstUseSetupEntry.manualAvailabilityOf(context);
+    if (available == null || open == null) return entry(false, 'unavailable');
+    return ValueListenableBuilder<bool>(
+      valueListenable: available,
+      builder: (_, enabled, _) => entry(enabled, 'setupEntryUnavailable'),
+    );
+  }
 
   Future<void> _openLink(
     String command,

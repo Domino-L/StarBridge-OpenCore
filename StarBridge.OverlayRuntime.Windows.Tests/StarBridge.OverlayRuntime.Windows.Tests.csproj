@@ -6,12 +6,15 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <StarBridgeIncludeCommercialAppearances Condition="'$(StarBridgeIncludeCommercialAppearances)' == '' and Exists('../StarBridge.CommercialAppearances/StarBridge.CommercialAppearances.projitems')">true</StarBridgeIncludeCommercialAppearances>
+    <DefineConstants Condition="'$(StarBridgeIncludeCommercialAppearances)' == 'true'">$(DefineConstants);STARBRIDGE_COMMERCIAL_APPEARANCES</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <ProjectReference Include="../StarBridge.OverlayRuntime.Windows/StarBridge.OverlayRuntime.Windows.csproj" />
     <Using Include="StarBridge.Core.Overlay" />
     <Compile Include="../StarBridge.HostRuntime.Tests/LocalOverlaySourceTests.cs" Link="Onboarding/LocalOverlaySourceTests.cs" />
+    <Compile Include="../StarBridge.HostRuntime.Tests/LocalAccountTestHost.cs" Link="Onboarding/LocalAccountTestHost.cs" />
     <Compile Include="../StarBridge.NativeHost/WindowsNotificationActivity.cs" Link="NativeHost/WindowsNotificationActivity.cs" />
     <Compile Include="../StarBridge.NativeHost/WindowsStorageFolderPicker.cs" Link="NativeHost/WindowsStorageFolderPicker.cs" />
     <!-- Only the regression harness links the old pure producer seam. The

@@ -50,6 +50,11 @@ enum SurfaceKind { menu, dialog, toast }
   };
 }
 
+/// Scales a colour's own opacity: a translucent tone stays translucent
+/// (12-03 review: a toast tone of about 25% was drawn fully opaque).
+Color _fade(Color color, double factor) =>
+    color.withValues(alpha: color.a * factor.clamp(0.0, 1.0));
+
 double _iv(double t, double a, double b) => ((t - a) / (b - a)).clamp(0.0, 1.0);
 
 /// Animates a menu, dialog or toast in and out. Drive [animation] forward to
@@ -137,11 +142,8 @@ class _SuiteSurfaceTransitionState extends State<SuiteSurfaceTransition> {
   Color _tone(InteractionPalette p) => tone ?? p.accent;
 
   /// A menu stays as wide as its field while it moves.
-  Matrix4 _glowScale(double scale) => Matrix4.diagonal3Values(
-    kind == SurfaceKind.menu ? 1 : scale,
-    scale,
-    1,
-  );
+  Matrix4 _glowScale(double scale) =>
+      Matrix4.diagonal3Values(kind == SurfaceKind.menu ? 1 : scale, scale, 1);
 
   /// Final static form: plain child plus the suite's resting marks.
   Widget _settled(InteractionData data, Widget child) =>
@@ -201,8 +203,10 @@ class _SuiteSurfaceTransitionState extends State<SuiteSurfaceTransition> {
             paintBrackets(
               canvas,
               kind == SurfaceKind.dialog ? rect.inflate(4) : rect.deflate(2),
-              color: (kind == SurfaceKind.toast ? _tone(p) : p.edge())
-                  .withValues(alpha: brackets),
+              color: _fade(
+                kind == SurfaceKind.toast ? _tone(p) : p.edge(),
+                brackets,
+              ),
               length: kind == SurfaceKind.dialog ? 10 : 7,
             );
           }),
@@ -283,11 +287,14 @@ class _SuiteSurfaceTransitionState extends State<SuiteSurfaceTransition> {
                 child: IgnorePointer(
                   child: CustomPaint(
                     painter: _MarkPainter((canvas, size) {
-                      if (t >= 1) return;
+                      // 12-03 feedback 7 sweep: the reveal line fades as it
+                      // reaches the bottom instead of vanishing on the last frame.
+                      final alpha = 1 - _iv(c, 0.8, 1);
+                      if (t >= 1 || alpha <= 0) return;
                       final y = size.height * c;
                       canvas.drawRect(
                         Rect.fromLTWH(0, y - 1, size.width, 2),
-                        Paint()..color = data.palette.edge(),
+                        Paint()..color = _fade(data.palette.edge(), alpha),
                       );
                     }),
                   ),
@@ -321,10 +328,20 @@ class _SuiteSurfaceTransitionState extends State<SuiteSurfaceTransition> {
                     final rect = _surface(size);
                     final w = rect.width * lineT;
                     final h = math.max(2.0, rect.height * openT);
-                    canvas.drawRect(
-                      Rect.fromCenter(center: rect.center, width: w, height: 2),
-                      Paint()..color = color,
-                    );
+                    // 12-03 feedback 7: the centre line splits into the two band
+                    // edges, so it fades out early in the opening instead of
+                    // staying fully lit over the content until the last frame.
+                    final lineAlpha = 1 - _iv(openT, 0, 0.35);
+                    if (lineAlpha > 0) {
+                      canvas.drawRect(
+                        Rect.fromCenter(
+                          center: rect.center,
+                          width: w,
+                          height: 2,
+                        ),
+                        Paint()..color = _fade(color, lineAlpha),
+                      );
+                    }
                     if (openT > 0) {
                       final band = Rect.fromCenter(
                         center: rect.center,
@@ -332,7 +349,7 @@ class _SuiteSurfaceTransitionState extends State<SuiteSurfaceTransition> {
                         height: h,
                       );
                       final edge = Paint()
-                        ..color = color.withValues(alpha: 0.9 * (1 - openT));
+                        ..color = _fade(color, 0.9 * (1 - openT));
                       canvas.drawRect(
                         Rect.fromLTWH(band.left, band.top, band.width, 1.5),
                         edge,

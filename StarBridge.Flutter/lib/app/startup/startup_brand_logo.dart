@@ -55,8 +55,11 @@ class FivePartBrandLogo extends StatelessWidget {
     required this.direction,
     required this.reduceMotion,
     required this.lowPerformance,
+    this.markAsset = startupLogoAsset,
   });
 
+  /// 四条轨迹和落定后的整张星标；节日期间换成节日版（中心星芒共用）。
+  final String markAsset;
   final double size;
   final double revealProgress;
   final Animation<double> spin;
@@ -81,7 +84,7 @@ class FivePartBrandLogo extends StatelessWidget {
           dimension: size,
           child: assembled
               ? Image.asset(
-                  startupLogoAsset,
+                  markAsset,
                   key: const ValueKey('startup-brand-settled-image'),
                   fit: BoxFit.contain,
                   filterQuality: FilterQuality.high,
@@ -112,6 +115,7 @@ class FivePartBrandLogo extends StatelessWidget {
                               spinProgress: spin.value,
                               spinTurns: spinTurns,
                               assemblyProgress: assemblyProgress,
+                              markAsset: markAsset,
                             ),
                           AnimatedBuilder(
                             animation: spin,
@@ -123,6 +127,7 @@ class FivePartBrandLogo extends StatelessWidget {
                               spinProgress: spin.value,
                               spinTurns: spinTurns,
                               assemblyProgress: assemblyProgress,
+                              markAsset: markAsset,
                             ),
                           ),
                         ],
@@ -132,7 +137,7 @@ class FivePartBrandLogo extends StatelessWidget {
                       Opacity(
                         opacity: finalBlend,
                         child: Image.asset(
-                          startupLogoAsset,
+                          markAsset,
                           key: const ValueKey('startup-brand-settled-image'),
                           fit: BoxFit.contain,
                           filterQuality: FilterQuality.high,
@@ -164,8 +169,10 @@ class _LogoModuleLayer extends StatelessWidget {
     required this.spinProgress,
     required this.spinTurns,
     required this.assemblyProgress,
+    required this.markAsset,
   });
 
+  final String markAsset;
   final _LogoModule module;
   final double size;
   final StartupMotionDirection direction;
@@ -255,7 +262,7 @@ class _LogoModuleLayer extends StatelessWidget {
   }
 
   Widget _sourceImage() => Image.asset(
-    startupLogoAsset,
+    markAsset,
     fit: BoxFit.contain,
     filterQuality: FilterQuality.high,
     excludeFromSemantics: true,

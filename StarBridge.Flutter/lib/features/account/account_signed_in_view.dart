@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../common/user_avatar_menu.dart';
 
@@ -14,6 +13,8 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/embedded_avatar.dart';
+import 'account_balanced_columns.dart';
+import 'account_header_strip.dart';
 import 'account_models.dart';
 import 'account_compatibility_card.dart';
 import 'account_module.dart';
@@ -22,6 +23,7 @@ import 'account_view_components.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import 'account_operation_motion.dart';
+import 'account_profile_preferences_card.dart';
 import 'account_migration_controller.dart';
 import 'account_migration_entry.dart';
 import 'game_identity_verification.dart';
@@ -34,6 +36,7 @@ class AccountSignedInView extends StatelessWidget {
     this.localStatus,
     this.localRecognition,
     this.gameIdentity,
+    this.headerCells = const [],
     this.migration,
     super.key,
   });
@@ -44,6 +47,9 @@ class AccountSignedInView extends StatelessWidget {
   final Widget? localRecognition;
   final GameIdentityVerificationPort? gameIdentity;
 
+  /// Extra cells for the header strip (game log, current game).
+  final List<Widget> headerCells;
+
   /// Old-account migration (plan item 9); null keeps the existing card.
   final AccountMigrationController? migration;
 
@@ -53,66 +59,74 @@ class AccountSignedInView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _AccountHeader(projection: projection, module: module),
+        _AccountHeader(
+          projection: projection,
+          module: module,
+          cells: headerCells,
+        ),
         SizedBox(height: tokens.space.md),
         LayoutBuilder(
           builder: (context, constraints) {
             final wide =
                 constraints.maxWidth >=
                 820 * MediaQuery.textScalerOf(context).scale(1);
-            final preferences = _ProfilePreferencesCard(
+            final preferences = AccountProfilePreferencesCard(
               key: ValueKey((module, projection.generation)),
               projection: projection,
               module: module,
             );
-            Widget pair(Widget left, Widget right) => wide
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: left),
-                      SizedBox(width: tokens.space.md),
-                      Expanded(child: right),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      left,
-                      SizedBox(height: tokens.space.md),
-                      right,
-                    ],
-                  );
+            final identityCard = _IdentityCard(
+              identity: projection.identity,
+              module: module,
+              generation: projection.generation,
+              verification: gameIdentity,
+            );
+            final gap = SizedBox(height: tokens.space.md);
+            final compatibility = _compatibility(
+              AccountCompatibilityCard(
+                projection: projection,
+                module: module,
+                existingAccountOnly: true,
+                compact: true,
+              ),
+            );
+            final session = _SessionCard(
+              projection: projection,
+              module: module,
+            );
+            // Account cards on the left, game cards on the right; the card
+            // order keeps both columns close in height, and only the last
+            // card of the shorter one grows to end on one line (D523).
+            if (!wide) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  identityCard,
+                  if (localStatus case final status?) ...[gap, status],
+                  if (localRecognition case final log?) ...[gap, log],
+                  gap,
+                  preferences,
+                  gap,
+                  session,
+                  gap,
+                  compatibility,
+                ],
+              );
+            }
+            // The old-account row, rarely needed, runs full width under
+            // both columns as one slim line (D524).
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                pair(
-                  _compatibility(
-                    AccountCompatibilityCard(
-                      projection: projection,
-                      module: module,
-                      existingAccountOnly: true,
-                    ),
-                  ),
-                  _IdentityCard(
-                    identity: projection.identity,
-                    module: module,
-                    generation: projection.generation,
-                    verification: gameIdentity,
-                  ),
+                AccountBalancedColumns(
+                  gap: tokens.space.md,
+                  startFlex: 5,
+                  endFlex: 7,
+                  start: [identityCard, preferences, session],
+                  end: [?localStatus, ?localRecognition],
                 ),
-                SizedBox(height: tokens.space.md),
-                preferences,
-                if (localStatus != null || localRecognition != null) ...[
-                  SizedBox(height: tokens.space.md),
-                  if (localStatus != null && localRecognition != null)
-                    pair(localStatus!, localRecognition!)
-                  else
-                    (localStatus ?? localRecognition)!,
-                ],
-                // Compatibility binding is available; profile import is not
-                // exposed in this release, even when a backend port exists.
-                SizedBox(height: tokens.space.md),
-                _SessionCard(projection: projection, module: module),
+                gap,
+                compatibility,
               ],
             );
           },
@@ -133,115 +147,183 @@ extension on AccountSignedInView {
 }
 
 class _AccountHeader extends StatelessWidget {
-  const _AccountHeader({required this.projection, required this.module});
+  const _AccountHeader({
+    required this.projection,
+    required this.module,
+    this.cells = const [],
+  });
 
   final AccountProjection projection;
   final AccountModule module;
+  final List<Widget> cells;
 
   @override
   Widget build(BuildContext context) {
     final profile = projection.profile;
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
+    final theme = Theme.of(context).textTheme;
     final displayName = profile?.displayName?.trim().isNotEmpty == true
         ? profile!.displayName!.trim()
         : strings.text('account.value.notSet');
-    return StarBridgeSurface(
-      role: SurfaceRole.raised,
+    final live = projection.profileFreshness == AccountProfileFreshness.live;
+    final avatarSize = tokens.density.controlHeight * 1.6;
+    final avatar = SizedBox.square(
+      dimension: avatarSize + 6,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: Container(
+              alignment: Alignment.center,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: tokens.colors.accentSoft,
+                borderRadius: tokens.shape.medium,
+                border: Border.all(
+                  color: tokens.colors.accent,
+                  width: tokens.stroke.hairline,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: tokens.colors.accent.withValues(alpha: 0.18),
+                    spreadRadius: 3,
+                  ),
+                ],
+              ),
+              child: UserAvatarMenu(
+                name: displayName,
+                isSelf: true,
+                child: EmbeddedAvatar(
+                  source: profile?.avatarImageData,
+                  fallback: Text(
+                    displayName.characters.first.toUpperCase(),
+                    style: theme.headlineSmall?.copyWith(
+                      color: tokens.colors.accent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (live)
+            PositionedDirectional(
+              end: -3,
+              bottom: -3,
+              child: Container(
+                key: const Key('account-header-presence'),
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: tokens.colors.success,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: tokens.surfaces.raised.fill,
+                    width: 3,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    final handle = projection.identity.authoritativeHandle;
+    final identity = Row(
+      children: [
+        avatar,
+        SizedBox(width: tokens.space.md + tokens.space.xxs),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                displayName,
+                maxLines: 1,
+                overflow: TextOverflow.fade,
+                softWrap: false,
+                style: theme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              SizedBox(height: tokens.space.xxs),
+              Text(
+                profile?.email ?? strings.text('account.email.notShared'),
+                maxLines: 1,
+                overflow: TextOverflow.fade,
+                softWrap: false,
+                style: theme.bodySmall?.copyWith(
+                  color: tokens.colors.textSecondary,
+                ),
+              ),
+              if (handle != null) ...[
+                SizedBox(height: tokens.space.xs),
+                _HandleChip(
+                  label: strings.text('account.identity.handle'),
+                  handle: handle,
+                  confirmed:
+                      projection.identity.state == AccountIdentityState.match,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+    final refresh = StarBridgeIconAction(
+      controlKey: const Key('account-refresh'),
+      onActivate: projection.isBusy
+          ? null
+          : (source) {
+              if (module.projection.value.isBusy) return;
+              unawaited(
+                runAccountMotionCommand(
+                  module,
+                  AccountOperation.refreshing,
+                  source,
+                  module.refresh,
+                ),
+              );
+            },
+      label: strings.text('account.action.refresh'),
+      icon: StarBridgeIcon(StarBridgeIconSemantic.refresh),
+    );
+    return AccountHeroFrame(
+      strip: AccountHeaderStrip(
+        cells: [
+          AccountIdentityHeaderCell(identity: projection.identity),
+          ...cells,
+        ],
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final identity = Row(
-            children: [
-              Container(
-                width: tokens.density.controlHeight * 1.35,
-                height: tokens.density.controlHeight * 1.35,
-                alignment: Alignment.center,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: tokens.colors.accentSoft,
-                  borderRadius: tokens.shape.medium,
-                  border: Border.all(
-                    color: tokens.colors.accent,
-                    width: tokens.stroke.hairline,
-                  ),
-                ),
-                child: UserAvatarMenu(
-                  name: displayName,
-                  isSelf: true,
-                  child: EmbeddedAvatar(
-                    source: profile?.avatarImageData,
-                    fallback: Text(
-                      displayName.characters.first.toUpperCase(),
-                      style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(color: tokens.colors.accent),
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(width: tokens.space.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.fade,
-                      softWrap: false,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    SizedBox(height: tokens.space.xxs),
-                    Text(
-                      profile?.email ?? strings.text('account.email.notShared'),
-                      maxLines: 1,
-                      overflow: TextOverflow.fade,
-                      softWrap: false,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: tokens.colors.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-          final refresh = StarBridgeIconAction(
-            controlKey: const Key('account-refresh'),
-            onActivate: projection.isBusy
-                ? null
-                : (source) {
-                    if (module.projection.value.isBusy) return;
-                    unawaited(
-                      runAccountMotionCommand(
-                        module,
-                        AccountOperation.refreshing,
-                        source,
-                        module.refresh,
-                      ),
-                    );
-                  },
-            label: strings.text('account.action.refresh'),
-            icon: StarBridgeIcon(StarBridgeIconSemantic.refresh),
-          );
           if (constraints.maxWidth <
               640 * MediaQuery.textScalerOf(context).scale(1)) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 identity,
-                _ScmLoginBrand(
-                  module: module,
-                  key: const ValueKey('account-page-brand'),
-                ),
                 SizedBox(height: tokens.space.sm),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: tokens.space.sm,
+                  runSpacing: tokens.space.xs,
                   children: [
-                    Expanded(
-                      child: AccountFreshnessBadge(
-                        freshness: projection.profileFreshness,
-                      ),
+                    _ScmLoginBrand(
+                      module: module,
+                      key: const ValueKey('account-page-brand'),
                     ),
-                    SizedBox(width: tokens.space.sm),
-                    refresh,
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: tokens.space.sm,
+                      runSpacing: tokens.space.xs,
+                      children: [
+                        AccountFreshnessBadge(
+                          freshness: projection.profileFreshness,
+                        ),
+                        refresh,
+                      ],
+                    ),
                   ],
                 ),
               ],
@@ -254,13 +336,80 @@ class _AccountHeader extends StatelessWidget {
                 module: module,
                 key: const ValueKey('account-page-brand'),
               ),
-              SizedBox(width: tokens.space.sm),
+              SizedBox(width: tokens.space.md),
               AccountFreshnessBadge(freshness: projection.profileFreshness),
               SizedBox(width: tokens.space.sm),
               refresh,
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _HandleChip extends StatelessWidget {
+  const _HandleChip({
+    required this.label,
+    required this.handle,
+    required this.confirmed,
+  });
+
+  final String label;
+  final String handle;
+  final bool confirmed;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final theme = Theme.of(context).textTheme;
+    final color = confirmed ? tokens.colors.success : tokens.colors.warning;
+    return Container(
+      key: const Key('account-header-handle'),
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space.sm,
+        vertical: tokens.space.xxs,
+      ),
+      decoration: BoxDecoration(
+        color: tokens.surfaces.ground.fill.withValues(alpha: 0.5),
+        border: Border.all(
+          color: tokens.surfaces.raised.border,
+          width: tokens.stroke.hairline,
+        ),
+        borderRadius: BorderRadius.circular(tokens.shape.radiusPill),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          SizedBox(width: tokens.space.xs),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.labelSmall?.copyWith(
+                color: tokens.colors.textSecondary,
+              ),
+            ),
+          ),
+          SizedBox(width: tokens.space.xs),
+          Flexible(
+            child: Text(
+              handle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.labelSmall?.copyWith(
+                color: tokens.colors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -281,241 +430,6 @@ class _ScmLoginBrandState extends State<_ScmLoginBrand> {
     play: _play,
     brief: true,
   );
-}
-
-class _ProfilePreferencesCard extends StatefulWidget {
-  const _ProfilePreferencesCard({
-    required this.projection,
-    required this.module,
-    super.key,
-  });
-
-  final AccountProjection projection;
-  final AccountModule module;
-
-  @override
-  State<_ProfilePreferencesCard> createState() =>
-      _ProfilePreferencesCardState();
-}
-
-class _ProfilePreferencesCardState extends State<_ProfilePreferencesCard> {
-  String get _locale => widget.module.preferencesDraft.locale;
-  String get _timeZone => widget.module.preferencesDraft.timeZone;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.module.preferencesDraft.addListener(_draftChanged);
-  }
-
-  void _draftChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    widget.module.preferencesDraft.removeListener(_draftChanged);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    final owner = widget.module;
-    final editable = widget.projection.canEditPreferences;
-    final localeValues = <String>{
-      '',
-      ...widget.projection.localeOptions,
-      if (_locale.isNotEmpty) _locale,
-    };
-    final zones = <String, AccountTimeZoneOption>{
-      for (final zone in widget.projection.timeZoneOptions) zone.value: zone,
-    };
-    if (_timeZone.isNotEmpty && !zones.containsKey(_timeZone)) {
-      zones[_timeZone] = AccountTimeZoneOption(
-        value: _timeZone,
-        label: _timeZone,
-        offset: '',
-      );
-    }
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const AccountCardHeading(
-            semantic: StarBridgeIconSemantic.profile,
-            titleKey: 'account.preferences.title',
-            bodyKey: 'account.preferences.body',
-          ),
-          SizedBox(height: tokens.space.lg),
-          if (!widget.projection.supportsPreferenceWrite) ...[
-            Text(strings.text('account.preferences.readOnly')),
-            SizedBox(height: tokens.space.md),
-          ],
-          if (widget.projection.operation ==
-              AccountOperation.savingPreferences) ...[
-            Text(strings.text('account.preferences.authorizing')),
-            SizedBox(height: tokens.space.md),
-          ],
-          if (widget.projection.profileFreshness ==
-              AccountProfileFreshness.cached) ...[
-            AccountInlineNotice(
-              icon: StarBridgeIconSemantic.cache,
-              textKey: 'account.preferences.cachedReadOnly',
-              color: tokens.colors.warning,
-              background: tokens.colors.warningSoft,
-            ),
-            SizedBox(height: tokens.space.md),
-          ],
-          StarBridgeSelectFormField<String>(
-            identity: 'account-locale',
-            controlKey: const Key('account-locale-control'),
-            key: const Key('account-locale-field'),
-            initialValue: _locale,
-            isExpanded: true,
-            decoration: InputDecoration(
-              labelText: strings.text('account.preferences.locale'),
-            ),
-            items: localeValues
-                .map(
-                  (value) => DropdownMenuItem(
-                    value: value,
-                    child: Text(
-                      _localeLabel(strings, value),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                )
-                .toList(growable: false),
-            onChanged: editable
-                ? (value) =>
-                      widget.module.preferencesDraft.setLocale(value ?? '')
-                : null,
-          ),
-          SizedBox(height: tokens.space.md),
-          StarBridgeSelectFormField<String>(
-            identity: 'account-time-zone',
-            controlKey: const Key('account-time-zone-control'),
-            key: const Key('account-time-zone-field'),
-            initialValue: _timeZone,
-            isExpanded: true,
-            decoration: InputDecoration(
-              labelText: strings.text('account.preferences.timeZone'),
-            ),
-            items: [
-              DropdownMenuItem(
-                value: '',
-                child: Text(strings.text('account.value.notSet')),
-              ),
-              ...zones.values.map(
-                (zone) => DropdownMenuItem(
-                  value: zone.value,
-                  child: Text(
-                    zone.offset.isEmpty
-                        ? zone.label
-                        : '(${zone.offset}) ${zone.label}',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ],
-            onChanged: editable
-                ? (value) =>
-                      widget.module.preferencesDraft.setTimeZone(value ?? '')
-                : null,
-          ),
-          SizedBox(height: tokens.space.lg),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: StarBridgeActionButton(
-              kind: StarBridgeActionKind.primary,
-              controlKey: const Key('account-save-preferences'),
-              onActivate: editable
-                  ? (source) {
-                      if (!mounted ||
-                          !identical(owner, widget.module) ||
-                          !owner.projection.value.canEditPreferences) {
-                        return;
-                      }
-                      unawaited(
-                        runAccountMotionCommand(
-                          owner,
-                          AccountOperation.savingPreferences,
-                          source,
-                          () => owner.savePreferences(
-                            locale: _locale.isEmpty ? null : _locale,
-                            timeZone: _timeZone.isEmpty ? null : _timeZone,
-                          ),
-                        ),
-                      );
-                    }
-                  : null,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  widget.projection.operation ==
-                          AccountOperation.savingPreferences
-                      ? SizedBox.square(
-                          dimension: 16,
-                          child: AccountOperationWaiting(module: owner),
-                        )
-                      : StarBridgeIcon(StarBridgeIconSemantic.save),
-                  SizedBox(width: tokens.space.xs),
-                  Flexible(
-                    child: Text(
-                      strings.text(
-                        widget.projection.operation ==
-                                AccountOperation.savingPreferences
-                            ? 'account.preferences.saving'
-                            : 'account.preferences.save',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (widget.module.preferencesDraft.hasChanges) ...[
-            SizedBox(height: tokens.space.sm),
-            Text(
-              strings.text('account.preferences.draft'),
-              key: const Key('account-preferences-unsaved'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
-                controlKey: const Key('account-preferences-discard'),
-                onActivate: widget.projection.isBusy
-                    ? null
-                    : (_) {
-                        if (!mounted ||
-                            !identical(owner, widget.module) ||
-                            owner.projection.value.isBusy) {
-                          return;
-                        }
-                        owner.preferencesDraft.discard();
-                      },
-                child: Text(strings.text('account.preferences.discard')),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  static String _localeLabel(AppStrings strings, String value) {
-    return switch (value) {
-      '' => strings.text('account.value.notSet'),
-      'zh-CN' => strings.text('account.locale.zhCN'),
-      'en-US' => strings.text('account.locale.enUS'),
-      _ => value,
-    };
-  }
 }
 
 class _IdentityCard extends StatelessWidget {
@@ -638,76 +552,82 @@ class _SessionCard extends StatelessWidget {
             bodyKey: 'account.session.body',
           ),
           SizedBox(height: tokens.space.md),
-          StarBridgeActionButton(
-            controlKey: const Key('account-clear-cache'),
-            onActivate: projection.canClearProfileCache
-                ? (source) => unawaited(
-                    runAccountMotionCommand(
-                      module,
-                      AccountOperation.clearingCache,
-                      source,
-                      module.clearLocalCache,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: tokens.space.sm,
+            runSpacing: tokens.space.sm,
+            children: [
+              StarBridgeActionButton(
+                controlKey: const Key('account-clear-cache'),
+                onActivate: projection.canClearProfileCache
+                    ? (source) => unawaited(
+                        runAccountMotionCommand(
+                          module,
+                          AccountOperation.clearingCache,
+                          source,
+                          module.clearLocalCache,
+                        ),
+                      )
+                    : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (clearing)
+                      SizedBox(
+                        width: 40,
+                        child: AccountOperationWaiting(module: module),
+                      )
+                    else
+                      StarBridgeIcon(StarBridgeIconSemantic.cache),
+                    SizedBox(width: tokens.space.xs),
+                    Flexible(
+                      child: Text(
+                        strings.text(
+                          clearing
+                              ? 'account.cache.clearing'
+                              : 'account.cache.clear',
+                        ),
+                      ),
                     ),
-                  )
-                : null,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (clearing)
-                  SizedBox(
-                    width: 40,
-                    child: AccountOperationWaiting(module: module),
-                  )
-                else
-                  StarBridgeIcon(StarBridgeIconSemantic.cache),
-                SizedBox(width: tokens.space.xs),
-                Flexible(
-                  child: Text(
-                    strings.text(
-                      clearing
-                          ? 'account.cache.clearing'
-                          : 'account.cache.clear',
-                    ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              StarBridgeActionButton(
+                controlKey: const Key('account-logout'),
+                tone: ActionTone.danger,
+                onActivate: projection.canLogout
+                    ? (source) => unawaited(
+                        runAccountMotionCommand(
+                          module,
+                          AccountOperation.signingOut,
+                          source,
+                          module.logout,
+                        ),
+                      )
+                    : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StarBridgeIcon(StarBridgeIconSemantic.logout),
+                    SizedBox(width: tokens.space.xs),
+                    Flexible(
+                      child: Text(
+                        strings.text(
+                          signingOut
+                              ? 'account.logout.signingOut'
+                              : 'account.logout.action',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           if (!projection.supportsCacheClear) ...[
             SizedBox(height: tokens.space.sm),
             Text(strings.text('account.action.unavailable')),
           ],
-          SizedBox(height: tokens.space.sm),
-          StarBridgeActionButton(
-            controlKey: const Key('account-logout'),
-            tone: ActionTone.danger,
-            onActivate: projection.canLogout
-                ? (source) => unawaited(
-                    runAccountMotionCommand(
-                      module,
-                      AccountOperation.signingOut,
-                      source,
-                      module.logout,
-                    ),
-                  )
-                : null,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                StarBridgeIcon(StarBridgeIconSemantic.logout),
-                SizedBox(width: tokens.space.xs),
-                Flexible(
-                  child: Text(
-                    strings.text(
-                      signingOut
-                          ? 'account.logout.signingOut'
-                          : 'account.logout.action',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );

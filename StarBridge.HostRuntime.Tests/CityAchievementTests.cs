@@ -178,7 +178,9 @@ internal static partial class CityAchievementTests
         h.Select(); h.Game.Sample();
         Require(h.Game.DetectedHandle == "Pilot_A", "initial identity read reaches EOF");
         h.Append(Inventory("Stanton1_Lorville") + new string('x', 16 * 1024 * 1024) + "\n" + tail);
-        Require(h.Game.DetectedHandle is null && h.Evidence.Count == 0 && h.Read().Pending.Length == 0,
+        // 0.7.4 #67: the confirmed identity is held while the same file is still being read (bounded, 30 s);
+        // what must not happen is early city evidence or a pending delivery.
+        Require(h.Game.DetectedHandle is null or "Pilot_A" && h.Evidence.Count == 0 && h.Read().Pending.Length == 0,
             "live candidate awaits complete identity verification across chunks");
     }
     private static void FinishLiveChunk(Harness h)
@@ -349,8 +351,15 @@ internal static partial class CityAchievementTests
                 [JourneyAchievementPolicy.PyroAllId] = Now }, [marker, JourneyAchievementPolicy.PyroMajorsId, JourneyAchievementPolicy.PyroAllId]).Validate();
             Require(!new AchievementCelebration(marker, Now, 1, () => true).CanPresent, "hidden marker cannot present");
         }
+        var root = Path.Combine(Path.GetTempPath(), "sb-city-celebration-" + Guid.NewGuid().ToString("N"));
+        try { VerifyJourneyDelivery(root); }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        return Task.CompletedTask;
+    }
+    private static void VerifyJourneyDelivery(string root)
+    {
         var notices = new Sink();
-        using var delivery = new AchievementCelebrationDelivery(() => (Owner, 1));
+        using var delivery = new AchievementCelebrationDelivery(() => (Owner, 1), ownStore: new(root));
         foreach (var token in JourneyAchievementPolicy.Tokens)
             if (JourneyAchievementPolicy.IsStationMarker(JourneyAchievementPolicy.Id(token)))
                 delivery.SeriesEarned(1, JourneyAchievementPolicy.Id(token), 0, Now);
@@ -364,8 +373,8 @@ internal static partial class CityAchievementTests
             delivery.SeriesEarned(1, id, 0, Now);
         }
         Require(notices.Items.Select(n => n.AchievementId).SequenceEqual(JourneyAchievementPolicy.AwardIds) &&
-            notices.Items.All(n => n.CanPresent && n.Rank == 0), "all journey ids reach existing delivery once");
-        return Task.CompletedTask;
+            notices.Items.All(n => n.CanPresent && n.Rank == 0 && n.Receipt == "own:" + n.AchievementId && !n.Backlog),
+            "all journey awards reach live delivery once with their own receipt");
     }
     internal static async Task IndependentHangarReceipts()
     {
@@ -678,6 +687,7 @@ internal static partial class CityAchievementTests
             ("new destination evidence and guards", NewDestinationsAndGuards), ("all tokens bounded and persisted", AllTokensAreBounded),
             ("catalog hierarchy and aliases", Catalog), ("live identity/evidence", EvidenceGuards),
             ("catch-up and partial tail", CatchupAndPartialLines), ("durable multi-city and accounts", DurableQueueAndCelebration),
+            ("journey progress steps", JourneyProgressSteps),
             ("lost receipt and owner race", LostReceiptAndOwnerRace), ("receipt and delivery", ReceiptValidationAndDelivery),
             ("independent hangar receipts", IndependentHangarReceipts),
             ("city failure isolation and backoff", CityFailureIsolationAndBackoff),

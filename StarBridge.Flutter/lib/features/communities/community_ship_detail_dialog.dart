@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../common/organization_ship_owner.dart';
+import '../ships/ship_info_card.dart';
 import 'community_image_decoder.dart';
 import 'community_ship_detail_pane.dart';
 import 'community_ships_port.dart';
@@ -32,31 +33,20 @@ class CommunityShipDetailDialog extends StatelessWidget {
   final VoidCallback? onLibraryStale;
 
   @override
-  Widget build(BuildContext context) {
-    final screen = MediaQuery.sizeOf(context);
-    return Dialog(
-      insetPadding: const EdgeInsets.all(16),
-      child: SizedBox(
-        width: 960,
-        height: (screen.height - 48).clamp(0, 760),
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: CommunityShipDetailPane(
-            port: port,
-            page: page,
-            shipRef: shipRef,
-            avatar: avatar,
-            ownerTargetFactory: ownerTargetFactory,
-            includeSocialActions: includeSocialActions,
-            imageDecoder: imageDecoder,
-            onLibraryStale: onLibraryStale,
-            onClose: (source) =>
-                dismissStarBridgeDialog(context, source: source, result: false),
-            onRefreshLibrary: (source) =>
-                dismissStarBridgeDialog(context, source: source, result: true),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ShipInfoDialog(
+    child: CommunityShipDetailPane(
+      port: port,
+      page: page,
+      shipRef: shipRef,
+      avatar: avatar,
+      ownerTargetFactory: ownerTargetFactory,
+      includeSocialActions: includeSocialActions,
+      imageDecoder: imageDecoder,
+      onLibraryStale: onLibraryStale,
+      onClose: (source) =>
+          dismissStarBridgeDialog(context, source: source, result: false),
+      onRefreshLibrary: (source) =>
+          dismissStarBridgeDialog(context, source: source, result: true),
+    ),
+  );
 }

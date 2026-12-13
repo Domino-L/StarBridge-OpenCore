@@ -113,7 +113,11 @@ class GatedEvents {
                     },
                 ],
               }
-            : {'snapshot': snapshot, 'state': 'inactive'},
+            : {
+                'snapshot': snapshot,
+                'state': 'inactive',
+                'widening': 'available',
+              },
       ),
     );
   }
@@ -134,8 +138,10 @@ void main() {
         (t) async {
           fixture.size(t, const Size(960, 900));
           final gate = Completer<bool>();
+          // JOIN-SHARING FIX3: 在共享范围、协作活动、机库的新顺序中逐阶段验证失效。
+          final started = [1, stage > 0 ? 1 : 0, stage > 1 ? 1 : 0];
           final port = GatedPrivacy()
-            ..gate = stage == 2 ? gate : null
+            ..gate = stage == 0 ? gate : null
             ..settings = LocalPrivacySettings.editorDefaults.copyWith(
               publicationEnabled: true,
               communities: [privacy.target('A').choice(fields: 1)],
@@ -144,7 +150,7 @@ void main() {
               primaryFleetCode: 'A',
               communities: [privacy.target('A'), privacy.target('B')],
             );
-          final p = GatedHangar()..gate = stage == 0 ? gate : null;
+          final p = GatedHangar()..gate = stage == 2 ? gate : null;
           final events = GatedEvents(stage == 1 ? gate : null);
           final controller = LocalPrivacyController(port);
           final queue = StartupPromptQueue();
@@ -182,16 +188,13 @@ void main() {
             // The in-memory bridge completes via microtasks, not real network I/O.
             for (var i = 0; i < 20; i++) {
               await t.pump(const Duration(milliseconds: 20));
-              if ((stage == 0 && p.started == 1) ||
+              if ((stage == 0 && port.started == 1) ||
                   (stage == 1 && events.started == 1) ||
-                  (stage == 2 && port.started == 1)) {
+                  (stage == 2 && p.started == 1)) {
                 break;
               }
             }
-            expect(
-              [p.started, events.started, port.started],
-              [1, stage > 0 ? 1 : 0, stage > 1 ? 1 : 0],
-            );
+            expect([port.started, events.started, p.started], started);
             key.currentState!.push(
               MaterialPageRoute<void>(
                 builder: (_) =>
@@ -207,10 +210,7 @@ void main() {
             gate.complete(true);
             await h.settle(t);
             expect(find.text('Unrelated manual route'), findsOneWidget);
-            expect(
-              [p.started, events.started, port.started],
-              [1, stage > 0 ? 1 : 0, stage > 1 ? 1 : 0],
-            );
+            expect([port.started, events.started, p.started], started);
             expect(port.applies, 0);
             expect(t.takeException(), isNull);
           } finally {

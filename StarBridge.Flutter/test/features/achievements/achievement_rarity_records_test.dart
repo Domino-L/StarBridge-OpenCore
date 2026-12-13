@@ -89,28 +89,24 @@ void main() {
   const fixtureTest =
       'shared rarity fixtures carry both server tiers and empty population';
   final raritySample = restrictedAchievementSample('rarity-response.json');
-  test(
-    fixtureTest,
-    () {
-      final samples = jsonDecode(raritySample.readAsStringSync()) as Map;
-      final available = samples['available'];
-      expect(
-        parseAchievementTiers(available).values,
-        containsAll(['rare', 'veryRare']),
-      );
-      expect(parseAchievementRarity(available), isNotEmpty);
-      expect(
-        parseAchievementTiers(samples['insufficientActiveAccounts']),
-        isEmpty,
-      );
-      final data = BridgeAchievementCollection.parseCollection({
-        'earnedAt': <String, Object?>{},
-        'rarity': available,
-      }, 1);
-      expect(data.tiers, parseAchievementTiers(available));
-    },
-    skip: restrictedSampleSkipReason(fixtureTest, raritySample),
-  );
+  test(fixtureTest, () {
+    final samples = jsonDecode(raritySample.readAsStringSync()) as Map;
+    final available = samples['available'];
+    expect(
+      parseAchievementTiers(available).values,
+      containsAll(['rare', 'veryRare']),
+    );
+    expect(parseAchievementRarity(available), isNotEmpty);
+    expect(
+      parseAchievementTiers(samples['insufficientActiveAccounts']),
+      isEmpty,
+    );
+    final data = BridgeAchievementCollection.parseCollection({
+      'earnedAt': <String, Object?>{},
+      'rarity': available,
+    }, 1);
+    expect(data.tiers, parseAchievementTiers(available));
+  }, skip: restrictedSampleSkipReason(fixtureTest, raritySample));
   test('rarity parser accepts bounded basis points and hides insufficient population', () {
     expect(parseAchievementRarity(_rarity({'contract-first': 320})), {
       'contract-first': 320,
@@ -357,40 +353,40 @@ void main() {
         },
       );
     }
-    testWidgets('$locale tier ratios fit 320px at double text size', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(320, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final definition = achievementCatalog.firstWhere(
-        (d) => d.id == 'hangar-home',
-      );
-      final data = AchievementCollection(
-        generation: 1,
-        status: AchievementCollectionStatus.ready,
-        earnedAt: {'hangar-home-1': _at},
-        percentages: {
-          'hangar-home-1': 1000,
-          'hangar-home-2': 100,
-          'hangar-home-3': 5,
-        },
-      );
-      await tester.pumpWidget(
-        _app(
-          locale,
-          AchievementDetail(definition: definition, collection: data),
-          scale: 2,
-        ),
-      );
-      await tester.pumpAndSettle();
-      final p = AchievementPresentation(definition, data, strings);
-      expect(find.textContaining(p.rarityTextFor(1)!), findsNWidgets(2));
-      expect(find.textContaining(p.rarityTextFor(2)!), findsOneWidget);
-      expect(find.textContaining(p.rarityTextFor(3)!), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+    testWidgets(
+      '$locale individual hangar rarity fits 320px at double text size',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final definition = achievementCatalog.firstWhere(
+          (d) => d.id == 'hangar-home-1',
+        );
+        final data = AchievementCollection(
+          generation: 1,
+          status: AchievementCollectionStatus.ready,
+          earnedAt: {'hangar-home-1': _at},
+          percentages: {
+            'hangar-home-1': 1000,
+            'hangar-home-2': 100,
+            'hangar-home-3': 5,
+          },
+        );
+        await tester.pumpWidget(
+          _app(
+            locale,
+            AchievementDetail(definition: definition, collection: data),
+            scale: 2,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final p = AchievementPresentation(definition, data, strings);
+        expect(find.text(p.rarityTextFor()!), findsOneWidget);
+        expect(find.textContaining('1.0%'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('$locale SCM keeps its own rarity and has no app percentage', (
       tester,
@@ -418,26 +414,37 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  test(
-    'series exposes exact per-rank rarity without fabricating missing ranks',
-    () {
-      final definition = achievementCatalog.firstWhere(
-        (d) => d.id == 'hangar-home',
-      );
-      final data = AchievementCollection(
-        generation: 1,
-        status: AchievementCollectionStatus.ready,
-        earnedAt: {'hangar-home-1': _at},
-        percentages: {'hangar-home-1': 1000, 'hangar-home-2': 100},
-      );
-      final p = AchievementPresentation(
-        definition,
-        data,
-        AppStrings.resolve(const Locale('zh', 'CN')),
-      );
-      expect(p.percentageFor(), 1000);
-      expect(p.percentageFor(2), 100);
-      expect(p.percentageFor(3), isNull);
-    },
-  );
+  test('hangar rarity and dates use the same level ID', () {
+    final definition = achievementCatalog.firstWhere(
+      (d) => d.id == 'hangar-home-1',
+    );
+    final data = AchievementCollection(
+      generation: 1,
+      status: AchievementCollectionStatus.ready,
+      earnedAt: {
+        'hangar-home-1': _at,
+        'hangar-home-2': _at.add(const Duration(days: 1)),
+      },
+      percentages: {'hangar-home-1': 1000, 'hangar-home-2': 100},
+      tiers: {'hangar-home-1': 'rare', 'hangar-home-2': 'veryRare'},
+    );
+    final strings = AppStrings.resolve(const Locale('zh', 'CN'));
+    final levels = [
+      for (final d in achievementCatalog)
+        if (d.seriesId == definition.seriesId)
+          AchievementPresentation(d, data, strings),
+    ];
+    expect(levels.map((p) => p.percentageFor()), [1000, 100, null, null, null]);
+    expect(levels.take(2).map((p) => p.rarityLabelFor()), [
+      strings.text('achievements.appRarity.rare'),
+      strings.text('achievements.appRarity.ultraRare'),
+    ]);
+    expect(levels.map((p) => data.dateFor(p.definition.id)), [
+      _at,
+      _at.add(const Duration(days: 1)),
+      null,
+      null,
+      null,
+    ]);
+  });
 }

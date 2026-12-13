@@ -1,11 +1,19 @@
+import 'personal_profile_collaboration.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_role_catalog.dart';
 
 // Profile tag parsing for the HK page wire, moved out of the adapter
-// (800-line gate) without change.
-List<PersonalProfileTagValue> parseProfileTags(List<String> values) => [
+// (800-line gate). [group] names the ProfileCollaboration catalog the values
+// come from ('interests', 'support'): HK stores catalog ids since TODO 43, so
+// an id is shown by its localized name, like the local profile path does
+// (build111: "pve", "command" were shown as raw ids). Free text stays as it is.
+List<PersonalProfileTagValue> parseProfileTags(
+  List<String> values, {
+  String? group,
+}) => [
   for (final value in values)
-    PersonalProfileRoleCatalog.resolve(value) ??
+    (group == null ? null : ProfileCollaboration.options[group]?[value]) ??
+        PersonalProfileRoleCatalog.resolve(value) ??
         PersonalProfileTagValue(
           labelKey: value,
           displayLabel: value,

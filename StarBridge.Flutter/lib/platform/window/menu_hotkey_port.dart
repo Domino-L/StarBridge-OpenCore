@@ -15,6 +15,13 @@ typedef MenuOpenLabels = ({
   String settingsLabel,
 });
 
+/// Optional: a hotkey port that also takes the menu's default-browser small
+/// window (D346 A), so the shortcut closes the menu from it. Only a window
+/// handle travels; 0 clears it.
+abstract interface class MenuCompanionReporter {
+  Future<void> companion(int request, int handle);
+}
+
 abstract interface class MenuHotkeyPort {
   void initialize(
     int Function() nextClient,

@@ -7,11 +7,10 @@ import '../hangar/local_hangar_wall_card.dart';
 /// (2026-11-05). A maker without a bundled logo shows nothing: no
 /// placeholder, no text stand-in.
 abstract final class ProfileFavoriteMaker {
-  /// The maker whose light (on-art) logo is in the bundle, otherwise null.
+  /// The maker whose mark is in the bundle, otherwise null.
   static LocalHangarManufacturer? shown(String manufacturer) {
     final maker = LocalHangarManufacturers.find(manufacturer);
-    return maker != null &&
-            LocalHangarMakerLogos.instance.has(maker, dark: true)
+    return maker != null && LocalHangarMakerLogos.instance.has(maker)
         ? maker
         : null;
   }
@@ -48,6 +47,7 @@ class ProfileFavoriteMakerMark extends StatelessWidget {
         height: 42,
         maxWidth: 210,
         onArt: true,
+        inkBottom: true,
       ),
     );
   }

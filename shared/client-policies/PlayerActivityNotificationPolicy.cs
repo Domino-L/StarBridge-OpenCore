@@ -114,6 +114,9 @@ internal sealed class PlayerActivityNotificationTracker
         return results;
     }
 
+    internal static bool IsGameTransition(PlayerActivityNotificationKind kind) =>
+        kind is PlayerActivityNotificationKind.StartedGame or PlayerActivityNotificationKind.StoppedGame;
+
     private static bool CanNotify(
         PlayerActivityMemberState member,
         NotificationSettings settings,

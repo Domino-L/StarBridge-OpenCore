@@ -346,7 +346,7 @@ void main() {
         await tester.ensureVisible(find.byKey(const Key('market-confirm-submit')));
         await _tap(tester, 'market-confirm-submit');
         expect(p.created?['number'], failed ? 3 : 2);
-        expect(p.orders, 1);
+        expect(p.orders, 2, reason: 'confirmation read and one post-order readback');
       });
     }
   }

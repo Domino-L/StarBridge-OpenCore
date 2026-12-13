@@ -1,6 +1,69 @@
 /// Copy for the setup additions: startup/close choice, past play-time
 /// import and the finish-page summary. Looked up by [OnboardingCopy].
 const onboardingSetupWords = <String, (String, String, String)>{
+  'setupStep': ('第 {step} 步，共 2 步', '第 {step} 步，共 2 步', 'Step {step} of 2'),
+  'setupLogBody': (
+    '选择游戏日志以读取当前游戏状态。你也可以稍后在账号与识别中设置。',
+    '選擇遊戲日誌以讀取目前的遊戲狀態。你也可以稍後在帳號與識別中設定。',
+    'Choose a game log to read your current game status. You can also set it up later in Account and identity.',
+  ),
+  'setupSignInTitle': ('登录账号', '登入帳號', 'Sign in'),
+  'setupSignInBody': (
+    '登录后可使用好友、社区等需要账号的功能。跳过后可以随时从账号与识别登录。',
+    '登入後可使用好友、社群等需要帳號的功能。略過後可以隨時從帳號與識別登入。',
+    'Sign in to use friends, communities and other account features. You can also sign in later from Account and identity.',
+  ),
+  'setupSignIn': ('登录', '登入', 'Sign in'),
+  'setupDone': (
+    '设置完成。之后可以在账号与识别中修改游戏日志或登录。',
+    '設定完成。之後可以在帳號與識別中修改遊戲日誌或登入。',
+    'Setup is complete. You can change the game log or sign in later from Account and identity.',
+  ),
+  'setupEntryUnavailable': (
+    '只有需要首次设置的设备才能打开。你可以在账号与识别中修改游戏日志或登录。',
+    '只有需要首次設定的裝置才能開啟。你可以在帳號與識別中修改遊戲日誌或登入。',
+    'First-use setup is available when this device needs it. You can change the game log or sign in from Account and identity.',
+  ),
+  'signInIdentityMismatch': (
+    '账号的游戏身份与所选日志不同。检查日志或账号后重试。',
+    '帳號的遊戲身分與所選日誌不同。檢查日誌或帳號後重試。',
+    'The account’s game identity differs from the selected log. Check the log or account and retry.',
+  ),
+  'signInEvidenceRequired': (
+    '所选日志还没有可核对的游戏身份。检查日志后重试。',
+    '所選日誌還沒有可核對的遊戲身分。檢查日誌後重試。',
+    'The selected log has no game identity to check yet. Check the log and retry.',
+  ),
+  'signInVerifyRequired': (
+    '账号的游戏身份尚未通过验证。到 SCM 检查验证状态后重试。',
+    '帳號的遊戲身分尚未通過驗證。到 SCM 檢查驗證狀態後重試。',
+    'The account’s game identity is not verified. Check its verification status in SCM and retry.',
+  ),
+  'signInReauthorize': (
+    '账号授权已失效。请重新登录后重试。',
+    '帳號授權已失效。請重新登入後重試。',
+    'The account authorization has expired. Sign in again to retry.',
+  ),
+  'signInCheckUnavailable': (
+    '暂时无法核对账号的游戏身份。你可以继续使用本机功能，稍后重试。',
+    '暫時無法核對帳號的遊戲身分。你可以繼續使用本機功能，稍後重試。',
+    'The account’s game identity could not be checked. Local features are available while you wait to retry.',
+  ),
+  'signInAccountUnreachable': (
+    '账号暂时连不上，稍后点重试。',
+    '帳號暫時連不上，稍後點重試。',
+    'Your account can’t be reached right now. Retry in a moment.',
+  ),
+  'signInInstallFailed': (
+    '登录后未能启用在线功能。你可以继续使用本机功能，稍后重试。',
+    '登入後未能啟用線上功能。你可以繼續使用本機功能，稍後重試。',
+    'Online features could not be enabled after sign-in. You can use local features and retry later.',
+  ),
+  'signInNotConfirmed': (
+    '登录未完成。请检查浏览器中的登录结果后重试。',
+    '登入未完成。請檢查瀏覽器中的登入結果後重試。',
+    'Sign-in did not complete. Check the result in your browser and retry.',
+  ),
   'history.title': ('历史游玩时长（可选）', '歷史遊玩時長（可選）', 'Past play time (optional)'),
   'history.intro': (
     '从所选游戏版本的历史日志中查找此身份开始记录之前的游玩时长。先预览，确认后才会补入；每个本机档案只能导入一次。',
@@ -37,9 +100,9 @@ const onboardingSetupWords = <String, (String, String, String)>{
   ),
   'history.once': ('导入后不能重复执行。', '匯入後不能重複執行。', 'This can only be done once.'),
   'history.state.inactive': (
-    '当前模式不使用本机档案时长，无需在这里导入。',
-    '目前模式不使用本機檔案時長，無需在這裡匯入。',
-    'This mode does not use local profile time, so there is nothing to import here.',
+    '登录后使用账号时长，本机时长无需在此导入。',
+    '登入後使用帳號時長，本機時長無需在此匯入。',
+    'Signed-in playtime follows your account.',
   ),
   'history.state.unavailable': (
     '暂时无法读取历史导入状态，请重新检查。',
@@ -91,9 +154,9 @@ const onboardingSetupWords = <String, (String, String, String)>{
   'history.state.preview': ('预览已就绪。', '預覽已就緒。', 'Preview ready.'),
   'history.state.imported': ('已导入。', '已匯入。', 'Imported.'),
   'history.result.inactive': (
-    '当前模式不使用本机档案时长。',
-    '目前模式不使用本機檔案時長。',
-    'This mode does not use local profile time.',
+    '登录后使用账号时长。',
+    '登入後使用帳號時長。',
+    'Signed-in playtime follows your account.',
   ),
   'history.result.unavailable': (
     '本次检查未完成，原有时长未改变，可以重试。',
@@ -182,7 +245,6 @@ const onboardingSetupWords = <String, (String, String, String)>{
   'summary.status.skipped': ('已跳过', '已略過', 'Skipped'),
   'summary.status.incomplete': ('未完成', '未完成', 'Not done'),
   'summary.status.failed': ('失败', '失敗', 'Failed'),
-  'summary.item.mode': ('使用模式', '使用模式', 'Mode'),
   'summary.item.log': ('游戏日志', '遊戲日誌', 'Game log'),
   'summary.item.identity': ('本机游戏身份', '本機遊戲身分', 'Local game identity'),
   'summary.item.onlineIdentity': ('联网账号核对', '連線帳號核對', 'Online account check'),
@@ -190,18 +252,7 @@ const onboardingSetupWords = <String, (String, String, String)>{
   'summary.item.recording': ('游玩时长记录', '遊玩時長記錄', 'Play time recording'),
   'summary.item.history': ('历史时长导入', '歷史時長匯入', 'Past play time import'),
   'summary.item.onlineChoices': ('在线选择', '線上選擇', 'Online choices'),
-  'summary.detail.mode.local': (
-    '暂不联网，只使用本机功能',
-    '暫不連線，只使用本機功能',
-    'Local features only',
-  ),
-  'summary.detail.mode.online': ('联网', '連線', 'Online'),
-  'summary.detail.mode.pending': (
-    '模式尚未生效',
-    '模式尚未生效',
-    'The mode has not taken effect',
-  ),
-  'summary.detail.log.ready': ('日志已连接', '日誌已連接', 'Log connected'),
+  'summary.detail.log.ready': ('日志已选择', '日誌已選擇', 'Game log selected'),
   'summary.detail.log.pending': (
     '尚未连接可用的游戏日志',
     '尚未連接可用的遊戲日誌',

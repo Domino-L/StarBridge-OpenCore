@@ -166,6 +166,7 @@ internal static class HangarIdentityGuardTests
         HangarReaderDispatcherTests.VerifyNativeCaptures(payload.RootElement.GetProperty("runnerCaptures"));
         HangarReaderDispatcherTests.VerifyNativeContinuousScan(payload.RootElement.GetProperty("runnerPaging"));
         HangarReaderDispatcherTests.VerifyNativePreparation(payload.RootElement.GetProperty("runnerPreparation"));
+        HangarLogTests.VerifyNative(payload.RootElement.GetProperty("hangarLog"));
         return 0;
     }
 

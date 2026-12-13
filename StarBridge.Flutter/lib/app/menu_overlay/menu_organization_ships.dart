@@ -39,8 +39,9 @@ final class MenuOrganizationShips {
     String target,
     int offset,
     String query,
-    void Function() checkCurrent,
-  ) async {
+    void Function() checkCurrent, {
+    String? Function(CommunitySharedShip ship)? ownerProfile,
+  }) async {
     if (_target != null && _target != target) clear();
     _target = target;
     final page = await port.readShips(
@@ -113,7 +114,13 @@ final class MenuOrganizationShips {
       presentation: [
         for (final (i, ship) in page.ships.indexed)
           avatars.bind(
-            {...organizationShipPresentation(ship), 'avatar': photos[i]},
+            {
+              ...organizationShipPresentation(ship),
+              'avatar': photos[i],
+              if (ownerProfile?.call(ship) case final String key
+                  when key.isNotEmpty)
+                'profileKey': key,
+            },
             target,
             owners[i],
           ),

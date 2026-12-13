@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing_dialog.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
 
@@ -105,7 +106,8 @@ void main() {
               await t.pump();
               await t.pump(const Duration(milliseconds: 100));
               visible(t, find.byType(HelpSupportWaiting));
-              expect(p.calls, ['hangar']);
+              // JOIN-SHARING FIX3: 共享范围先进入等待，单项失败仍会保存其他两项。
+              expect(p.calls, ['status']);
               await saveFrame(t, '$name-pending');
               await t.pumpWidget(app(reduce: true));
               await t.pump();
@@ -120,15 +122,30 @@ void main() {
               );
               p.gates[0].complete(false);
               await t.pump();
+              p.gates[1].complete(true);
               await t.pump();
-              final failure = find.text(
-                locale.languageCode == 'en'
-                    ? 'Hangar settings could not be confirmed. Your choices are kept. Try again.'
-                    : locale.countryCode == 'TW'
-                    ? '機庫設定未能確認，選擇已保留。請重試。'
-                    : '机库设置未能确认，选择已保留。请重试。',
+              p.gates[2].complete(true);
+              await t.pumpAndSettle();
+              // CONSENT-STATE #15
+              expect(p.calls, ['status']);
+              final strings = AppStrings.of(
+                t.element(find.byType(CommunitySharingDialog)),
               );
+              final failure = find.text(
+                '${strings.text('privacy.community.scopeLabel')} · '
+                '${strings.text('privacy.community.failed')}',
+              );
+              await t.ensureVisible(failure);
+              await t.pumpAndSettle();
               visible(t, failure);
+              final paragraph = find.descendant(
+                of: failure,
+                matching: find.byType(RichText),
+              );
+              expect(
+                t.renderObject<RenderParagraph>(paragraph).didExceedMaxLines,
+                isFalse,
+              );
               for (final key in ['confirm', 'none']) {
                 visible(t, find.byKey(Key('community-sharing-$key')));
               }

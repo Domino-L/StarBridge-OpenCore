@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_card_heading.dart';
+
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -13,14 +15,14 @@ import 'account_module.dart';
 import 'account_port.dart';
 import 'account_view_components.dart';
 import 'password_recovery_dialog.dart';
+import 'legacy_account_credential_dialog.dart';
 import 'account_operation_motion.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_icon_action.dart';
-import '../../design_system/interaction/starbridge_dialog.dart';
-import '../../design_system/interaction/starbridge_dialog_owner.dart';
-import '../../design_system/interaction/starbridge_field_frame.dart';
 
 import 'package:starbridge_interaction/starbridge_interaction.dart';
+
+export 'legacy_account_credential_dialog.dart'
+    show showLegacyAccountCredentialDialog;
 
 class AccountCompatibilityCard extends StatefulWidget {
   const AccountCompatibilityCard({
@@ -28,6 +30,7 @@ class AccountCompatibilityCard extends StatefulWidget {
     required this.module,
     this.readOnly = false,
     this.existingAccountOnly = false,
+    this.compact = false,
     super.key,
   });
 
@@ -35,6 +38,10 @@ class AccountCompatibilityCard extends StatefulWidget {
   final AccountModule module;
   final bool readOnly;
   final bool existingAccountOnly;
+
+  /// One slim row at the page bottom (D524): title and current state on the
+  /// start side, actions on the end side. Only for [existingAccountOnly].
+  final bool compact;
 
   @override
   State<AccountCompatibilityCard> createState() =>
@@ -63,6 +70,7 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
         operation == AccountOperation.linkingLegacyAccount ||
         operation == AccountOperation.creatingCompatibilityIdentity ||
         operation == AccountOperation.cancellingCompatibilityOperation;
+    final refreshable = readOnly || (existingAccountOnly && !mutating);
     final linked =
         compatibility.identityState == AccountCompatibilityIdentityState.linked;
     final available = compatibility.legacyFeaturesAvailable;
@@ -76,6 +84,162 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
         : linked
         ? tokens.colors.warningSoft
         : tokens.colors.stateAccentSoft;
+
+    if (widget.compact && existingAccountOnly) {
+      void refresh(InteractionSource source) {
+        if (!_isCurrent(owner, generation) || owner.projection.value.isBusy) {
+          return;
+        }
+        unawaited(
+          runAccountMotionCommand(
+            owner,
+            AccountOperation.refreshing,
+            source,
+            owner.refresh,
+          ),
+        );
+      }
+
+      final actions = <Widget>[
+        if (module.passwordRecovery case final recovery?)
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.quiet,
+            controlKey: const Key('account-linked-password-recovery'),
+            onActivate: projection.isBusy
+                ? null
+                : (source) {
+                    bool current() =>
+                        _isCurrent(owner, generation) &&
+                        identical(owner.passwordRecovery, recovery);
+                    if (!current() || owner.projection.value.isBusy) return;
+                    unawaited(
+                      showPasswordRecoveryDialog(
+                        context,
+                        recovery,
+                        source: source,
+                        isCurrent: current,
+                        ownerChanges: owner.projection,
+                      ),
+                    );
+                  },
+            child: Text(strings.text('account.recovery.title')),
+          ),
+        if (mutating) ...[
+          SizedBox(width: 56, child: AccountOperationWaiting(module: owner)),
+          StarBridgeActionButton(
+            controlKey: const Key('account-compatibility-cancel'),
+            onActivate:
+                operation == AccountOperation.cancellingCompatibilityOperation
+                ? null
+                : (source) {
+                    if (!_isCurrent(owner, generation) ||
+                        !owner
+                            .projection
+                            .value
+                            .canCancelCompatibilityOperation) {
+                      return;
+                    }
+                    unawaited(
+                      runAccountMotionCommand(
+                        owner,
+                        AccountOperation.cancellingCompatibilityOperation,
+                        source,
+                        owner.cancelCompatibilityOperation,
+                      ),
+                    );
+                  },
+            child: Text(
+              strings.text(
+                operation == AccountOperation.cancellingCompatibilityOperation
+                    ? 'account.compatibility.cancelling'
+                    : 'account.compatibility.cancel',
+              ),
+            ),
+          ),
+        ] else ...[
+          if (!readOnly && projection.canLinkLegacyAccount)
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.primary,
+              controlKey: const Key('account-compatibility-link'),
+              onActivate: (source) => unawaited(
+                _linkExisting(
+                  context,
+                  source: source,
+                  expectedOwner: owner,
+                  generation: generation,
+                  forceManualCredential: true,
+                ),
+              ),
+              child: _actionContent(
+                context,
+                StarBridgeIconSemantic.login,
+                strings.text('account.compatibility.linkAction'),
+              ),
+            ),
+          if (!readOnly && projection.canRetryCompatibility)
+            StarBridgeActionButton(
+              controlKey: const Key('account-compatibility-retry'),
+              onActivate: (source) {
+                if (!owner.projection.value.canRetryCompatibility) return;
+                refresh(source);
+              },
+              child: _actionContent(
+                context,
+                StarBridgeIconSemantic.refresh,
+                strings.text('account.compatibility.retryAction'),
+              ),
+            ),
+          if (refreshable)
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.quiet,
+              controlKey: const Key('account-compatibility-refresh'),
+              onActivate: projection.isBusy ? null : refresh,
+              child: _actionContent(
+                context,
+                StarBridgeIconSemantic.refresh,
+                strings.text('account.compatibility.refreshAction'),
+              ),
+            ),
+        ],
+      ];
+      final heading = StarBridgeCardHeading(
+        semantic: StarBridgeIconSemantic.account,
+        title: strings.text('account.compatibility.title'),
+        subtitle: strings.text(_stateTextKey(compatibility)),
+        color: color,
+      );
+      return StarBridgeSurface(
+        role: SurfaceRole.panel,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final row = Wrap(
+              spacing: tokens.space.sm,
+              runSpacing: tokens.space.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.end,
+              children: actions,
+            );
+            if (constraints.maxWidth < 640) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  heading,
+                  SizedBox(height: tokens.space.sm),
+                  row,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: heading),
+                SizedBox(width: tokens.space.md),
+                row,
+              ],
+            );
+          },
+        ),
+      );
+    }
 
     return StarBridgeSurface(
       role: SurfaceRole.panel,
@@ -131,33 +295,6 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
               strings.text('account.compatibility.savedCredential'),
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: tokens.colors.textSecondary),
-            ),
-          ],
-          if (readOnly || (existingAccountOnly && !mutating)) ...[
-            SizedBox(height: tokens.space.md),
-            StarBridgeActionButton(
-              controlKey: const Key('account-compatibility-refresh'),
-              onActivate: projection.isBusy
-                  ? null
-                  : (source) {
-                      if (!_isCurrent(owner, generation) ||
-                          owner.projection.value.isBusy) {
-                        return;
-                      }
-                      unawaited(
-                        runAccountMotionCommand(
-                          owner,
-                          AccountOperation.refreshing,
-                          source,
-                          owner.refresh,
-                        ),
-                      );
-                    },
-              child: _actionContent(
-                context,
-                StarBridgeIconSemantic.refresh,
-                strings.text('account.compatibility.refreshAction'),
-              ),
             ),
           ],
           if (!readOnly && mutating) ...[
@@ -282,7 +419,64 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
                       strings.text('account.compatibility.retryAction'),
                     ),
                   ),
+                // Refresh rides along as a quiet text action (D523).
+                if (refreshable)
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.quiet,
+                    controlKey: const Key('account-compatibility-refresh'),
+                    onActivate: projection.isBusy
+                        ? null
+                        : (source) {
+                            if (!_isCurrent(owner, generation) ||
+                                owner.projection.value.isBusy) {
+                              return;
+                            }
+                            unawaited(
+                              runAccountMotionCommand(
+                                owner,
+                                AccountOperation.refreshing,
+                                source,
+                                owner.refresh,
+                              ),
+                            );
+                          },
+                    child: _actionContent(
+                      context,
+                      StarBridgeIconSemantic.refresh,
+                      strings.text('account.compatibility.refreshAction'),
+                    ),
+                  ),
               ],
+            ),
+          ] else if (refreshable) ...[
+            SizedBox(height: tokens.space.md),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: StarBridgeActionButton(
+                kind: StarBridgeActionKind.quiet,
+                controlKey: const Key('account-compatibility-refresh'),
+                onActivate: projection.isBusy
+                    ? null
+                    : (source) {
+                        if (!_isCurrent(owner, generation) ||
+                            owner.projection.value.isBusy) {
+                          return;
+                        }
+                        unawaited(
+                          runAccountMotionCommand(
+                            owner,
+                            AccountOperation.refreshing,
+                            source,
+                            owner.refresh,
+                          ),
+                        );
+                      },
+                child: _actionContent(
+                  context,
+                  StarBridgeIconSemantic.refresh,
+                  strings.text('account.compatibility.refreshAction'),
+                ),
+              ),
             ),
           ],
         ],
@@ -404,245 +598,6 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
     if (confirmed == true && current()) {
       await owner.createCompatibilityIdentity();
     }
-  }
-}
-
-Future<LegacyAccountCredential?> showLegacyAccountCredentialDialog(
-  BuildContext context, {
-  bool forMigration = false,
-  InteractionSource? source,
-  bool Function()? isCurrent,
-  bool Function()? canSubmit,
-  Listenable? ownerChanges,
-  ValueChanged<InteractionSource>? onSubmitSource,
-}) {
-  final current = isCurrent ?? () => context.mounted;
-  return showStarBridgeDialog<LegacyAccountCredential>(
-    context,
-    source: source,
-    builder: (_) {
-      Widget editor() => _LegacyAccountCredentialDialog(
-        forMigration: forMigration,
-        isCurrent: current,
-        canSubmit: canSubmit ?? current,
-        onSubmitSource: onSubmitSource,
-      );
-      return StarBridgeDialogOwnerGuard(
-        isCurrent: current,
-        child: ownerChanges == null
-            ? editor()
-            : AnimatedBuilder(
-                animation: ownerChanges,
-                builder: (_, _) => editor(),
-              ),
-      );
-    },
-  );
-}
-
-class _LegacyAccountCredentialDialog extends StatefulWidget {
-  const _LegacyAccountCredentialDialog({
-    this.forMigration = false,
-    required this.isCurrent,
-    required this.canSubmit,
-    this.onSubmitSource,
-  });
-  final bool forMigration;
-  final bool Function() isCurrent;
-  final bool Function() canSubmit;
-  final ValueChanged<InteractionSource>? onSubmitSource;
-
-  @override
-  State<_LegacyAccountCredentialDialog> createState() =>
-      _LegacyAccountCredentialDialogState();
-}
-
-class _LegacyAccountCredentialDialogState
-    extends State<_LegacyAccountCredentialDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _accountNameController = TextEditingController();
-  final _passwordController = TextEditingController();
-  bool _submitted = false, _invalid = false;
-
-  @override
-  void dispose() {
-    _passwordController.clear();
-    _passwordController.dispose();
-    _accountNameController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: StarBridgeSurface(
-          role: SurfaceRole.floating,
-          child: Form(
-            key: _formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          strings.text(
-                            widget.forMigration
-                                ? 'migration.dialogTitle'
-                                : 'account.compatibility.dialog.title',
-                          ),
-                          style: Theme.of(context).textTheme.headlineSmall,
-                        ),
-                      ),
-                      StarBridgeIconAction(
-                        controlKey: const Key('account-legacy-dialog-close'),
-                        label: strings.text(
-                          'account.compatibility.dialog.close',
-                        ),
-                        onActivate: _close,
-                        icon: const StarBridgeIcon(
-                          StarBridgeIconSemantic.windowClose,
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: tokens.space.sm),
-                  Text(
-                    strings.text(
-                      widget.forMigration
-                          ? 'migration.dialogBody'
-                          : 'account.compatibility.dialog.body',
-                    ),
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: tokens.colors.textSecondary),
-                  ),
-                  SizedBox(height: tokens.space.lg),
-                  StarBridgeFieldFrame(
-                    error:
-                        _invalid && _accountNameController.text.trim().isEmpty,
-                    builder: (_, focus) => TextFormField(
-                      key: const Key('account-legacy-name'),
-                      controller: _accountNameController,
-                      focusNode: focus,
-                      autofocus: true,
-                      textInputAction: TextInputAction.next,
-                      decoration: InputDecoration(
-                        labelText: strings.text(
-                          'account.compatibility.dialog.accountName',
-                        ),
-                      ),
-                      validator: (value) => value?.trim().isNotEmpty == true
-                          ? null
-                          : strings.text(
-                              'account.compatibility.dialog.required',
-                            ),
-                    ),
-                  ),
-                  SizedBox(height: tokens.space.md),
-                  StarBridgeFieldFrame(
-                    error: _invalid && _passwordController.text.isEmpty,
-                    builder: (_, focus) => TextFormField(
-                      key: const Key('account-legacy-password'),
-                      controller: _passwordController,
-                      focusNode: focus,
-                      obscureText: true,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      textInputAction: TextInputAction.done,
-                      onFieldSubmitted: (_) =>
-                          _submit(InteractionSource.keyboard),
-                      decoration: InputDecoration(
-                        labelText: strings.text(
-                          'account.compatibility.dialog.password',
-                        ),
-                      ),
-                      validator: (value) => value?.isNotEmpty == true
-                          ? null
-                          : strings.text(
-                              'account.compatibility.dialog.required',
-                            ),
-                    ),
-                  ),
-                  SizedBox(height: tokens.space.md),
-                  AccountInlineNotice(
-                    icon: StarBridgeIconSemantic.account,
-                    textKey: widget.forMigration
-                        ? 'migration.passwordNotice'
-                        : 'account.compatibility.dialog.security',
-                    color: tokens.colors.accent,
-                    background: tokens.colors.accentSoft,
-                  ),
-                  SizedBox(height: tokens.space.lg),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      StarBridgeActionButton(
-                        kind: StarBridgeActionKind.quiet,
-                        controlKey: const Key('account-legacy-dialog-cancel'),
-                        onActivate: _close,
-                        child: Text(
-                          strings.text('account.compatibility.dialog.cancel'),
-                        ),
-                      ),
-                      SizedBox(width: tokens.space.sm),
-                      StarBridgeActionButton(
-                        kind: StarBridgeActionKind.primary,
-                        controlKey: const Key('account-legacy-submit'),
-                        onActivate: widget.canSubmit() ? _submit : null,
-                        child: Text(
-                          strings.text(
-                            widget.forMigration
-                                ? 'migration.verifyPreview'
-                                : 'account.compatibility.dialog.submit',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _close(InteractionSource source) {
-    if (!mounted || _submitted || ModalRoute.of(context)?.isCurrent != true) {
-      return;
-    }
-    _submitted = true;
-    _passwordController.clear();
-    dismissStarBridgeDialog<LegacyAccountCredential>(context, source: source);
-  }
-
-  void _submit(InteractionSource source) {
-    if (!mounted ||
-        _submitted ||
-        !widget.isCurrent() ||
-        !widget.canSubmit() ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return;
-    }
-    if (_formKey.currentState?.validate() != true) {
-      setState(() => _invalid = true);
-      return;
-    }
-    final credential = LegacyAccountCredential(
-      accountName: _accountNameController.text.trim(),
-      password: _passwordController.text,
-    );
-    _passwordController.clear();
-    _submitted = true;
-    widget.onSubmitSource?.call(source);
-    dismissStarBridgeDialog(context, result: credential, source: source);
   }
 }
 

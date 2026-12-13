@@ -4,10 +4,18 @@ import '../appearance/appearance_scope.dart';
 import 'brand_lockup_spec.dart';
 
 class BrandLockup extends StatelessWidget {
-  const BrandLockup({required this.scale, this.showWordmark = true, super.key});
+  const BrandLockup({
+    required this.scale,
+    this.showWordmark = true,
+    this.scm = ScmLockupPlacement.none,
+    super.key,
+  });
 
   final BrandLockupScale scale;
   final bool showWordmark;
+
+  /// Only the sidebar shows SCM (0.7.4 TODO 47); every other lockup keeps none.
+  final ScmLockupPlacement scm;
 
   @override
   Widget build(BuildContext context) {
@@ -39,18 +47,94 @@ class BrandLockup extends StatelessWidget {
           ),
           if (showWordmark && spec.wordmarkAsset != null) ...[
             SizedBox(width: spec.gap),
-            Flexible(
-              child: Image.asset(
-                spec.wordmarkAsset!,
-                height: spec.wordmarkHeight,
-                fit: BoxFit.contain,
-                alignment: Alignment.centerLeft,
-                filterQuality: FilterQuality.medium,
-              ),
-            ),
+            Flexible(child: _wordmarkGroup(context, spec)),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _wordmarkGroup(BuildContext context, BrandLockupSpec spec) {
+    final height = spec.wordmarkHeight;
+    final wordmark = Image.asset(
+      spec.wordmarkAsset!,
+      height: height,
+      fit: BoxFit.contain,
+      alignment: Alignment.centerLeft,
+      filterQuality: FilterQuality.medium,
+    );
+    if (scm == ScmLockupPlacement.none) return wordmark;
+    final tint = Theme.of(context).brightness == Brightness.dark
+        ? ScmLockupGeometry.darkSurfaceTint
+        : ScmLockupGeometry.lightSurfaceTint;
+    // Everything is measured on the visible ink (Wordmark074/lockup): the
+    // wordmark PNG keeps its transparent margins and its 22 px box.
+    final ink = ScmLockupGeometry.inkFor(spec.wordmarkAsset!);
+    final pixel = height / ink.canvasHeight;
+    final inkLeft = ink.left * pixel;
+    final inkTop = ink.top * pixel;
+    final body = ink.capHeight * pixel;
+    // SCM box for a given visible height, and where its ink starts in it.
+    double scmBox(double visible) =>
+        visible * ScmLockupGeometry.canvasHeight / ScmLockupGeometry.inkHeight;
+    double scmInkTop(double box) =>
+        box * ScmLockupGeometry.inkTop / ScmLockupGeometry.canvasHeight;
+    Widget scmMark(double boxHeight) => Image.asset(
+      ScmLockupGeometry.assetPath,
+      key: const ValueKey('brand-lockup-scm'),
+      height: boxHeight,
+      width: boxHeight * ScmLockupGeometry.aspect,
+      fit: BoxFit.contain,
+      color: tint,
+      colorBlendMode: BlendMode.srcIn,
+      filterQuality: FilterQuality.medium,
+      semanticLabel: 'SCM',
+    );
+    final Widget group = switch (scm) {
+      // Same visible height as the body, top aligned to it, 0.45 bodies
+      // between the SCM ink and the wordmark ink.
+      ScmLockupPlacement.left => () {
+        final box = scmBox(body);
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(top: inkTop - scmInkTop(box)),
+              child: scmMark(box),
+            ),
+            SizedBox(width: body * ScmLockupGeometry.leftGap - inkLeft),
+            wordmark,
+          ],
+        );
+      }(),
+      // 0.25 bodies tall, 0.15 bodies under the body, left aligned to the
+      // glyphs. English capitals end above the "g", so SCM may sit inside
+      // the wordmark box; the padding only reserves what reaches below it.
+      ScmLockupPlacement.below => () {
+        final box = scmBox(body * ScmLockupGeometry.belowHeight);
+        final top =
+            inkTop + body * (1 + ScmLockupGeometry.belowGap) - scmInkTop(box);
+        final below = top + box - height;
+        return Padding(
+          padding: EdgeInsets.only(bottom: below > 0 ? below : 0),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              wordmark,
+              Positioned(left: inkLeft, top: top, child: scmMark(box)),
+            ],
+          ),
+        );
+      }(),
+      ScmLockupPlacement.none => wordmark,
+    };
+    // The whole group scales down together when the sidebar is too narrow
+    // (never reshaped).
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: group,
     );
   }
 }

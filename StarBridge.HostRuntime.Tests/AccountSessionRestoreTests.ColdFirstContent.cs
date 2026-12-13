@@ -19,7 +19,7 @@ internal static partial class AccountSessionRestoreTests
         try
         {
             var settings = CreateEnvironmentSettings();
-            var options = ScmOAuthOptions.Create(settings);
+            var options = RelayTestOptions.From(settings);
             var vault = new WindowsTokenVault(Path.Combine(root, "vault.json"));
             vault.SaveRefreshToken(options.AuthorityId + ":synthetic-cold-owner", "synthetic-cold-refresh");
             var owner = new BridgeAccountContext(settings.EnvironmentName, options.AuthorityId, "synthetic-cold-owner");
@@ -131,7 +131,7 @@ internal static partial class AccountSessionRestoreTests
             try
             {
                 var settings = CreateEnvironmentSettings();
-                var options = ScmOAuthOptions.Create(settings);
+                var options = RelayTestOptions.From(settings);
                 var vault = new WindowsTokenVault(Path.Combine(root, "vault.json"));
                 vault.SaveRefreshToken(options.AuthorityId + ":synthetic-cold-owner", "synthetic-guard-refresh");
                 using var handler = new ColdContentHandler(options, "none");

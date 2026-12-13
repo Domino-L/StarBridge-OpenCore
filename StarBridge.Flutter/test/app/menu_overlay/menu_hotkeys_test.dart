@@ -506,86 +506,106 @@ void main() {
     },
   );
 
-  test('Host event subscription ignores old clients and revokes immediately on logout', () async {
-    final pair = InMemoryBridgeConnection.createPair();
-    final session = BridgeClientSession(
-      connection: pair.client,
-      sessionGeneration: 1,
-    );
-    final active = ValueNotifier(false),
-        requests = <BridgeEnvelope>[],
-        received = <MenuHotkeyIntent>[];
-    final subscription = pair.host.incoming.listen((request) async {
-      requests.add(request);
-      await pair.host.send(
+  test(
+    'signed-out menu attaches and replaces the lease on generation changes',
+    () async {
+      final pair = InMemoryBridgeConnection.createPair();
+      final session = BridgeClientSession(
+        connection: pair.client,
+        sessionGeneration: 1,
+      );
+      final active = ValueNotifier(1),
+          requests = <BridgeEnvelope>[],
+          received = <MenuHotkeyIntent>[];
+      var binding = 'Alt+M', revision = 0;
+      final subscription = pair.host.incoming.listen((request) async {
+        requests.add(request);
+        if (request.name == 'menuHotkey.settings.update') {
+          expect(request.payload['expectedRevision'], revision);
+          binding = request.payload['binding'] as String;
+          revision++;
+        }
+        await pair.host.send(
+          BridgeEnvelope(
+            protocolVersion: 1,
+            messageType: 'response',
+            name: request.name,
+            correlationId: request.correlationId,
+            sessionGeneration: request.sessionGeneration,
+            status: 'ok',
+            payload: {
+              'schemaVersion': 1,
+              'state': 'registered',
+              if (request.name.startsWith('menuHotkey.settings.')) ...{
+                'revision': revision,
+                'binding': binding,
+                'enabled': true,
+                'closeWithHotkey': true,
+              },
+            },
+          ),
+        );
+      });
+      final bridge = BridgeMenuHotkeys(
+        session,
+        activation: active,
+        isActive: () => active.value == session.activeGeneration,
+      );
+      var client = 0, revoked = 0, sequence = 100;
+      bridge.initialize(
+        () => ++client,
+        (intent) async => received.add(intent),
+        () => revoked++,
+      );
+      await _wait(() => requests.any((r) => r.name == 'menuHotkey.attach'));
+      await bridge.window(10, 'opening', 0); // waits for attach ack
+      Future<void> send(int id, [int generation = 1]) => pair.host.send(
         BridgeEnvelope(
           protocolVersion: 1,
-          messageType: 'response',
-          name: request.name,
-          correlationId: request.correlationId,
-          sessionGeneration: request.sessionGeneration,
-          status: 'ok',
-          payload: const {'schemaVersion': 1, 'state': 'registered'},
+          messageType: 'event',
+          name: 'menuHotkey.intent',
+          sessionGeneration: generation,
+          sequence: ++sequence,
+          payload: {
+            'schemaVersion': 1,
+            'client': id,
+            'action': 'open',
+            'request': 0,
+            'targetWindow': 44,
+            'targetProcessId': 66,
+          },
         ),
       );
-    });
-    final bridge = BridgeMenuHotkeys(
-      session,
-      activation: active,
-      isActive: () => active.value,
-    );
-    var client = 0, revoked = 0, sequence = 100;
-    bridge.initialize(
-      () => ++client,
-      (intent) async => received.add(intent),
-      () => revoked++,
-    );
-    await Future<void>.delayed(Duration.zero);
-    expect(requests, isEmpty);
-    active.value = true;
-    await _wait(() => requests.any((r) => r.name == 'menuHotkey.attach'));
-    await bridge.window(10, 'opening', 0); // waits for attach ack
-    Future<void> send(int id) => pair.host.send(
-      BridgeEnvelope(
-        protocolVersion: 1,
-        messageType: 'event',
-        name: 'menuHotkey.intent',
-        sessionGeneration: 1,
-        sequence: ++sequence,
-        payload: {
-          'schemaVersion': 1,
-          'client': id,
-          'action': 'open',
-          'request': 0,
-          'targetWindow': 44,
-          'targetProcessId': 66,
-        },
-      ),
-    );
-    await send(99);
-    await send(client);
-    await _wait(() => received.length == 1);
-    expect(received.single.targetWindow, 44);
-    active.value = false;
-    expect(revoked, 1);
-    await send(client);
-    await _wait(() => requests.any((r) => r.name == 'menuHotkey.detach'));
-    expect(received.length, 1);
-    active.value = true;
-    await _wait(
-      () => requests.where((r) => r.name == 'menuHotkey.attach').length == 2,
-    );
-    await bridge.window(20, 'opening', 0);
-    await send(1);
-    await send(2);
-    await _wait(() => received.length == 2);
-    bridge.dispose();
-    await Future<void>.delayed(Duration.zero);
-    await subscription.cancel();
-    await session.close();
-    await pair.host.close();
-    active.dispose();
-  });
+      await send(99);
+      await send(client);
+      await _wait(() => received.length == 1);
+      expect(received.single.targetWindow, 44);
+      final saved = await bridge.readShortcut();
+      expect(saved.state, 'registered');
+      await bridge.saveShortcut(
+        MenuShortcutSettings(saved.revision, 'F9', true, true, saved.state),
+      );
+      session.advanceGeneration(2);
+      active.value = 2;
+      expect(revoked, 1);
+      await send(1);
+      expect(received.length, 1);
+      await _wait(
+        () => requests.where((r) => r.name == 'menuHotkey.attach').length == 2,
+      );
+      expect((await bridge.readShortcut()).binding, 'F9');
+      await bridge.window(20, 'opening', 0);
+      await send(1, 2);
+      await send(2, 2);
+      await _wait(() => received.length == 2);
+      bridge.dispose();
+      await Future<void>.delayed(Duration.zero);
+      await subscription.cancel();
+      await session.close();
+      await pair.host.close();
+      active.dispose();
+    },
+  );
 }
 
 Future<void> _wait(bool Function() condition) async {

@@ -387,13 +387,15 @@ void main() {
       final result = await h.port.save(change);
       expect(
         result.outcome,
-        mode == 'saved'
-            ? PersonalProfileActionOutcome.completed
-            : PersonalProfileActionOutcome.failed,
+        switch (mode) {
+          'saved' => PersonalProfileActionOutcome.completed,
+          'remote-failed' => PersonalProfileActionOutcome.rejected,
+          _ => PersonalProfileActionOutcome.failed,
+        },
       );
-      if (mode == 'local-failed') expect(result.requiresReload, isTrue);
+      expect(result.requiresReload, mode == 'local-failed');
       expect(h.remote.pageGroups!.keys, ['introduction']);
-      expect(h.remote.writes, 1);
+      expect(h.remote.writes, mode == 'remote-failed' ? 2 : 1);
       expect(
         h.connection.requests.where(
           (r) => r.name == 'personalProfile.localSave',
@@ -404,7 +406,7 @@ void main() {
         (await h.port.save(change)).outcome,
         PersonalProfileActionOutcome.rejected,
       );
-      expect(h.remote.writes, 1);
+      expect(h.remote.writes, mode == 'remote-failed' ? 4 : 1);
     });
   }
   test(
@@ -1619,6 +1621,7 @@ const shipB = '22222222222222222222222222222222';
 PersonalProfileEdit edit(
   PersonalProfileSnapshot profile, {
   String callSign = 'Local call sign',
+  String wallpaperId = 'none',
   List<String>? ids,
   PersonalProfilePlayStyle? playStyle,
   PersonalProfileSchedule? schedule,
@@ -1626,7 +1629,7 @@ PersonalProfileEdit edit(
   callSign: callSign,
   about: 'Local introduction',
   avatarStyle: 1,
-  wallpaperId: 'none',
+  wallpaperId: wallpaperId,
   visibility: profile.visibility,
   moduleLayout: profile.moduleLayout,
   favoriteShipIds: ids,
@@ -1797,6 +1800,7 @@ class LocalProfileConnection implements BridgeConnection {
   int revision = 0;
   String? operation;
   bool failSave = false;
+  bool wallpaperReady = true;
   bool commitOnFailure = false;
   int generation = 7;
   String state = 'signedIn';
@@ -1885,6 +1889,8 @@ class LocalProfileConnection implements BridgeConnection {
         },
         'payload': request.name == 'account.updateCallSign'
             ? {'schemaVersion': 1, 'callSign': callSign}
+            : request.name == 'wallpapers.prepareUse'
+            ? {'schemaVersion': 1, 'result': {'state': wallpaperReady ? 'local' : 'failed', 'readyForUse': wallpaperReady, if (!wallpaperReady) 'error': 'wallpaper.integrity'}}
             : request.name == 'account.getCurrent'
             ? {
                 'schemaVersion': 1,

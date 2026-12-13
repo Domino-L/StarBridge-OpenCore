@@ -62,6 +62,20 @@ public sealed class LocalMissionRecords(string dataRoot) : IAsyncDisposable
         })
         .OrderBy(g => g.Key, StringComparer.Ordinal).ToArray();
 
+    internal double? PreviousFastestSeconds(BridgeAccountContext owner, string missionId,
+        string? definitionId, string? code, DateTimeOffset completedAt)
+    {
+        var key = definitionId ?? (code is null ? null : "code:" + code);
+        if (key is null) return null;
+        var snapshot = LocalMissionRecordsStore.ReadExisting(DirectoryFor(owner)!);
+        if (snapshot is null) return null;
+        var sameKind = snapshot.Records.Where(r => r.MissionId != missionId && r.CompletedAt < completedAt &&
+            (r.DefinitionId ?? "code:" + r.ContractCode) == key);
+        return sameKind.Where(r => r.AcceptedAt is { } at && r.CompletedAt > at &&
+                (r.Joined == false && r.Team.HasValue || r.Joined == true && r.JoinedFromStart == true))
+            .Select(r => (double?)(r.CompletedAt - r.AcceptedAt!.Value).TotalSeconds).Min();
+    }
+
     // Called only after GameLogRuntime has attributed a LIVE source to its account.
     // Disk work stays off the reader lock and cannot fault the existing consumers.
     internal void Observe(BridgeAccountContext owner, IEnumerable<(FleetEvent Event, bool Live)> events, Func<bool> current,
@@ -173,6 +187,19 @@ internal sealed class MissionEvidence
         if (e.Type == FleetEventType.ContractEnded && data.State == "COMPLETED" && (_completed is null || at < _completed))
             _completed = at;
     }
+    internal (string? DefinitionId, string? Code) ContractKind => (_definition, _code);
+
+    internal bool JoinedFromStart(DateTimeOffset joinedAt, DateTimeOffset acceptedAt, DateTimeOffset end,
+        bool requireCreatedAfterAcceptance = false)
+    {
+        var first = _objectives.Where(o => o.At >= joinedAt && o.At <= end)
+            .OrderBy(o => o.At).FirstOrDefault();
+        return first.State == "INPROGRESS" && first.Created &&
+            (!requireCreatedAfterAcceptance || first.At > acceptedAt) &&
+            !_objectives.Any(o => o.State == "COMPLETED" && (requireCreatedAfterAcceptance || o.At >= acceptedAt) &&
+                o.At <= acceptedAt.AddSeconds(10) && o.At <= end);
+    }
+
     internal LocalMissionRecord? Record(string source)
     {
         if (_mission is null || _completed is not { } end) return null;
@@ -184,10 +211,8 @@ internal sealed class MissionEvidence
         var start = joined ? sharedAt : acceptedAt;
         var teammates = start is { } from ? _players.Where(p => p.Self is not null && p.Player != p.Self &&
             p.At >= from && p.At <= end).Select(p => p.Player).Distinct(StringComparer.Ordinal).Count() : 0;
-        var first = _objectives.Where(o => sharedAt is { } share && o.At >= share && o.At <= end)
-            .OrderBy(o => o.At).FirstOrDefault();
-        bool? full = joined ? acceptedAt is { } accepted && first.State == "INPROGRESS" && first.Created &&
-            !_objectives.Any(o => o.State == "COMPLETED" && o.At >= accepted && o.At <= accepted.AddSeconds(10) && o.At <= end) : null;
+        bool? full = sharedAt is { } shareAt
+            ? acceptedAt is { } accepted && JoinedFromStart(shareAt, accepted, end) : null;
         return new(_mission, _definition, _code, acceptedAt, end, source, joined, !joined && teammates > 0, full, teammates);
     }
 }

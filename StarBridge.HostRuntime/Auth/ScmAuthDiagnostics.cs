@@ -65,9 +65,9 @@ internal static class ScmAuthDiagnostics
             }
             lock (WriteLock)
             {
-                File.AppendAllText(
-                    Path.Combine(directory, "scm-auth-diagnostics.log"),
-                    line + Environment.NewLine);
+                var path = Path.Combine(directory, "scm-auth-diagnostics.log");
+                Support.DiagnosticLogRotation.MakeRoom(path, Support.DiagnosticLogRotation.DefaultLimit);
+                File.AppendAllText(path, line + Environment.NewLine);
             }
         }
         catch

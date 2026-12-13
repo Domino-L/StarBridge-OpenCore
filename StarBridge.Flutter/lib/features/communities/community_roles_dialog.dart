@@ -1,3 +1,4 @@
+import '../../shared/visible_surface.dart';
 import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/styles/member_role_style.dart';
 
@@ -7,10 +8,14 @@ import 'community_visible_refresh.dart';
 
 import 'package:flutter/material.dart';
 
+import '../../platform/bridge/activity_protocol.dart';
+import 'community_activity_section.dart';
+
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
@@ -20,6 +25,10 @@ import '../../design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import 'community_roles_controller.dart';
+import 'community_activity_permissions_editor.dart';
+import 'community_workspace_port.dart';
+import 'community_activity_manager.dart';
+import 'community_bridge_transport.dart';
 import 'community_roles_port.dart';
 import 'community_roles_copy.dart';
 import 'community_editor_surface.dart';
@@ -32,18 +41,22 @@ class CommunityRolesDialog extends StatefulWidget {
     required this.targetRef,
     this.embedded = false,
     this.onSaved,
+    this.activityWorkspace,
     super.key,
   });
   final CommunityRolesPort port;
   final String targetRef;
   final bool embedded;
+  final CommunityWorkspace? activityWorkspace;
   final VoidCallback? onSaved;
   @override
   State<CommunityRolesDialog> createState() => CommunityRolesDialogState();
 }
 
 class CommunityRolesDialogState extends State<CommunityRolesDialog>
-    with CommunityVisibleRefresh<CommunityRolesDialog> {
+    with
+        VisibleSurface<CommunityRolesDialog>,
+        CommunityVisibleRefresh<CommunityRolesDialog> {
   @override
   Future<void> refreshVisibleCommunity() => model.refreshLease();
   @override
@@ -108,7 +121,12 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
     super.dispose();
   }
 
-  Future<bool> _confirm(String title, String detail, String action) async {
+  Future<bool> _confirm(
+    String title,
+    String detail,
+    String action, {
+    StarBridgeActionKind kind = StarBridgeActionKind.primary,
+  }) async {
     if (confirming) return false;
     setState(() => confirming = true);
     StarBridgeDialogRoute<bool>? route;
@@ -116,29 +134,25 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
       return await showStarBridgeDialog<bool>(
                 context,
                 useRootNavigator: false,
-                builder: (context) => AlertDialog(
-                  title: Text(title),
-                  content: Text(detail),
+                builder: (context) => StarBridgeAlertDialog(
+                  title: title,
+                  message: detail,
                   actions: [
-                    StarBridgeActionButton(
+                    StarBridgeDialogAction.close(
+                      label: rolesText(context, 'cancel'),
                       controlKey: const Key('roles-confirm-cancel'),
                       kind: StarBridgeActionKind.quiet,
-                      onActivate: (source) => dismissStarBridgeDialog(
-                        context,
-                        source: source,
-                        result: false,
-                      ),
-                      child: Text(rolesText(context, 'cancel')),
+                      result: false,
                     ),
-                    StarBridgeActionButton(
+                    StarBridgeDialogAction(
+                      label: action,
                       controlKey: const Key('roles-confirm-accept'),
-                      kind: StarBridgeActionKind.primary,
-                      onActivate: (source) => dismissStarBridgeDialog(
+                      kind: kind,
+                      onActivate: (source) => dismissStarBridgeDialog<bool>(
                         context,
                         source: source,
                         result: true,
                       ),
-                      child: Text(action),
                     ),
                   ],
                 ),
@@ -204,6 +218,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
       '${t('deleteRole')} · ${role.name}',
       '${t('memberCount')}: ${role.memberCount}\n${t('deleteHelp')}',
       t('deleteRole'),
+      kind: StarBridgeActionKind.danger,
     )) {
       if (model.selected?.key == role.key) model.removeSelected();
     }
@@ -268,6 +283,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
             maxLength: communityRoleNameLimit,
             decoration: InputDecoration(labelText: t('roleName')),
             onChanged: (value) => model.update(name: value),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
         const SizedBox(height: 8),
@@ -282,6 +298,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
             maxLength: communityRoleDescriptionLimit,
             decoration: InputDecoration(labelText: t('roleDescription')),
             onChanged: (value) => model.update(description: value),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
         Text(t('roleColor')),
@@ -327,7 +344,9 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
             ),
           ),
           // Never shipped. Saved roles keep the id; nothing offers it.
-          for (final id in group.value.where((id) => id != 'broadcasts.publish'))
+          for (final id in group.value.where(
+            (id) => id != 'broadcasts.publish',
+          ))
             StarBridgeSwitch.tile(
               controlKey: ValueKey(id),
               label: t(id),
@@ -499,6 +518,41 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                   ),
                 ),
               const Divider(),
+              if (model.snapshot case final snapshot?)
+                if (widget.port case final CommunityBridgeTransport transport)
+                  ListenableBuilder(
+                    listenable: ActivityProtocol.of(transport.session),
+                    builder: (context, _) =>
+                        !communityPollsVisible(transport) ||
+                            !transport.session.hostCapabilities.contains(
+                              communityActivityPermissionsRead,
+                            )
+                        ? const SizedBox.shrink()
+                        : Flexible(
+                            child: SingleChildScrollView(
+                              child: CommunityActivityPermissionsEditor(
+                                key: ValueKey((
+                                  transport.session,
+                                  snapshot.code,
+                                )),
+                                session: transport.session,
+                                code: snapshot.code,
+                                roles: snapshot.roles,
+                                canManage: knownCommunityActivityManager(
+                                  widget.activityWorkspace,
+                                  snapshot.roles,
+                                ),
+                                confirmManager:
+                                    widget.port is CommunityWorkspacePort
+                                    ? () => confirmCommunityActivityManager(
+                                        widget.port as CommunityWorkspacePort,
+                                        snapshot,
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ),
+                  ),
               Wrap(
                 spacing: 10,
                 runSpacing: 8,

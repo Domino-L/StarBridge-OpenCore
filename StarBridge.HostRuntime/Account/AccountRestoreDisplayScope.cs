@@ -32,5 +32,4 @@ internal sealed class AccountRestoreDisplayScope(ScmRestoreDisplayRead read, Bri
             Volatile.Write(ref _binding, new(actualGeneration, actual));
     }
     public void Dispose() => read.Dispose();
-    internal Task DrainAsync() => read.DrainAsync();
 }

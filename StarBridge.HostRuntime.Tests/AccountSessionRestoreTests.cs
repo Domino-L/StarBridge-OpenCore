@@ -9,7 +9,7 @@ internal static partial class AccountSessionRestoreTests
 {
     internal static async Task ConcurrentUnauthorizedRefresh()
     {
-        var options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        var options = RelayTestOptions.From(CreateEnvironmentSettings());
         var vault = new MemoryTokenVault();
         vault.SaveRefreshToken($"{options.AuthorityId}:subject-1", "synthetic-refresh");
         var refreshes = 0;
@@ -48,7 +48,7 @@ internal static partial class AccountSessionRestoreTests
     internal static async Task RestoreCallerCancellationRemainsCancelled()
     {
         var settings = CreateEnvironmentSettings();
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var accountKey = $"{options.AuthorityId}:subject-1";
         var vault = new MemoryTokenVault();
         vault.SaveRefreshToken(accountKey, "synthetic-cancel-refresh");
@@ -72,7 +72,7 @@ internal static partial class AccountSessionRestoreTests
     internal static async Task RestoreTimeoutIsRecoverable()
     {
         var settings = CreateEnvironmentSettings();
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var accountKey = $"{options.AuthorityId}:subject-1";
         var vault = new MemoryTokenVault();
         vault.SaveRefreshToken(accountKey, "synthetic-timeout-refresh");
@@ -110,7 +110,7 @@ internal static partial class AccountSessionRestoreTests
     internal static async Task PersonalProfileOutagePreservesAccount()
     {
         var settings = CreateEnvironmentSettings();
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var accountKey = $"{options.AuthorityId}:subject-1";
         var vault = new MemoryTokenVault();
         vault.SaveRefreshToken(accountKey, "synthetic-refresh");
@@ -157,7 +157,7 @@ internal static partial class AccountSessionRestoreTests
     internal static async Task RejectedCredentialProjectsReauthorization()
     {
         var settings = CreateEnvironmentSettings();
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var accountKey = $"{options.AuthorityId}:subject-1";
         var vault = new MemoryTokenVault();
         vault.SaveRefreshToken(accountKey, "refresh-rejected");
@@ -193,7 +193,7 @@ internal static partial class AccountSessionRestoreTests
     internal static async Task IdentityMismatchProjectsReauthorization()
     {
         var settings = CreateEnvironmentSettings();
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var accountKey = $"{options.AuthorityId}:subject-1";
         var vault = new MemoryTokenVault();
         vault.SaveRefreshToken(accountKey, "refresh-subject-1");
@@ -226,7 +226,7 @@ internal static partial class AccountSessionRestoreTests
     internal static async Task RuntimeInvalidationProjectsReauthorization()
     {
         var settings = CreateEnvironmentSettings();
-        var options = ScmOAuthOptions.Create(settings);
+        var options = RelayTestOptions.From(settings);
         var accountKey = $"{options.AuthorityId}:subject-1";
         var vault = new MemoryTokenVault();
         vault.SaveRefreshToken(accountKey, "refresh-runtime");

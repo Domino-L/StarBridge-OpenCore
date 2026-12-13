@@ -15,13 +15,20 @@ internal sealed partial class CommunityClient
 {
     private sealed record ChatSendResult(string Status, string? Error = null, long? Sequence = null);
     private sealed record ChatAttempt(string Code, string Scope, string RequestId, string Fingerprint, string TextHash, bool HasAttachment,
-        ChatSendResult Result, DateTimeOffset CreatedAt);
+        ChatSendResult Result, DateTimeOffset CreatedAt)
+    {
+        // r52-compatible fingerprint (text + attachment only), compared while the features are off.
+        internal string BaseFingerprint { get; init; } = Fingerprint;
+    }
     private readonly ConcurrentDictionary<string, ChatAttempt> _chatAttempts = new();
 
     internal async Task<object> SendChatAsync(string bearer, JsonElement body, string scope, Action current, CancellationToken token)
     {
         var (targetRef, requestId, text, attachment) = ParseChatSend(body);
-        var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { text, attachment }, ChatJson)));
+        var extensionRequest = ParseChatExtensionRequest(body);
+        var extensionKeys = ChatExtensionKeys(body);
+        var fingerprint = ChatSendFingerprint(text, attachment, extensionRequest);
+        var baseFingerprint = ChatSendFingerprint(text, attachment, ChatSendExtensionRequest.Empty);
         object Receipt(ChatSendResult result) => new
             { schemaVersion = 1, targetRef, requestId, status = result.Status, error = result.Error, sequence = result.Sequence };
         if (!await _write.WaitAsync(0, token)) return Receipt(new("rejected", "busy"));
@@ -32,8 +39,17 @@ internal sealed partial class CommunityClient
             current();
             var target = Resolve(targetRef, scope, allowWpfS2: true);
             key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scope + "\0" + target.Code + "\0" + requestId))).ToLowerInvariant();
+            // An already submitted request is answered first (closing A): full intent while
+            // the features are on, the r52 base fingerprint while they are off.
+            // The main fleet only has replies in step 1, so only that switch decides its comparison.
+            var extensionsOn = target.OfficialFleet ? ChatFeatureObserved(scope, replies: true) : ChatFeaturesOn(scope);
             if (_chatAttempts.TryGetValue(key, out var prior))
-                return Receipt(prior.Fingerprint == fingerprint ? prior.Result : new("rejected", "intentConflict"));
+                return Receipt((extensionsOn ? prior.Fingerprint == fingerprint : prior.BaseFingerprint == baseFingerprint)
+                    ? prior.Result : new("rejected", "intentConflict"));
+            // New sends may name the new keys (even as null) only after the account saw that feature on;
+            // the main fleet never accepts a mentions key at all (closing B).
+            if (extensionKeys.Mentions && (target.OfficialFleet || !ChatFeatureObserved(scope, replies: false)) ||
+                extensionKeys.Reply && !ChatFeatureObserved(scope, replies: true)) return Receipt(new("rejected", "dataInvalid"));
             foreach (var old in _chatAttempts.Where(p => p.Value.Result.Status != "unknown" &&
                          p.Value.CreatedAt < DateTimeOffset.UtcNow.AddMinutes(-10)).ToArray())
                 _chatAttempts.TryRemove(old.Key, out _);
@@ -41,13 +57,14 @@ internal sealed partial class CommunityClient
             var channel = FleetChatIdentity.FleetChannelId(target.Code);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(12));
+            var extensions = ResolveChatExtensions(extensionRequest, text, target.Code, scope, channel, target.OfficialFleet);
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_origin, CommunicationPath(target, "/chat/messages")))
-                { Content = JsonContent.Create(new FleetChatSendRequestContract(target.Code, channel, text, key, attachment)) };
+                { Content = JsonContent.Create(new FleetChatSendRequestContract(target.Code, channel, text, key, attachment) { Extensions = extensions }) };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             current();
             deadline.Token.ThrowIfCancellationRequested();
             _chatAttempts[key] = new(target.Code, scope, requestId, fingerprint, ChatTextHash(text), attachment is not null,
-                new("unknown", "outcomeUnknown"), DateTimeOffset.UtcNow);
+                new("unknown", "outcomeUnknown"), DateTimeOffset.UtcNow) { BaseFingerprint = baseFingerprint };
             sent = true;
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             current();
@@ -121,7 +138,7 @@ internal sealed partial class CommunityClient
     {
         try
         {
-            Validate(body, "targetRef", "requestId", "text", "attachment");
+            Validate(body, "targetRef", "requestId", "text", "attachment", "mentions", "replyToMessageRef");
             string targetRef = Text(body, "targetRef", 32), requestId = Text(body, "requestId", 32);
             if (!LowerHex(targetRef, 32) || !LowerHex(requestId, 32)) throw Invalid();
             var text = Text(body, "text", 1000, multiline: true).Trim();

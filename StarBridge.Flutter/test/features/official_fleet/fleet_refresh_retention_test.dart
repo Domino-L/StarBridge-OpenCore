@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_adapter.dart';
 import 'package:starbridge_flutter/features/official_fleet/in_memory_official_fleet_overview_adapter.dart';
@@ -82,26 +83,245 @@ void main() {
     expect(module.projection.value.members, isEmpty);
     expect(module.projection.value.refreshFailed, isFalse);
   });
+  // 0.7.4 #68 (调度 11-22, option 乙): a transient failure keeps the rows so
+  // the list does not go blank, but still clears linked data instead of
+  // retaining authorization: the member page closes and every identity-linked
+  // field is gone until a successful read.
   test('identity-aware member failure clears linked data instead of retaining authorization', () async {
     final port = _HeldMembers();
     final module = createOfficialFleetMembersModule(port);
     addTearDown(module.dispose);
     await module.open('officialFleet:7');
-    final linked = module.projection.value.members.first;
+    final before = module.projection.value.members;
+    final linked = before.first;
     expect(linked.identityState, OfficialFleetMemberIdentityState.starBridge);
     module.selectMember(linked.memberRef);
-    expect(module.projection.value.lastReadAtUtc, isNotNull);
+    expect(module.selectedMemberRef.value, linked.memberRef);
     port.failTransient = true;
     await module.refresh();
-    expect(
-      module.projection.value.availability,
-      OfficialFleetMemberDirectoryAvailability.unavailable,
-    );
-    expect(module.projection.value.members, isEmpty);
-    expect(module.projection.value.lastReadAtUtc, isNull);
-    expect(module.projection.value.refreshFailed, isFalse);
+    final retained = module.projection.value;
+    expect(retained.refreshFailed, isTrue);
     expect(module.selectedMemberRef.value, isNull);
+    for (final member in retained.members) {
+      expect(member.profileTargetRef, isNull, reason: member.memberRef);
+      expect(member.avatarImageData, isNull, reason: member.memberRef);
+      for (final field in [member.server, member.ship, member.location]) {
+        expect(field.state, OfficialFleetMemberFieldState.unknown);
+        expect(field.value, isNull);
+      }
+      expect(member.arrivalPending, isFalse);
+      expect(member.arrivalTargetCode, isNull);
+      expect(member.serverRegion, isNull);
+      expect(member.hasServerSession, isNull);
+    }
+    // The member page cannot be reopened from retained rows.
+    module.selectMember(linked.memberRef);
+    expect(module.selectedMemberRef.value, isNull);
+    // A successful read brings the linked data back.
+    port.failTransient = null;
+    await module.refresh();
+    expect(module.projection.value.refreshFailed, isFalse);
+    expect(module.projection.value.members.first.sameValue(linked), isTrue);
   });
+  test(
+    'transient member failure keeps the rows: the list does not go blank',
+    () async {
+      final port = _HeldMembers();
+      final module = createOfficialFleetMembersModule(port);
+      addTearDown(module.dispose);
+      await module.open('officialFleet:7');
+      final before = module.projection.value;
+      expect(before.members, isNotEmpty);
+      port.failTransient = true;
+      await module.refresh();
+      final after = module.projection.value;
+      expect(
+        after.availability,
+        OfficialFleetMemberDirectoryAvailability.available,
+      );
+      expect(after.lastReadAtUtc, before.lastReadAtUtc);
+      expect(
+        [for (final m in after.members) (m.memberRef, m.callsign, m.presence)],
+        [for (final m in before.members) (m.memberRef, m.callsign, m.presence)],
+      );
+      // A non-transient (authorization or identity) failure still clears all.
+      port.failTransient = false;
+      await module.refresh();
+      expect(
+        module.projection.value.availability,
+        OfficialFleetMemberDirectoryAvailability.unavailable,
+      );
+      expect(module.projection.value.members, isEmpty);
+    },
+  );
+  test('D487 B runtime expires during a failed read and recovers', () async {
+    var now = DateTime.utc(2026, 11, 30);
+    final port = _HeldMembers();
+    final module = createOfficialFleetMembersModule(port, now: () => now);
+    addTearDown(module.dispose);
+    await module.open('officialFleet:7');
+    final before = module.realtimeSummary.value.visibleOnlineCount!;
+    expect(before, greaterThan(0));
+
+    now = now.add(const Duration(seconds: 31));
+    port.failTransient = true;
+    await module.refresh();
+    final stale = module.projection.value;
+    expect(stale.members, isNotEmpty);
+    // Aged-out rows are unknown, so no count is claimed (never a false 0).
+    expect(stale.hasExpiredPresence, isTrue);
+    expect(stale.visibleOnlineCount, isNull);
+    expect(module.realtimeSummary.value.visibleOnlineCount, isNull);
+    for (final row in stale.members.where(
+      (row) => row.starBridgeConnected == true,
+    )) {
+      expect(row.runtimeExpired, isTrue);
+      expect(row.publicPresence, OfficialFleetMemberPresence.unknown);
+      expect(row.lastOnlineDays, isNull);
+      expect(row.publicShip.value, isNull);
+      expect(row.publicLocation.value, isNull);
+      expect(row.publicServer.value, isNull);
+    }
+    port.failTransient = null;
+    await module.refresh();
+    expect(module.realtimeSummary.value.visibleOnlineCount, before);
+    expect(
+      module.projection.value.members.every((row) => !row.runtimeExpired),
+      isTrue,
+    );
+  });
+
+  test(
+    'D487 B summary expires each page before counting unique people',
+    () async {
+      var now = DateTime.utc(2026, 11, 30);
+      final changes = ValueNotifier(0);
+      addTearDown(changes.dispose);
+      final port = _RuntimeMembers((query) {
+        if (query.pageNumber == 1) {
+          return _runtimePage(
+            query,
+            [
+              _runtimeMember('stale', 'stale-person'),
+              _runtimeMember('older-ref', 'same-person'),
+            ],
+            totalCount: 3,
+            pages: 2,
+          );
+        }
+        now = now.add(const Duration(seconds: 31));
+        return _runtimePage(
+          query,
+          [_runtimeMember('newer-ref', 'same-person')],
+          totalCount: 3,
+          pages: 2,
+        );
+      });
+      final module = createOfficialFleetMembersModule(port, now: () => now);
+      addTearDown(module.dispose);
+      module.bindSelfPresence(
+        changes,
+        (_) => const OfficialFleetSelfPresence(key: 'presence.online'),
+      );
+      final publishedCounts = <int?>[];
+      module.realtimeSummary.addListener(() {
+        publishedCounts.add(module.realtimeSummary.value.visibleOnlineCount);
+      });
+      await module.open('officialFleet:7');
+
+      final summary = module.realtimeSummary.value;
+      expect(publishedCounts.whereType<int>(), isEmpty);
+      expect(summary.members, hasLength(3));
+      for (final row in summary.members.take(2)) {
+        expect(row.runtimeExpired, isTrue);
+        expect(row.publicPresence, OfficialFleetMemberPresence.unknown);
+        expect(row.ship.value, isNull);
+        expect(row.location.value, isNull);
+        expect(row.server.value, isNull);
+      }
+      expect(
+        summary.members.last.publicPresence,
+        OfficialFleetMemberPresence.inGame,
+      );
+      expect(summary.members.last.ship.value, 'Fixture ship');
+
+      now = now.add(const Duration(seconds: 29));
+      changes.value++;
+      expect(module.realtimeSummary.value.visibleOnlineCount, isNull);
+      now = now.add(const Duration(seconds: 1));
+      changes.value++;
+      expect(module.realtimeSummary.value.visibleOnlineCount, isNull);
+    },
+  );
+
+  test(
+    'D487 B expired self keeps locally confirmed offline presence',
+    () async {
+      var now = DateTime.utc(2026, 11, 30);
+      final local = ValueNotifier('presence.invisible');
+      addTearDown(local.dispose);
+      final port = _RuntimeMembers(
+        (query) => _runtimePage(
+          query,
+          [
+            _runtimeMember('self', 'viewer', isSelf: true),
+            _runtimeMember('remote', 'remote'),
+          ],
+          totalCount: 2,
+          pages: 1,
+        ),
+      );
+      final module = createOfficialFleetMembersModule(port, now: () => now);
+      addTearDown(module.dispose);
+      module.bindSelfPresence(
+        local,
+        (_) =>
+            OfficialFleetSelfPresence(key: local.value, sharingAllowed: true),
+      );
+      await module.open('officialFleet:7');
+      expect(
+        module.projection.value.members.first.publicPresence,
+        OfficialFleetMemberPresence.offline,
+      );
+
+      Iterable<OfficialFleetMemberDirectoryProjection> projections() => [
+        module.projection.value,
+        module.realtimeSummary.value,
+      ];
+
+      now = now.add(const Duration(seconds: 30));
+      local.value = 'presence.offline';
+      for (final projection in projections()) {
+        final self = projection.members.first;
+        final remote = projection.members.last;
+        expect(self.runtimeExpired, isTrue);
+        expect(self.presenceExpired, isFalse);
+        expect(self.publicPresence, OfficialFleetMemberPresence.offline);
+        expect(self.ship.value, isNull);
+        expect(self.location.value, isNull);
+        expect(self.server.value, isNull);
+        expect(self.lastOnlineDays, isNull);
+        expect(remote.publicPresence, OfficialFleetMemberPresence.unknown);
+        expect(remote.presenceExpired, isTrue);
+        expect(projection.visibleOnlineCount, isNull);
+      }
+      local.value = 'presence.online';
+      for (final projection in projections()) {
+        expect(
+          projection.members.first.publicPresence,
+          OfficialFleetMemberPresence.unknown,
+        );
+      }
+      local.value = 'presence.invisible';
+      for (final projection in projections()) {
+        expect(
+          projection.members.first.publicPresence,
+          OfficialFleetMemberPresence.offline,
+        );
+      }
+    },
+  );
+
   test('ship failure retains one query without extending read time or retaining a different query', () async {
     var now = DateTime.utc(2026, 10, 15, 1);
     final port = _HeldShips();
@@ -384,6 +604,67 @@ void main() {
       expect(identical(module.ships.projection.value, newestData), isTrue);
     },
   );
+}
+
+OfficialFleetMember _runtimeMember(
+  String reference,
+  String person, {
+  bool isSelf = false,
+}) => OfficialFleetMember(
+  memberRef: reference,
+  callsign: reference,
+  gameId: '',
+  officialRankName: 'Member',
+  officialRankValue: 1,
+  presence: OfficialFleetMemberPresence.inGame,
+  server: const OfficialFleetMemberField.value('Fixture server'),
+  ship: const OfficialFleetMemberField.value('Fixture ship'),
+  location: const OfficialFleetMemberField.value('Fixture location'),
+  starBridgeConnected: true,
+  identityState: OfficialFleetMemberIdentityState.starBridge,
+  isSelf: isSelf,
+  lastOnlineDays: 1,
+  runtimePersonKey: person,
+);
+
+OfficialFleetMemberDirectorySnapshot _runtimePage(
+  OfficialFleetMemberDirectoryQuery query,
+  List<OfficialFleetMember> rows, {
+  required int totalCount,
+  required int pages,
+}) => OfficialFleetMemberDirectorySnapshot.available(
+  query: query,
+  members: rows,
+  totalCount: totalCount,
+  totalPages: pages,
+  onlineCount: null,
+  inGameCount: null,
+  runtimeCapabilities: const OfficialFleetMemberRuntimeCapabilities(
+    presence: true,
+    server: true,
+    ship: true,
+    location: true,
+  ),
+);
+
+final class _RuntimeMembers implements OfficialFleetMembersPort {
+  _RuntimeMembers(this._read);
+
+  final OfficialFleetMemberDirectorySnapshot Function(
+    OfficialFleetMemberDirectoryQuery,
+  )
+  _read;
+
+  @override
+  Stream<void> get invalidations => const Stream.empty();
+
+  @override
+  Future<OfficialFleetMemberDirectorySnapshot> read(
+    OfficialFleetMemberDirectoryQuery query,
+  ) async => _read(query);
+
+  @override
+  Future<void> close() async {}
 }
 
 final class _HeldIdentity implements OfficialFleetPort {

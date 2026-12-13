@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../features/common/chat_bubble_skins.dart';
 import '../../features/direct_messages/chat_message_bubble.dart';
 import 'menu_inline_avatar.dart';
 
@@ -55,15 +56,24 @@ class MenuChatMessage extends StatelessWidget {
     required this.time,
     required this.child,
     this.portrait,
+    this.bubbleItem,
   });
   final bool incoming;
   final String sender, time;
   final Widget child;
   final Widget? portrait;
 
+  /// D394: an equipped bubble item, drawn static (no motion in the menu).
+  final String? bubbleItem;
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) => ChatMessageBubble(
+      legacyLayout: true,
+      skin: switch (bubbleItem) {
+        final String id => resolveChatBubbleSkin(id, context),
+        null => null,
+      },
       incoming: incoming,
       sender: sender,
       time: time,

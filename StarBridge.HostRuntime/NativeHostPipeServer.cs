@@ -1,6 +1,7 @@
 namespace StarBridge.HostRuntime;
 
 using StarBridge.NativeBridge;
+using StarBridge.HostRuntime.Tools;
 using System.IO;
 using System.Threading.Channels;
 
@@ -22,6 +23,7 @@ public sealed class NativeHostPipeServer(
     private const int ActivityWaitWorkerCount = 3;
     private const int ActivityWaitQueuedCapacity = 2;
     internal const int ActivityWaitCapacity = ActivityWaitWorkerCount + ActivityWaitQueuedCapacity;
+    internal const int ExecHangarQueueCapacity = 16;
 
     private readonly NamedPipeBridgeListener _listener = new(pipeName);
     private readonly IBridgeRequestDispatcher _dispatcher = dispatcher ??
@@ -103,6 +105,12 @@ public sealed class NativeHostPipeServer(
         {
             FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true
         });
+        // Route in receive order and use a single consumer so a refresh cannot
+        // overtake an earlier write or occupy an ordinary worker while waiting.
+        var execHangarRequests = Channel.CreateBounded<BridgeEnvelope>(new BoundedChannelOptions(ExecHangarQueueCapacity)
+        {
+            FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true
+        });
         // Social, community and official-fleet each fit concurrently: three
         // active workers plus two removable queued slots. Excess is rejected;
         // ordinary requests and control keep their separate workers.
@@ -136,16 +144,19 @@ public sealed class NativeHostPipeServer(
             connectionLifetime, readCancellation);
         var displayPump = PumpRequestsAsync(outgoing, dispatcher, displayReads.Reader, connectionLifetime, readCancellation);
         var menuPump = PumpRequestsAsync(outgoing, dispatcher, menuRequests.Reader, connectionLifetime, readCancellation);
+        var execHangarPump = PumpRequestsAsync(outgoing, dispatcher, execHangarRequests.Reader, connectionLifetime,
+            readCancellation, execHangar: true);
         var activityPumps = Enumerable.Range(0, ActivityWaitWorkerCount)
             .Select(_ => PumpRequestsAsync(outgoing, dispatcher, activityWaits, connectionLifetime, readCancellation))
             .ToArray();
         try
         {
-            await foreach (var request in connection
-                .ReadAllAsync(connectionLifetime.Token)
+            await foreach (var request in ActivitiesPipeControls.ReadAsync(connection, dispatcher, outgoing, connectionLifetime)
                 .WithCancellation(connectionLifetime.Token)
                 .ConfigureAwait(false))
             {
+                if (request.Name is Overlay.OverlayCommunitySource.FocusRequest or Overlay.OverlayCommunitySource.FocusFleetRequest)
+                    BridgeArrivalOrder.Stamp(request);
                 if (readCancellation.Cancel(request))
                 {
                     foreach (var cancelled in activityWaits.RemoveCancelled(readCancellation.TokenFor))
@@ -167,7 +178,8 @@ public sealed class NativeHostPipeServer(
                 }
 
                 var queue = request.Name == Account.AccountBridgeRequestNames.ReadProfileDisplayCache ? displayReads
-                    : BridgeRequestPolicy.IsMenuInteraction(request.Name) ? menuRequests : requests;
+                    : BridgeRequestPolicy.IsMenuInteraction(request.Name) ? menuRequests
+                    : ExecHangarBridgeDispatcher.RequiresOrderedDispatch(request.Name) ? execHangarRequests : requests;
                 if (!readCancellation.Register(request))
                 {
                     await outgoing.SendAsync(BridgeEnvelope.ErrorResponse(request,
@@ -197,10 +209,12 @@ public sealed class NativeHostPipeServer(
             activityWaits.Complete();
             displayReads.Writer.TryComplete();
             menuRequests.Writer.TryComplete();
+            execHangarRequests.Writer.TryComplete();
             connectionLifetime.Cancel();
             try
             {
-                await Task.WhenAll(requestPumps.Concat(activityPumps).Append(displayPump).Append(menuPump).Append(controlPump).Append(eventPump))
+                await Task.WhenAll(requestPumps.Concat(activityPumps).Append(displayPump).Append(menuPump)
+                    .Append(execHangarPump).Append(controlPump).Append(eventPump))
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -215,7 +229,8 @@ public sealed class NativeHostPipeServer(
         IBridgeRequestDispatcher dispatcher,
         ChannelReader<BridgeEnvelope> requests,
         CancellationTokenSource connectionLifetime,
-        Lifecycle.BridgeReadCancellation readCancellation)
+        Lifecycle.BridgeReadCancellation readCancellation,
+        bool execHangar = false)
     {
         try
         {
@@ -230,7 +245,9 @@ public sealed class NativeHostPipeServer(
                     try {
                         batch = token.IsCancellationRequested
                             ? new(BridgeEnvelope.CancelledResponse(request), [])
-                            : await dispatcher.DispatchAsync(request, token).ConfigureAwait(false);
+                            : execHangar
+                                ? await readCancellation.DispatchExecHangarAsync(dispatcher, request, token).ConfigureAwait(false)
+                                : await dispatcher.DispatchAsync(request, token).ConfigureAwait(false);
                     } catch (OperationCanceledException) when (token.IsCancellationRequested && !connectionLifetime.IsCancellationRequested) {
                         batch = new(BridgeEnvelope.CancelledResponse(request), []);
                     } catch (Exception exception) when (!connectionLifetime.IsCancellationRequested && exception is not BridgeProtocolException) {
@@ -238,8 +255,13 @@ public sealed class NativeHostPipeServer(
                         // end the pipe session: that restarts the Host and drops the signed-in state.
                         batch = new(UnexpectedFailure(request, exception), []);
                     }
-                    if (token.IsCancellationRequested)
-                        batch = new(BridgeEnvelope.CancelledResponse(request), batch.Events);
+                    if (token.IsCancellationRequested && batch.Response.Error?.Code != ExecHangarBridgeDispatcher.CommittedUnconfirmedCode)
+                    {
+                        var response = batch.Response.Status == BridgeResponseStatuses.Ok && ExecHangarBridgeDispatcher.IsWrite(request.Name)
+                            ? ExecHangarBridgeDispatcher.CommittedUnconfirmedResponse(request)
+                            : BridgeEnvelope.CancelledResponse(request);
+                        batch = batch with { Response = response };
+                    }
                     await outgoing
                         .SendAsync(batch.Response, connectionLifetime.Token)
                         .ConfigureAwait(false);

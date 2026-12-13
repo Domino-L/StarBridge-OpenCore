@@ -17,6 +17,9 @@ public static class JourneyAchievementPolicy
     ];
     public static IReadOnlyList<string> Tokens { get; } = Array.AsReadOnly(
         Cities.Append("levski").Concat(StationCodes.Select(StationToken)).Append("grimhex").ToArray());
+    public static IReadOnlyList<string> PyroStations { get; } = Array.AsReadOnly(StationCodes.Select(StationToken).ToArray());
+    public static IReadOnlyList<string> PyroMajorStations { get; } = Array.AsReadOnly(
+        new[] { "RR_P2_L4", "RR_P3_LEO", "RR_P6_LEO" }.Select(StationToken).ToArray());
     public static IReadOnlyList<string> AwardIds { get; } = Array.AsReadOnly(
         Cities.Select(Id).Concat([StantonId, LevskiId, PyroMajorsId, PyroAllId, GrimhexId]).ToArray());
     public static IReadOnlyList<string> Ids => AwardIds;

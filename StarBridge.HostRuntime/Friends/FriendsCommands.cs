@@ -32,6 +32,7 @@ internal sealed partial class FriendsReader
     };
     private static string[] Denied(FriendView row) =>
         [.. row.Addable ? Array.Empty<string>() : ["send"], .. row.Blockable ? Array.Empty<string>() : ["block"]];
+    internal static IEnumerable<FriendView> AllRows(FriendsView view) => All(view);
     private static IEnumerable<FriendView> All(FriendsView view) =>
         view.Friends.Concat(view.Incoming).Concat(view.Outgoing).Concat(view.Blocked).Concat(view.Results);
 
@@ -61,6 +62,7 @@ internal sealed partial class FriendsReader
                 if (_friendChatTargets.Count + All(view).Count() > 8192) throw Invalid();
             }
             FriendView[] Rows(FriendView[] rows) => rows.Select(row => {
+                if (row.IdentityUnavailable) return row;
                 var allowed = AllowedActions(row.Relationship);
                 if (allowed.Length == 0) return row;
                 // Still readable (profile), but nothing Relay would refuse is offered.
@@ -121,8 +123,11 @@ internal sealed partial class FriendsReader
             deadline.CancelAfter(TimeSpan.FromSeconds(12));
             FriendsView current;
             try { current = target.Query is not null && scmSearch is not null
-                    ? await ReadScmSearchAsync(bearer, target.Query, scmSearch, deadline.Token, scope, ensureCurrent ?? (() => { }))
-                    : await ReadAsync(bearer, target.Query, deadline.Token, scope); }
+                    ? await ReadScmSearchAsync(bearer, target.Query, scmSearch, deadline.Token, scope, ensureCurrent ?? (() => { }),
+                        includeAvatars: false)
+                    : await ReadAsync(bearer, target.Query, deadline.Token, scope);
+                if (scmSearch is not null) RequireValidScmDirectoryIds(current);
+            }
             catch (AccountBridgeHostException error) {
                 return new("rejected", error.Code switch {
                     "friends.identity_unavailable" => "identityUnavailable", "friends.forbidden" => "forbidden", _ => "refreshRequired"

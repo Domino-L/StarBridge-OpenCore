@@ -14,6 +14,7 @@ String tradeProfileText(BuildContext context, String key) {
 }
 
 const tradeProfileCopy = <String, List<String>>{
+  'reopenProfile': ['请重新打开交易资料', '請重新開啟交易資料', 'Reopen the trading profile'],
   'title': ['交易资料', '交易資料', 'Trading profile'],
   'prepare': ['完善交易资料', '完善交易資料', 'Complete your trading profile'],
   'edit': ['编辑交易资料', '編輯交易資料', 'Edit trading profile'],

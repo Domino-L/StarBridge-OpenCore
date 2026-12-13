@@ -18,6 +18,7 @@ class CommunityAnnouncementsForm extends StatelessWidget {
     required this.onChanged,
     required this.onSave,
     required this.onDiscard,
+    this.extra,
     super.key,
   });
   final TextEditingController title, content;
@@ -25,6 +26,9 @@ class CommunityAnnouncementsForm extends StatelessWidget {
   final VoidCallback onChanged;
   final Future<void> Function() onSave;
   final Future<bool> Function() onDiscard;
+
+  /// Optional fields between the text and the actions (main fleet "关联日期").
+  final Widget? extra;
   @override
   Widget build(BuildContext context) {
     String t(String key) => communityAnnouncementText(context, key);
@@ -51,6 +55,7 @@ class CommunityAnnouncementsForm extends StatelessWidget {
             maxLength: 48,
             decoration: InputDecoration(labelText: t('title')),
             onChanged: (_) => onChanged(),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
         const SizedBox(height: 12),
@@ -66,8 +71,14 @@ class CommunityAnnouncementsForm extends StatelessWidget {
             maxLength: 1200,
             decoration: InputDecoration(labelText: t('content')),
             onChanged: (_) => onChanged(),
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
+        if (extra case final extra?) ...[
+          const SizedBox(height: 12),
+          extra,
+          const SizedBox(height: 8),
+        ],
         if (stale)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),

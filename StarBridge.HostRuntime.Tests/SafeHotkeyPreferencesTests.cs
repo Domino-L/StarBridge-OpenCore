@@ -30,31 +30,21 @@ internal static class SafeHotkeyPreferencesTests
         Wire(Path.Combine(root, "safe-wire-" + Guid.NewGuid().ToString("N"))).GetAwaiter().GetResult();
     }
 
-    // UseRegisteredHotkey is an explicit choice: an upgrade, an old file or a damaged file leaves it off.
+    // D75 (user 11-23 "只拿掉开关"): the system-hotkey (RegisterHotKey) choice is gone. A desktop.registered-hotkey.json left
+    // by an earlier build is ignored and never rewritten; every shortcut goes through Raw Input.
     private static void RegisterChoice(string directory)
     {
         Directory.CreateDirectory(directory);
         var file = Path.Combine(directory, "desktop.registered-hotkey.json");
-        File.WriteAllText(Path.Combine(directory, OldFile), "{\"safeHotkeys\":true}");
-        var store = new OverlayWorkspaceStore(directory);
-        var current = store.Load();
-        Check(current.Hotkey.UseRegisteredHotkey == false, "an upgrade starts with UseRegisteredHotkey off");
-        foreach (var bad in new[] { "not json", "{}", "[]", "{\"registerHotKey\":\"true\"}", "{\"registerHotKey\":1}" })
+        foreach (var old in new[] { "{\"registerHotKey\":true}", "{\"registerHotKey\":false}", "not json" })
         {
-            File.WriteAllText(file, bad);
-            Check(store.Load().Hotkey.UseRegisteredHotkey == false, "anything but true stays off: " + bad);
+            File.WriteAllText(file, old);
+            var store = new OverlayWorkspaceStore(directory);
+            var current = store.Load();
+            current = store.Apply(new(current.Revision, OverlayWorkspaceMutationKind.SaveActive, Settings: current.Settings,
+                Layout: current.Layout, RenderMode: current.RenderMode, Hotkey: current.Hotkey));
+            Check(File.ReadAllText(file) == old, "an old registered-hotkey file is ignored and never rewritten: " + old);
         }
-        File.Delete(file);
-        current = store.Load();
-        current = store.Apply(new(current.Revision, OverlayWorkspaceMutationKind.SaveActive, Settings: current.Settings,
-            Layout: current.Layout, RenderMode: current.RenderMode, Hotkey: current.Hotkey with { UseRegisteredHotkey = true }));
-        Check(new OverlayWorkspaceStore(directory).Load().Hotkey.UseRegisteredHotkey == true, "the explicit choice persists");
-        current = store.Apply(new(current.Revision, OverlayWorkspaceMutationKind.SaveActive, Settings: current.Settings,
-            Layout: current.Layout, RenderMode: current.RenderMode, Hotkey: current.Hotkey with { UseRegisteredHotkey = null }));
-        Check(current.Hotkey.UseRegisteredHotkey == true, "a save without the field keeps the choice");
-        current = store.Apply(new(current.Revision, OverlayWorkspaceMutationKind.SaveActive, Settings: current.Settings,
-            Layout: current.Layout, RenderMode: current.RenderMode, Hotkey: current.Hotkey with { UseRegisteredHotkey = false }));
-        Check(new OverlayWorkspaceStore(directory).Load().Hotkey.UseRegisteredHotkey == false, "it can be turned off again");
     }
 
     private static async Task Wire(string directory)
@@ -68,7 +58,7 @@ internal static class SafeHotkeyPreferencesTests
             (await bridge.DispatchAsync(BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), 1, payload))).Response;
         var read = await Send("overlay.getWorkspace", new { schemaVersion = 1 });
         Check(!read.Payload.GetProperty("hotkey").TryGetProperty("safeHotkeys", out _), "workspace reports no safe hotkey choice");
-        Check(!read.Payload.GetProperty("hotkey").GetProperty("registerHotKey").GetBoolean(), "workspace reports UseRegisteredHotkey off by default");
+        Check(!read.Payload.GetProperty("hotkey").TryGetProperty("registerHotKey", out _), "workspace reports no system-hotkey choice");
         object Save(object hotkey) => new
         {
             schemaVersion = 1, action = "saveActive", expectedRevision = read.Payload.GetProperty("revision").GetInt64(),
@@ -81,16 +71,12 @@ internal static class SafeHotkeyPreferencesTests
             Check(rejected.Status != "ok" && runtime.Workspace is null, "settings cannot send the field: " + value);
         }
         var saved = await Send("overlay.updateWorkspace", Save(new { binding = "Alt+O", enabled = true }));
-        Check(saved.Status == "ok" && runtime.Workspace?.UseRegisteredHotkey == false, "a normal hotkey save still works and stays on Raw Input");
+        Check(saved.Status == "ok" && runtime.Workspace is not null, "a normal hotkey save still works (Raw Input only)");
         read = await Send("overlay.getWorkspace", new { schemaVersion = 1 });
-        saved = await Send("overlay.updateWorkspace", Save(new { binding = "Alt+O", enabled = true, registerHotKey = true }));
-        Check(saved.Status == "ok" && runtime.Workspace?.UseRegisteredHotkey == true, "the choice reaches the runtime immediately");
-        read = await Send("overlay.getWorkspace", new { schemaVersion = 1 });
-        Check(read.Payload.GetProperty("hotkey").GetProperty("registerHotKey").GetBoolean(), "the workspace reports the saved choice");
-        var invalid = await Send("overlay.updateWorkspace", Save(new { binding = "Alt+O", enabled = true, registerHotKey = "yes" }));
-        Check(invalid.Status != "ok", "a non-boolean choice is rejected");
+        var refused = await Send("overlay.updateWorkspace", Save(new { binding = "Alt+O", enabled = true, registerHotKey = true }));
+        Check(refused.Status != "ok", "settings can no longer send the system-hotkey choice");
         var status = await Send("overlay.runtime.getState", new { schemaVersion = 1 });
-        Check(status.Payload.GetProperty("hotkeyRegistrationFailures").GetString() == "Ctrl+Alt+Y", "the runtime reports which shortcuts could not register");
+        Check(!status.Payload.TryGetProperty("hotkeyRegistrationFailures", out _), "the runtime reports no system-hotkey registration");
         foreach (var field in new[] { "safeHotkeys", "hotkeyMode", "hotkeyFallbackReason", "hotkeyHealth", "hotkeyMessage" })
             Check(!status.Payload.TryGetProperty(field, out _), "runtime reports no " + field);
         Check(!OverlayBridgeDispatcher.AdvertisedCapabilities.Contains("hotkeys.safe") &&
@@ -100,7 +86,6 @@ internal static class SafeHotkeyPreferencesTests
     private sealed class Runtime : IInformationOverlayRuntime, ISafeHotkeyRuntime
     {
         internal InformationOverlayRuntimeWorkspace? Workspace;
-        public string? HotkeyRegistrationFailures => "Ctrl+Alt+Y";
         public event Action<int, long>? HostHotkeyTriggered { add { } remove { } }
         public ValueTask ConfigureHostHotkeyAsync(int commandId, string? binding, long lease, CancellationToken cancellationToken = default)
             => ValueTask.CompletedTask;

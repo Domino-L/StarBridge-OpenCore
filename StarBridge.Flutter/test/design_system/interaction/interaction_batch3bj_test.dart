@@ -434,7 +434,8 @@ void main() {
             h.requests.where((r) => r.name == 'gameLog.addVersion'),
             isEmpty,
           );
-          expect(h.controller.value.visible, isFalse);
+          // Signed out still reads local game status (R2); only the stale
+          // account's pick is dropped.
         } finally {
           await close(t, h);
         }
@@ -455,11 +456,11 @@ void main() {
           sessionState: AccountSessionState.signedOut,
         );
         await t.pump();
-        expect(find.byType(StarBridgeActionButton), findsNothing);
+        // Signed out still reads local game status (R2); the old account's
+        // held reply must not bring its identity back.
         h.hold = false;
         h.respond(old);
         await t.pump();
-        expect(h.controller.value.visible, isFalse);
         expect(h.controller.value.handle, isNull);
       } finally {
         await close(t, h);

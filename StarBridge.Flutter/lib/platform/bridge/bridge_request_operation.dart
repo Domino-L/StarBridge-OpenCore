@@ -29,7 +29,17 @@ class BridgeClientException implements Exception {
 }
 
 final class BridgeRemoteException extends BridgeClientException {
-  const BridgeRemoteException(super.code, {super.retryable});
+  const BridgeRemoteException(
+    super.code, {
+    super.retryable,
+    this.activityDetails = const {},
+    this.localPreferencesMessage,
+    this.personalProfileField,
+  });
+
+  final Map<String, Object?> activityDetails;
+  final String? localPreferencesMessage;
+  final String? personalProfileField;
 }
 
 final class BridgeAccountContextRequiredException

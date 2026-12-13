@@ -453,9 +453,7 @@ void main() {
     });
   });
 
-  testWidgets('finish page shows the profile only after an online save', (
-    tester,
-  ) async {
+  Future<FakeProfilePort> finishProfile(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -496,15 +494,30 @@ void main() {
     expect(find.text('欢迎来到星海舰桥'), findsOneWidget);
     expect(find.text('进入星海舰桥'), findsOneWidget);
     expect(find.byKey(const Key('summary-mode')), findsNothing);
-    if (!const bool.fromEnvironment('STARBRIDGE_PUBLIC_SOURCE')) {
+    return port;
+  }
+
+  testWidgets('finish page shows the profile only after an online save', (
+    tester,
+  ) async {
+    final port = await finishProfile(tester);
+    await tester.tap(find.byKey(const Key('onboarding-results-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('summary-log')), findsOneWidget);
+    expect(find.byKey(const Key('summary-mode')), findsNothing);
+    expect(port.saves, isEmpty);
+  });
+
+  testWidgets(
+    'preview finish-profile-dark',
+    (tester) async {
+      await finishProfile(tester);
       await expectLater(
         find.byType(OnboardingPage),
         matchesGoldenFile('goldens/finish-profile-dark.png'),
       );
-    }
-    await tester.tap(find.byKey(const Key('onboarding-results-toggle')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('summary-mode')), findsOneWidget);
-    expect(port.saves, isEmpty);
-  });
+    },
+    tags: 'golden',
+    skip: const bool.fromEnvironment('STARBRIDGE_PUBLIC_SOURCE'),
+  );
 }

@@ -63,13 +63,22 @@ internal static class MenuBrowserResumeTests
         using var browser = new MenuBrowserResumeBridgeDispatcher(root, () => scope);
         try
         {
-            async Task<BridgeEnvelope> Send(string name, object payload, long? generation = null) =>
-                (await browser.DispatchAsync(BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), generation ?? scope.Generation, payload))).Response;
-            Require((await Send("menuBrowserResume.read", new { schemaVersion = 1 })).Status == "error", "signed-out account denied even with current generation");
-            Require(!Directory.Exists(Path.Combine(root, "menu-browser-resume-v1")), "unsigned read/write creates no file");
+            var token = "";
+            async Task<BridgeEnvelope> Send(string name, object payload, long? generation = null)
+            {
+                var response = (await browser.DispatchAsync(BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), generation ?? scope.Generation, payload))).Response;
+                if (response.Status == "ok") token = response.Payload.GetProperty("scope").GetString()!;
+                return response;
+            }
+            const string deviceUrl = "https://example.invalid/device";
+            var read = new { schemaVersion = 1 };
+            Require((await Send("menuBrowserResume.read", read)).Payload.GetProperty("url").ValueKind == JsonValueKind.Null, "device read defaults to no address");
+            Require(!Directory.Exists(Path.Combine(root, "menu-browser-resume-v1")), "device read creates no file");
+            Require((await Send("menuBrowserResume.remember", new { schemaVersion = 1, expectedRevision = 0, expectedScope = token, url = deviceUrl })).Status == "ok", "device can remember");
+            Require(File.Exists(Path.Combine(root, "menu-browser-resume-v1", "device.bin")), "device storage has its own file");
             scope = (new string('A', 64), 2);
             Require((await Send("menuBrowserResume.read", new { schemaVersion = 1 })).Payload.GetProperty("enabled").GetBoolean(), "authenticated default on");
-            Require((await Send("menuBrowserResume.update", new { schemaVersion = 1, expectedRevision = 0, enabled = true })).Status == "ok", "explicit consent only");
+            Require((await Send("menuBrowserResume.update", new { schemaVersion = 1, expectedRevision = 0, expectedScope = token, enabled = true })).Status == "ok", "explicit consent only");
             foreach (var payload in new object[] { new { schemaVersion = 1, owner = "forbidden" }, new { schemaVersion = "1" },
                 JsonSerializer.Deserialize<JsonElement>("{\"schemaVersion\":1,\"schemaVersion\":1}"), new { schemaVersion = 2 } })
                 Require((await Send("menuBrowserResume.read", payload)).Error?.Code == "menuBrowserResume.invalid_value", "strict read schema and owner rejection");
@@ -77,11 +86,12 @@ internal static class MenuBrowserResumeTests
                 new { schemaVersion = 1, expectedRevision = 1.5, enabled = true }, new { schemaVersion = 1, expectedRevision = 1 },
                 new { schemaVersion = 1, expectedRevision = 1, enabled = false, path = "forbidden" } })
                 Require((await Send("menuBrowserResume.update", payload)).Status == "error", "strict update types and no arbitrary paths");
+            Require((await Send("menuBrowserResume.read", read)).Payload.GetProperty("url").ValueKind == JsonValueKind.Null, "account does not inherit device address");
             const string url = "https://example.invalid/synthetic";
-            var remembered = await Send("menuBrowserResume.remember", new { schemaVersion = 1, expectedRevision = 1, url });
+            var remembered = await Send("menuBrowserResume.remember", new { schemaVersion = 1, expectedRevision = 1, expectedScope = token, url });
             Require(remembered.Status == "ok" && remembered.AccountContext is null && remembered.Payload.GetProperty("url").GetString() == url, "exact current-account reply without identity echo");
             scope = (new string('B', 64), 3);
-            Require((await Send("menuBrowserResume.remember", new { schemaVersion = 1, expectedRevision = 1, url }, 2)).Status == "error", "old generation cannot write new owner");
+            Require((await Send("menuBrowserResume.remember", new { schemaVersion = 1, expectedRevision = 1, expectedScope = token, url }, 2)).Status == "error", "old generation cannot write new owner");
             Require((await Send("menuBrowserResume.read", new { schemaVersion = 1 })).Payload.GetProperty("url").ValueKind == JsonValueKind.Null, "new owner has no old address");
             var context = new BridgeAccountContext("synthetic", "synthetic", "synthetic");
             Require((await browser.DispatchAsync(BridgeEnvelope.Request("menuBrowserResume.read", Guid.NewGuid().ToString("N"), 3, new { schemaVersion = 1 }, context))).Response.Status == "error", "renderer account spoof rejected");
@@ -93,6 +103,34 @@ internal static class MenuBrowserResumeTests
             Require((await composed.DispatchAsync(request)).Response.Status == "ok", "production composite routes exact read to the browser owner");
             Require((await composed.DispatchAsync(request with { Name = "menuBrowserResume.unknown" })).Response.Error?.Code == BridgeErrorCodes.CapabilityUnavailable, "unknown prefix cannot reach new capability");
             foreach (var name in MenuBrowserResumeBridgeDispatcher.Capabilities) Require(!BridgeRequestPolicy.RequiresAccountContext(name), "shared policy derives owner only in Host");
+            scope = (null, 4);
+            Require((await Send("menuBrowserResume.read", read)).Payload.GetProperty("url").GetString() == deviceUrl, "logout restores device address");
+            Require((await Send("menuBrowserResume.update", new { schemaVersion = 1, expectedRevision = 0, expectedScope = token, enabled = false })).Status == "ok", "device consent can change");
+            scope = (new string('A', 64), 5);
+            Require((await Send("menuBrowserResume.read", read)).Payload.GetProperty("url").GetString() == url, "device consent does not touch account history");
+            // First-use online/local switches keep the generation: the scope token,
+            // not the generation, keeps account writes out of device.bin and back.
+            var directory = Path.Combine(root, "menu-browser-resume-v1");
+            byte[] Bytes(string owner) => File.ReadAllBytes(Path.Combine(directory, owner + ".bin"));
+            Require((await Send("menuBrowserResume.read", read)).Status == "ok", "account read issues a scope token");
+            var accountToken = token; var accountBytes = Bytes(new string('A', 64)); var deviceBytes = Bytes("device");
+            scope = (null, 5);
+            var late = await Send("menuBrowserResume.remember", new { schemaVersion = 1, expectedRevision = 3, expectedScope = accountToken, url = "https://example.invalid/late" });
+            Require(late.Error?.Code == BridgeErrorCodes.StaleGeneration, "late account write after a same-generation switch to local mode is rejected");
+            Require(Bytes("device").SequenceEqual(deviceBytes) && Bytes(new string('A', 64)).SequenceEqual(accountBytes), "rejected late account write touches neither file");
+            var deviceRead = await Send("menuBrowserResume.read", read);
+            Require(deviceRead.Status == "ok" && !deviceRead.Payload.GetProperty("enabled").GetBoolean() && token != accountToken,
+                "local mode reads its own (disabled) device memory under a new token");
+            var deviceToken = token;
+            scope = (new string('A', 64), 5);
+            var reverse = await Send("menuBrowserResume.update", new { schemaVersion = 1, expectedRevision = 1, expectedScope = deviceToken, enabled = false });
+            Require(reverse.Error?.Code == BridgeErrorCodes.StaleGeneration && Bytes("device").SequenceEqual(deviceBytes) &&
+                Bytes(new string('A', 64)).SequenceEqual(accountBytes), "late device write after a same-generation switch to the account is rejected");
+            Require((await Send("menuBrowserResume.read", read)).Status == "ok", "account reads again");
+            Require((await Send("menuBrowserResume.update", new { schemaVersion = 1, expectedRevision = 3, expectedScope = "0123456789abcdef", enabled = false })).Error?.Code ==
+                BridgeErrorCodes.StaleGeneration && Bytes(new string('A', 64)).SequenceEqual(accountBytes), "a token the Host never issued for this scope is rejected");
+            Require((await Send("menuBrowserResume.update", new { schemaVersion = 1, expectedRevision = 3, expectedScope = 7, enabled = false })).Error?.Code ==
+                "menuBrowserResume.invalid_value", "non-string scope is invalid");
             browser.Dispose();
             Require((await Send("menuBrowserResume.read", new { schemaVersion = 1 })).Status == "error", "disposed owner returns no address");
         }

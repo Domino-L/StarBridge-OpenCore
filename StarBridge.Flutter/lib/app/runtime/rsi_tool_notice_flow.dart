@@ -8,6 +8,7 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../platform/window/rsi_tool_notice_receipt.dart';
 import '../localization/help_support_strings.dart';
 import 'startup_prompt_queue.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Main-window lifetime; terms readiness is owned by the caller. A failed
 /// receipt write still consumes this launch, but never manufactures a disk read.
@@ -147,7 +148,12 @@ class _RsiToolNoticeDialogState extends State<RsiToolNoticeDialog> {
         title: Text(copy.title),
         content: SizedBox(
           width: 720,
-          child: SingleChildScrollView(child: SelectableText(copy.body)),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              copy.body,
+              contextMenuBuilder: starBridgeTextContextMenu,
+            ),
+          ),
         ),
         actions: [
           StarBridgeActionButton(

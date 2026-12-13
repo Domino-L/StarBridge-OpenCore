@@ -131,8 +131,14 @@ abstract final class ConnectionModeWire {
         )
         .singleOrNull;
     if (raw.keys.any(
-          (key) => !fields.contains(key) && key != 'offlineAccount',
+          (key) =>
+              !fields.contains(key) &&
+              key != 'offlineAccount' &&
+              key != 'recoveryReason',
         ) ||
+        raw['recoveryReason'] != null &&
+            (raw['recoveryReason'] is! String ||
+                state != ConnectionModeState.recoveryRequired) ||
         !fields.every(raw.containsKey) ||
         raw['schemaVersion'] is! int ||
         raw['schemaVersion'] != 1 ||
@@ -161,6 +167,10 @@ abstract final class ConnectionModeWire {
       state: state,
       canEnterOffline: can,
       offlineAccount: _offlineAccount(raw['offlineAccount'], state),
+      // Unknown reasons are shown as plain recovery, never guessed.
+      recoveryReason: raw['recoveryReason'] == 'accountChanged'
+          ? 'accountChanged'
+          : null,
     );
   }
 

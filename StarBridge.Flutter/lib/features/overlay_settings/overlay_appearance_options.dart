@@ -15,6 +15,7 @@ final class OverlayAppearanceOptions {
 
   final String _json;
   static const maximumBytes = 16 * 1024;
+  static const nightfallProfileId = 'visor-nightfall-signal';
 
   factory OverlayAppearanceOptions.fromMap(Map<String, Object?> source) {
     _exact(source, const {'schemaVersion', 'profiles'});

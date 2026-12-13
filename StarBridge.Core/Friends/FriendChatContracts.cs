@@ -103,6 +103,10 @@ public sealed record FriendChatSendRequestContract(
 {
     public DateTimeOffset? ClientRequestedAt { get; init; }
     public bool ConfirmOnly { get; init; }
+    /// <summary>Optional chat reply (todo 60). Old relays drop it; r53 reads it behind its switch.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("extensions")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.JsonElement? Extensions { get; init; }
 }
 
 public sealed record FriendChatMutationResponseContract(

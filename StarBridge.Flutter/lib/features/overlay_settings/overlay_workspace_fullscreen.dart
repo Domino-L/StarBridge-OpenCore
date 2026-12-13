@@ -23,6 +23,7 @@ import 'overlay_workspace_layout_editor.dart';
 import 'overlay_workspace_layout_geometry.dart';
 import 'overlay_workspace_module.dart';
 import 'overlay_workspace_models.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 class OverlayWorkspaceFullscreenButton extends StatelessWidget {
@@ -47,7 +48,10 @@ class OverlayWorkspaceFullscreenButton extends StatelessWidget {
     final failureText = _copy(context, 'overlay.editor.windowFailed');
     final failureSnack = starBridgeSnackBarFromContext(
       context,
-      starBridgeTimedSnackBar(content: Text(failureText)),
+      starBridgeTimedSnackBar(
+        tone: ActionTone.danger,
+        content: Text(failureText),
+      ),
       source: source,
     );
     final data = resolveStarBridgeInteraction(context);
@@ -173,6 +177,7 @@ class _FullscreenEditorState extends State<OverlayWorkspaceFullscreenEditor> {
   }
 
   Future<void> _runtimeAction(OverlayWorkspaceProjection projection) async {
+    if (widget.module.projection.value.runtime.graphicsUnsupported) return;
     _commitInput();
     final language = Localizations.localeOf(context).toLanguageTag();
     switch (projection.runtime.windowState) {
@@ -313,7 +318,7 @@ class _FullscreenEditorState extends State<OverlayWorkspaceFullscreenEditor> {
             StarBridgeActionButton(
               kind: StarBridgeActionKind.primary,
               controlKey: const Key('overlay-fullscreen-runtime-action'),
-              onActivate: projection.busy
+              onActivate: projection.busy || projection.runtime.graphicsUnsupported
                   ? null
                   : (source) =>
                         unawaited(_runRuntimeAction(projection, source)),
@@ -380,6 +385,12 @@ class _FullscreenEditorState extends State<OverlayWorkspaceFullscreenEditor> {
                     : null,
               ),
             ),
+            if (projection.runtime.graphicsUnsupported)
+              Text(
+                _copy(context, 'overlay.runtime.graphicsUnsupportedDescription'),
+                key: const Key('overlay-fullscreen-runtime-reason'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             if (projection.busy)
               Builder(
                 builder: (context) {
@@ -477,10 +488,6 @@ class _FullscreenEditorState extends State<OverlayWorkspaceFullscreenEditor> {
                                   widget.module.updateHotkey(binding: value),
                               onEnabledChanged: (value) =>
                                   widget.module.updateHotkey(enabled: value),
-                              onRegisterHotKeyChanged: (value) => widget.module
-                                  .updateHotkey(registerHotKey: value),
-                              registrationFailures:
-                                  projection.runtime.hotkeyRegistrationFailures,
                             ),
                             onChanged: (item, coalesce) => widget.module
                                 .updateLayoutItem(item, coalesce: coalesce),
@@ -595,6 +602,7 @@ void _showError(BuildContext context, InteractionSource source) =>
     showStarBridgeSnackBar(
       context,
       starBridgeTimedSnackBar(
+        tone: ActionTone.danger,
         content: Text(_copy(context, 'overlay.editor.windowFailed')),
       ),
       source: source,

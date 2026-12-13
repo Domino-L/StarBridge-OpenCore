@@ -17,7 +17,7 @@ internal static partial class LegacyPasswordLoginTests
             using var client = new LegacyPasswordLoginClient(new Uri("https://example.invalid/"), new Store(), http, saved);
             var observed = "Pilot-New";
             using var host = new ScmAccountBridgeHost(
-                new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+                new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(), "development", () => observed, legacyPasswordLogin: client);
             using var runtime = new AccountBridgeRuntime(host);
             await host.LoginLegacyAsync(BridgePayload.From(new { schemaVersion = 1, email = "old@example.invalid", password = "synthetic" }), 0, default);
@@ -65,7 +65,7 @@ internal static partial class LegacyPasswordLoginTests
             }
         }
         using var scm = new ScmAccountBridgeHost(
-            new OAuthPkceClient(new ScmHttpClient(), new Vault(), ScmOAuthOptions.CreateDefault()),
+            new OAuthPkceClient(new ScmHttpClient(), new Vault(), RelayTestOptions.Create()),
             new ScmProfileCacheStore(), "development", () => "Pilot-New",
             initialSession: new ScmOAuthSession("scm", "subject", "Synthetic", "token", DateTimeOffset.UtcNow.AddHours(1), [],
                 GameIdentityVerified: true, GameIdentityHandle: "Pilot_Old"));

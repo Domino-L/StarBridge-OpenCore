@@ -4,6 +4,7 @@ import '../../design_system/interaction/starbridge_select_field.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_choice_chip.dart';
+import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import 'overlay_workspace_number_field.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -128,6 +129,10 @@ class OverlayWorkspaceSettingsGroup extends StatelessWidget {
                               appearanceRule: profile,
                             ),
                             onChanged: (value) => onChanged(field.field, value),
+                            contractEventTypes:
+                                settings['contractEventTypes'] as int,
+                            onContractEventTypesChanged: (value) =>
+                                onChanged('contractEventTypes', value),
                           ),
                         ),
                       )
@@ -219,6 +224,8 @@ class OverlayWorkspaceField extends StatelessWidget {
     this.currentEditOwner,
     this.labelKey,
     this.onStep,
+    this.contractEventTypes = overlayContractEventDefault,
+    this.onContractEventTypesChanged,
     super.key,
   });
 
@@ -234,6 +241,8 @@ class OverlayWorkspaceField extends StatelessWidget {
   final String? disabledReason;
   final Object? editOwner;
   final Object? Function()? currentEditOwner;
+  final int contractEventTypes;
+  final ValueChanged<int>? onContractEventTypesChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -302,7 +311,14 @@ class OverlayWorkspaceField extends StatelessWidget {
           helperText: helper,
           helperMaxLines: 3,
         ),
-        options: _choiceOptions(context, spec, value),
+        options: _choiceOptions(context, spec),
+        valueLabel:
+            value is String &&
+                spec.options.contains(value) &&
+                spec.selectableOptions.isNotEmpty &&
+                !spec.selectableOptions.contains(value)
+            ? _optionName(context, value as String)
+            : null,
         onSelected: enabled ? (next, _) => onChanged(next) : null,
       ),
       OverlayWorkspaceFieldKind.readOnlyChoice => InputDecorator(
@@ -363,6 +379,8 @@ class OverlayWorkspaceField extends StatelessWidget {
         child: _EventTypeField(
           value: value,
           onChanged: enabled ? onChanged : null,
+          contractTypes: contractEventTypes,
+          onContractTypesChanged: enabled ? onContractEventTypesChanged : null,
         ),
       ),
       OverlayWorkspaceFieldKind.hotkey => InputDecorator(
@@ -391,21 +409,11 @@ class OverlayWorkspaceField extends StatelessWidget {
 List<StarBridgeSelectOption<String>> _choiceOptions(
   BuildContext context,
   OverlayWorkspaceFieldSpec spec,
-  Object? current,
 ) {
   final selectable = spec.selectableOptions.isEmpty
       ? spec.options
       : spec.selectableOptions;
   return [
-    // Legacy known values remain visible, without reopening retired choices.
-    if (current is String &&
-        spec.options.contains(current) &&
-        !selectable.contains(current))
-      StarBridgeSelectOption(
-        value: current,
-        label: _optionName(context, current),
-        enabled: false,
-      ),
     for (final option in selectable)
       StarBridgeSelectOption(
         value: option,
@@ -465,11 +473,9 @@ class _AppearanceSelector extends StatelessWidget {
                   '${appearance.isAvailable
                       ? ''
                       : qualificationUnknown && appearance.isReleased
-                      ? traditional
-                            ? '（離線時暫不可切換）'
-                            : english
-                            ? ' (unavailable while offline)'
-                            : '（离线时暂不可切换）'
+                      ? english
+                            ? ' (${_copy(context, 'overlay.workspace.appearance.qualificationUnknown')})'
+                            : '（${_copy(context, 'overlay.workspace.appearance.qualificationUnknown')}）'
                       : traditional
                       ? '（未解鎖）'
                       : english
@@ -484,32 +490,81 @@ class _AppearanceSelector extends StatelessWidget {
 }
 
 class _EventTypeField extends StatelessWidget {
-  const _EventTypeField({required this.value, required this.onChanged});
+  const _EventTypeField({
+    required this.value,
+    required this.onChanged,
+    required this.contractTypes,
+    required this.onContractTypesChanged,
+  });
 
   final Object? value;
   final ValueChanged<Object?>? onChanged;
+  final int contractTypes;
+  final ValueChanged<int>? onContractTypesChanged;
 
   @override
   Widget build(BuildContext context) {
     final selected = value is int ? value! as int : 0;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: overlayEventTypes
-          .map((entry) {
-            final enabled = selected & entry.$1 != 0;
-            return StarBridgeChoiceChip.filter(
-              controlKey: Key('overlay-event-type-${entry.$1}'),
-              label: _copy(context, 'overlay.workspace.event.${entry.$1}'),
-              selected: enabled,
-              onSelected: onChanged == null
-                  ? null
-                  : (_) => onChanged!(
-                      enabled ? selected & ~entry.$1 : selected | entry.$1,
-                    ),
-            );
-          })
-          .toList(growable: false),
+    final contractControlsEnabled =
+        (selected & overlayContractCategoryBit) != 0 &&
+        onContractTypesChanged != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: overlayEventTypes
+              .map((entry) {
+                final enabled = selected & entry.$1 != 0;
+                final chip = StarBridgeChoiceChip.filter(
+                  controlKey: Key('overlay-event-type-${entry.$1}'),
+                  label: _copy(context, 'overlay.workspace.event.${entry.$1}'),
+                  selected: enabled,
+                  onSelected: onChanged == null
+                      ? null
+                      : (_) => onChanged!(
+                          enabled ? selected & ~entry.$1 : selected | entry.$1,
+                        ),
+                );
+                return entry.$1 == overlayContractCategoryBit
+                    ? Tooltip(
+                        message: _copy(
+                          context,
+                          'overlay.workspace.event.2048.description',
+                        ),
+                        child: chip,
+                      )
+                    : chip;
+              })
+              .toList(growable: false),
+        ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 16, top: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (bit, label) in overlayContractEventOptions)
+                SizedBox(
+                  width: 188,
+                  child: StarBridgeCheckboxTile(
+                    key: ValueKey('overlay-contract-event-$bit'),
+                    value: (contractTypes & bit) != 0,
+                    label: _copy(context, 'overlay.workspace.contract.$label'),
+                    onChanged: contractControlsEnabled
+                        ? (checked) => onContractTypesChanged!(
+                            checked == true
+                                ? contractTypes | bit
+                                : contractTypes & ~bit,
+                          )
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -637,6 +692,7 @@ class _EventDurationEntryState extends State<_EventDurationEntry> {
           suffixText: _copy(context, 'overlay.workspace.durationSecondsSuffix'),
         ),
         onSubmitted: (_) => _commit(),
+        contextMenuBuilder: starBridgeTextContextMenu,
       ),
     ),
   );

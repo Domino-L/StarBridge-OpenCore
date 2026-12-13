@@ -198,7 +198,10 @@ void main() {
     expect(wire, isNot(contains('private-avatar')));
     expect(MenuFriendsView.parse(wire).rows.single.avatar, isNull);
     expect(wire, isNot(contains('never-forward')));
-    expect(MenuFriendsView.parse(wire).details.values.single.values['ship'], 'not-presence-proof');
+    expect(
+      MenuFriendsView.parse(wire).details.values.single.values['ship'],
+      'not-presence-proof',
+    );
     final view = MenuFriendsView.parse(wire);
     expect(view.incoming, 1);
     expect(view.rows.single.presence, 'inGame');
@@ -263,7 +266,9 @@ void main() {
     expect(views.last['actions'], isEmpty);
     expect(MenuFriendsView.parse(jsonEncode(views.last)).rows, isEmpty);
     await tester.pump(const Duration(seconds: 10));
-    await tester.pump(const Duration(seconds: 10));
+    // BUILD128 gives the roster read 24 seconds before timing out.
+    expect(port.reads, hasLength(3));
+    await tester.pump(const Duration(seconds: 24));
     expect(views.last['state'], 'unavailable');
     expect(views.last['chatKeys'], isEmpty);
     expect(MenuFriendsView.parse(jsonEncode(views.last)).rows, isEmpty);

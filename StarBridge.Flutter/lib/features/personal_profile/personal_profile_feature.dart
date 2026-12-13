@@ -19,6 +19,7 @@ import '../onboarding/connection_mode_port.dart';
 import 'personal_profile_port.dart';
 import 'offline_personal_profile_page.dart';
 import 'personal_profile_display_session.dart';
+import 'personal_profile_header_menu.dart';
 
 FeatureDescriptor createPersonalProfileFeature(
   PersonalProfileModule module, {
@@ -97,6 +98,11 @@ FeatureDescriptor createPersonalProfileFeature(
           online: page,
         );
       }
+      // Right-click on the own header: copy the callsign or @handle.
+      page = PersonalProfileHeaderMenu(
+        entries: personalProfileCopyEntries,
+        child: page,
+      );
       if (account == null) return page;
       return ValueListenableBuilder<AccountProjection>(
         valueListenable: account,

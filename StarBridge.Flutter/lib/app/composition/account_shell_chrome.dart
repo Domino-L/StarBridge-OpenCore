@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../features/account/account_models.dart';
 import '../../features/account/account_module.dart';
 import '../../features/onboarding/connection_mode_port.dart';
+import '../../features/onboarding/connection_mode_controller.dart';
 import '../../features/game_log/game_log_controller.dart';
 import '../../features/overlay_settings/overlay_scene_controller.dart';
 import '../../features/overlay_settings/overlay_scene_projection.dart';
@@ -10,6 +13,7 @@ import '../../features/overlay_settings/overlay_settings_module.dart';
 import '../shell/chrome/shell_chrome_port.dart';
 import '../shell/chrome/shell_chrome_projection.dart';
 import 'overlay_appearance_qualification_binding.dart';
+import 'sign_in_mode_refresh.dart';
 import '../../shared/release/official_client_profile.dart';
 
 final class AccountShellChrome implements ShellChromePort {
@@ -22,6 +26,7 @@ final class AccountShellChrome implements ShellChromePort {
     this._appAway,
     OverlaySceneController? scenes,
     OverlaySettingsModule? overlay,
+    this._slowAccountRead = const Duration(seconds: 15),
   }) : _base = base,
        _account = account,
        scenes = scenes ?? overlay?.scenes,
@@ -47,13 +52,41 @@ final class AccountShellChrome implements ShellChromePort {
   final String? Function()? _gameVersion;
   final ValueListenable<bool>? _appAway;
   final ValueNotifier<ShellChromeProjection> _projection;
+  final Duration _slowAccountRead;
+  Timer? _slowReadTimer;
+  bool _slowRead = false;
   ConnectionModeControl? _mode;
+
+  /// A signed-out account read that keeps the spinner up for too long shows
+  /// a timeout with retry and lets the user sign in meanwhile; the read keeps
+  /// going and still lands when it finishes.
+  void _watchSlowRead(AccountProjection account) {
+    final reading =
+        account.operation == AccountOperation.refreshing &&
+        !account.isSignedIn &&
+        !account.isLegacyAccount;
+    if (!reading) {
+      _slowReadTimer?.cancel();
+      _slowReadTimer = null;
+      _slowRead = false;
+    } else if (_slowReadTimer == null && !_slowRead) {
+      _slowReadTimer = Timer(_slowAccountRead, () {
+        _slowReadTimer = null;
+        _slowRead = true;
+        _update();
+      });
+    }
+  }
+
   void observeConnectionMode(ConnectionModeControl? mode) {
     if (!OfficialClientProfile.connectionModes) return;
     if (identical(mode, _mode)) return;
     _mode?.removeListener(_update);
     _mode = mode;
     _mode?.addListener(_update);
+    if (mode is ConnectionModeController) {
+      bindSignInModeRefresh(_account.projection, mode); // D822
+    }
     _update();
   }
 
@@ -70,6 +103,7 @@ final class AccountShellChrome implements ShellChromePort {
 
   void _update() {
     final account = _account.projection.value;
+    _watchSlowRead(account);
     _overlay?.workspace?.setAppearanceQualificationUnknown(
       overlayAppearanceQualificationUnknown(
         account.sessionState,
@@ -82,16 +116,12 @@ final class AccountShellChrome implements ShellChromePort {
         (localMode == ConnectionModeState.offline ||
             localMode == ConnectionModeState.local) &&
         account.failure?.code == 'account.local_mode';
-    final pendingRecovery =
-        _mode?.failed == false &&
-        _mode?.snapshot.needsOnlineRecovery == true &&
-        account.failure?.code == 'account.local_mode';
     var next =
         _combine(
           _base.projection.value,
           account,
           accountPaused: paused,
-          pendingRecovery: pendingRecovery,
+          slowRead: _slowRead,
         ).copyWith(
           gamePresence: _gamePresence?.value,
           gameVersion: _gamePresence?.value == GamePresenceState.running
@@ -124,6 +154,7 @@ final class AccountShellChrome implements ShellChromePort {
   }
 
   void dispose() {
+    _slowReadTimer?.cancel();
     _mode?.removeListener(_update);
     scenes?.projection.removeListener(_update);
     _gamePresence?.removeListener(_update);
@@ -138,7 +169,7 @@ final class AccountShellChrome implements ShellChromePort {
     ShellChromeProjection base,
     AccountProjection account, {
     bool accountPaused = false,
-    bool pendingRecovery = false,
+    bool slowRead = false,
   }) {
     final signedIn = account.isSignedIn || account.isLegacyAccount;
     final retainedDisplay =
@@ -153,21 +184,18 @@ final class AccountShellChrome implements ShellChromePort {
         : '';
     final accountConnectionIssue = accountPaused
         ? null
-        : pendingRecovery
+        : slowRead
         ? const ConnectionIssueProjection(
-            domain: ConnectionStatusDomain.identity,
-            titleKey: 'connection.account.restorePending.title',
-            detailKey: 'connection.account.restorePending.detail',
+            domain: ConnectionStatusDomain.network,
+            titleKey: 'connection.account.readSlow.title',
+            detailKey: 'connection.account.readSlow.detail',
             state: ConnectionVisualState.limited,
-            action: ConnectionIssueAction.restoreOnline,
           )
         : _accountConnectionIssue(account);
     final connectionIssue = base.connectionIssue ?? accountConnectionIssue;
     final connectionIssueUsesAccountAction = base.connectionIssue != null
         ? base.connectionIssueUsesAccountAction
-        : accountConnectionIssue != null &&
-              accountConnectionIssue.action !=
-                  ConnectionIssueAction.restoreOnline;
+        : accountConnectionIssue != null;
     final syncKey = base.connectionIssue != null
         ? base.syncKey
         : account.isPreparingDisplay
@@ -199,12 +227,22 @@ final class AccountShellChrome implements ShellChromePort {
           ? 'account.legacySession.status'
           : syncKey,
       accountSignedIn: signedIn,
+      accountNeedsAuthorizationUpgrade: account.needsAuthorizationUpgrade,
       accountIdentityUnconfirmed:
-          pendingRecovery ||
           account.isPreparingDisplay ||
           account.sessionState ==
               AccountSessionState.credentialTemporarilyUnavailable,
-      accountBusy: account.isBusy,
+      // A slow signed-out read no longer blocks sign-in or retry.
+      accountBusy: account.isBusy && !slowRead,
+      accountActivityKey: switch (account.operation) {
+        _ when slowRead => null,
+        AccountOperation.refreshing => 'account.loading',
+        AccountOperation.signingIn => 'account.menu.signingIn',
+        AccountOperation.cancellingLogin => 'account.menu.signingIn',
+        AccountOperation.signingOut => 'account.menu.signingOut',
+        _ => null,
+      },
+      clearAccountActivity: slowRead || !account.isBusy,
       connectionIssue: connectionIssue,
       clearConnectionIssue: connectionIssue == null,
       connectionIssueUsesAccountAction: connectionIssueUsesAccountAction,

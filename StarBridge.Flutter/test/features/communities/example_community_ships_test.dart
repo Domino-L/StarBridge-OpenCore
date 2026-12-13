@@ -189,8 +189,9 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(CommunityCatalogShipImage), findsWidgets);
-          // "已显示 20 / 25 艘" (option D, 2026-10-29): pages accumulate.
-          expect(find.textContaining('20 / 25'), findsOneWidget);
+          // The whole library is held (statistics), so every match is shown
+          // at once from the client view (build113 filter fix).
+          expect(find.textContaining('25 / 25'), findsOneWidget);
           final filter = find.byKey(
             const ValueKey('community-ship-filter-concept'),
           );

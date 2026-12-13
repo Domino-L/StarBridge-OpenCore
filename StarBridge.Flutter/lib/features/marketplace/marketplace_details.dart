@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'marketplace_change_text.dart';
 
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_tooltip.dart';
@@ -78,20 +79,24 @@ final marketMyOrders = <String>{};
 /// card taps resolve the item through items[0].itemId.
 MarketRow marketOwnListingCard(MarketRow r) => {
   'orderNumber': r['id'],
-  'itemName': r['name'],
-  'items': [
-    {'itemId': r['itemId'], 'qualityData': r['qualityData']},
+  'itemName': ?r['name'],
+  if (r['itemId'] != null) 'items': [
+    {'itemId': r['itemId'], 'qualityData': ?r['qualityData']},
   ],
-  'thumbnailUrl': r['image'],
-  'unitPrice': r['price'],
-  'creatorType': r['side'] == 'buy' ? 0 : 1,
-  if (r['side'] == 'barter') 'displayType': 3,
-  if (r['side'] != 'barter' && r['checklist'] == true) 'displayType': 2,
-  'remainingQuantity': r['quantity'],
-  'availableQuantity': r['quantity'],
-  'locationId': r['location'],
-  'locationName': r['locationName'],
-  'timezoneId': r['timezoneId'],
+  'thumbnailUrl': ?r['image'],
+  'unitPrice': ?r['price'],
+  'creatorType': ?(r['creatorType'] ?? switch (r['side']) {
+    'buy' => 0,
+    'sell' => 1,
+    _ => null,
+  }),
+  'displayType': ?(r['displayType'] ?? (r['side'] == 'barter' ? 3 :
+      r['checklist'] == true ? 2 : null)),
+  'remainingQuantity': ?r['quantity'],
+  'availableQuantity': ?r['availableQuantity'],
+  'locationId': ?r['location'],
+  'locationName': ?r['locationName'],
+  'timezoneId': ?r['timezoneId'],
   // Marks it as a listing card; MarketTrader shows 我 + tag, never a name.
   'seller': '',
 };
@@ -387,14 +392,19 @@ class MarketTrader extends StatelessWidget {
           ),
           const SizedBox(width: 5),
           Expanded(
-            child: Text(
-              row['seller'] as String? ?? '',
-              maxLines: 1,
-              overflow: fadeOverflow(context),
-              softWrap: false,
+            // Cards and the order detail's other offers open the trader's
+            // page too (D566), same as the full trader name.
+            child: MarketTraderProfileLink(
+              row,
+              child: Text(
+                row['seller'] as String? ?? '',
+                maxLines: 1,
+                overflow: fadeOverflow(context),
+                softWrap: false,
+              ),
             ),
           ),
-          if (row['point'] != null) Text(' ★ ${row['point']}'),
+          if (row['point'] != null) MarketChangeText(' ★ ${row['point']}', numeric: true),
         ],
       );
     }

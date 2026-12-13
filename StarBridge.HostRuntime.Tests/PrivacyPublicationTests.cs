@@ -54,6 +54,100 @@ internal static class PrivacyPublicationTests
     private static LocalPrivacySettings Settings => new(true,
         new(PlayerSharedStateFields.Presence, false, true, []),
         new(PlayerSharedStateFields.Ship | PlayerSharedStateFields.Location | PlayerSharedStateFields.Server, true));
+
+    internal static async Task QueuedGameEvidenceIsRechecked()
+    {
+        var joined = DateTimeOffset.Parse("2026-09-01T00:00:00Z");
+        var community = Settings with {
+            Communities = [new("fixture", joined, PlayerSharedStateFields.Presence | PlayerSharedStateFields.Ship |
+                PlayerSharedStateFields.Location | PlayerSharedStateFields.Server, false, true, [])]
+        };
+        foreach (var lane in new[] { "friends", "organization" })
+        foreach (var invalidate in new[] { "game exit", "hold expiry", "session evidence" })
+        {
+            var current = Input;
+            var stale = true;
+            void Invalidate()
+            {
+                if (!stale) return;
+                stale = false;
+                current = invalidate == "session evidence"
+                    ? current with { Game = GameLogSessionSnapshot.Empty }
+                    : current with { GameVersion = null, Game = GameLogSessionSnapshot.Empty };
+            }
+            var posts = new List<JsonElement>();
+            using var handler = new Handler(async (request, token) =>
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    Require(request.RequestUri!.AbsolutePath == "/api/privacy/community-scopes", "Scoped membership preflight");
+                    Invalidate();
+                    return new(HttpStatusCode.OK) { Content = JsonContent.Create(new {
+                        schemaVersion = 2, primaryFleetCode = "fixture",
+                        communities = new[] { new { code = "fixture", name = "Fixture", joinedAt = joined } }
+                    }) };
+                }
+                var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+                if (lane == "friends")
+                {
+                    posts.Add(body.GetProperty("source"));
+                    return new(HttpStatusCode.OK) { Content = JsonContent.Create(new {
+                        schemaVersion = 1, session = body.GetProperty("session").GetString(),
+                        sequence = body.GetProperty("sequence").GetInt64()
+                    }) };
+                }
+                posts.Add(body.GetProperty("state"));
+                var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
+                response.Headers.Add("X-StarBridge-Realtime-Version", "3");
+                return response;
+            });
+            using var writer = new PrivacyRelayWriter(new Uri("https://privacy.invalid"), handler);
+            if (lane == "friends")
+            {
+                var publisher = new FriendSharingPublication(
+                    () => new(current, 1, StarBridge.Core.Friends.FriendSharedFields.All, true, PlayerPresenceVisibilityMode.Online),
+                    (_, _) => Task.FromResult(Guid.NewGuid().ToString("N")),
+                    async (snapshot, session, sequence, source, token) =>
+                    {
+                        Invalidate();
+                        await writer.WriteFriendsLiveAsync("fixture-bearer", "publish", snapshot.Revision,
+                            session, sequence, source, () => { }, token, snapshot.Input.RequireCurrentGame);
+                    },
+                    (_, _, _, _) => throw new InvalidOperationException("Superseded game evidence does not retire the friend session."),
+                    () => current, TimeProvider.System);
+                await publisher.TickAsync();
+                Require(posts.Count == 0, "The queued friend payload must never reach transport.");
+                await publisher.TickAsync();
+            }
+            else
+            {
+                using var fixture = new Fixture();
+                var store = new LocalPrivacyStore(fixture.Root);
+                store.Save(Owner, 0, Guid.NewGuid().ToString("N"), community, () => true);
+                using var publisher = new PrivacyPublication(store, () => current,
+                    (snapshot, payload, token) => writer.SendAsync("fixture-bearer", payload, token, () =>
+                    {
+                        snapshot.RequirePositiveAdmission?.Invoke();
+                        snapshot.RequireCurrentGame?.Invoke();
+                    }, admission: snapshot.PositiveAdmission), startTimer: false,
+                    // Automatic presence: a manual "in game" choice is kept as the user's own status (not #67).
+                    visibility: () => PlayerPresenceVisibilityMode.Online, lane: PrivacyPublicationLane.Ordinary);
+                await publisher.ApplyAsync(Owner, 1, 1, default);
+                Require(posts.Count == 0 && publisher.Status.State == "pending",
+                    "Membership preflight must not allow a stale scoped POST or acknowledge it.");
+                await publisher.TickAsync();
+                Require(publisher.Status.State == "applied", "The next tick acknowledges the rebuilt scoped payload.");
+            }
+            var sent = posts.Single();
+            Require(sent.GetProperty(lane == "friends" ? "presence" : "liveStatus").GetString() ==
+                (invalidate == "session evidence" ? "InGame" : "AppOnline"), "Only current game status reaches transport.");
+            Require(sent.GetProperty("ship").GetString() == (lane == "friends" ? null : "Unknown") &&
+                sent.GetProperty("location").GetString() == (lane == "friends" ? null : "Unknown") &&
+                sent.GetProperty(lane == "friends" ? "serverId" : "serverShard").ValueKind == JsonValueKind.Null &&
+                sent.GetProperty("serverRegion").ValueKind == JsonValueKind.Null,
+                "Neither queued publication may include obsolete ship, location or server evidence.");
+        }
+    }
     public static Task Projection()
     {
         foreach (var state in new[] { "confirmed", "likely", "possible", "unknown" })

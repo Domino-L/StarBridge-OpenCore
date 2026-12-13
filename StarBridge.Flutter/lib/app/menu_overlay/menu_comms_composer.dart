@@ -40,6 +40,8 @@ class _MenuCommsComposerState extends State<MenuCommsComposer> {
   Timer? _ackTimer;
   InteractionSource _sendSource = InteractionSource.programmatic;
   int? _sendRevision;
+  bool get _recovering =>
+      const {'confirming', 'recovering'}.contains(widget.view.reason);
   bool get _canSend =>
       widget.view.canSend &&
       !widget.view.locked &&
@@ -165,7 +167,11 @@ class _MenuCommsComposerState extends State<MenuCommsComposer> {
         ),
       ),
       const SizedBox(height: 8),
-      if (widget.disconnected || _unconfirmed || widget.view.delivery != 'idle')
+      if (widget.disconnected ||
+          _unconfirmed ||
+          widget.view.delivery != 'idle' ||
+          _recovering ||
+          widget.view.reason == 'expired')
         Semantics(
           liveRegion: true,
           child: widget.disconnected
@@ -176,6 +182,10 @@ class _MenuCommsComposerState extends State<MenuCommsComposer> {
               ? BridgeCaption(
                   menuText(context, 'menu.overlay.comms.notResponding'),
                 )
+              : widget.view.reason == 'expired'
+              ? BridgeCaption(menuText(context, 'direct.send.expired'))
+              : _recovering && widget.view.delivery != 'rejected'
+              ? BridgeCaption(menuText(context, 'direct.send.recovering'))
               : widget.view.delivery == 'sending'
               ? _sendingCaption()
               : BridgeCaption(switch (widget.view.delivery) {
@@ -188,10 +198,7 @@ class _MenuCommsComposerState extends State<MenuCommsComposer> {
                     context,
                     'menu.overlay.comms.sendUnknown',
                   ),
-                  'rejected' => menuText(
-                    context,
-                    'menu.overlay.comms.sendRejected',
-                  ),
+                  'rejected' => menuText(context, 'direct.send.failed'),
                   'limit' => menuText(context, 'menu.overlay.comms.draftLimit'),
                   _ => '',
                 }),

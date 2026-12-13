@@ -9,7 +9,7 @@ import 'community_logo_port.dart';
 import 'community_creation_copy.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import '../../design_system/interaction/starbridge_field_frame.dart';
+import '../../design_system/interaction/starbridge_slider.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../common/social_read_activity.dart';
 
@@ -162,36 +162,25 @@ class _CommunityLogoCropState extends State<CommunityLogoCrop> {
                     child: Text(creationText(context, entry.$1)),
                   ),
                   Expanded(
-                    child: StarBridgeFieldFrame(
-                      enabled: !busy,
-                      cursor: SystemMouseCursors.click,
-                      builder: (_, focus) => Semantics(
-                        key: ValueKey('crop-${entry.$1}-semantics'),
-                        container: true,
-                        label: creationText(context, entry.$1),
-                        child: KeyedSubtree(
-                          key: ValueKey(('crop-slider', entry.$1, busy)),
-                          child: Slider(
-                            focusNode: focus,
-                            key: ValueKey('crop-${entry.$1}'),
-                            value: entry.$2,
-                            min: entry.$3,
-                            onChanged: busy
-                                ? null
-                                : (value) => setState(() {
-                                    if (busy) return;
-                                    switch (entry.$1) {
-                                      case 'size':
-                                        size = value;
-                                      case 'horizontal':
-                                        horizontal = value;
-                                      case 'vertical':
-                                        vertical = value;
-                                    }
-                                  }),
-                          ),
-                        ),
-                      ),
+                    child: StarBridgeSlider(
+                      key: ValueKey(('crop-slider', entry.$1, busy)),
+                      controlKey: ValueKey('crop-${entry.$1}'),
+                      semanticLabel: creationText(context, entry.$1),
+                      value: entry.$2,
+                      min: entry.$3,
+                      onChanged: busy
+                          ? null
+                          : (value) => setState(() {
+                              if (busy) return;
+                              switch (entry.$1) {
+                                case 'size':
+                                  size = value;
+                                case 'horizontal':
+                                  horizontal = value;
+                                case 'vertical':
+                                  vertical = value;
+                              }
+                            }),
                     ),
                   ),
                 ],

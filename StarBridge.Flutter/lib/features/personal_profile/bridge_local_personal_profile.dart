@@ -17,6 +17,8 @@ import 'personal_profile_visibility.dart';
 import 'profile_read_failure.dart';
 import 'profile_read_scope.dart';
 import 'bridge_local_personal_profile_rebase.dart';
+import 'bridge_profile_wallpaper_packs.dart';
+import '../../app/localization/profile_wallpaper_strings.dart';
 import 'bridge_local_personal_profile_save.dart';
 import 'bridge_local_personal_profile_visibility.dart';
 
@@ -510,6 +512,24 @@ final class BridgeLocalPersonalProfile
         return _stale;
       }
       final groups = personalProfileEditGroups(lease.displayed, edit);
+      final wallpapers = BridgeProfileWallpaperPacks(_session);
+      if (wallpapers.available && groups.containsKey('wallpaper') &&
+          edit.wallpaperId != 'none') {
+        keepLease = true;
+        final status = await wallpapers.prepareUse(edit.wallpaperId, lease.owner);
+        if (!currentLease()) return _stale;
+        if (!status.readyForUse) {
+          return PersonalProfileActionResult(
+            PersonalProfileActionOutcome.failed,
+            failureKey: switch (status.error) {
+              'wallpaper.disk_full' || 'wallpaper.network' || null =>
+                'profile.wallpaper.openDownloadStatus',
+              _ => profileWallpaperFailureKey(status.error),
+            },
+          );
+        }
+        keepLease = false;
+      }
       final remoteGroups = baseline?.pendingGroups(edit, groups) ?? groups;
       if (!syncBackground && baseline != null && remoteGroups.isNotEmpty) {
         final writer = _remote;
@@ -598,8 +618,15 @@ final class BridgeLocalPersonalProfile
               wallpaper: edit.wallpaperId,
             );
           }
-        } on Object {
+        } on Object catch (error) {
           if (!_current(lease.epoch, lease.generation)) return _stale;
+          if (isProfileBackgroundLocked(error)) {
+            return const PersonalProfileActionResult(
+              PersonalProfileActionOutcome.failed,
+              requiresReload: true,
+              failureKey: 'profile.wallpaper.locked',
+            );
+          }
           return _backgroundPending;
         }
         if (!_current(lease.epoch, lease.generation)) return _stale;

@@ -8,11 +8,13 @@ import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../localization/app_strings.dart';
 import '../shell_navigation_controller.dart';
 import 'shell_workspace.dart';
+import '../../../design_system/controls/semantic_action_style.dart';
 import '../../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 void showShellReminderUnavailable(BuildContext context) {
   ScaffoldMessenger.of(context).showSnackBar(
     starBridgeTimedSnackBar(
+      tone: ActionTone.danger,
       content: Text(
         AppStrings.of(context)
             .text('settings.notification.activationUnavailable'),
@@ -57,7 +59,14 @@ class ShellWorkspaceNavigator extends StatelessWidget {
     fit: StackFit.expand,
     children: [
       // 页面底色上的节日印花或用户背景图；自己画底色的页面（全息页）会盖住它。
-      const AppearanceSurfaceBackdrop(role: SurfaceRole.ground),
+      Positioned.fill(
+        child: ColoredBox(
+          color: AppearanceScope.of(context).frameBackdrop == null
+              ? Colors.transparent
+              : context.tokens.surfaces.ground.fill,
+          child: const AppearanceSurfaceBackdrop(role: SurfaceRole.ground),
+        ),
+      ),
       _navigator(context),
     ],
   );

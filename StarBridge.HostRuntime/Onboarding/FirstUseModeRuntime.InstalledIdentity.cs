@@ -25,6 +25,14 @@ internal sealed partial class FirstUseModeRuntime
     }
 
     internal bool AllowsLocalIdentitySetup => LocalMode().Active || HasInstalledOnlineAccount;
+    private AccountBridgeRuntime InstalledAccountOwner => _onlineCommit?.Graph.Installation.Owner ?? account;
+    internal bool InstalledLocalRecordsModuleAbsent => InstalledIdentityBound && InstalledAccountOwner.LocalRecordsModuleAbsent;
+
+    internal Action<bool>? StageFirstUseLocalRecordsChoice(bool enabled, string operationId) =>
+        InstalledIdentityBound
+            ? InstalledAccountOwner.StageFirstUseLocalRecordsChoice(enabled, operationId, installed: true)
+            : null;
+
     private bool InstalledGameIdentityAllowed
     {
         get
@@ -182,7 +190,8 @@ internal sealed partial class FirstUseModeRuntime
                 bool Current() => !_closed && !_changing && BindingCurrent(value);
                 if (!Current()) return false;
                 history.Save(previous, Guid.NewGuid().ToString("N"), "online", value.Local.Profile.Id, value.Local.Source.SourceKey, Current,
-                    commitGate: ReceiptCommitGate(value.Mode), afterCommit: Current, replaceUnreadable: unreadable);
+                    commitGate: ReceiptCommitGate(value.Mode), afterCommit: Current, replaceUnreadable: unreadable,
+                    preserveSetupBinding: true);
                 if (history.Read() is not { } saved || !ReceiptMatches(saved, value.Local) || saved.Unconfirmed)
                     throw new LocalFirstUseException("firstUse.completion_write_failed");
                 FirstUseIdentityDiagnostics.Note(unreadable ? "history-recovered" : "history-updated");

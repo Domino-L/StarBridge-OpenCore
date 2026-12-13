@@ -309,7 +309,7 @@ void main() {
       expect(controller.projection.value.failure, false);
       await controller.refresh();
       expect(controller.projection.value.failure, true);
-      expect(controller.projection.value.status, 'unavailable');
+      expect(controller.projection.value.status, 'readFailed');
       port.readResult = null;
       await controller.refresh();
       expect(controller.projection.value.failure, false);
@@ -322,6 +322,108 @@ void main() {
       );
     },
   );
+  testWidgets('a read the Host never answers fails with a timeout reason', (
+    t,
+  ) async {
+    final port = _Port();
+    final hang = Completer<OverlaySceneState>();
+    port.readResult = () => hang.future;
+    final controller = OverlaySceneController(port, autoStart: false);
+    addTearDown(controller.dispose);
+    unawaited(controller.refresh());
+    await t.pump(OverlaySceneController.readLimit - const Duration(seconds: 1));
+    expect(controller.projection.value.status, 'loading');
+    await t.pump(const Duration(seconds: 2));
+    expect(controller.projection.value.failure, true);
+    expect(controller.projection.value.status, 'timedOut');
+    port.readResult = null;
+    await controller.refresh();
+    expect(controller.projection.value.failure, true, reason: 'still running');
+    hang.complete(port.state);
+    await t.pump();
+    await t.pump();
+    expect(
+      controller.projection.value.failure,
+      false,
+      reason: 'once the late request settles, the next read recovers',
+    );
+  });
+  test(
+    'a page that cannot be focused is dropped and the own source is read',
+    () async {
+      // 12-03 review P1-2: one unreadable page must not block every read.
+      var clock = DateTime(2026, 12, 3, 12);
+      final port = _Port();
+      final controller = OverlaySceneController(
+        port,
+        autoStart: false,
+        now: () => clock,
+      );
+      addTearDown(controller.dispose);
+      port.focusResult = () => Future.error(StateError('targetUnavailable'));
+      controller.focusFleet();
+      await pumpEventQueue();
+      expect(port.focused, ['fleet']);
+      expect(controller.projection.value.failure, false);
+      expect(controller.projection.value.status, 'standby');
+      await controller.refresh();
+      // Round 3: the page rebuilds and asks again; within the retry window it
+      // is not sent again, and ordinary reads go on.
+      for (var i = 0; i < 5; i++) {
+        controller.focusFleet();
+        await pumpEventQueue();
+      }
+      expect(port.focused, ['fleet'], reason: 'rebuilds do not resend');
+      port.focusResult = null;
+      clock = clock.add(OverlaySceneController.pageRetry);
+      controller.focusFleet();
+      await pumpEventQueue();
+      expect(
+        port.focused,
+        ['fleet', 'fleet'],
+        reason: 'after the retry window the page is focused again',
+      );
+    },
+  );
+  testWidgets('a timed-out focus blocks new requests until it settles', (
+    t,
+  ) async {
+    // 12-03 review P1-1: a late focus must not overwrite a newer one in Host.
+    final port = _Port();
+    final hang = Completer<OverlaySceneState>();
+    port.focusResult = () => hang.future;
+    final controller = OverlaySceneController(port, autoStart: false);
+    addTearDown(controller.dispose);
+    controller.focusFleet();
+    await t.pump(OverlaySceneController.readLimit + const Duration(seconds: 1));
+    expect(controller.projection.value.status, 'timedOut');
+    port.focusResult = null;
+    controller.focusCommunity('A');
+    await t.pump();
+    expect(port.focused, ['fleet'], reason: 'nothing new while fleet runs');
+    var reads = 0;
+    port.readResult = () {
+      reads++;
+      return Future.value(port.state);
+    };
+    hang.complete(port.state);
+    await t.pump();
+    await t.pump();
+    expect(port.focused, ['fleet', 'A'], reason: 'the newer page goes next');
+    expect(controller.projection.value.failure, false);
+    expect(reads, 0);
+  });
+  test('a refused selection says the choice was not saved', () async {
+    // 12-03 review P1-3: a write failure is not a read failure.
+    final port = _Port();
+    final controller = OverlaySceneController(port, autoStart: false);
+    addTearDown(controller.dispose);
+    await controller.refresh();
+    port.failWrite = true;
+    port.readResult = () => Completer<OverlaySceneState>().future;
+    expect(await controller.select('room'), false);
+    expect(controller.projection.value.status, 'selectFailed');
+  });
   test('the main fleet is offered only by a Host that can show it', () async {
     final port = _Port();
     final controller = OverlaySceneController(port, autoStart: false);
@@ -406,16 +508,17 @@ void main() {
 
 class _Port implements OverlayScenePort {
   final focused = <String>[];
+  Future<OverlaySceneState> Function()? focusResult;
   @override
   Future<OverlaySceneState> focusCommunity(String code) async {
     focused.add(code);
-    return state;
+    return focusResult?.call() ?? state;
   }
 
   @override
   Future<OverlaySceneState> focusFleet() async {
     focused.add('fleet');
-    return state;
+    return focusResult?.call() ?? state;
   }
 
   final events = StreamController<void>.broadcast();

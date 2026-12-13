@@ -12,6 +12,7 @@ internal sealed class HangarAutoSync : IDisposable
     private readonly Func<BridgeAccountContext, long, long, CancellationToken, Task<HangarPublicationOutcome>> _publish;
     private readonly Action<long> _changed;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<BridgeAccountContext, long, long, Func<CancellationToken, Task<HangarPublicationOutcome>>?>? _capturePublication;
     private readonly Lifecycle.AsyncWorkRetirement _retirement = new();
     private Lifecycle.AsyncWorkRetirement.Lease? _pending;
     private Work? _last;
@@ -20,26 +21,39 @@ internal sealed class HangarAutoSync : IDisposable
 
     internal HangarAutoSync(
         Func<BridgeAccountContext, long, long, CancellationToken, Task<HangarPublicationOutcome>> publish,
-        Action<long> changed, Func<TimeSpan, CancellationToken, Task>? delay = null)
-    { _publish = publish; _changed = changed; _delay = delay ?? Task.Delay; }
+        Action<long> changed, Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<BridgeAccountContext, long, long, Func<CancellationToken, Task<HangarPublicationOutcome>>?>? capturePublication = null)
+    { _publish = publish; _changed = changed; _delay = delay ?? Task.Delay; _capturePublication = capturePublication; }
 
     internal Task Queue(BridgeAccountContext owner, long generation, long revision)
     {
+        var publish = _capturePublication is null
+            ? token => _publish(owner, generation, revision, token)
+            : _capturePublication(owner, generation, revision);
         var work = new Work(owner, generation, revision);
         lock (_gate)
         {
             if (_disposed) return Task.CompletedTask;
-            if (work == _last) return _running;
+            // Capturing consent does local IO before the queue lock. A slower
+            // older save must not replace a newer save that already got here.
+            if (_last is { } last && last.Owner == owner && last.Generation == generation && last.Revision >= revision)
+                return _running;
             _pending?.Cancel();
             _last = work;
+            if (publish is null)
+            {
+                _pending = null;
+                return _running = Task.CompletedTask;
+            }
             var cancellation = _pending = _retirement.Enter(default)!;
             // Never put even the initial synchronous part of a remote operation
             // on the local save response path.
-            return _running = Task.Run(() => Run(work, cancellation));
+            return _running = Task.Run(() => Run(work, publish, cancellation));
         }
     }
 
-    private async Task Run(Work work, Lifecycle.AsyncWorkRetirement.Lease cancellation)
+    private async Task Run(Work work, Func<CancellationToken, Task<HangarPublicationOutcome>> publish,
+        Lifecycle.AsyncWorkRetirement.Lease cancellation)
     {
         var token = cancellation.Token;
         try
@@ -47,7 +61,7 @@ internal sealed class HangarAutoSync : IDisposable
             var attempt = 0;
             while (!token.IsCancellationRequested)
             {
-                var result = await _publish(work.Owner, work.Generation, work.Revision, token).ConfigureAwait(false);
+                var result = await publish(token).ConfigureAwait(false);
                 lock (_gate)
                 {
                     if (_disposed || _pending != cancellation || token.IsCancellationRequested) return;

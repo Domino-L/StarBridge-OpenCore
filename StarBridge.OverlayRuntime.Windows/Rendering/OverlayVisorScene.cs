@@ -1,3 +1,4 @@
+using StarBridge.Core.Overlay;
 using Vortice.Mathematics;
 
 namespace StarBridge.Desktop;
@@ -19,7 +20,7 @@ internal sealed record OverlayVisorMember(string Name, string Ship, string Place
 /// <param name="Leave">How far it has gone while leaving (0..1, 0 until it leaves).</param>
 /// <param name="LeaveFrom">How far it had opened when it began to leave (an event can leave before it has fully opened).</param>
 internal sealed record OverlayVisorEvent(string Title, string Detail, string Time, float Reveal, float Opacity, float Leave = 0, float LeaveFrom = 1,
-    OverlayVisorEventTone Tone = OverlayVisorEventTone.None);
+    OverlayVisorEventTone Tone = OverlayVisorEventTone.None, bool ControlsGroupVisibility = true);
 
 /// <summary>
 /// What kind of event a line is, for its title colour (user, 11-12: "根据事件不同定不一样的状态色"): arrivals and moves, ship
@@ -27,7 +28,26 @@ internal sealed record OverlayVisorEvent(string Title, string Detail, string Tim
 /// </summary>
 internal enum OverlayVisorEventTone { None, Place, Ship, Server, SameServer, Bad, Good, Reminder }
 
-internal sealed record OverlayVisorChatLine(string Who, string Text, float Opacity);
+/// <param name="ArrivedAt">When the line first reached the visor, on the renderer's clock (seconds); negative infinity for a
+/// line that was already there when the visor opened. An appearance plays its arrival from it (0.7.4 夜幕之声).</param>
+internal sealed record OverlayVisorChatLine(string Who, string Text, float Opacity, Color4? SourceColor = null,
+    double ArrivedAt = double.NegativeInfinity);
+
+// A render-time choice, independent of the persisted overlay skin catalog. Nothing stores these values: the drawing for a
+// value other than Default comes from an optional implementation, and without it every value draws the default visor.
+// Alternate3 is 0.7.4 夜幕之声 (Nightfall Signal).
+internal enum OverlayVisorAppearance { Default, Alternate, Alternate2, Alternate3 }
+
+/// <summary>
+/// What just happened to a side module, for an appearance that animates it: how long ago (seconds, on the renderer's
+/// clock) its rows changed or a chat line arrived; NaN when nothing did. <see cref="Changed"/>
+/// names the member rows that changed. The renderer keeps these only while the module's appearance asks for motion.
+/// </summary>
+internal readonly record struct OverlayVisorModuleMotion(double Change, IReadOnlyList<string> Changed, double Chat)
+{
+    public static readonly OverlayVisorModuleMotion None = new(double.NaN, [], double.NaN);
+    public bool IsNone => double.IsNaN(Change) && double.IsNaN(Chat);
+}
 
 /// <summary>A group's text, background and decoration opacity (0..1).</summary>
 internal readonly record struct OverlayVisorModuleOpacity(float Text, float Background, float Decoration)
@@ -40,7 +60,19 @@ internal sealed record OverlayVisorStyle(
     float Tilt, Color4 Ink, Color4 Dim, Color4 Accent, Color4 Ok, Color4 Warn, Color4 Warm, Color4 Bad,
     float Bloom, float BloomThreshold, float Haze, float SizeFactor)
 {
+    public OverlayVisorAppearance Appearance { get; init; }
+    public bool ModuleAtmosphere { get; init; } = true;
+    public NightfallVisorOptions? NightfallOptions { get; private init; }
+
+    internal OverlayVisorStyle ForAppearance(OverlayVisorAppearance appearance, NightfallVisorOptions? options) =>
+        this with
+        {
+            Appearance = appearance,
+            NightfallOptions = appearance == OverlayVisorAppearance.Alternate3 ? options : null,
+        };
+
     public static Color4 Rgb(byte r, byte g, byte b, float a = 1) => new(r / 255f, g / 255f, b / 255f, a);
+    internal static Color4 Rgb(System.Windows.Media.Color color) => Rgb(color.R, color.G, color.B);
 
     /// <summary>
     /// The camera's viewing distance (视距), in design units of a 1080-high screen: nearer is a stronger perspective
@@ -56,10 +88,10 @@ internal sealed record OverlayVisorStyle(
     public Color4 Deco { get; init; }
 
     /// <summary>The fixed status cyan (in game, app online, chat names) and text colour: the default palette's.</summary>
-    public static readonly Color4 StatusAccent = Rgb(83, 190, 255), StatusInk = Rgb(235, 247, 255);
+    public static readonly Color4 StatusAccent = Rgb(OverlayChatSourcePalette.Blue), StatusInk = Rgb(235, 247, 255);
 
     /// <summary>The event title colours by kind (user, 11-12: "根据事件不同定不一样的状态色").</summary>
-    public static readonly Color4 PlaceTone = Rgb(200, 241, 255), ServerTone = Rgb(185, 162, 255);
+    public static readonly Color4 PlaceTone = Rgb(200, 241, 255), ServerTone = Rgb(OverlayChatSourcePalette.Purple);
 
     public Color4 Tone(OverlayVisorEventTone tone) => tone switch
     {
@@ -74,7 +106,8 @@ internal sealed record OverlayVisorStyle(
     public static OverlayVisorStyle FromPalette(Color4 accent, Color4 ink, float sizeFactor = 1, float tilt = 15f)
     {
         var dim = new Color4(ink.R * 0.88f, ink.G * 0.9f, ink.B * 0.94f, 0.86f);
-        return new(tilt, ink, dim, accent, Rgb(125, 255, 176), Rgb(255, 196, 107), Rgb(255, 242, 224), Rgb(255, 140, 120), 0.75f, 0.5f, 0.42f, sizeFactor)
+        return new(tilt, ink, dim, accent, Rgb(OverlayChatSourcePalette.Green), Rgb(OverlayChatSourcePalette.Amber),
+            Rgb(255, 242, 224), Rgb(255, 140, 120), 0.75f, 0.5f, StarBridge.Core.Overlay.InformationOverlayDefaults.VisorHaze, sizeFactor)
         {
             Deco = accent,
         };
@@ -139,6 +172,13 @@ internal sealed record OverlayVisorScene(
     float Opacity,
     OverlayVisorStyle Style)
 {
+    public string? OfficialFleetSameServerSummary { get; init; }
+
+    public int PageIndex { get; init; }
+    public int PageCount { get; init; } = 1;
+    /// <summary>Whether module motion may play (off when the system turns animations off): settled looks only when false.</summary>
+    public bool ModuleMotion { get; init; } = true;
+    public bool ModuleFrameRateOff { get; init; }
     /// <summary>Where each group sits: a default slot, or where the user placed it.</summary>
     public IReadOnlyDictionary<string, StarBridge.Core.Overlay.OverlayVisorSpot> Spots { get; init; } =
         StarBridge.Core.Overlay.OverlayVisorLayout.DefaultLayout.ToDictionary(kv => kv.Key, kv => StarBridge.Core.Overlay.OverlayVisorSpot.At(kv.Value));
@@ -153,6 +193,14 @@ internal sealed record OverlayVisorScene(
     /// </summary>
     public double OpenAt { get; init; } = double.NegativeInfinity;
     public double CloseAt { get; init; } = double.PositiveInfinity;
+    public double HideAt { get; init; } = double.NegativeInfinity;
+    public double RestoreAt { get; init; } = double.NegativeInfinity;
+    public bool RestoreFromHidden { get; init; }
+    /// <summary>
+    /// What is playing, for an appearance that draws music (0.7.4 夜幕之声); null when none is read, which every other
+    /// appearance always sees.
+    /// </summary>
+    public OverlayVisorMusic? Music { get; init; }
     public bool MembersAutoHeight { get; init; }
     /// <summary>
     /// Whether the events and the chat groups have their place on screen: their settings, not whether they show
@@ -170,6 +218,8 @@ internal sealed record OverlayVisorScene(
     /// visor's other text ("B过长时使用其他文字同样的滚动"); the count stays whole beside it.
     /// </summary>
     public string TeamCount { get; init; } = "";
+    public string MembersLocalReason { get; init; } = "";
+    public string TeamStatusText => MembersLocalReason.Length > 0 ? MembersLocalReason : RealtimeUnknown;
     /// <summary>The members title line as one piece: the source, then the count.</summary>
     public string TeamHeading => TeamCount.Length == 0 ? TeamTitle : $"{TeamTitle} · {TeamCount}";
     public float MembersWidth { get; init; } = (float)StarBridge.Core.Overlay.OverlayDisplaySettings.DefaultVisorMembersWidth;
@@ -195,6 +245,8 @@ internal sealed record OverlayVisorScene(
     public string RealtimeUnknown { get; init; } = "";
     /// <summary>The rally at the bottom centre instead of the top centre (user, 11-06: two fixed spots).</summary>
     public bool RallyBottom { get; init; }
+    /// <summary>When the rally in the notice slot is due (a rally only; null for a fleet notice or none).</summary>
+    public DateTimeOffset? NoticeExpiresAt { get; init; }
     /// <summary>Where the DM badge sits: its default spot, or where the user placed it.</summary>
     public StarBridge.Core.Overlay.OverlayVisorSpot Badge { get; init; } =
         StarBridge.Core.Overlay.OverlayVisorSpot.At(StarBridge.Core.Overlay.OverlayVisorPlacement.BadgeSlot);

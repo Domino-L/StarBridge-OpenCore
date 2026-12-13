@@ -472,13 +472,11 @@ void main() {
         _noOldTitle(t, p, p.destinations[3]);
         checks.add(await _stable(t, p, 'suite-change'));
 
-        final dragTarget = find
-            .ancestor(of: _title, matching: find.byType(GestureDetector))
-            .first;
-        await t.drag(dragTarget, const Offset(28, 0));
+        // 顶栏方案 B：标题不是控件，按在标题上由整条顶栏的拖动区接手。
+        final center = t.getCenter(_title);
+        await t.dragFrom(center, const Offset(28, 0));
         await _frames(t);
         expect(p.window.commands, ['beginDrag']);
-        final center = t.getCenter(dragTarget);
         await t.tapAt(center);
         await t.pump(const Duration(milliseconds: 70));
         await t.tapAt(center);

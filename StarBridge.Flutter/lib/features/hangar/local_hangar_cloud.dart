@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../design_system/controls/semantic_action_style.dart';
+import '../../design_system/interaction/starbridge_snack_bar.dart';
+import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import 'local_hangar_copy.dart';
 
 /// The account copy of the local hangar (user 11-05: always on, no switch;
@@ -178,13 +181,18 @@ class _LocalHangarCloudBarState extends State<LocalHangarCloudBar> {
     }
     if (message == null || notice == null || !_shown.add(notice)) return;
     if (notice == 'restored') widget.onRestored?.call();
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        key: Key('hangar-cloud-notice-$notice'),
-        content: Text(message),
-        duration: const Duration(seconds: 10),
-      ),
-    );
+    if (ScaffoldMessenger.maybeOf(context) != null) {
+      showStarBridgeSnackBar(
+        context,
+        starBridgeTimedSnackBar(
+          key: Key('hangar-cloud-notice-$notice'),
+          content: Text(message),
+          duration: const Duration(seconds: 10),
+          startOnVisible: true,
+          tone: ActionTone.success,
+        ),
+      );
+    }
     widget.port.acknowledgeCloud(notice).ignore();
   }
 

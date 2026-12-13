@@ -207,7 +207,7 @@ internal static partial class AccountSessionRestoreTests
     {
         internal readonly CredentialClock Clock = new();
         internal readonly RaceVault Vault = new();
-        internal readonly ScmOAuthOptions Options = ScmOAuthOptions.Create(CreateEnvironmentSettings());
+        internal readonly ScmOAuthOptions Options = RelayTestOptions.From(CreateEnvironmentSettings());
         internal readonly OAuthPkceClient OAuth;
         internal readonly int LogsBefore;
         internal string Key => Options.AuthorityId + ":subject-1";

@@ -77,7 +77,7 @@ void main() {
   );
 
   test('late preview cannot publish after the reader is disposed', () async {
-    final pending = Completer<List<LocalHangarRemovalGroup>>();
+    final pending = Completer<LocalHangarRemovalPreview>();
     final port = ReviewPort()..pendingPreview = pending;
     final m = LocalHangarSaveModule(port, 'scan', 2);
     final refresh = m.refresh();
@@ -85,7 +85,7 @@ void main() {
     var changes = 0;
     m.addListener(() => changes++);
     m.dispose();
-    pending.complete(groups);
+    pending.complete((groups: groups, movesToFormer: true));
     await refresh;
     expect(changes, 0);
     expect(m.removals, isEmpty);
@@ -126,19 +126,22 @@ void main() {
       final port = ReviewPort();
       final cache = CachedLocalHangar(port, isCurrent: () => current);
       await cache.read();
-      expect(await cache.previewRemovals('scan', 4), groups);
+      expect(await cache.previewRemovals('scan', 4), (
+        groups: groups,
+        movesToFormer: true,
+      ));
       final result = await cache.saveResolved(
         'scan',
         4,
         removedShipIds: ['a', 'c'],
       );
       expect(cache.snapshot, same(result));
-      final pending = Completer<List<LocalHangarRemovalGroup>>();
+      final pending = Completer<LocalHangarRemovalPreview>();
       port.pendingPreview = pending;
       final late = cache.previewRemovals('other', 5);
       final assertion = expectLater(late, throwsA(isA<LocalHangarFailure>()));
       current = false;
-      pending.complete(groups);
+      pending.complete((groups: groups, movesToFormer: true));
       await assertion;
       expect(cache.snapshot, isNull);
       expect(cache.reconciliationAvailable, isFalse);
@@ -161,6 +164,8 @@ void main() {
         await tester.pumpWidget(shell(locale, port));
         await tester.pumpAndSettle();
         final review = find.byKey(const Key('local-hangar-review-removals'));
+        final save = find.byKey(const Key('local-hangar-save'));
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
         Future<void> choose(String id) async {
           final row = find.byKey(ValueKey('hangar-remove-$id'));
           await tester.scrollUntilVisible(
@@ -292,7 +297,7 @@ class ReviewPort
         LocalHangarImageProvider {
   LocalHangarSnapshot snapshot = inventory;
   List<LocalHangarRemovalGroup> preview = groups;
-  Completer<List<LocalHangarRemovalGroup>>? pendingPreview;
+  Completer<LocalHangarRemovalPreview>? pendingPreview;
   bool lostReply = false;
   int writes = 0, previews = 0;
   List<String>? chosen;
@@ -308,13 +313,15 @@ class ReviewPort
   @override
   Future<LocalHangarSnapshot> read() async => snapshot;
   @override
-  Future<List<LocalHangarRemovalGroup>> previewRemovals(
+  Future<LocalHangarRemovalPreview> previewRemovals(
     String operationId,
     int expectedRevision,
   ) async {
     expect(expectedRevision, snapshot.revision);
     previews++;
-    return pendingPreview?.future ?? preview;
+    final pending = pendingPreview;
+    if (pending != null) return pending.future;
+    return (groups: preview, movesToFormer: preview.isNotEmpty);
   }
 
   @override

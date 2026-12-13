@@ -34,19 +34,58 @@ class PersonalProfileScheduleEditor extends StatefulWidget {
   State<PersonalProfileScheduleEditor> createState() => _ScheduleState();
 }
 
+class ProfileActivityRhythmField extends StatelessWidget {
+  const ProfileActivityRhythmField({
+    required this.value,
+    required this.onChanged,
+    super.key,
+  });
+
+  final PersonalProfileActivityRhythm value;
+  final ValueChanged<PersonalProfileActivityRhythm>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    return StarBridgeSelectFormField<PersonalProfileActivityRhythm>(
+      identity: 'profile-schedule-rhythm',
+      controlKey: const Key('profile-schedule-rhythm-trigger'),
+      key: const Key('profile-schedule-rhythm'),
+      icon: const StarBridgeIcon(StarBridgeIconSemantic.menuDown),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: strings.text('profile.activity.title'),
+      ),
+      items: [
+        for (final rhythm in PersonalProfileActivityRhythm.values)
+          DropdownMenuItem(
+            value: rhythm,
+            child: Text(strings.text('profile.activity.${rhythm.name}')),
+          ),
+      ],
+      onChanged: onChanged == null
+          ? null
+          : (value) {
+              if (value != null) onChanged!(value);
+            },
+    );
+  }
+}
+
 class _ScheduleState extends State<PersonalProfileScheduleEditor> {
   late String _zone = widget.initial.timeZoneId;
-  late PersonalProfileActivityRhythm _rhythm = widget.initial.rhythm;
   late final _windows = widget.initial.windows.toList();
   late final _keys = List.generate(_windows.length, (_) => UniqueKey());
-  late bool _changed = widget.initiallyChanged;
+  bool _edited = false;
+  bool get _changed => _edited || widget.initiallyChanged;
   bool _expanded = false;
   void _emit() {
-    _changed = true;
+    _edited = true;
     widget.onChanged(
       PersonalProfileSchedule(
         timeZoneId: _zone,
-        rhythm: _rhythm,
+        rhythm: widget.initial.rhythm,
         windows: List.unmodifiable(_windows),
       ),
     );
@@ -69,7 +108,7 @@ class _ScheduleState extends State<PersonalProfileScheduleEditor> {
                 ProfileCollaboration.validSchedule(
                   PersonalProfileSchedule(
                     timeZoneId: _zone,
-                    rhythm: _rhythm,
+                    rhythm: widget.initial.rhythm,
                     windows: _windows,
                   ),
                 )
@@ -155,36 +194,6 @@ class _ScheduleState extends State<PersonalProfileScheduleEditor> {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   SizedBox(height: gap),
-                  StarBridgeSelectFormField<PersonalProfileActivityRhythm>(
-                    identity: 'profile-schedule-rhythm',
-                    controlKey: const Key('profile-schedule-rhythm-trigger'),
-                    key: const Key('profile-schedule-rhythm'),
-                    icon: const StarBridgeIcon(StarBridgeIconSemantic.menuDown),
-                    initialValue: _rhythm,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: strings.text('profile.activity.title'),
-                    ),
-                    items: [
-                      for (final rhythm in PersonalProfileActivityRhythm.values)
-                        DropdownMenuItem(
-                          value: rhythm,
-                          child: Text(
-                            strings.text('profile.activity.${rhythm.name}'),
-                          ),
-                        ),
-                    ],
-                    onChanged: !widget.enabled
-                        ? null
-                        : (value) {
-                            if (value != null) {
-                              setState(() {
-                                _rhythm = value;
-                                _emit();
-                              });
-                            }
-                          },
-                  ),
                   for (var i = 0; i < _windows.length; i++)
                     Padding(
                       key: _keys[i],

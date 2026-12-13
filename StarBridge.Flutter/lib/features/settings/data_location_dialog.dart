@@ -10,6 +10,7 @@ import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
@@ -17,6 +18,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import 'data_location_copy.dart';
 import 'data_location_port.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 Future<void> showDataLocationDialog(
   BuildContext context,
@@ -225,9 +227,10 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
           confirmation = route;
           setState(() => _confirmation = route);
         },
-        builder: (dialogContext) => AlertDialog(
+        builder: (dialogContext) => StarBridgeAlertDialog(
           key: const Key('data-location-confirm-dialog'),
-          title: Text(dataLocationCopy(dialogContext, 'confirmTitle')),
+          title: dataLocationCopy(dialogContext, 'confirmTitle'),
+          maxWidth: 520,
           content: SizedBox(
             width: 520,
             child: Column(
@@ -240,7 +243,10 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
                   dataLocationCopy(dialogContext, 'from'),
                   style: Theme.of(dialogContext).textTheme.labelLarge,
                 ),
-                SelectableText(choice.source),
+                SelectableText(
+                  choice.source,
+                  contextMenuBuilder: starBridgeTextContextMenu,
+                ),
                 Padding(
                   padding: EdgeInsets.symmetric(
                     vertical: dialogContext.tokens.space.sm,
@@ -254,12 +260,16 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
                   dataLocationCopy(dialogContext, 'to'),
                   style: Theme.of(dialogContext).textTheme.labelLarge,
                 ),
-                SelectableText(choice.destination),
+                SelectableText(
+                  choice.destination,
+                  contextMenuBuilder: starBridgeTextContextMenu,
+                ),
               ],
             ),
           ),
           actions: [
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: dataLocationCopy(dialogContext, 'keep'),
               kind: StarBridgeActionKind.quiet,
               controlKey: const Key('data-location-keep'),
               onActivate: (source) {
@@ -279,9 +289,9 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
                   source: source,
                 );
               },
-              child: Text(dataLocationCopy(dialogContext, 'keep')),
             ),
-            StarBridgeActionButton(
+            StarBridgeDialogAction(
+              label: dataLocationCopy(dialogContext, 'migrate'),
               kind: StarBridgeActionKind.primary,
               controlKey: const Key('data-location-confirm'),
               onActivate: (source) {
@@ -301,7 +311,6 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
                   source: source,
                 );
               },
-              child: Text(dataLocationCopy(dialogContext, 'migrate')),
             ),
           ],
         ),
@@ -328,11 +337,11 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
     final tokens = context.tokens;
     String t(String key) => dataLocationCopy(context, key);
     final location = _location;
-    return AlertDialog(
+    final dialog = StarBridgeAlertDialog(
       key: const Key('data-location-dialog'),
       scrollable: true,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      title: Text(t('title')),
+      title: t('title'),
+      maxWidth: 560,
       content: SizedBox(
         width: 560,
         child: Column(
@@ -350,6 +359,7 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
               SelectableText(
                 location.path,
                 key: const Key('data-location-path'),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
               if (!location.exists) ...[
                 SizedBox(height: tokens.space.sm),
@@ -399,29 +409,31 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
                 child: Semantics(liveRegion: true, child: Text(t(_feedback!))),
               ),
             SizedBox(height: tokens.space.md),
-            OutlinedButtonTheme(
-              data: OutlinedButtonThemeData(
-                style: OutlinedButton.styleFrom(
-                  disabledForegroundColor: tokens.colors.textSecondary,
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              controlKey: const Key('data-location-move'),
+              nativeStyle: ButtonStyle(
+                foregroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? tokens.colors.textSecondary
+                      : null,
                 ),
               ),
-              child: StarBridgeActionButton(
-                controlKey: const Key('data-location-move'),
-                onActivate: _busy || !_canMigrate
-                    ? null
-                    : (source) {
-                        _rememberSource(source);
-                        unawaited(_chooseMigration());
-                      },
-                child: Text(t('move')),
-              ),
+              onActivate: _busy || !_canMigrate
+                  ? null
+                  : (source) {
+                      _rememberSource(source);
+                      unawaited(_chooseMigration());
+                    },
+              child: Text(t('move')),
             ),
           ],
         ),
       ),
       actions: [
         if (!_loading && _location == null)
-          StarBridgeActionButton(
+          StarBridgeDialogAction(
+            label: t('retry'),
             kind: StarBridgeActionKind.quiet,
             controlKey: const Key('data-location-retry'),
             onActivate: _busy
@@ -430,16 +442,18 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
                     _rememberSource(source);
                     unawaited(_read());
                   },
-            child: Text(t('retry')),
           ),
-        StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
+        StarBridgeDialogAction.close(
+          label: t('close'),
           controlKey: const Key('data-location-close'),
-          onActivate: (source) =>
-              dismissStarBridgeDialog(context, source: source),
-          child: Text(t('close')),
         ),
       ],
+    );
+    return DialogTheme(
+      data: DialogTheme.of(context).copyWith(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      ),
+      child: dialog,
     );
   }
 }

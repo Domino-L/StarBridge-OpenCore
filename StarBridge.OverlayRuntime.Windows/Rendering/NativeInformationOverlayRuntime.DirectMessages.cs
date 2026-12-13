@@ -25,7 +25,7 @@ public sealed partial class NativeInformationOverlayRuntime : IInformationOverla
     private void SyncDirectUnread()
     {
         if (_disposed || _window is not { IsVisible: true } window) { _directUnreadShown = null; return; }
-        var mark = _workspace?.Settings.CommunicationFriendEvents == true ? DirectUnreadMark(_directUnread) : null;
+        var mark = _directUnread?.CanShow?.Invoke() != false && _workspace?.Settings.CommunicationFriendEvents == true ? DirectUnreadMark(_directUnread) : null;
         if (_directUnreadShown is { } shown && ReferenceEquals(shown.Window, window) && shown.Mark == mark) return;
         window.SetDirectUnread(mark);
         _directUnreadShown = (window, mark);

@@ -28,6 +28,7 @@ class StarBridgeSelectField<T> extends StatelessWidget {
     required this.value,
     required this.decoration,
     this.onSelected,
+    this.valueLabel,
     this.placeholder = '—',
     super.key,
   });
@@ -36,6 +37,7 @@ class StarBridgeSelectField<T> extends StatelessWidget {
   final T? value;
   final InputDecoration decoration;
   final void Function(T value, InteractionSource source)? onSelected;
+  final String? valueLabel;
   final String placeholder;
 
   @override
@@ -43,7 +45,7 @@ class StarBridgeSelectField<T> extends StatelessWidget {
     final current = options
         .where((option) => option.value == value)
         .firstOrNull;
-    final label = current?.label ?? placeholder;
+    final label = current?.label ?? valueLabel ?? placeholder;
     final enabled =
         onSelected != null && options.any((option) => option.enabled);
     return StarBridgeMenuAnchor(
@@ -74,7 +76,7 @@ class StarBridgeSelectField<T> extends StatelessWidget {
         onActivate: enabled ? (_, source) => toggle(source) : null,
         child: InputDecorator(
           decoration: decoration.copyWith(enabled: enabled),
-          isEmpty: current == null,
+          isEmpty: current == null && valueLabel == null,
           child: Row(
             children: [
               Expanded(

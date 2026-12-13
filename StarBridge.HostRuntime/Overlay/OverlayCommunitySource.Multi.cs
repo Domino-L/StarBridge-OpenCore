@@ -18,6 +18,7 @@ internal sealed partial class OverlayCommunitySource
     private Func<bool>? _moduleMode;
     private Func<object?>? _moduleChangeDemand;
     private long _moduleInvalidation;
+    private TaskCompletionSource _moduleScheduleChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TimeSpan _moduleRefreshDelay = TimeSpan.FromSeconds(15);
     internal void SetModuleMode(Func<bool> current, Func<object?>? changeDemand = null)
     { _moduleMode = current; _moduleChangeDemand = changeDemand; }
@@ -107,6 +108,10 @@ internal sealed partial class OverlayCommunitySource
                     if (_disposed || _scope != scope || _owner() != scope) return;
                     if (session.Source._authorityRejectionVersion != rejected)
                     {
+                        // Rejection retires this session through RevokeWorkspace.
+                        // Never leave its old deadline due: a fresh directory
+                        // confirmation must create a new session before retrying.
+                        session.NextRead = DateTimeOffset.MaxValue;
                         RejectPendingWorkspace(session.Code);
                         RevokeWorkspace(session.Code);
                         if (_content?.Code == session.Code) _content = null;
@@ -125,8 +130,26 @@ internal sealed partial class OverlayCommunitySource
             // timers, duplicate reads, or artificial lease extensions.
             while (pending.Values.Any(task => !task.IsCompleted))
             {
-                await Task.WhenAny(pending.Values.Where(task => !task.IsCompleted)
-                    .Append(Task.Delay(250, token))).ConfigureAwait(false);
+                var unfinished = pending.Values.Where(task => !task.IsCompleted).ToArray();
+                if (unfinished.Length == 0) break;
+                Task changed;
+                TimeSpan delay;
+                lock (_sync)
+                {
+                    if (_disposed || _owner() != scope) break;
+                    changed = _moduleScheduleChanged.Task;
+                    var next = _moduleSessions.Values.Where(session =>
+                        !pending.TryGetValue(session, out var task) || task.IsCompletedSuccessfully)
+                        .Select(session => (DateTimeOffset?)session.NextRead).Min();
+                    delay = next is null ? Timeout.InfiniteTimeSpan : next.Value - _now();
+                    if (next is not null && delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+                }
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var nextDeadline = Task.Delay(delay, _schedulerClock, waiting.Token);
+                await Task.WhenAny(unfinished.Append(nextDeadline).Append(changed)).ConfigureAwait(false);
+                waiting.Cancel();
+                try { await nextDeadline.ConfigureAwait(false); }
+                catch (OperationCanceledException) when (waiting.IsCancellationRequested) { }
                 if (token.IsCancellationRequested) break;
                 ModuleSession[] due;
                 lock (_sync)
@@ -175,6 +198,9 @@ internal sealed partial class OverlayCommunitySource
             foreach (var session in _moduleSessions.Values)
                 if (session.Source._transientFailures == 0) session.NextRead = default;
             _moduleRefreshDelay = TimeSpan.FromSeconds(1);
+            var changed = _moduleScheduleChanged;
+            _moduleScheduleChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            changed.TrySetResult();
         }
     }
 

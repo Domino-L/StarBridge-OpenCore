@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/common/organization_communication.dart';
 import 'package:starbridge_flutter/features/communities/community_settings_workspace.dart';
 import 'package:starbridge_flutter/features/communities/example_communities.dart';
@@ -26,6 +27,7 @@ import 'package:starbridge_flutter/features/settings/organization_privacy_pane.d
 import 'package:starbridge_flutter/features/settings/player_activity_controller.dart';
 import 'package:starbridge_flutter/features/settings/player_activity_dialog.dart';
 import 'package:starbridge_flutter/features/settings/privacy_scope_editor.dart';
+import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 
 import '../friends/social_layout_test.dart' show app, loadFonts, size;
 
@@ -53,6 +55,8 @@ class _Privacy
         OfficialRuntimePrivacyPort {
   _Privacy(this.code, this.name);
   final String code, name;
+  int get revision => 1;
+  int get fleetFields => 15;
   @override
   Stream<void> get invalidations => const Stream.empty();
   @override
@@ -63,7 +67,7 @@ class _Privacy
   Stream<void> get officialRuntimePrivacyInvalidations => const Stream.empty();
   @override
   Future<LocalPrivacySnapshot> read() async => LocalPrivacySnapshot(
-    revision: 1,
+    revision: revision,
     savedAt: DateTime.utc(2026, 1, 1),
     settings: LocalPrivacySettings.editorDefaults.copyWith(
       communities: [
@@ -86,11 +90,11 @@ class _Privacy
       );
   @override
   Future<OfficialRuntimePrivacySnapshot> readOfficialRuntimePrivacy() async =>
-      const OfficialRuntimePrivacySnapshot(
+      OfficialRuntimePrivacySnapshot(
         state: 'available',
-        revision: 1,
-        fields: 15,
-        savedFields: 15,
+        revision: revision,
+        fields: fleetFields,
+        savedFields: fleetFields,
         savedForCurrentSource: true,
         canSave: true,
         canCancel: true,
@@ -114,6 +118,17 @@ class _Privacy
   }) async => throw StateError('Preview must not save');
   @override
   Future<void> close() async {}
+}
+
+/// The main fleet scope read fails once, so the sharing page offers a reread.
+class _ScopeFailsOnce extends _PublishedPrivacy {
+  _ScopeFailsOnce() : super('applied');
+  int officialReads = 0;
+  @override
+  Future<OfficialRuntimePrivacySnapshot> readOfficialRuntimePrivacy() async {
+    if (officialReads++ == 0) throw StateError('scope read failed once');
+    return super.readOfficialRuntimePrivacy();
+  }
 }
 
 class _Notifications implements OrganizationNotificationSourcesPort {
@@ -156,6 +171,58 @@ class _Notifications implements OrganizationNotificationSourcesPort {
   ) async => throw StateError('Preview must not save');
   @override
   void dispose() {}
+}
+
+class _PublishedPrivacy extends _Privacy implements PrivacyPublicationPort {
+  _PublishedPrivacy(this.state) : super('PREVIEW', 'Example');
+  final String state;
+  @override
+  int revision = 1;
+  @override
+  int fleetFields = 15;
+  int saves = 0;
+
+  @override
+  Future<OfficialRuntimePrivacySaveReceipt> saveOfficialRuntimePrivacy({
+    required OfficialRuntimePrivacySnapshot scope,
+    required int expectedRevision,
+    required int fields,
+    required bool cancelSavedScope,
+    OfficialFleetAudience? audience,
+  }) async {
+    expect(expectedRevision, revision);
+    expect(cancelSavedScope, isFalse);
+    expect(audience?.maximumRankValue, 2);
+    saves++;
+    fleetFields = fields;
+    return OfficialRuntimePrivacySaveReceipt(++revision, fields, 2);
+  }
+
+  @override
+  bool get publicationSupported => true;
+
+  @override
+  Future<LocalPrivacySnapshot> read() async {
+    final snapshot = await super.read();
+    return LocalPrivacySnapshot(
+      revision: snapshot.revision,
+      savedAt: snapshot.savedAt,
+      settings: snapshot.settings!.copyWith(
+        publicationEnabled: state != 'withdrawn',
+      ),
+    );
+  }
+
+  @override
+  Future<PrivacyPublicationView> publication(
+    String action, {
+    int? revision,
+    bool firstOfficialDefault = false,
+  }) async => PrivacyPublicationView(
+    state,
+    revision: this.revision,
+    firstUseRequired: false,
+  );
 }
 
 Future<void> _capture(
@@ -207,18 +274,33 @@ Future<void> _capturePrivacy(
   WidgetTester tester,
   GlobalKey key,
   String prefix,
-  String caption,
-) async {
+  String caption, {
+  bool official = false,
+}) async {
   final pane = find.byType(OrganizationPrivacyPane);
-  expect(find.byKey(const Key('organization-personal-result')), findsOneWidget);
-  expect(find.byType(PrivacyScopeEditor), findsOneWidget);
   expect(
-    tester.widget<PrivacyScopeEditor>(find.byType(PrivacyScopeEditor)).fields,
-    hasLength(4),
+    find.byKey(const Key('organization-personal-result')),
+    official ? findsNothing : findsOneWidget,
   );
-  final scroll = find
-      .ancestor(of: pane, matching: find.byType(Scrollable))
-      .first;
+  if (official) {
+    for (final field in ['presence', 'ship', 'location', 'server']) {
+      expect(
+        find.byKey(ValueKey('privacy-official-fleet-$field')),
+        findsOneWidget,
+      );
+    }
+  } else {
+    expect(find.byType(PrivacyScopeEditor), findsOneWidget);
+    expect(
+      tester.widget<PrivacyScopeEditor>(find.byType(PrivacyScopeEditor)).fields,
+      hasLength(4),
+    );
+  }
+  final scroll =
+      (official
+              ? find.descendant(of: pane, matching: find.byType(Scrollable))
+              : find.ancestor(of: pane, matching: find.byType(Scrollable)))
+          .first;
   final position = tester.state<ScrollableState>(scroll).position;
   position.jumpTo(0);
   await _capture(tester, key, '$prefix-01', caption);
@@ -252,13 +334,26 @@ Future<void> _captureNotifications(
     find.byKey(ValueKey('organization-announcement-$source')),
     findsOneWidget,
   );
-  expect(find.textContaining('按组织汇总为一条提醒'), findsOneWidget);
-  expect(find.textContaining('首次使用不汇总'), findsOneWidget);
-  expect(find.textContaining('跳过的提醒不补发'), findsOneWidget);
-  expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
+  expect(
+    find.byKey(const Key('organization-personal-result')),
+    official ? findsNothing : findsOneWidget,
+  );
+  expect(
+    find.byKey(const Key('organization-notification-save-options')),
+    official ? findsNothing : findsOneWidget,
+  );
+  if (official) {
+    expect(find.text('断线期间的新公告会合并成一条提醒。'), findsOneWidget);
+    expect(find.textContaining('当前没有独立活动提醒'), findsNothing);
+  } else {
+    expect(find.textContaining('按组织汇总为一条提醒'), findsOneWidget);
+    expect(find.textContaining('首次使用不汇总'), findsOneWidget);
+    expect(find.textContaining('跳过的提醒不补发'), findsOneWidget);
+    expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
+  }
   expect(find.text('每天定时免打扰'), findsOneWidget);
   expect(
-    find.textContaining('Ctrl+Alt+Y'),
+    find.textContaining('Alt+8'),
     official ? findsOneWidget : findsNothing,
   );
   await _capture(
@@ -272,7 +367,7 @@ Future<void> _captureNotifications(
   await tester.pumpAndSettle();
   expect(find.text('提醒'), findsWidgets);
   expect(find.text('不提醒'), findsWidgets);
-  expect(find.text('跟随上方提醒模式'), findsWidgets);
+  expect(find.text(official ? '跟随提醒模式' : '跟随上方提醒模式'), findsWidgets);
   await _capture(
     tester,
     key,
@@ -281,8 +376,197 @@ Future<void> _captureNotifications(
   );
 }
 
+Future<LocalPrivacyController> pumpFleetLeaveWorkspace(
+  WidgetTester tester,
+) async {
+  size(tester, const Size(1440, 900));
+  final privacy = LocalPrivacyController(_Privacy('PREVIEW', '示例社区'));
+  final communication = OrganizationCommunication(null);
+  final rally = OfficialFleetRallyController(
+    const UnavailableOfficialFleetRallyPort(),
+  );
+  addTearDown(privacy.dispose);
+  addTearDown(communication.dispose);
+  addTearDown(rally.dispose);
+  const fleet = OfficialFleetSummary(
+    sourceRef: _officialSource,
+    sid: 'PREVIEW',
+    name: '示例主舰队',
+    officialRankName: '示例成员',
+    officialRankValue: 3,
+  );
+  await tester.pumpWidget(
+    app(
+      OrganizationPersonalSettings(
+        privacy: privacy,
+        notificationSources: () => _Notifications('PREVIEW', '示例社区'),
+        child: OfficialFleetManageWorkspace(
+          fleet: fleet,
+          projection: OfficialFleetProjection.fromSnapshot(
+            OfficialFleetSnapshot.available(
+              fleet: fleet,
+              freshness: OfficialFleetFreshness.live,
+              resourceVersion: 1,
+              observedAtUtc: DateTime.utc(2026, 1, 1),
+            ),
+          ),
+          communication: communication,
+          rally: rally,
+          onBack: () async {},
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return privacy;
+}
+
 void main() {
   setUpAll(loadFonts);
+
+  for (final (state, message) in [
+    ('applied', '已生效'),
+    ('inactive', '已保存，等待生效'),
+    ('withdrawn', '共享已暂停'),
+    ('withdrawalPending', '正在撤回共享'),
+  ]) {
+    testWidgets('main fleet shares one status and discards changes: $state', (
+      tester,
+    ) async {
+      size(tester, const Size(1440, 900));
+      final privacy = LocalPrivacyController(_PublishedPrivacy(state));
+      addTearDown(privacy.dispose);
+      await tester.pumpWidget(
+        app(OrganizationPrivacyPane(controller: privacy, mainFleet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      final status = find.byKey(const Key('organization-privacy-status'));
+      final save = find.byKey(const Key('organization-privacy-save'));
+      expect(status, findsOneWidget);
+      expect(tester.widget<Text>(status).data, message);
+      expect(save, findsNothing);
+      expect(privacy.officialDraftFields, 15);
+
+      final location = find.ancestor(
+        of: find.byKey(const Key('privacy-official-fleet-location')),
+        matching: find.byType(StarBridgeSwitch),
+      );
+      await tester.tap(location);
+      await tester.pumpAndSettle();
+      expect(save, findsOneWidget);
+      expect(find.text('有 1 项改动还没保存'), findsOneWidget);
+      expect(tester.widget<Text>(status).data, message);
+      expect(privacy.officialDraftFields, 11);
+
+      await tester.tap(find.byKey(const Key('organization-privacy-discard')));
+      await tester.pumpAndSettle();
+      expect(save, findsNothing);
+      expect(privacy.officialDraftFields, 15);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+  for (final choice in ['discard', 'save']) {
+    testWidgets('main fleet reread keeps an unsaved community draft: $choice', (
+      tester,
+    ) async {
+      size(tester, const Size(1440, 900));
+      final port = _ScopeFailsOnce();
+      final privacy = LocalPrivacyController(port);
+      addTearDown(privacy.dispose);
+      await tester.pumpWidget(
+        app(OrganizationPrivacyPane(controller: privacy, mainFleet: true)),
+      );
+      await tester.pumpAndSettle();
+      final retry = find.byKey(const Key('organization-privacy-retry'));
+      expect(retry, findsOneWidget);
+
+      // An unsaved community edit made elsewhere on the settings page.
+      privacy.editCommunity(
+        CommunitySharingScope(
+          code: 'PREVIEW',
+          joinedAt: _joinedAt,
+          fields: 1,
+          administratorsCanView: false,
+          allMembersCanView: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(privacy.dirty, isTrue);
+      int communityFields() => privacy.draft!.communities!
+          .singleWhere((s) => s.code == 'PREVIEW')
+          .fields;
+      expect(communityFields(), 1);
+
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      if (find.byKey(const Key('privacy-leave-dialog')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(Key('privacy-leave-$choice')));
+        await tester.pumpAndSettle();
+      }
+      // Discard: only the main fleet scope is reread. Save: the main fleet has
+      // nothing to save, so the page stays as it is. Either way the community
+      // draft survives.
+      if (choice == 'discard') {
+        expect(port.officialReads, greaterThanOrEqualTo(2));
+        expect(privacy.officialScopeFailed, isFalse);
+      }
+      expect(privacy.dirty, isTrue);
+      expect(communityFields(), 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+  testWidgets('main fleet sharing restores discarded fields and saves once', (
+    tester,
+  ) async {
+    size(tester, const Size(1440, 900));
+    final port = _PublishedPrivacy('applied');
+    final privacy = LocalPrivacyController(port);
+    addTearDown(privacy.dispose);
+    await tester.pumpWidget(
+      app(OrganizationPrivacyPane(controller: privacy, mainFleet: true)),
+    );
+    await tester.pumpAndSettle();
+
+    final location = find.ancestor(
+      of: find.byKey(const Key('privacy-official-fleet-location')),
+      matching: find.byType(StarBridgeSwitch),
+    );
+    final discard = find.byKey(const Key('organization-privacy-discard'));
+    final save = find.byKey(const Key('organization-privacy-save'));
+    expect(save, findsNothing);
+
+    await tester.tap(location);
+    await tester.pumpAndSettle();
+    expect(privacy.officialDraftFields, 11);
+    expect(tester.widget<StarBridgeSwitch>(location).value, isFalse);
+    expect(discard.hitTestable(), findsOneWidget);
+    expect(save.hitTestable(), findsOneWidget);
+
+    await tester.tap(discard);
+    await tester.pumpAndSettle();
+    expect(privacy.officialDraftFields, 15);
+    expect(privacy.officialDraftAudience, 2);
+    expect(tester.widget<StarBridgeSwitch>(location).value, isTrue);
+    expect(discard, findsNothing);
+    expect(save, findsNothing);
+    expect(port.saves, 0);
+
+    await tester.tap(location);
+    await tester.pumpAndSettle();
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(port.saves, 1);
+    expect(privacy.officialScope?.savedFields, 11);
+    expect(privacy.officialDraftFields, 11);
+    expect(tester.widget<StarBridgeSwitch>(location).value, isFalse);
+    expect(discard, findsNothing);
+    expect(save, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('preview main fleet privacy and notifications', (tester) async {
     size(tester, const Size(1440, 900));
     final privacy = LocalPrivacyController(_Privacy('PREVIEW', '示例社区'));
@@ -329,21 +613,76 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey('official-fleet-settings-nav-privacy')),
+      find.byKey(const ValueKey('official-fleet-settings-nav-sharing')),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(OfficialFleetAudiencePicker), findsOneWidget);
+    expect(find.byKey(const Key('privacy-official-audience')), findsOneWidget);
+    expect(find.byType(OfficialFleetAudiencePicker), findsNothing);
     await _capturePrivacy(
       tester,
       key,
       '01-main-fleet-privacy',
-      '新增“我自己”的结果说明；真实主舰队隐私分区完整展开，包含四项实时共享及星级可见门槛。',
+      '主舰队“我的共享”包含四项实时共享及星级可见门槛。',
+      official: true,
     );
     await tester.tap(
       find.byKey(const ValueKey('official-fleet-settings-nav-notifications')),
     );
     await tester.pumpAndSettle();
     await _captureNotifications(tester, key, true);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('community keeps the personal note and its existing editors', (
+    tester,
+  ) async {
+    size(tester, const Size(1440, 900));
+    final port = ExampleCommunities();
+    addTearDown(port.close);
+    const target = '00000000000000000000000000000002';
+    final workspace = await port.readWorkspace(target, '', 0);
+    final privacy = LocalPrivacyController(
+      _Privacy(workspace.code, workspace.name),
+    );
+    addTearDown(privacy.dispose);
+    await tester.pumpWidget(
+      app(
+        OrganizationPersonalSettings(
+          privacy: privacy,
+          notificationSources: () =>
+              _Notifications(workspace.code, workspace.name),
+          child: CommunitySettingsWorkspace(
+            port: port,
+            workspace: workspace,
+            targetRef: target,
+            onMembers: () {},
+            hasDangerActions: false,
+            dangerActions: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-nav-privacy')));
+    await tester.pumpAndSettle();
+    final summary = find.byKey(const Key('organization-personal-result'));
+    expect(summary, findsOneWidget);
+    expect(find.byType(PrivacyScopeEditor), findsOneWidget);
+    expect(find.byKey(const Key('privacy-official-audience')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-nav-sharing')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('settings-nav-notifications')));
+    await tester.pumpAndSettle();
+    expect(summary, findsOneWidget);
+    expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
+    expect(
+      find.byKey(const Key('organization-notification-save-options')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('organization-notification-discard-options')),
+      findsNothing,
+    );
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -437,12 +776,15 @@ void main() {
     expect(find.text('社区组织成员'), findsOneWidget);
     expect(find.textContaining('RSI'), findsNothing);
     expect(find.text('RSI 官网舰队成员'), findsNothing);
-    expect(find.textContaining('主舰队动态尚未接入'), findsOneWidget);
+    expect(find.text('选择要接收哪些成员的动态提醒。'), findsOneWidget);
+    // The Host in this fixture does not report the main fleet key, so the
+    // separate main fleet switch (TODO 75) stays hidden.
+    expect(find.text('主舰队成员'), findsNothing);
     await _capture(
       tester,
       key,
       '05-player-activity-source',
-      '第 8 项将玩家动态来源修正为“社区组织成员”，保留好友和当前房间来源，并如实说明主舰队动态尚未接入。',
+      '第 8 项将玩家动态来源修正为“社区组织成员”，保留好友和当前房间来源，Host 未报告主舰队开关时不显示主舰队成员一项。',
     );
     await tester.pumpWidget(const SizedBox());
   });

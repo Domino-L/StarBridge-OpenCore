@@ -13,6 +13,7 @@ internal sealed partial class ScmAccountBridgeHost
         CancellationToken token)
     {
         FriendsReader.ParsePrivacyRead(payload);
+        if (UnifiedDirectEnabled) throw new AccountBridgeHostException("directMessages.privacy_unavailable");
         var session = RequireRelaySession(context);
         var generation = Generation;
         if (_credentialTemporarilyUnavailable && !_reauthorizationRequired)
@@ -44,6 +45,7 @@ internal sealed partial class ScmAccountBridgeHost
         CancellationToken token)
     {
         var allowStrangerDirectMessages = FriendsReader.ParsePrivacyWrite(payload);
+        if (UnifiedDirectEnabled) throw new AccountBridgeHostException("directMessages.privacy_unavailable");
         var session = RequireRelaySession(context);
         var generation = Generation;
         if (_credentialTemporarilyUnavailable && !_reauthorizationRequired)

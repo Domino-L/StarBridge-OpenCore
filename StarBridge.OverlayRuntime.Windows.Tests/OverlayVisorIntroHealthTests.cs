@@ -515,13 +515,13 @@ internal static class OverlayVisorIntroHealthTests
     private static void RealBackgroundOpacity()
     {
         var full = OverlayVisorRenderer.Plate(1);
-        var old = OverlayVisorRenderer.Plate(0.15f);
+        var middle = OverlayVisorRenderer.Plate(0.35f);
         var none = OverlayVisorRenderer.Plate(0);
-        Check(full.Dark == 1 && old.Dark == 0 && MathF.Abs(old.Tint - 0.13f) < 1e-4f && none.Dark == 0 && none.Tint == 0,
-            "background: 100% is a solid plate, 15% the faint plate the visor always had, 0% none", new { full, old, none });
-        Check(MathF.Abs(OverlayVisorRenderer.TopHaze(0.5f, 0.15f) - 0.5f) < 1e-4f && OverlayVisorRenderer.TopHaze(0.5f, 1) == 1 &&
-              OverlayVisorRenderer.TopHaze(0.5f, 0) == 0,
-            "the rally haze: its old strength at 15%, solid at 100%");
+        Check(full.Dark == 1 && MathF.Abs(middle.Tint - 0.13f) < 1e-4f &&
+            MathF.Abs(1 - (1 - middle.Dark) * (1 - middle.Tint) - 0.35f) < 1e-4f && none.Dark == 0 && none.Tint == 0,
+            "background: the composite plate coverage equals the slider", new { full, middle, none });
+        Check(OverlayVisorRenderer.TopHaze(0.35f) == 0.35f && OverlayVisorRenderer.TopHaze(1) == 1 &&
+              OverlayVisorRenderer.TopHaze(0) == 0, "the rally haze follows the background slider");
         // m102b (11-18 user: "保持主题色不脏"): the solid plate is the theme's own dark, so a warm theme stays warm and the
         // default blue stays where it was
         static (float H, float S) Hs(Color4 c)

@@ -10,11 +10,17 @@ public sealed partial class AccountBridgeRuntime
         Onboarding.FirstUseOnlineCandidateIntent? candidateIntent, TimeProvider? backgroundTime = null,
         Support.LocalContractHistory? contractHistory = null)
     {
+        host.ConfigureManualSignInAuthority(dataRoot);
+        var privacy = new Privacy.LocalPrivacyStore(dataRoot);
         var runtime = new AccountBridgeRuntime(host, new Hangar.LocalHangarStore(dataRoot), new Profiles.LocalPersonalProfileStore(dataRoot),
             new Presence.GameplayTimeStore(dataRoot), new Presence.GameLogSettingsStore(dataRoot),
-            new Privacy.LocalPrivacyStore(dataRoot), eventJournal, new Settings.PresenceVisibilityStore(dataRoot),
-            dataRoot, firstUseCandidate: firstUseCandidate, backgroundTime: backgroundTime, candidateIntent: candidateIntent, contractHistory: contractHistory);
+            privacy, eventJournal, new Settings.PresenceVisibilityStore(dataRoot),
+            dataRoot, firstUseCandidate: firstUseCandidate, backgroundTime: backgroundTime, candidateIntent: candidateIntent,
+            contractHistory: contractHistory, sharingDefaults: new(dataRoot), pointsCreditDataRoot: dataRoot);
+        runtime.ConfigureHangarSharingDefaults(host, privacy);
         runtime.InitializeAccountDisplayCache(dataRoot);
+        // r54 connected members: always present (no switch); a candidate gets none.
+        runtime.ConfigureOfficialFleetConnected(backgroundTime, dataRoot: dataRoot);
         return runtime;
     }
 
@@ -26,6 +32,10 @@ public sealed partial class AccountBridgeRuntime
     public bool TryConfigureAccountBusiness(Action<AccountBridgeRuntime> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
+        // A candidate keeps its immutable auth provenance. Only the original
+        // handoff installation may configure it; completed configuration is
+        // idempotent and never allocates a second Native graph.
+        if (_firstUseCandidate) return _firstUseInstallation?.ConfigureBusiness(configure) == true;
         using var work = _backgroundConfiguration.Enter(default);
         if (work is null || _host is not Account.ScmAccountBridgeHost { BusinessStartupDeferred: false } ||
             _firstUseCandidate || _disposed || _localBusinessRetired) return false;

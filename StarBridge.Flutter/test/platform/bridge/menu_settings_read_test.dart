@@ -221,6 +221,7 @@ void main() {
                     'revision': 0,
                     'enabled': false,
                     'url': null,
+                    'scope': 'abc123',
                   }
                 : const MenuScreenshotDirectory(
                     revision: 0,

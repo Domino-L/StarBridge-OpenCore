@@ -19,11 +19,18 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
     private readonly IBridgeRequestDispatcher? _menuBrowserResume;
     private readonly IBridgeRequestDispatcher? _menuScreenshotDirectory;
     private readonly IBridgeRequestDispatcher? _audio;
+    private readonly Notifications.NotificationDndBridgeDispatcher? _notificationDnd;
     private readonly IBridgeRequestDispatcher? _support;
     private readonly IBridgeRequestDispatcher? _runtimeFacts;
     private readonly IBridgeRequestDispatcher? _clientLicense;
     private readonly IBridgeRequestDispatcher? _updates;
     private readonly IBridgeRequestDispatcher? _helpSupport;
+    private readonly Catalog.CatalogBridgeDispatcher? _catalog;
+    private readonly Ships.ShipSpecificationsBridgeDispatcher? _shipSpecifications;
+    private readonly Marketplace.MarketplacePublicBridgeDispatcher? _marketplacePublic;
+    private readonly OfficialFleet.PublicOrganizationBridgeDispatcher? _publicOrganization;
+    private readonly OfficialFleet.PublicCitizenBridgeDispatcher? _publicCitizen;
+    private readonly Images.PublicImageBridgeDispatcher? _publicImages;
     private readonly IBridgeRequestDispatcher? _storageMigration;
     private readonly IBridgeRequestDispatcher? _notificationPolicies;
     private readonly IBridgeRequestDispatcher? _overlayRuntimeStatus;
@@ -36,6 +43,7 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
     private readonly IBridgeRequestDispatcher? _firstUseDeviceReview;
     private readonly IBridgeRequestDispatcher? _firstUseStatistics;
     private readonly IBridgeRequestDispatcher? _guideState;
+    private readonly IBridgeRequestDispatcher? _pointsShopTab;
     private readonly IBridgeRequestDispatcher? _firstUseOverlayObservation;
     private readonly IBridgeRequestDispatcher? _firstUseOnlineReview;
     private readonly IBridgeRequestDispatcher? _firstUseMode;
@@ -44,6 +52,9 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
     private readonly IBridgeRequestDispatcher? _firstUse;
     private readonly Notifications.NotificationSettingsBridgeDispatcher? _notifications;
     private readonly Notifications.PlayerActivityRuntime? _playerActivity;
+    private readonly Wallpapers.WallpaperBridge? _wallpapers;
+    private Notifications.ContractRecordsReader? _contractRecords;
+    internal void ConfigureContractRecords(Notifications.ContractRecordsReader reader) => _contractRecords = reader;
     private bool _disposed;
 
     public CompositeBridgeDispatcher(
@@ -81,7 +92,16 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         IBridgeRequestDispatcher? firstUseStartup = null,
         IBridgeRequestDispatcher? firstUse = null,
         IBridgeRequestDispatcher? guideState = null,
-        IBridgeRequestDispatcher? keyBindings = null)
+        IBridgeRequestDispatcher? pointsShopTab = null,
+        IBridgeRequestDispatcher? keyBindings = null,
+        Wallpapers.WallpaperBridge? wallpapers = null,
+        Notifications.NotificationDndBridgeDispatcher? notificationDnd = null,
+        Catalog.CatalogBridgeDispatcher? catalog = null,
+        Ships.ShipSpecificationsBridgeDispatcher? shipSpecifications = null,
+        Marketplace.MarketplacePublicBridgeDispatcher? marketplacePublic = null,
+        OfficialFleet.PublicOrganizationBridgeDispatcher? publicOrganization = null,
+        OfficialFleet.PublicCitizenBridgeDispatcher? publicCitizen = null,
+        Images.PublicImageBridgeDispatcher? publicImages = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _account = account ?? throw new ArgumentNullException(nameof(account));
@@ -97,12 +117,20 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         _menuScreenshotDirectory = menuScreenshotDirectory;
         if (_menuHotkeys != null) _menuHotkeys.EventReady += Publish;
         _audio = audio;
+        _notificationDnd = notificationDnd;
+        if (_notificationDnd != null) _notificationDnd.EventReady += Publish;
         _support = support;
         _runtimeFacts = runtimeFacts;
         _clientLicense = clientLicense;
         _updates = updates;
         if (_updates != null) _updates.EventReady += Publish;
         _helpSupport = helpSupport;
+        _catalog = catalog;
+        _shipSpecifications = shipSpecifications;
+        _marketplacePublic = marketplacePublic;
+        _publicOrganization = publicOrganization;
+        _publicCitizen = publicCitizen;
+        _publicImages = publicImages;
         _storageMigration = storageMigration;
         _notificationPolicies = notificationPolicies;
         _overlayRuntimeStatus = overlayRuntimeStatus;
@@ -112,12 +140,16 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         _playReminder = playReminder;
         _execHangar = execHangar;
         _keyBindings = keyBindings;
+        _wallpapers = wallpapers;
+        if (_wallpapers != null) _wallpapers.EventReady += Publish;
         _firstUseDeviceReview = firstUseDeviceReview;
         _firstUseStatistics = firstUseStatistics;
         _guideState = guideState;
+        _pointsShopTab = pointsShopTab;
         _firstUseOverlayObservation = firstUseOverlayObservation;
         _firstUseOnlineReview = firstUseOnlineReview;
         _firstUseMode = firstUseMode;
+        if (_firstUseMode != null) _firstUseMode.EventReady += Publish;
         _firstUseOnlineInstallation = firstUseOnlineInstallation;
         _firstUseStartup = firstUseStartup;
         _firstUse = firstUse;
@@ -136,6 +168,8 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (_firstUse is Onboarding.FirstUseBridgeDispatcher setup && setup.HandlesLocalAccount(request.Name))
+            return setup.DispatchLocalAccountAsync(request, cancellationToken);
         if (_firstUse != null && Onboarding.FirstUseBridgeDispatcher.Handles(request.Name))
             return _firstUse.DispatchAsync(request, cancellationToken);
         if (_firstUseStartup != null && request.Name == Onboarding.FirstUseStartupBridgeDispatcher.ReadRequest)
@@ -150,6 +184,8 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             return _firstUseOverlayObservation.DispatchAsync(request, cancellationToken);
         if (_guideState != null && Onboarding.GuideStateBridgeDispatcher.Handles(request.Name))
             return _guideState.DispatchAsync(request, cancellationToken);
+        if (_pointsShopTab != null && Onboarding.PointsShopTabBridgeDispatcher.Handles(request.Name))
+            return _pointsShopTab.DispatchAsync(request, cancellationToken);
         if (_firstUseStatistics != null && Onboarding.LocalStatisticsChoiceBridgeDispatcher.Handles(request.Name))
             return _firstUseStatistics.DispatchAsync(request, cancellationToken);
         if (_firstUseDeviceReview != null && request.Name is Onboarding.LocalDeviceReviewBridgeDispatcher.ReadRequest or Onboarding.LocalDeviceReviewBridgeDispatcher.ConfirmRequest)
@@ -165,9 +201,13 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         if (_storageMigration != null && request.Name is Storage.StorageMigrationBridgeDispatcher.ChooseRequest or Storage.StorageMigrationBridgeDispatcher.ConfirmRequest
             or Storage.StorageMigrationBridgeDispatcher.ResultRequest or Storage.StorageMigrationBridgeDispatcher.AcknowledgeRequest)
             return _storageMigration.DispatchAsync(request, cancellationToken);
+        if (_wallpapers != null && Wallpapers.WallpaperBridge.Capabilities.Contains(request.Name))
+            return _wallpapers.DispatchAsync(request, cancellationToken);
         if (_updates != null && request.Name is Updates.FlutterUpdateBridgeDispatcher.RequestName or Updates.FlutterUpdateBridgeDispatcher.ReadyRequestName
             or Updates.FlutterUpdateBridgeDispatcher.PrepareRequestName or Updates.FlutterUpdateBridgeDispatcher.HandoffRequestName
-            or Updates.FlutterUpdateBridgeDispatcher.HeroReadRequestName)
+            or Updates.FlutterUpdateBridgeDispatcher.HeroReadRequestName
+            or Updates.FlutterUpdateBridgeDispatcher.AutoStateRequestName
+            or Updates.FlutterUpdateBridgeDispatcher.AutoPreferencesRequestName)
             return _updates.DispatchAsync(request, cancellationToken);
         if (_playerActivity != null && Notifications.PlayerActivityRuntime.Capabilities.Contains(request.Name))
             return _playerActivity.DispatchAsync(request, cancellationToken);
@@ -194,10 +234,18 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             return _support.DispatchAsync(request, cancellationToken);
         if (request.Name == Account.AccountBridgeRequestNames.GetPartyRooms && (_audio != null || _notifications != null))
             return ObserveRoomReadAsync(request, cancellationToken);
+        // D381: first pages of SCM Core invitations and join requests feed the room reminder.
+        if (Notifications.CoreSpaceReminderObserver.Handles(request) && (_audio != null || _notifications != null))
+            return ObserveRoomReadAsync(request, cancellationToken);
+        // D413: Core group/room lists and histories feed the group and room message sound.
+        if (Notifications.SpaceMessageObserver.Handles(request) && (_audio != null || _notifications != null))
+            return ObserveRoomReadAsync(request, cancellationToken);
         if (request.Name == "officialFleet.rally" && _notifications != null)
             return ObserveRallyResponseAsync(request, cancellationToken);
         if (request.Name == "directMessages.read" && (_audio != null || _notifications != null))
             return ObserveRoomReadAsync(request, cancellationToken);
+        if (request.Name == Notifications.ContractRecordsReader.Read && _contractRecords is not null)
+            return ValueTask.FromResult(_contractRecords.Dispatch(request, cancellationToken));
         if (request.Name == "notificationInbox.read" && (_audio != null || _notifications != null))
             return ObserveRoomReadAsync(request, cancellationToken);
         if (_notificationPolicies != null && request.Name.StartsWith("notificationPolicies.", StringComparison.Ordinal))
@@ -207,6 +255,8 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             return _notifications.DispatchAsync(request, cancellationToken);
         if (_audio != null && request.Name.StartsWith("notificationAudio.", StringComparison.Ordinal))
             return _audio.DispatchAsync(request, cancellationToken);
+        if (_notificationDnd != null && request.Name.StartsWith("notificationDnd.", StringComparison.Ordinal))
+            return _notificationDnd.DispatchAsync(request, cancellationToken);
         if (_hangarSandbox != null && request.Name.StartsWith("hangarSandbox.", StringComparison.Ordinal))
             return _hangarSandbox.DispatchAsync(request, cancellationToken);
         if (request.Name.StartsWith("host.", StringComparison.Ordinal))
@@ -218,7 +268,20 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             return _host.DispatchAsync(request, cancellationToken);
         }
 
-        if (request.Name.StartsWith("account.", StringComparison.Ordinal) ||
+        if (Catalog.CatalogBridgeDispatcher.Handles(request.Name) && _catalog is not null)
+            return _catalog.DispatchAsync(request, cancellationToken);
+        if (request.Name == Ships.ShipSpecificationsBridgeDispatcher.Capability && _shipSpecifications is not null)
+            return _shipSpecifications.DispatchAsync(request, cancellationToken);
+        if (request.Name == Marketplace.MarketplacePublicBridgeDispatcher.Capability && _marketplacePublic is not null)
+            return _marketplacePublic.DispatchAsync(request, cancellationToken);
+        if (request.Name == OfficialFleet.PublicOrganizationBridgeDispatcher.Capability && _publicOrganization is not null)
+            return _publicOrganization.DispatchAsync(request, cancellationToken);
+        if (request.Name == OfficialFleet.PublicCitizenBridgeDispatcher.Capability && _publicCitizen is not null)
+            return _publicCitizen.DispatchAsync(request, cancellationToken);
+        if (request.Name is (Images.PublicImageBridgeDispatcher.Open or Images.PublicImageBridgeDispatcher.Read) &&
+            _publicImages is not null)
+            return _publicImages.DispatchAsync(request, cancellationToken);
+        if (AccountBridgeRuntime.IsActivityMethod(request.Name) || request.Name.StartsWith("account.", StringComparison.Ordinal) ||
             request.Name is "social.wait" or "communities.wait" or "bridge.cancel" ||
             request.Name is "accountSafety.read" or "accountSafety.appeal" ||
             request.Name is "notificationInbox.read" or "notificationInbox.markRead" ||
@@ -226,6 +289,8 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             request.Name is "overlayRoster.read" or "overlayRoster.update" ||
             request.Name.StartsWith("profile.", StringComparison.Ordinal) ||
             request.Name.StartsWith("personalProfile.", StringComparison.Ordinal) ||
+            AccountBridgeRuntime.PointsRequests.Contains(request.Name) ||
+            request.Name is AccountBridgeRuntime.AppearanceReadEquipped or AccountBridgeRuntime.AppearanceReadChatBubbles or AccountBridgeRuntime.AppearanceEquip ||
             request.Name is "users.profile" or "users.social" ||
             request.Name.StartsWith("privacy.", StringComparison.Ordinal) ||
             request.Name is "eventSharing.read" or "eventSharing.save" or
@@ -247,13 +312,17 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             request.Name.StartsWith("directMessages.", StringComparison.Ordinal) ||
             request.Name.StartsWith("communities.", StringComparison.Ordinal) ||
             request.Name.StartsWith("partyRooms.", StringComparison.Ordinal) ||
+            request.Name is Account.AccountBridgeRequestNames.ReadCoreSpaces or Account.AccountBridgeRequestNames.WriteCoreSpaces ||
+            request.Name.StartsWith("roomLobby.", StringComparison.Ordinal) ||
             Images.RemoteImageCacheBridge.Requests.Contains(request.Name) ||
-            request.Name == "ships.specifications" || AccountBridgeRuntime.IsCatalogRequest(request.Name) ||
             request.Name is "marketplace.read" or "marketplace.preferences" or "marketplace.trade" or
                 "marketplace.records" or "marketplace.contracts" or "marketplace.warehouse" or "marketplace.notices" or "marketplace.chat" or "marketplace.listings" or "tradeProfile.read" or "tradeProfile.write" ||
+            Account.DailySignBridgeRequestNames.Methods.Contains(request.Name) ||
             request.Name.StartsWith("hangarReader.", StringComparison.Ordinal))
         {
-            return _account.DispatchAsync(request, cancellationToken);
+            return _wallpapers != null && Wallpapers.WallpaperBridge.Observes(request.Name)
+                ? ObserveWallpaperAsync(request, cancellationToken)
+                : _account.DispatchAsync(request, cancellationToken);
         }
 
         if (request.Name.StartsWith("applicationPreferences.", StringComparison.Ordinal))
@@ -284,6 +353,13 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
                 []));
     }
 
+    private async ValueTask<BridgeDispatchBatch> ObserveWallpaperAsync(BridgeEnvelope request, CancellationToken token)
+    {
+        var batch = await _account.DispatchAsync(request, token).ConfigureAwait(false);
+        _wallpapers!.Observe(request, batch.Response, token);
+        return batch;
+    }
+
     private async ValueTask<BridgeDispatchBatch> ObserveRallyResponseAsync(BridgeEnvelope request, CancellationToken token)
     {
         var batch = await _account.DispatchAsync(request, token).ConfigureAwait(false);
@@ -297,15 +373,21 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         return await NativeHostPipeServer.KeepEventsOnFailureAsync(request, batch, async () =>
         {
             if (_audio is Notifications.NotificationAudioBridgeDispatcher audio) audio.ObserveRoomRead(request, batch.Response, token);
-            return _notifications == null ? batch : batch with { Response = await _notifications.ObserveAsync(request, batch.Response, token).ConfigureAwait(false) };
+            var response = _notifications == null ? batch.Response :
+                await _notifications.ObserveAsync(request, batch.Response, token).ConfigureAwait(false);
+            return batch with { Response = response };
         }).ConfigureAwait(false);
     }
 
     private void Publish(BridgeEnvelope envelope)
     {
-        if (envelope.Name is "account.changed" or "bootstrap.invalidated") _notifications?.Reset();
-        if (envelope.Name is "account.changed" or "bootstrap.invalidated" && _audio is Notifications.NotificationAudioBridgeDispatcher audio)
-            audio.ResetAutomaticSession();
+        if (envelope.Name is "account.changed" or "bootstrap.invalidated")
+        {
+            _notificationDnd?.ResetSummaryForSession();
+            _notifications?.Reset();
+            if (_audio is Notifications.NotificationAudioBridgeDispatcher audio)
+                audio.ResetAutomaticSession();
+        }
         EventReady?.Invoke(envelope);
     }
 
@@ -338,6 +420,12 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         if (_updates != null) _updates.EventReady -= Publish;
         _updates?.Dispose();
         _helpSupport?.Dispose();
+        _catalog?.Dispose();
+        _shipSpecifications?.Dispose();
+        _marketplacePublic?.Dispose();
+        _publicOrganization?.Dispose();
+        _publicCitizen?.Dispose();
+        _publicImages?.Dispose();
         _storageMigration?.Dispose();
         _overlayRuntimeStatus?.Dispose();
         _localHistory?.Dispose();
@@ -349,6 +437,7 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         _firstUseDeviceReview?.Dispose();
         _firstUseStatistics?.Dispose();
         _guideState?.Dispose();
+        _pointsShopTab?.Dispose();
         _firstUseOverlayObservation?.Dispose();
         _firstUseOnlineReview?.Dispose();
         _firstUseMode?.Dispose();
@@ -367,6 +456,10 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         if (_overlay != null) _overlay.EventReady -= Publish;
         _overlay?.Dispose();
         _audio?.Dispose();
+        if (_wallpapers != null) _wallpapers.EventReady -= Publish;
+        _wallpapers?.Dispose();
+        if (_notificationDnd != null) _notificationDnd.EventReady -= Publish;
+        _notificationDnd?.Dispose();
         if (_support != null) _support.EventReady -= Publish;
         _support?.Dispose();
         _notifications?.Dispose();

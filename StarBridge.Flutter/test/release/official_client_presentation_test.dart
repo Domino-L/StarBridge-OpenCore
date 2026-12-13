@@ -76,24 +76,20 @@ void main() {
         connectionMode: mode,
       );
       await mode.refresh();
-      expect(controller.canEnterOffline, true);
+      expect(mode.allowsOnlineTraffic, true);
       port.current = modeFact('offline');
       await mode.refresh();
       expect(controller.isOffline, true);
       expect(controller.selfKey, 'presence.manualOffline');
-      final release = controller.bindOnlineRestore(() async => false);
-      expect(controller.canRestoreOnline, true);
       port.current = modeFact('signInRequired');
       await mode.refresh();
-      expect(controller.canRestoreOnline, true);
-      expect(controller.canEnterOffline, false);
+      expect(controller.selfKey, 'presence.unknown');
       expect(mode.allowsOnlineTraffic, false);
       expect(
         port.writes,
         isEmpty,
         reason: 'reading a mode never writes one back',
       );
-      release();
       controller.dispose();
       source.dispose();
       mode.dispose();

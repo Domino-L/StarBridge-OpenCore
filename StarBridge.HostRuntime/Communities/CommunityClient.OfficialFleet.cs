@@ -24,10 +24,15 @@ internal sealed partial class CommunityClient
         if (authorSchema is < 0 or > 1) throw Invalid();
         var previewAuthorsAvailable = root.TryGetProperty("previewAuthorsAvailable", out var preview) && preview.ValueKind == JsonValueKind.True;
         var name = Text(root, "name", 256);
-        var prior = _targets.FirstOrDefault(pair => pair.Value.Scope == scope && pair.Value.Code == code && pair.Value.OfficialFleet);
-        var reference = prior.Key ?? Guid.NewGuid().ToString("N");
-        _targets[reference] = new(code, scope, _targetClock.GetUtcNow().AddMinutes(5), name, OfficialFleet: true,
-            AuthorIdentitySchemaVersion: authorSchema, PreviewAuthorsAvailable: previewAuthorsAvailable);
+        string reference;
+        lock (_officialChatDisplayGate)
+        {
+            var prior = _targets.FirstOrDefault(pair => pair.Value.Scope == scope && pair.Value.Code == code && pair.Value.OfficialFleet);
+            reference = prior.Key ?? Guid.NewGuid().ToString("N");
+            _targets[reference] = new(code, scope, _targetClock.GetUtcNow().AddMinutes(5), name, OfficialFleet: true,
+                AuthorIdentitySchemaVersion: authorSchema, PreviewAuthorsAvailable: previewAuthorsAvailable);
+            if (authorSchema != 1) _officialChatDisplay.Remove(scope);
+        }
         TrimTargets();
         return new
         {

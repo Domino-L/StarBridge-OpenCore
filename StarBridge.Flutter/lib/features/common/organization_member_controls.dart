@@ -117,6 +117,7 @@ class OrganizationMemberToolbar extends StatelessWidget {
                           slantEnd: true,
                         )
                       : decoration,
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
             ),
@@ -312,6 +313,7 @@ class _PaginationBarState extends State<OrganizationMemberPaginationBar> {
                 onSubmitted: (_) => unawaited(
                   runStarBridgeActivation<void>(InteractionSource.keyboard, go),
                 ),
+                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ),
           ),

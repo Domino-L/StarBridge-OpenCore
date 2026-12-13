@@ -39,6 +39,9 @@ class OverlayWorkspaceRuntimeCard extends StatelessWidget {
     final isOpen = runtime.windowState == 'open';
     final isFailed = runtime.windowState == 'failed';
     final isUnavailable = runtime.windowState == 'unavailable';
+    // No hardware graphics device: nothing to retry, so the action is greyed out.
+    final graphicsUnsupported =
+        runtime.failureCode == 'overlay.graphics_unsupported';
     final accent = isFailed || isUnavailable
         ? tokens.colors.warning
         : isOpen
@@ -55,6 +58,8 @@ class OverlayWorkspaceRuntimeCard extends StatelessWidget {
             'open' => 'overlay.runtime.open',
             'suppressed' => 'overlay.runtime.suppressed',
             'opening' => 'overlay.runtime.opening',
+            'failed' when graphicsUnsupported =>
+              'overlay.runtime.graphicsUnsupported',
             'failed' => 'overlay.runtime.failed',
             'unavailable' => 'overlay.runtime.unavailable',
             _ => 'overlay.runtime.closed',
@@ -70,6 +75,8 @@ class OverlayWorkspaceRuntimeCard extends StatelessWidget {
     final actionKey = switch (runtime.windowState) {
       'open' || 'suppressed' => 'overlay.runtime.closeAction',
       'opening' => 'overlay.runtime.cancelOpenAction',
+      // Greyed out with the reason beside it; "Retry" would promise something that can't work.
+      'failed' when graphicsUnsupported => 'overlay.runtime.openAction',
       'failed' => 'overlay.runtime.retryAction',
       'unavailable' => 'overlay.runtime.checkAction',
       _ => 'overlay.runtime.openAction',
@@ -116,7 +123,9 @@ class OverlayWorkspaceRuntimeCard extends StatelessWidget {
           StarBridgeActionButton(
             key: const Key('overlay-runtime-action'),
             kind: StarBridgeActionKind.primary,
-            onActivate: projection.busy ? null : (_) => onAction(),
+            onActivate: projection.busy || graphicsUnsupported
+                ? null
+                : (_) => onAction(),
             child: Text(_copy(context, actionKey)),
           ),
         ],
@@ -211,7 +220,9 @@ class OverlayWorkspaceRuntimeCard extends StatelessWidget {
           final action = StarBridgeActionButton(
             key: const Key('overlay-runtime-action'),
             kind: StarBridgeActionKind.primary,
-            onActivate: projection.busy ? null : (_) => onAction(),
+            onActivate: projection.busy || graphicsUnsupported
+                ? null
+                : (_) => onAction(),
             child: Text(_copy(context, actionKey)),
           );
           if (showPreview) {
@@ -269,6 +280,8 @@ class OverlayWorkspaceRuntimeCard extends StatelessWidget {
 
   static String _runtimeFailureDescription(String? code) => switch (code) {
     'overlay.runtime_start_timeout' => 'overlay.runtime.timeoutDescription',
+    'overlay.graphics_unsupported' =>
+      'overlay.runtime.graphicsUnsupportedDescription',
     'overlay.runtime_permission_denied' =>
       'overlay.runtime.permissionDescription',
     _ => 'overlay.runtime.failedDescription',

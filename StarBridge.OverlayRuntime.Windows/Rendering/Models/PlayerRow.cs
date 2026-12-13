@@ -44,6 +44,7 @@ public sealed record PlayerRow(
     string? ArrivalTargetCode = null)
 {
     public bool RealtimeStateUnknown { get; init; }
+    internal string? OfficialFleetRuntimePersonKey { get; init; }
     public string? LocationHiddenReason { get; init; }
     public bool IsLowConfidenceLocationHidden => SharedLocationVisibility.NormalizeReason(LocationHiddenReason,
         SharedLocationText, SharedPresence == PlayerPresenceKind.InGame, ArrivalPendingConfirmation) is not null;

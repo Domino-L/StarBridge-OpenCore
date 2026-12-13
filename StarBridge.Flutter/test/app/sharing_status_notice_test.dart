@@ -11,6 +11,31 @@ import '../features/settings/local_privacy_page_test.dart'
     show app, PublishingPrivacy, viewport;
 
 void main() {
+  testWidgets(
+    'pending organizations are named and the yellow strip opens confirmation',
+    (tester) async {
+      final status = ValueNotifier<String?>('organizationPending');
+      addTearDown(status.dispose);
+      var reviews = 0;
+      await tester.pumpWidget(
+        app(
+          SharingStatusNotice(
+            status: status,
+            onOpenSettings: () =>
+                fail('The confirmation entry should open the prompt.'),
+            unconfirmedNames: () => const ['1234', 'Delta Wing'],
+            onReviewOrganizations: () => reviews++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1234 · Delta Wing'), findsOneWidget);
+      await tester.tap(find.text('去确认'));
+      expect(reviews, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   const locales = [
     (Locale('zh', 'CN'), '网络问题', '网络连接中断或服务器暂时不可用，恢复后自动继续共享。', '实时共享已暂停'),
     (Locale('zh', 'TW'), '網路問題', '網路連線中斷或伺服器暫時無法使用，恢復後自動繼續分享。', '即時共享已暫停'),
@@ -100,8 +125,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 31));
     await tester.pumpAndSettle();
-    expect(find.text('暂时连不上服务器'), findsNothing,
-        reason: 'An unreachable server waits five minutes before the strip.');
+    expect(
+      find.text('暂时连不上服务器'),
+      findsNothing,
+      reason: 'An unreachable server waits five minutes before the strip.',
+    );
     await tester.pump(const Duration(minutes: 5));
     await tester.pumpAndSettle();
     expect(find.text('暂时连不上服务器'), findsOneWidget);

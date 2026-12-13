@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -83,6 +84,102 @@ void main() {
       expect(split.notes, isNot(contains('# 小更新')));
       expect(split.notes, contains('- 两条'));
       expect(splitUpdateNotesTitle('- 一条').title, isNull);
+    });
+  });
+
+  // TODO 51: the release tool (Assert-StarBridgeReleaseNotesSummary) makes
+  // release-notes/<version>.md start with this block; the 0.7.3+ dialog and the
+  // version record both read it through UpdateAnnouncement.parse.
+  group('release summary (TODO 51)', () {
+    Map<String, Object?> entry(List<Object?> cards, {Object? subline = '一句副标题'}) => {
+      'version': '0.7.4',
+      'poster': {
+        'headline': '个人页与成就更新（测试版）',
+        'subline': ?subline,
+        'cards': cards,
+      },
+    };
+    Map<String, String> card(String label, String text) => {'label': label, 'text': text};
+    final three = [card('个人页', '要点一'), card('成就', '要点二'), card('工具', '要点三')];
+
+    test('the notes head the release tool requires parses as a summary', () {
+      const notes =
+          '# 个人页与成就更新（测试版）\r\n一句副标题\r\n'
+          '- 【个人页】要点一\r\n- 【成就】要点二\r\n- 【工具】要点三\r\n'
+          '- 【浮层】要点四\r\n\r\n## 完整更新内容\r\n\r\n- 完整列表第一条\r\n'
+          '- 完整列表第二条';
+      final value = UpdateAnnouncement.parse(notes)!;
+      expect(value.headline, '个人页与成就更新');
+      expect(value.isTestVersion, isTrue);
+      expect(value.subline, '一句副标题');
+      expect(value.highlights.map((e) => e.label), ['个人页', '成就', '工具', '浮层']);
+      expect(value.fullNotes, startsWith('## 完整更新内容'));
+      expect(value.fullNotes, contains('完整列表第二条'));
+    });
+
+    test('a rule line or extra list line before the full notes is not a summary', () {
+      const head = '# 标题\n- 【一】a\n- 【二】b\n- 【三】c\n';
+      expect(UpdateAnnouncement.parse('$head---\n## 完整\n- x'), isNull);
+      expect(UpdateAnnouncement.parse('$head- 普通列表\n## 完整\n- x'), isNull);
+    });
+
+    test('version record reads 3 or 4 key points from the catalog poster', () {
+      final value = releaseKeyPoints(entry(three))!;
+      expect(value.subline, '一句副标题');
+      expect(value.highlights.map((e) => '${e.label}|${e.text}'),
+          ['个人页|要点一', '成就|要点二', '工具|要点三']);
+      final four = releaseKeyPoints(entry([...three, card('浮层', '要点四')]))!;
+      expect(four.highlights, hasLength(4));
+      expect(releaseKeyPoints(entry(three, subline: null))!.subline, isNull);
+    });
+
+    test('no poster, wrong count or malformed cards leave the record unchanged', () {
+      expect(releaseKeyPoints({'version': '0.7.3'}), isNull);
+      expect(releaseKeyPoints({'poster': 'x'}), isNull);
+      expect(releaseKeyPoints(entry(three.take(2).toList())), isNull);
+      expect(
+        releaseKeyPoints(entry([...three, card('四', 'd'), card('五', 'e')])),
+        isNull,
+      );
+      expect(releaseKeyPoints(entry([...three.take(2), 'x'])), isNull);
+      expect(releaseKeyPoints(entry([...three.take(2), card('三', '多\n行')])), isNull);
+    });
+
+    // Review CX-NOTES-074-SUMMARY-R: line separators the dialog's '.' stops at,
+    // and parts that could add or hide summary lines.
+    test('line separators and injected lines never make a summary', () {
+      expect(
+        UpdateAnnouncement.parse('# 标题\n- 【一】a b\n- 【二】b\n- 【三】c\n## 完整\n- x'),
+        isNull,
+      );
+      final two = three.take(2).toList();
+      expect(
+        releaseKeyPoints({
+          'poster': {'headline': '标题\n- 【工具】额外要点', 'cards': two},
+        }),
+        isNull,
+      );
+      expect(
+        releaseKeyPoints(entry(two, subline: '副标题\n- 【工具】额外要点')),
+        isNull,
+      );
+      expect(releaseKeyPoints(entry(three, subline: 7)), isNull);
+      expect(releaseKeyPoints(entry([...two, card('三', 'a b')])), isNull);
+      expect(releaseKeyPoints(entry([...two, card('三', '﻿')])), isNull);
+      expect(
+        releaseKeyPoints({
+          'poster': {'headline': '﻿（测试版）', 'cards': three},
+        }),
+        isNull,
+      );
+      expect(releaseKeyPoints(entry([...two, card('  ', 'c')])), isNull);
+      expect(releaseKeyPoints(entry([...two, card('工】具', 'c')])), isNull);
+      expect(
+        releaseKeyPoints({
+          'poster': {'headline': '标题 ', 'cards': three},
+        }),
+        isNull,
+      );
     });
   });
 
@@ -188,6 +285,44 @@ void main() {
       });
     }
   }
+
+  testWidgets('非紧凑海报完整显示长副标题，主按钮仍在屏幕内', (tester) async {
+    const size = Size(1280, 800);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // 单段长文让副标题自然换行；800 高度使主图高度为 340，非紧凑。
+    final subline = List.filled(12, '个人主页展示探索经历，成就记录每次旅程，也让同行伙伴了解你的故事。').join();
+    await pumpPoster(
+      tester,
+      notes: _posterNotes.replaceFirst('交易大厅接入 SCM 市场，社区组织换上新的两屏页面。', subline),
+    );
+
+    final subtitle = find.text(subline);
+    expect(subtitle, findsOneWidget);
+    expect(tester.widget<Text>(subtitle).maxLines, isNull);
+    final paragraph = tester.renderObject<RenderParagraph>(subtitle);
+    // 用实际字体、缩放和宽度测量两行，避免写死行高。
+    final twoLines = TextPainter(
+      text: paragraph.text,
+      textDirection: paragraph.textDirection,
+      textScaler: paragraph.textScaler,
+      locale: paragraph.locale,
+      strutStyle: paragraph.strutStyle,
+      textHeightBehavior: paragraph.textHeightBehavior,
+      maxLines: 2,
+    )..layout(maxWidth: paragraph.size.width);
+    addTearDown(twoLines.dispose);
+    expect(tester.getSize(subtitle).height, greaterThan(twoLines.height));
+    final button = find.byKey(const Key('update-download'));
+    expect(button.hitTestable(), findsOneWidget);
+    final buttonRect = tester.getRect(button);
+    expect(buttonRect.top, greaterThanOrEqualTo(0));
+    expect(buttonRect.left, greaterThanOrEqualTo(0));
+    expect(buttonRect.right, lessThanOrEqualTo(size.width));
+    expect(buttonRect.bottom, lessThanOrEqualTo(size.height));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('public builds without the art still show every word', (
     tester,

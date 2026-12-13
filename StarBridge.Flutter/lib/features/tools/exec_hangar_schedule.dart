@@ -8,6 +8,7 @@ import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'exec_hangar_port.dart';
 import 'exec_hangar_overview.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 final class ExecHangarSchedule extends StatefulWidget {
   const ExecHangarSchedule({
@@ -115,6 +116,7 @@ final class _ExecHangarScheduleState extends State<ExecHangarSchedule> {
                   SelectableText(
                     '${t('source')} ${widget.snapshot!.sourceUrl}',
                     style: text.bodySmall,
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
               ],
             ),

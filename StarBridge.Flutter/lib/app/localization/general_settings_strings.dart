@@ -45,6 +45,9 @@ const simplifiedGeneralSettingsStrings = <String, String>{
   'settings.general.motion.reduceDescription':
       '收敛页面切换、水波和非必要位移；系统已要求减少动画时仍会优先遵循系统。',
   'settings.general.performance.title': '性能模式',
+  'settings.general.organizationPresence.title': '侧栏显示组织在线人数',
+  'settings.general.organizationPresence.description':
+      '在组织名称下显示已向你共享的在线和游戏状态。',
   'settings.general.performance.description':
       '开启后，检测到游戏运行时自动减少特效；没有游戏时保持完整效果。',
   'settings.general.holiday.title': '节日外观',
@@ -94,6 +97,9 @@ const simplifiedGeneralSettingsStrings = <String, String>{
   'settings.general.behavior.startup.description': '关闭开机自启动时，此选项不会生效。',
   'settings.general.behavior.startup.window': '打开主窗口',
   'settings.general.behavior.startup.background': '进入系统托盘',
+  'settings.general.behavior.trayLeftClick.title': '左键单击打开什么',
+  'settings.general.behavior.trayLeftClick.mainWindow': '主窗口',
+  'settings.general.behavior.trayLeftClick.quickCard': '快捷卡',
   'settings.lifecycle.close.title': '将 StarBridge 收起到托盘？',
   'settings.lifecycle.close.body': '为保持游戏内浮层、快捷键和通知继续工作，关闭窗口后 StarBridge 将在系统托盘运行。选择完全退出会停止这些后台能力。你可以随时在应用设置中更改关闭行为。',
   'settings.lifecycle.close.background': '收起到托盘',
@@ -173,6 +179,9 @@ const traditionalGeneralSettingsStrings = <String, String>{
   'settings.general.motion.reduceDescription':
       '收斂頁面切換、水波和非必要位移；系統已要求減少動畫時仍會優先遵循系統。',
   'settings.general.performance.title': '效能模式',
+  'settings.general.organizationPresence.title': '側欄顯示組織線上人數',
+  'settings.general.organizationPresence.description':
+      '在組織名稱下顯示已向你分享的線上和遊戲狀態。',
   'settings.general.performance.description':
       '開啟後，偵測到遊戲執行時自動減少特效；沒有遊戲時保持完整效果。',
   'settings.general.holiday.title': '節日外觀',
@@ -224,6 +233,9 @@ const traditionalGeneralSettingsStrings = <String, String>{
   'settings.general.behavior.startup.description': '關閉開機自動啟動時，此選項不會生效。',
   'settings.general.behavior.startup.window': '開啟主視窗',
   'settings.general.behavior.startup.background': '進入系統匣',
+  'settings.general.behavior.trayLeftClick.title': '按一下左鍵時開啟',
+  'settings.general.behavior.trayLeftClick.mainWindow': '主視窗',
+  'settings.general.behavior.trayLeftClick.quickCard': '快捷卡',
   'settings.lifecycle.close.title': '將 StarBridge 收進系統匣？',
   'settings.lifecycle.close.body': '為了讓遊戲內浮層、快捷鍵和通知繼續運作，關閉視窗後 StarBridge 將在系統匣執行。選擇完全結束會停止這些背景能力。你可以隨時在應用程式設定中更改關閉行為。',
   'settings.lifecycle.close.background': '收進系統匣',
@@ -310,6 +322,9 @@ const englishGeneralSettingsStrings = <String, String>{
   'settings.general.motion.reduce': 'Reduce motion',
   'settings.general.motion.reduceDescription': 'Limits page movement, ripples, and non-essential transitions. A system reduce-motion request still takes priority.',
   'settings.general.performance.title': 'Performance mode',
+  'settings.general.organizationPresence.title': 'Show organization presence in sidebar',
+  'settings.general.organizationPresence.description':
+      'Show online and in-game counts shared with you below organization names.',
   'settings.general.performance.description': 'When on, effects are reduced automatically while a game is running; without a game the full look stays.',
   'settings.general.holiday.title': 'Holiday look',
   'settings.general.holiday.description': 'During a holiday the icon, accent colour and background print change on their own and switch back afterwards. Decoration only: layout and features stay the same.',
@@ -367,6 +382,9 @@ const englishGeneralSettingsStrings = <String, String>{
       'This has no effect while Start with Windows is off.',
   'settings.general.behavior.startup.window': 'Open window',
   'settings.general.behavior.startup.background': 'System tray',
+  'settings.general.behavior.trayLeftClick.title': 'Open on tray left-click',
+  'settings.general.behavior.trayLeftClick.mainWindow': 'Main window',
+  'settings.general.behavior.trayLeftClick.quickCard': 'Quick card',
   'settings.lifecycle.close.title': 'Send StarBridge to the system tray?',
   'settings.lifecycle.close.body': 'StarBridge can keep the in-game overlay, shortcuts, and notifications working from the system tray after the window closes. Exiting stops those background capabilities. You can change this later in Application settings.',
   'settings.lifecycle.close.background': 'Send to tray',

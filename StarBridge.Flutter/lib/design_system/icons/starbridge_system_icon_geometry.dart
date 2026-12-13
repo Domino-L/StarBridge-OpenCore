@@ -56,6 +56,10 @@ abstract final class StarBridgeSystemIconGeometry {
       case StarBridgeIconSemantic.forward:
         _forward(g);
         return true;
+      case StarBridgeIconSemantic.back:
+        g.line(const Offset(4, 12), const Offset(20, 12));
+        g.polyline(const [Offset(11, 5), Offset(4, 12), Offset(11, 19)]);
+        return true;
       case StarBridgeIconSemantic.windowMinimize:
         _windowMinimize(g);
         return true;

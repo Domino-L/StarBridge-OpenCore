@@ -8,6 +8,21 @@ final List<IconSpec> dataIconsV2 = [
       g.l(10, y + 1.5, 20.5, y + 1.5);
     }
   }),
+  IconSpec('inventory', '库存', iconGroups[4], ['SB.inventory'], (g) {
+    g.rect(3.5, 4, 20.5, 8.5);
+    g.p([5, 8.5, 5, 20, 19, 20, 19, 8.5]);
+    g.l(10, 12, 14, 12);
+  }),
+  IconSpec('columns', '分栏', iconGroups[4], ['SB.columns'], (g) {
+    g.rect(3.5, 5, 20.5, 19);
+    g.l(9, 5, 9, 19);
+    g.l(15, 5, 15, 19);
+  }),
+  IconSpec('category', '分类', iconGroups[4], ['SB.category'], (g) {
+    g.p([12, 3, 16, 10, 8, 10], close: true);
+    g.rect(4, 13, 10, 20);
+    g.oct(17, 16.5, 3.5);
+  }),
   // 时间与数据 -------------------------------------------------------------
   IconSpec('schedule', '可用时间', iconGroups[4], ['SB.schedule'], (g) {
     paintIconCalendar(g);

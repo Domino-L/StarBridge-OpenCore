@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Privacy;
 
 namespace StarBridge.HostRuntime.Communities;
 
@@ -13,7 +14,8 @@ internal sealed partial class CommunityClient
 {
     private const string OfficialRallyRoute = "/api/official-fleets/rally";
 
-    internal Task<object> OfficialRallyAsync(string bearer, JsonElement body, Action current, CancellationToken token) =>
+    internal Task<object> OfficialRallyAsync(string bearer, JsonElement body, Action current, CancellationToken token,
+        Func<bool>? canReportOnline = null, PositivePublicationAdmission? admission = null) =>
         GuardWorkspace(async () =>
     {
         var action = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("action", out var name) &&
@@ -32,11 +34,16 @@ internal sealed partial class CommunityClient
         if (body.EnumerateObject().Count() != fields.Length + 1 + (body.TryGetProperty("include", out _) ? 1 : 0)) throw Invalid();
         var sourceRef = Text(body, "sourceRef", 64);
         if (!OfficialAnnouncementSource(sourceRef)) throw Invalid();
+        current(); token.ThrowIfCancellationRequested();
+        var respond = action == "respond";
+        var report = action == "read" && body.GetProperty("online").GetBoolean();
+        var positive = (report || respond) && (canReportOnline?.Invoke() ?? true);
+        if (respond && !positive)
+            throw new AccountBridgeHostException("communities.notAllowed");
+        var readRoute = OfficialRallyRoute + "?sourceRef=" + Uri.EscapeDataString(sourceRef) + "&online=";
         using var request = action switch
         {
-            // online=0 for an invisible viewer: it may read the rally but is never counted.
-            "read" => new HttpRequestMessage(HttpMethod.Get, new Uri(_origin, OfficialRallyRoute + "?sourceRef=" + Uri.EscapeDataString(sourceRef) +
-                "&online=" + (body.GetProperty("online").GetBoolean() ? "1" : "0"))),
+            "read" => new HttpRequestMessage(HttpMethod.Get, new Uri(_origin, readRoute + "0")),
             "eligibility" => new HttpRequestMessage(HttpMethod.Get,
                 new Uri(_origin, OfficialRallyRoute + "/eligibility?sourceRef=" + Uri.EscapeDataString(sourceRef))),
             _ => new HttpRequestMessage(HttpMethod.Post, new Uri(_origin, OfficialRallyRoute + "/" + action))
@@ -46,8 +53,20 @@ internal sealed partial class CommunityClient
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         request.Headers.Add("X-StarBridge-Rally-Starter", "1");
-        current(); token.ThrowIfCancellationRequested();
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        Task<HttpResponseMessage> pending;
+        // Serialize the final decision and submission with privacy changes.
+        // Release the lease once transport accepts the request, before waiting for its reply.
+        using (var lease = positive && admission is not null ? await admission.EnterAsync(token).ConfigureAwait(false) : null)
+        {
+            current(); token.ThrowIfCancellationRequested();
+            if (positive && (canReportOnline?.Invoke() ?? true))
+            {
+                if (report) request.RequestUri = new Uri(_origin, readRoute + "1");
+            }
+            else if (respond) throw new AccountBridgeHostException("communities.notAllowed");
+            pending = _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        }
+        using var response = await pending;
         current(); token.ThrowIfCancellationRequested();
         if (response.StatusCode != HttpStatusCode.OK) throw new AccountBridgeHostException(response.StatusCode switch
         {

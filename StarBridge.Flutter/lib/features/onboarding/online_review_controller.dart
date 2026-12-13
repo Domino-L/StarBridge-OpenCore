@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../app/diagnostics/online_review_diagnostics.dart';
+import 'online_review_failure.dart';
 import 'online_review_port.dart';
 import 'online_installation_port.dart';
 
@@ -10,11 +12,13 @@ final class OnlineReviewView {
   const OnlineReviewView({
     this.snapshot = const OnlineReviewSnapshot(),
     this.busy = false,
-    this.error = false,
+    this.errorCode,
     this.action,
   });
   final OnlineReviewSnapshot snapshot;
-  final bool busy, error;
+  final bool busy;
+  final String? errorCode;
+  bool get error => errorCode != null;
   final OnlineReviewAction? action;
   bool get canConfirm => !busy && !error && snapshot.canConfirm;
 }
@@ -36,6 +40,8 @@ final class OnlineReviewController extends ValueNotifier<OnlineReviewView> {
           retainsSession: value.snapshot.retainsSession,
         ),
         busy: _active != null,
+        // A pending recovery request keeps its short code (restore dialog close).
+        errorCode: _active != null ? value.errorCode : null,
         action: value.action,
       );
       if (_active == null) unawaited(refresh());
@@ -60,13 +66,50 @@ final class OnlineReviewController extends ValueNotifier<OnlineReviewView> {
           value.action == OnlineReviewAction.resume ||
           value.action == OnlineReviewAction.reauthorize) &&
       _cancelRevision != null;
-  Future<void> refresh() async {
+  Future<void> refresh({bool realign = false}) async {
+    final recovery = port;
+    if (realign && value.error && recovery is OnlineReviewRecoveryPort) {
+      await _request((recovery as OnlineReviewRecoveryPort).realignAndRead);
+      await _continueConfirmedAccount();
+      return;
+    }
     if (_installationRevision != null) {
       await _installAccount(observe: true);
     } else {
       await _request(port.read);
       await _continueConfirmedAccount();
     }
+  }
+
+  /// Whether cancels go through the recovery port's installation-aware path.
+  bool get checksInstallationBeforeCancel => port is OnlineReviewRecoveryPort;
+
+  /// Cancel through the recovery port, which skips the write while an
+  /// installation for this revision is running.
+  Future<void> cancelChecked() => checksInstallationBeforeCancel
+      ? cancelPending(fromError: false)
+      : execute(OnlineReviewAction.cancel);
+
+  Future<void> cancelPending({
+    bool supersede = false,
+    bool fromError = true,
+  }) async {
+    if (_disposed ||
+        fromError && !value.error ||
+        value.busy && value.action == OnlineReviewAction.cancel) {
+      return;
+    }
+    final recovery = port;
+    await _request(
+      () {
+        if (recovery is OnlineReviewRecoveryPort) {
+          return (recovery as OnlineReviewRecoveryPort).cancelPending();
+        }
+        throw OnlineReviewRequestFailure('client:capability');
+      },
+      action: OnlineReviewAction.cancel,
+      supersede: supersede,
+    );
   }
 
   Future<void> _continueConfirmedAccount() async {
@@ -185,27 +228,41 @@ final class OnlineReviewController extends ValueNotifier<OnlineReviewView> {
     value = OnlineReviewView(
       snapshot: value.snapshot,
       busy: true,
+      // A recovery request from the error state keeps its short code, so the
+      // restore dialog can still close and an empty cancel keeps the code.
+      errorCode: value.errorCode,
       action: action,
     );
     try {
       final result = await request();
       if (!_disposed && work == _active && epoch == _epoch) {
-        value = OnlineReviewView(snapshot: result);
+        value = OnlineReviewView(
+          snapshot: result,
+          // Recovery may find no actionable mode; keep the original short code.
+          errorCode:
+              action == OnlineReviewAction.cancel && result.revision == null
+              ? value.errorCode
+              : null,
+        );
       }
-    } on Object {
+    } on Object catch (failure) {
+      final code = OnlineReviewFailure.codeOf(failure);
+      OnlineReviewDiagnostics.record(action?.name ?? 'read', code);
       if (!_disposed && work == _active && epoch == _epoch) {
         value = OnlineReviewView(
           snapshot: OnlineReviewSnapshot(
             retainsSession: value.snapshot.retainsSession,
           ),
-          error: true,
+          errorCode: code,
         );
       }
     } finally {
       if (!_disposed && work == _active) {
         _active = null;
         _cancelRevision = null;
-        if (value.busy) value = const OnlineReviewView();
+        // A discarded result keeps the short code, so the follow-up refresh
+        // after an invalidation still leaves the restore dialog closable.
+        if (value.busy) value = OnlineReviewView(errorCode: value.errorCode);
         if (_refreshPending) {
           _refreshPending = false;
           unawaited(refresh());

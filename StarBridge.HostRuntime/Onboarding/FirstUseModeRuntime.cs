@@ -8,7 +8,7 @@ internal sealed record FirstUseModeObservation(string State, long Revision, stri
 internal sealed partial class FirstUseModeRuntime(FirstUseModeStore store, LocalFirstUseStore identities,
     AccountBridgeRuntime account, bool deviceOnly,
     Func<FirstUseOnlineCandidateIntent, CancellationToken, Task<AccountBridgeRuntime>>? candidateFactory = null,
-    TimeProvider? time = null)
+    TimeProvider? time = null, bool recoveredSignedOut = false)
 {
     private readonly SemaphoreSlim _writer = new(1, 1);
     internal Account.OfflineAccountDisplay? OfflineAccount => Current is { State: "offline" } observed
@@ -42,11 +42,40 @@ internal sealed partial class FirstUseModeRuntime(FirstUseModeStore store, Local
     }
     internal Lifecycle.DeviceNetworkAdmission DeviceNetwork { get; private set; } = Lifecycle.DeviceNetworkAdmission.Unavailable;
 
+    internal Lifecycle.DeviceNetworkAdmission PublicNetwork { get; private set; } = Lifecycle.DeviceNetworkAdmission.Unavailable;
+
+    private Task PauseNetworkAsync() => Task.WhenAll(DeviceNetwork.PauseAsync(), PublicNetwork.PauseAsync());
+
     internal void Initialize()
     {
         try { _accepted = store.ReadForInitialization(); }
         catch (LocalFirstUseException) { _accepted = null; }
         DeviceNetwork = new(() => Current is { State: "online", ActiveMode: "online", PublicationSuspended: false });
+        PublicNetwork = new(() => !_closed && !_changing);
+    }
+
+    internal void AcceptRecoveredManualSignIn()
+    {
+        var acquired = false;
+        try
+        {
+            if (!recoveredSignedOut || !(acquired = _writer.Wait(0)))
+                throw new LocalFirstUseException("firstUse.context_changed");
+            var previous = _accepted;
+            if (previous?.Phase == "online") return;
+            if (previous?.Phase != "unchosen") throw new LocalFirstUseException("firstUse.context_changed");
+            _accepted = store.SaveRecoveredSignIn(previous, () => !_closed && !_changing && _accepted == previous && store.Read() == previous);
+        }
+        catch (Exception failure)
+        {
+            // Credential persistence already succeeded. Leave the durable mode
+            // alone on failure so a cold recovery can still offer manual login.
+            var reason = failure is LocalFirstUseException local
+                ? local.Code is "firstUse.mode_write_failed" or "firstUse.mode_read_failed" ? "storage" : "context"
+                : "unexpected";
+            Support.IdentityGateJournal.Event("first-use-mode-recovered-write-failed", reason);
+        }
+        finally { if (acquired) _writer.Release(); }
     }
 
     internal (bool Active, long Generation) LocalMode()
@@ -57,6 +86,10 @@ internal sealed partial class FirstUseModeRuntime(FirstUseModeStore store, Local
         {
             var accepted = Volatile.Read(ref _accepted);
             if (accepted is null || store.Read() != accepted) return (false, -1);
+            if (_offline is { SignOut: true, LocalRestored: true, Completed: { } signedOut } logout &&
+                logout.HasPhysicalExit && (accepted == signedOut || accepted.Phase == "onlinePending" &&
+                    store.ReadOnlineOrigin() is { } origin && origin.IsFor(accepted) && origin.Local == signedOut))
+                return !_closed && !_changing && epoch == Interlocked.Read(ref _epoch) ? (true, epoch) : (false, -1);
             if (accepted.Phase is "offline" or "offlinePending")
             {
                 var offlineReady = accepted.Phase == "offline" && (deviceOnly && account.IsDeviceOnlyFirstUseStopped || RootOfflineReady(accepted) ||
@@ -139,7 +172,7 @@ internal sealed partial class FirstUseModeRuntime(FirstUseModeStore store, Local
                 catch { _changing = false; throw; }
             }
             var pending = _accepted!;
-            var deviceExit = DeviceNetwork.PauseAsync();
+            var deviceExit = PauseNetworkAsync();
             account.BlockFirstUseAccountRequests();
             var accountExit = account.StopAccountForLocalModeAsync(accountGeneration, token,
                 (facts, credential, current) => store.SaveCredentialCheckpoint(pending, facts, credential,
@@ -243,6 +276,6 @@ internal sealed partial class FirstUseModeRuntime(FirstUseModeStore store, Local
         finally { _changing = false; _writer.Release(); }
     }
 
-    internal void Close() { _ = DeviceNetwork.RetireAsync(); _ = CloseOnlineOwner(); }
+    internal void Close() { _ = Task.WhenAll(DeviceNetwork.RetireAsync(), PublicNetwork.RetireAsync()); _ = CloseOnlineOwner(); }
     internal Task<bool>? CloseOwnedOnlineAsync() => CloseOnlineOwner();
 }

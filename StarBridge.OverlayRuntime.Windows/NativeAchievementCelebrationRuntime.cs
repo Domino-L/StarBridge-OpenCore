@@ -1,6 +1,8 @@
 namespace StarBridge.OverlayRuntime.Windows;
 
+using StarBridge.Core.Achievements;
 using StarBridge.HostRuntime.Achievements;
+using StarBridge.HostRuntime.Notifications;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -18,8 +20,8 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
     private readonly AchievementCelebrationPlayback _playback;
     private readonly Func<string?> _locale;
     private readonly Func<bool> _light, _reduce;
-    private readonly Func<Func<bool>, bool> _play;
     private readonly Action _stop;
+    private readonly GlobalQuietRuntime? _quiet;
     private Dispatcher? _dispatcher;
     private DispatcherTimer? _timer;
     private long _lastTick;
@@ -28,16 +30,23 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
     private volatile bool _disposed;
 
     public NativeAchievementCelebrationRuntime(Func<string?> locale, Func<bool> light, Func<bool> reduce,
-        Func<Func<bool>, bool> play, Action stop)
+        Func<AchievementQuality?, Func<bool>, bool> play, Action stop, GlobalQuietRuntime? quiet = null)
     {
-        _locale = locale; _light = light; _reduce = reduce; _play = play; _stop = stop;
-        _playback = new(CreateSurface, () => _desktopAllowed,
-            current => _play(() => !_disposed && current() &&
-                StarBridge.Desktop.DesktopNotificationEnvironment.CanPresentAchievement()), _stop, AchievementCelebrationActivity.Shared);
+        _locale = locale; _light = light; _reduce = reduce; _stop = stop; _quiet = quiet;
+        _playback = new(CreateSurface, () => _desktopAllowed && QuietAllowsAchievement(),
+            (notice, current) => PlayNotice(notice, () => !_disposed && current() &&
+                StarBridge.Desktop.DesktopNotificationEnvironment.CanPresentAchievement(), play), _stop, AchievementCelebrationActivity.Shared,
+            HealthReading.HudGameWindow.IsGameForeground);
         _thread = new Thread(Run) { IsBackground = true, Name = "StarBridge.AchievementCelebration" };
         _thread.SetApartmentState(ApartmentState.STA); _thread.Start();
         _started.Wait(TimeSpan.FromSeconds(3));
     }
+    internal static bool PlayNotice(AchievementCelebration notice, Func<bool> current,
+        Func<AchievementQuality?, Func<bool>, bool> play) =>
+        play(AchievementQualityPolicy.Resolve(notice.AchievementId, notice.Rank, notice.DisplayName, notice.ScmType).Quality, current);
+
+    private bool QuietAllowsAchievement() => _quiet is null || _quiet.Peek(QuietKind.Achievement) == QuietAdmission.Allow;
+
     public void Submit(AchievementCelebration notice)
     {
         if (_disposed)
@@ -45,11 +54,13 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
             if (notice.Receipt is not null && notice.IsCurrent()) throw new InvalidOperationException("Celebration sink has retired.");
             return;
         }
-        if (!notice.CanPresent || !notice.IsCurrent()) return;
-        // Accept under the account-local durable receipt writer before handing
-        // the card to the STA. Producer acknowledgement may fail independently.
-        if (!notice.TryAcceptReceipt()) return;
-        Post(() => { if (!_disposed && notice.IsCurrent()) _playback.SubmitAccepted(notice); });
+        if (!notice.TryAdmitPlayback(_quiet)) return;
+        Post(() =>
+        {
+            if (_disposed || !notice.IsCurrent()) return;
+            if (!QuietAllowsAchievement()) notice.MarkSuppressed();
+            else _playback.SubmitAccepted(notice);
+        });
     }
     private void Post(Action action)
     {
@@ -98,7 +109,8 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
                 AchievementCelebrationAttention.Present(IdleMilliseconds());
             _desktopProbe = now;
         }
-        _playback.Advance(delta);
+        if (!QuietAllowsAchievement()) _playback.Suppress();
+        else _playback.Advance(delta);
         if (_timer is not null) _timer.Interval = TimeSpan.FromMilliseconds(_playback.HasActive ? 16 : 250);
     }
     private IAchievementCelebrationSurface? CreateSurface(AchievementCelebration notice)
@@ -106,7 +118,9 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
         if (!notice.IsCurrent()) return null;
         var card = new AchievementCelebrationCard(_locale(), _light(), _reduce() || !SystemParameters.ClientAreaAnimation,
             notice.AchievementId, notice.Rank, notice.DisplayName, notice.LocalImagePath, notice.ContractRecord, notice.SummaryCount,
-            notice.RarityTier, notice.RarityBasisPoints);
+            notice.RarityTier, notice.RarityBasisPoints, scmType: notice.ScmType,
+            progressDone: notice.Progress?.Done ?? 0, progressTotal: notice.Progress?.Total ?? 0,
+            progressStep: notice.Progress is { } progress ? AchievementCelebrationCard.ProgressStep(_locale(), progress) : null);
         try
         {
             var surface = CreateHiddenSurface(card);

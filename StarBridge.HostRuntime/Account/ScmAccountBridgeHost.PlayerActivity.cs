@@ -1,4 +1,5 @@
 using StarBridge.HostRuntime.Notifications;
+using StarBridge.HostRuntime.OfficialFleet;
 using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Account;
@@ -7,6 +8,7 @@ internal sealed partial class ScmAccountBridgeHost
 {
     public Action<PlayerActivityObservation>? PlayerActivityObserved { get; set; }
     public Func<bool>? ShouldObservePlayerActivity { get; set; }
+    internal OfficialFleetConnectedActivity? ConnectedFleetActivity { get; set; }
     private long _playerActivitySequence;
     private readonly object _playerActivityGate = new();
     private long _playerActivityGeneration = -1;
@@ -58,10 +60,25 @@ internal sealed partial class ScmAccountBridgeHost
         }
     }
 
-    private bool ObservePlayerActivity()
+    internal bool ObservePlayerActivity()
     {
         try { return !_disposed && PlayerActivityObserved != null && ShouldObservePlayerActivity?.Invoke() == true; }
         catch { return false; }
+    }
+
+    internal void PublishConnectedFleetActivity(OfficialFleetConnectedTarget target,
+        PlayerActivitySourceSnapshot snapshot)
+    {
+        var participant = Volatile.Read(ref _participantIdentity);
+        var viewer = participant is not null && participant.Owner == target.Owner &&
+            participant.Generation == target.Generation ? participant.SubjectId : null;
+        if (viewer is null)
+            lock (_fleetViewerGate)
+                if (_fleetViewer is { } known && known.Generation == target.Generation && known.Subject == target.Owner.Subject)
+                    viewer = known.BusinessSubjectId;
+        if (viewer is not null)
+            snapshot = snapshot with { Members = snapshot.Members.Where(row => row.AccountId != viewer).ToArray() };
+        PublishPlayerActivity(target.Owner, target.Generation, Interlocked.Increment(ref _playerActivitySequence), snapshot);
     }
 
     private void PublishPlayerActivity(BridgeAccountContext context, long generation, long sequence,
@@ -75,12 +92,13 @@ internal sealed partial class ScmAccountBridgeHost
             try { RequireRelaySession(context); return true; } catch { return false; }
         }
         if (!Current()) return;
+        var feed = snapshot.Feed ?? snapshot.Source;
         long contentVersion = sequence;
         bool ObservationCurrent()
         {
-            if (!Current()) return false;
+            if (!Current() || snapshot.IsCurrent?.Invoke() == false) return false;
             lock (_playerActivityGate)
-                return _playerActivityGeneration == generation && _playerActivityContentVersion.GetValueOrDefault(snapshot.Source) == contentVersion;
+                return _playerActivityGeneration == generation && _playerActivityContentVersion.GetValueOrDefault(feed) == contentVersion;
         }
         // Changed authoritative content invalidates old delivery immediately.
         // An identical refresh must not create a revocation gap before the
@@ -95,8 +113,8 @@ internal sealed partial class ScmAccountBridgeHost
                     _playerActivityLast.Clear(); _playerActivityContentVersion.Clear(); _playerActivityPublished.Clear();
                     _playerActivityGeneration = generation;
                 }
-                if (_playerActivityLast.GetValueOrDefault(snapshot.Source) >= sequence) return;
-                _playerActivityLast[snapshot.Source] = sequence;
+                if (_playerActivityLast.GetValueOrDefault(feed) >= sequence) return;
+                _playerActivityLast[feed] = sequence;
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var verifiedHandle = OverlayLocalHandle();
                 var members = snapshot.Members.Where(member => !string.IsNullOrWhiteSpace(member.AccountId) && seen.Add(member.AccountId))
@@ -105,13 +123,17 @@ internal sealed partial class ScmAccountBridgeHost
                         string.Equals(member.AccountId, _legacySession?.AccountId, StringComparison.OrdinalIgnoreCase) ||
                             verifiedHandle.Length > 0 && string.Equals(member.GameId, verifiedHandle, StringComparison.OrdinalIgnoreCase),
                         member.AllowsPresenceEvents, member.AvatarImageData, member.PolicySources, member.Organizations)).ToArray();
-                if (_playerActivityPublished.TryGetValue(snapshot.Source, out var prior) &&
+                if (_playerActivityPublished.TryGetValue(feed, out var prior) &&
                     prior.Scope == scope && prior.IsComplete == snapshot.IsComplete && SameActivityMembers(prior.Members, members))
-                    contentVersion = _playerActivityContentVersion[snapshot.Source];
-                _playerActivityContentVersion[snapshot.Source] = contentVersion;
+                    contentVersion = _playerActivityContentVersion[feed];
+                _playerActivityContentVersion[feed] = contentVersion;
                 observation = new(generation, scope, snapshot.Source,
-                    PlayerActivitySources.Opaque(scope, "source:" + snapshot.Source), sequence, snapshot.IsComplete, members, ObservationCurrent);
-                _playerActivityPublished[snapshot.Source] = observation;
+                    PlayerActivitySources.Opaque(scope, "source:" + feed), sequence, snapshot.IsComplete, members, ObservationCurrent)
+                {
+                    ConnectedFleet = snapshot.ConnectedFleet,
+                    EstablishFleetBaseline = snapshot.EstablishFleetBaseline
+                };
+                _playerActivityPublished[feed] = observation;
             }
             // Consumer preferences/notification locks must never run under this source lock.
             if (observation.IsCurrent()) PlayerActivityObserved?.Invoke(observation);

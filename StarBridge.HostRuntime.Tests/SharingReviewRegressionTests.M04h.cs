@@ -54,7 +54,7 @@ internal static partial class SharingReviewRegressionTests
             var session = new ScmOAuthSession("fixture-scm", "fixture-subject", "Fixture", "synthetic-only",
                 DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: emptyHandle ? null : "Fixture",
                 GameIdentityStatus: emptyHandle ? ScmGameIdentityStatus.Unverified : ScmGameIdentityStatus.Verified);
-            Host = new(new OAuthPkceClient(new ScmHttpClient(_handler), new NoM04gVault(), ScmOAuthOptions.CreateDefault()),
+            Host = new(new OAuthPkceClient(new ScmHttpClient(_handler), new NoM04gVault(), RelayTestOptions.Create()),
                 new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
             using var choiceHandler = new AdmissionHandler("official");
             var settings = emptyHandle ? Data.Settings with {
@@ -236,7 +236,7 @@ internal static partial class SharingReviewRegressionTests
         public Task<EventSharingRemoteSnapshot> ReadEventsAsync(BridgeAccountContext o, long g, CancellationToken t) =>
             Task.FromResult(new EventSharingRemoteSnapshot(1, 1, Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, true,
                 new(new(true, SharedActivityEventTypes.All), [])));
-        public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext o, long g, long r, string op, bool enabled, SharedEventPreferences p, CancellationToken t) => throw new NotSupportedException();
+        public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext o, long g, long r, string op, bool enabled, SharedEventPreferences p, CancellationToken t, Func<bool>? canDefault = null) => throw new NotSupportedException();
         public Task<EventFeedReceipt> WriteEventFeedAsync(BridgeAccountContext o, long g, string action, long r, string? s, long seq, SharedActivityEvent[] events, CancellationToken t)
         { Calls.Add("event." + action); return Task.FromResult(new EventFeedReceipt(s ?? Guid.NewGuid().ToString("N"), seq)); }
     }

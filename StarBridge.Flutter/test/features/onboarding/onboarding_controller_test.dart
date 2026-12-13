@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/features/onboarding/bridge_onboarding_adapter.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_controller.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_models.dart';
+import 'package:starbridge_flutter/features/onboarding/onboarding_port.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 
 import 'onboarding_test_support.dart';
 
@@ -17,6 +20,110 @@ Future<void> identity(
 }
 
 void main() {
+  for (final route in ['twoStepSetup', 'summary', 'localRecords']) {
+    final twoStep = route == 'twoStepSetup';
+    for (final localFailure in [true, false]) {
+      test(
+        '$route rereads and retries finish once: local=$localFailure',
+        () async {
+          final port = _RetryFinishPort(facts(confirmed: true))
+            ..supportsLocalRecordsChoice = route == 'localRecords';
+          if (!twoStep) {
+            port.restored = OnboardingView(
+              step: OnboardingStep.summary,
+              mode: OnboardingMode.local,
+              facts: port.facts,
+            ).checkpoint;
+          }
+          final c = OnboardingController(port, twoStepSetup: twoStep);
+          addTearDown(c.dispose);
+          await c.initialize();
+          c.selectLocalRecords(false);
+          final original = c.value.checkpoint;
+          port.calls.clear();
+          port.onFinish = (_) async {
+            if (port.finishes == 1) {
+              port.facts = facts(
+                source: 'fixture-new-source',
+                evidenceKey: 'fixture-new-evidence',
+                confirmed: true,
+              );
+              if (localFailure) throw OnboardingObservationChanged('synthetic');
+              throw const BridgeClientException('firstUse.context_changed');
+            }
+          };
+
+          if (twoStep) {
+            await c.finishSetup();
+          } else {
+            await c.next();
+          }
+
+          expect(port.calls, ['finish', 'read', 'finish']);
+          expect(port.finishes, 2);
+          expect(port.checkpoints.first, original);
+          final retried = port.checkpoints.last;
+          expect(retried.step, original.step);
+          expect(retried.mode, original.mode);
+          expect(retried.sourceKey, 'fixture-new-source');
+          expect(retried.evidenceKey, 'fixture-new-evidence');
+          expect(c.value.completed, true);
+          expect(c.value.error, false);
+          expect(c.value.errorCode, isNull);
+          expect(
+            port.localChoices,
+            route == 'localRecords' ? [false, false] : isEmpty,
+          );
+        },
+      );
+    }
+  }
+
+  for (final code in ['firstUse.context_changed', 'firstUse.write_failed']) {
+    test('twoStepSetup bounds finish failures: $code', () async {
+      final port = _RetryFinishPort(facts());
+      final c = OnboardingController(port, twoStepSetup: true);
+      addTearDown(c.dispose);
+      await c.initialize();
+      port.calls.clear();
+      port.onFinish = (_) async => throw BridgeClientException(code);
+
+      await c.finishSetup();
+
+      final contextChanged = code == 'firstUse.context_changed';
+      expect(port.finishes, contextChanged ? 2 : 1);
+      expect(
+        port.calls,
+        contextChanged ? ['finish', 'read', 'finish'] : ['finish'],
+      );
+      expect(c.value.completed, false);
+      expect(c.value.error, true);
+      expect(c.value.errorCode, code);
+    });
+  }
+
+  test('disposing during finish reread prevents another finish', () async {
+    final held = Completer<OnboardingReply>();
+    final reading = Completer<void>();
+    final port = _RetryFinishPort(facts());
+    final c = OnboardingController(port, twoStepSetup: true);
+    await c.initialize();
+    port.calls.clear();
+    port.onFinish = (_) async =>
+        throw OnboardingObservationChanged('synthetic');
+    port.onRead = () {
+      reading.complete();
+      return held.future;
+    };
+    final request = c.finishSetup();
+    await reading.future;
+    c.dispose();
+    held.complete(OnboardingReply(facts: facts(source: 'fixture-new-source')));
+    await request;
+    expect(port.calls, ['finish', 'read']);
+    expect(port.finishes, 1);
+  });
+
   test('product skips obsolete welcome only, without choosing mode or writing consent', () async {
     final port = FakeOnboardingPort(
       facts(logReady: false, evidence: OnboardingEvidence.unavailable),
@@ -554,4 +661,42 @@ void main() {
       expect(events.hasListener, false);
     },
   );
+}
+
+class _RetryFinishPort extends FakeOnboardingPort
+    implements OnboardingLocalRecordsPort {
+  _RetryFinishPort(super.facts);
+
+  final calls = <String>[];
+  final checkpoints = <OnboardingCheckpoint>[];
+  final localChoices = <bool>[];
+  Future<void> Function(OnboardingCheckpoint)? onFinish;
+  Future<OnboardingReply> Function()? onRead;
+
+  @override
+  bool supportsLocalRecordsChoice = false;
+
+  @override
+  Future<OnboardingReply> read() {
+    calls.add('read');
+    return onRead?.call() ?? super.read();
+  }
+
+  @override
+  Future<OnboardingReply> finish(OnboardingCheckpoint checkpoint) async {
+    calls.add('finish');
+    checkpoints.add(checkpoint);
+    final reply = await super.finish(checkpoint);
+    await onFinish?.call(checkpoint);
+    return reply;
+  }
+
+  @override
+  Future<OnboardingReply> finishWithLocalRecords(
+    OnboardingCheckpoint checkpoint,
+    bool enabled,
+  ) {
+    localChoices.add(enabled);
+    return finish(checkpoint);
+  }
 }

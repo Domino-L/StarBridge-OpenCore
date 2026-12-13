@@ -53,7 +53,12 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 var action = request.Payload.GetProperty("action").GetString();
                 var source = request.Payload.GetProperty("sourceRef").GetString()!;
                 var settings = Read();
-                if (!settings.RallyAlertsEnabled) InvalidateRally();
+                var viewerOnline = response.Payload.TryGetProperty("viewerOnline", out var online)
+                    ? online.GetBoolean()
+                    : action == "read" && request.Payload.GetProperty("online").GetBoolean();
+                bool StillOnline() => request.AccountContext is not { } owner ||
+                    isRallyViewerOnline?.Invoke(owner, request.SessionGeneration, source) != false;
+                if (!settings.RallyAlertsEnabled || action == "read" && !viewerOnline) InvalidateRally();
                 if (action == "eligibility")
                 {
                     _rallyEligibility[source] = response.Payload.GetProperty("canStart").GetBoolean();
@@ -74,23 +79,26 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 if (rally.GetProperty("expiresAt").GetDateTimeOffset() <= _rallyTime.GetUtcNow())
                 { InvalidateRally(); return response; }
                 if (!_rallyEligibility.TryGetValue(source, out var canStart) || canStart) return response;
-                if (!request.Payload.GetProperty("online").GetBoolean()) InvalidateRally();
                 if (!_seenRallies.Add(id!)) return response;
                 if (_seenRallies.Count > 256) _seenRallies.Clear();
                 // Consume before offline, settings and native admission gates: never replay.
-                if (!request.Payload.GetProperty("online").GetBoolean()) { InvalidateRally(); return response; }
+                if (!viewerOnline || !StillOnline()) return response;
                 if (!settings.RallyAlertsEnabled) return response;
                 var expiresAt = rally.GetProperty("expiresAt").GetDateTimeOffset();
                 var text = rally.GetProperty("text").GetString()!;
+                var bannerAllowed = AdmitQuiet(QuietKind.RallyBanner, id, expiresAt, request.SessionGeneration);
                 _currentRallyId = id;
                 var epoch = ++_rallyEpoch;
                 bool Current()
                 {
                     lock (_gate) return !_disposed && request.SessionGeneration == generation() &&
-                        _rallyTime.GetUtcNow() < expiresAt && _currentRallyId == id && _rallyEpoch == epoch;
+                        _rallyTime.GetUtcNow() < expiresAt && _currentRallyId == id && _rallyEpoch == epoch && StillOnline();
                 }
-                notice = new(Guid.NewGuid(), text, expiresAt, settings.Preview, Current);
-                RegisterRallyHotkeys(id!, request.SessionGeneration, expiresAt, Current);
+                // R1 P1: one pair for the banner and the routes, resolved against the live information and menu keys
+                var keys = RallyKeysNow(settings);
+                notice = new(Guid.NewGuid(), text, expiresAt, settings.Preview, () => PeekQuiet(QuietKind.RallyBanner) && Current()) { AcceptBinding = keys.Accept, DeclineBinding = keys.Decline };
+                if (keys.State != RallyKeysState.Unavailable) RegisterRallyHotkeys(id!, request.SessionGeneration, expiresAt, Current, keys);
+                if (!bannerAllowed) return response;
                 if (rallyBanner != null) _bannerRallyId = notice.Id;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or
@@ -110,6 +118,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
 
     private async ValueTask<bool> PresentRallyAsync(RallyBannerNotice notice, CancellationToken token)
     {
+        if (!PeekQuiet(QuietKind.RallyBanner)) return false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(1));
         try
@@ -119,7 +128,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 return await rallyBanner.TryPresentAsync(notice, deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
             if (overlay != null)
                 return await overlay.TryPresentAsync(new(notice.Id, 0, 0, notice.Preview, notice.IsCurrent)
-                    { Rally = new(notice.Text, notice.ExpiresAt, notice.Sample) }, deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
+                    { Rally = new(notice.Text, notice.ExpiresAt, notice.Sample, notice.AcceptBinding, notice.DeclineBinding) }, deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (Exception) { /* An uncertain submission is consumed; never retry. */ }
         finally

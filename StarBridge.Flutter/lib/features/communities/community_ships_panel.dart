@@ -1,3 +1,5 @@
+import '../../shared/visible_surface.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -15,7 +17,6 @@ import 'community_hangar_sharing_dialog.dart';
 import 'community_hangar_sharing_port.dart';
 import 'community_ship_avatar_access.dart';
 import 'community_ship_banner.dart';
-import 'community_ship_card.dart';
 import 'community_ship_detail_dialog.dart';
 import 'community_ship_statistics.dart';
 import 'community_ship_statistics_panel.dart';
@@ -23,9 +24,11 @@ import 'community_ships_controller.dart';
 import 'community_ships_copy.dart';
 import 'community_ships_selection.dart';
 import 'community_ships_empty_state.dart';
+import 'community_ships_client_pages.dart';
 import 'community_ships_filters.dart';
 import 'community_ships_header.dart';
 import 'community_ships_list_views.dart';
+import 'community_ships_tile.dart';
 import 'community_ships_owner_groups.dart';
 import 'community_ships_port.dart';
 import 'community_ships_prefetch.dart';
@@ -80,7 +83,9 @@ class CommunityShipsPanel extends StatefulWidget {
 }
 
 class _CommunityShipsPanelState extends State<CommunityShipsPanel>
-    with CommunityVisibleRefresh<CommunityShipsPanel> {
+    with
+        VisibleSurface<CommunityShipsPanel>,
+        CommunityVisibleRefresh<CommunityShipsPanel> {
   late CommunityShipsController model;
   StreamSubscription<void>? _shipRefreshes;
   StarBridgeDialogRoute<bool>? _detailRoute;
@@ -93,7 +98,16 @@ class _CommunityShipsPanelState extends State<CommunityShipsPanel>
   int _statisticsRefresh = 0;
 
   /// Every page read for the current query, held by the controller.
-  List<CommunityShipsPage> get _pages => model.pages;
+  /// Server pages until the whole inventory is held, then the chips' view.
+  List<CommunityShipsPage> get _pages =>
+      _client.pages(
+        context,
+        statistics: _statistics,
+        first: model.pages.firstOrNull,
+        query: model.query,
+      ) ??
+      model.pages;
+  final _client = CommunityShipsClientPages();
   CommunityShipStatistics? _statistics;
 
   /// The page that holds the selected ship, for the side column.
@@ -110,6 +124,10 @@ class _CommunityShipsPanelState extends State<CommunityShipsPanel>
   String t(String key) => communityShipsText(context, key);
   @override
   Future<void> refreshVisibleCommunity() => model.refreshVisible();
+  // Section navigation retains inventory pages. Resume and publication hints
+  // still reconcile, but merely returning to this tab must not redownload it.
+  @override
+  bool get communityCatchUpAfterInterval => false;
   @override
   void initState() {
     super.initState();
@@ -206,9 +224,9 @@ class _CommunityShipsPanelState extends State<CommunityShipsPanel>
     final page = model.page;
     // Every page held answers together: a refresh replaces all of them, and
     // the selected ship may now sit on another one.
-    final pages = model.pages;
+    final pages = _pages;
     if (pages.isNotEmpty || page != null) {
-      _selection.afterPages(pages.isEmpty ? [page!] : pages);
+      _selection.keepOnlyIn(pages.isEmpty ? [page!] : pages);
     }
     if (model.selectedShipRef != null &&
         _selection.page == null &&
@@ -436,9 +454,8 @@ class _CommunityShipsPanelState extends State<CommunityShipsPanel>
   }
 
   /// The owner view filters the full inventory on the client.
-  List<CommunitySharedShip>? get _ownerShips => _statistics == null
-      ? null
-      : communityShipsFiltered(_statistics!, _filter, _search.text);
+  List<CommunitySharedShip>? get _ownerShips =>
+      communityShipOwners(context, _statistics, _filter, _search.text);
 
   Map<String, int>? get _counts =>
       _statistics == null ? null : communityShipFilterCounts(_statistics!);
@@ -448,30 +465,17 @@ class _CommunityShipsPanelState extends State<CommunityShipsPanel>
       widget.port is CommunityHangarSharingPort &&
           (widget.port as CommunityHangarSharingPort).hangarSharingAvailable;
 
-  Widget _ship(CommunitySharedShip ship, {required bool card}) => card
-      ? CommunityShipCard(
-          ship: ship,
-          targetRef: widget.targetRef,
-          avatarBytes: model.avatar(ship.ownerMemberRef),
-          avatarLoading: model.avatarLoading(ship.ownerMemberRef),
-          imageDecoder: model.avatars.images.decode,
-          onDetails: () => unawaited(_select(ship)),
-          ownerTargetFactory: widget.ownerTargetFactory,
-          includeSocialActions: widget.includeSocialActions,
-          selected: _wide && ship.shipRef == model.selectedShipRef,
-        )
-      : CommunitySharedShipRow(
-          card: card,
-          ship: ship,
-          targetRef: widget.targetRef,
-          avatarBytes: model.avatar(ship.ownerMemberRef),
-          avatarLoading: model.avatarLoading(ship.ownerMemberRef),
-          imageDecoder: model.avatars.images.decode,
-          onDetails: () => unawaited(_select(ship)),
-          ownerTargetFactory: widget.ownerTargetFactory,
-          includeSocialActions: widget.includeSocialActions,
-          selected: _wide && ship.shipRef == model.selectedShipRef,
-        );
+  Widget _ship(CommunitySharedShip ship, {required bool card}) =>
+      communityShipTile(
+        ship: ship,
+        card: card,
+        model: model,
+        targetRef: widget.targetRef,
+        onDetails: () => unawaited(_select(ship)),
+        selected: _wide && ship.shipRef == model.selectedShipRef,
+        ownerTargetFactory: widget.ownerTargetFactory,
+        includeSocialActions: widget.includeSocialActions,
+      );
 
   Widget _trailing(int shown, int total) => CommunityShipsLoadMoreRow(
     shown: shown,
@@ -524,6 +528,9 @@ class _CommunityShipsPanelState extends State<CommunityShipsPanel>
         avatarOf: model.avatar,
         avatarLoading: model.avatarLoading,
         controller: _scroll,
+        targetRef: widget.targetRef,
+        ownerTargetFactory: widget.ownerTargetFactory,
+        includeSocialActions: widget.includeSocialActions,
       );
     }
     if (ships.isEmpty) {
@@ -655,13 +662,8 @@ class _CommunityShipsPanelState extends State<CommunityShipsPanel>
                     if (stats != null) model.showOwners(stats.ships);
                     setState(() {
                       _statistics = stats;
-                      // Another filter may hide it; the whole library cannot.
-                      final held = model.selectedShipRef;
-                      if (stats != null &&
-                          held != null &&
-                          !stats.ships.any((s) => s.shipRef == held)) {
-                        _selection.clear();
-                      }
+                      // A ship the client view does not hold leaves.
+                      _selection.keepOnlyIn(_pages);
                     });
                   },
                   avatarOf: model.avatar,

@@ -10,7 +10,12 @@ public sealed record LocalHangarShip(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? RemovedAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsFavorite = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Nickname = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notes = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OfficialName = null,
+    [property: JsonPropertyName("imageScope"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageScope = null)
+{
+    internal const string CatalogImageScope = "catalog";
+}
 
 /// <summary>Normalized image rectangle; preserved metadata only, never loaded by this store.</summary>
 public sealed record LocalHangarImageCrop(

@@ -1,0 +1,89 @@
+lib/app/menu_overlay/menu_compact_controls.dart	_CheckPainter	content	绘制菜单项已选中的勾选图标。
+lib/app/menu_overlay/menu_crop_viewport.dart	_CropPainter	content	绘制图片裁剪范围和操作边界。
+lib/app/menu_overlay/menu_hud_menu_hooks.dart	_Scrim	pending	现有 _Scrim 外观或动效装饰，尚未接入公共几何检查。
+lib/app/menu_overlay/menu_hud_placement_paint.dart	MenuHudPlacementFrame	content	绘制 HUD 布局编辑器的可操作外框。
+lib/app/menu_overlay/menu_hud_placement_paint.dart	MenuHudPlacementGrid	content	绘制 HUD 布局编辑器的对齐网格。
+lib/app/menu_overlay/menu_hud_placement_paint.dart	MenuHudModuleOutline	content	绘制 HUD 模块的选择范围。
+lib/app/menu_overlay/menu_hud_placement_paint.dart	MenuHudGrip	content	绘制 HUD 模块拖动手柄。
+lib/app/menu_overlay/menu_hud_placement_paint.dart	MenuHudGuides	content	绘制 HUD 对齐参考线。
+lib/app/menu_overlay/menu_toolbar_compact_editor.dart	_GripPainter	content	绘制工具栏布局拖动手柄。
+lib/app/shell/widgets/navigation_collapse_button.dart	_SidebarGlyphPainter	content	绘制导航栏展开和收起图标。
+lib/app/shell/widgets/navigation_pane.dart	_NavigationOuterShadow	pending	现有 _NavigationOuterShadow 外观或动效装饰，尚未接入公共几何检查。
+lib/app/tray/tray_star_arrival.dart	_ArrivalStar	pending	现有 _ArrivalStar 外观或动效装饰，尚未接入公共几何检查。
+lib/design_system/appearance/frame_backing.dart	FrameBackingPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/appearance/shell_frame_backdrop.dart	ShellFrameScrimPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/appearance/shell_frame_fireworks.dart	ShellFrameFireworksPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/appearance/shell_frame_snow.dart	ShellFrameSnowPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/appearance/surface_print.dart	SurfacePrintPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/brand/github_mark.dart	GitHubMarkPainter	content	绘制 GitHub 入口的品牌图标。
+lib/design_system/brand/scm_success_motion.dart	_ScmPainter	pending	现有 _ScmPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/design_system/icons/avionics_icon.dart	AvionicsIconPainter	content	绘制功能入口的航空语义图标。
+lib/design_system/icons/image_tool_icon.dart	_ImageToolPainter	content	绘制图片工具的操作图标。
+lib/design_system/icons/points_coin_mark.dart	_CoinPainter	content	绘制积分币种图标。
+lib/design_system/icons/starbridge_icon_painter.dart	StarBridgeIconPainter	content	绘制应用通用语义图标。
+lib/design_system/icons/starbridge_muted_mark.dart	_SlashPainter	content	绘制静音状态的斜线标记，是状态图标本身。
+lib/design_system/interaction/starbridge_drag_surface.dart	_DragPainter	pending	现有 _DragPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/design_system/interaction/starbridge_page_motion.dart	_PageMark	pending	现有 _PageMark 外观或动效装饰，尚未接入公共几何检查。
+lib/design_system/interaction/starbridge_radio_group.dart	_RingPainter	content	绘制单选控件的选中状态。
+lib/design_system/interaction/starbridge_snack_bar_readout.dart	_StatusGlyphPainter	content	绘制提示条的状态图标。
+lib/design_system/styles/approved_appearance_thumbnail.dart	ApprovedAppearancePainter	content	绘制外观选择器中的外观预览缩略图。
+lib/features/achievements/achievement_hall_object.dart	_DashedFrame	pending	现有 _DashedFrame 外观或动效装饰，尚未接入公共几何检查。
+lib/features/achievements/achievement_hall_scene.dart	AchievementHallScenePainter	pending	现有 AchievementHallScenePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/achievements/scm_flat_svg.dart	_ScmFlatPainter	content	绘制成就图案内容本身。
+lib/features/common/chat_bubble_flow.dart	ChatBubbleFlowPainter	pending	现有 ChatBubbleFlowPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/common/chat_bubble_motion.dart	_BubbleSweep	pending	现有 _BubbleSweep 外观或动效装饰，尚未接入公共几何检查。
+lib/features/common/organization_activity_all_events.dart	_HistoryGlass	pending	现有 _HistoryGlass 外观或动效装饰，尚未接入公共几何检查。
+lib/features/common/organization_activity_layout.dart	_Glass	pending	现有 _Glass 外观或动效装饰，尚未接入公共几何检查。
+lib/features/common/organization_holo_choice.dart	_HoloChoicePainter	pending	现有 _HoloChoicePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/common/organization_poll_tile_details.dart	PollVoteMark	content	绘制投票的已选状态图标。
+lib/features/common/organization_presence_flash.dart	_FlashPainter	pending	现有 _FlashPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/communities/community_chat_holo_effects.dart	_ArrivalPainter	pending	现有 _ArrivalPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/communities/community_chat_holo_effects.dart	_SweepPainter	pending	现有 _SweepPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/communities/community_chat_holo_effects.dart	_TexturePainter	pending	现有 _TexturePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/communities/community_chat_holo_typing.dart	_FocusLinePainter	pending	现有 _FocusLinePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/communities/community_shortcut_row.dart	_RallySweep	pending	现有 _RallySweep 外观或动效装饰，尚未接入公共几何检查。
+lib/features/direct_messages/chat_message_bubble.dart	_BubbleOutline	pending	现有 _BubbleOutline 外观或动效装饰，尚未接入公共几何检查。
+lib/features/direct_messages/chat_message_bubble.dart	_StaticBubbleAccent	pending	现有 _StaticBubbleAccent 外观或动效装饰，尚未接入公共几何检查。
+lib/features/hangar/hangar_combat_icon.dart	HangarCombatPainter	content	绘制机库战斗分类图标。
+lib/features/hangar/local_hangar_stage.dart	_GroundLines	pending	现有 _GroundLines 外观或动效装饰，尚未接入公共几何检查。
+lib/features/home/home_scroll_cues.dart	_ChevronPainter	content	绘制页面滚动方向提示图标。
+lib/features/marketplace/marketplace_diagonal.dart	MarketParallelogramPainter	pending	现有 MarketParallelogramPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_diagonal.dart	_FoilPainter	pending	现有 _FoilPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_diagonal.dart	_SlashPainter	pending	现有 _SlashPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_diagonal.dart	_MarkPainter	pending	现有 _MarkPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_diagonal.dart	MarketHatchPainter	pending	现有 MarketHatchPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_diagonal.dart	_SlabPainter	pending	现有 _SlabPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_diagonal.dart	MarketPlateStripe	pending	现有 MarketPlateStripe 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_hover.dart	_HoverEdgePainter	pending	现有 _HoverEdgePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_silhouette.dart	_Silhouette	content	绘制交易物品分类的语义轮廓图标。
+lib/features/marketplace/marketplace_states.dart	MarketDashedFrame	pending	现有 MarketDashedFrame 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_surfaces.dart	_TopHighlight	pending	现有 _TopHighlight 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_surfaces.dart	MarketMarks	pending	现有 MarketMarks 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_surfaces.dart	_FadeLine	pending	现有 _FadeLine 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_surfaces.dart	MarketGrid	pending	现有 MarketGrid 外观或动效装饰，尚未接入公共几何检查。
+lib/features/marketplace/marketplace_trend_chart.dart	_TrendPainter	content	绘制交易价格趋势图的数据曲线。
+lib/features/official_fleet/official_fleet_activity_rally.dart	_RallyCell	content	绘制集结活动进度格的当前状态。
+lib/features/official_fleet/official_fleet_holo_paint.dart	OfficialFleetSlabEdgePainter	pending	现有 OfficialFleetSlabEdgePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/official_fleet/official_fleet_holo_paint.dart	OfficialFleetUnveilEdgePainter	pending	现有 OfficialFleetUnveilEdgePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/official_fleet/official_fleet_holo_paint.dart	OfficialFleetDeckScanPainter	pending	现有 OfficialFleetDeckScanPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/official_fleet/official_fleet_holo_paint.dart	OfficialFleetGlintPainter	pending	现有 OfficialFleetGlintPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/official_fleet/official_fleet_rally_notice_surface.dart	_RallyNoticePainter	pending	现有 _RallyNoticePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/official_fleet/official_fleet_section_rail.dart	_RailCellPainter	pending	现有 _RailCellPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/overlay_settings/overlay_visor_editor_overlay.dart	_Painter	content	绘制面罩布局编辑器的重叠警告和对齐辅助线。
+lib/features/overlay_settings/overlay_visor_overlap_warning.dart	_HatchPainter	content	绘制面罩控件重叠警告区域。
+lib/features/overlay_settings/overlay_visor_rally_sample.dart	OverlayVisorRallyPainter	content	绘制面罩编辑预览中的集结文字和数据。
+lib/features/overlay_settings/overlay_visor_rally_sample.dart	_RallySlotPainter	content	绘制面罩集结预览的队伍状态槽。
+lib/features/overlay_settings/overlay_visor_sim_panel.dart	OverlayVisorSimPainter	content	绘制面罩模拟预览的功能数据。
+lib/features/overlay_settings/overlay_workspace_canvas_module.dart	_ResizeHandlePainter	content	绘制布局编辑器的尺寸调整手柄。
+lib/features/overlay_settings/overlay_workspace_editor_tools.dart	OverlayWorkspaceGridPainter	content	绘制工作区编辑器的定位网格。
+lib/features/overlay_settings/overlay_workspace_fixed_previews.dart	OverlayCrosshairPainter	content	绘制准星功能预览本身。
+lib/features/overlay_settings/overlay_workspace_preview_stage.dart	_SpacePainter	pending	现有 _SpacePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/points_shop/points_redeem_success_art.dart	_NightfallBandEdges	pending	现有 _NightfallBandEdges 外观或动效装饰，尚未接入公共几何检查。
+lib/features/points_shop/points_redeem_success_art.dart	_VerdictRevealEdge	pending	现有 _VerdictRevealEdge 外观或动效装饰，尚未接入公共几何检查。
+lib/features/points_shop/points_redeem_success_effect.dart	PointsRedeemSuccessPainter	pending	现有 PointsRedeemSuccessPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/points_shop/points_shop_card.dart	_StepPanelPainter	pending	现有 _StepPanelPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/points_shop/points_shop_deep_space.dart	PointsDeepSpacePainter	pending	现有 PointsDeepSpacePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/tools/key_bindings_devices.dart	_DevicePainter	content	绘制键位绑定中可选设备的图形。
+lib/shared/guide/guide_tour_layer.dart	_SpotPainter	pending	现有 _SpotPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/shared/ships/catalog_vehicle_icon.dart	_CatalogVehiclePainter	content	绘制船舶目录的载具图标。
+lib/shared/ships/ship_vehicle_icon.dart	_ShipSilhouettePainter	content	绘制船舶条目的轮廓图标。

@@ -8,8 +8,22 @@ public sealed record VerifiedStorageCopyResult(string DestinationRoot, int FileC
 /// Callers must stop all writers before invoking this operation.</summary>
 public static class VerifiedStorageCopy
 {
+    /// <summary>Uses the copy traversal and exclusions without reading file contents.
+    /// The caller must hold the same writer exclusion as for Copy.</summary>
+    internal static long MeasureBytes(string source, Func<string, bool>? include, CancellationToken cancellation)
+    {
+        long bytes = 0;
+        foreach (var path in Enumerate(source, source, include, cancellation))
+            bytes = checked(bytes + new FileInfo(path).Length);
+        return bytes;
+    }
+
     public static VerifiedStorageCopyResult Copy(string sourceRoot, string destinationRoot,
         Func<string, bool>? includeRelativePath = null, CancellationToken cancellation = default)
+        => Copy(sourceRoot, destinationRoot, includeRelativePath, cancellation, null);
+
+    internal static VerifiedStorageCopyResult Copy(string sourceRoot, string destinationRoot,
+        Func<string, bool>? includeRelativePath, CancellationToken cancellation, Action<CancellationToken>? afterFileCopied)
     {
         cancellation.ThrowIfCancellationRequested();
         var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
@@ -21,33 +35,42 @@ public static class VerifiedStorageCopy
         var staging = destination + ".starbridge-migration-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(staging);
         long bytes = 0;
-        // A failed staging directory is intentionally retained for inspection;
-        // neither the source nor a user-selected directory is recursively deleted.
-        foreach (var path in files)
+        // Ordinary failures retain staging for inspection. Cancellation removes
+        // only this invocation's private staging directory, never the source.
+        try
         {
-            cancellation.ThrowIfCancellationRequested();
-            var target = Path.Combine(staging, Path.GetRelativePath(source, path));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Source contains a reparse point.");
-            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            foreach (var path in files)
             {
-                input.CopyTo(output);
-                output.Flush(flushToDisk: true);
+                cancellation.ThrowIfCancellationRequested();
+                var target = Path.Combine(staging, Path.GetRelativePath(source, path));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Source contains a reparse point.");
+                using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    input.CopyToAsync(output, cancellation).GetAwaiter().GetResult();
+                    output.Flush(flushToDisk: true);
+                }
+                input.Position = 0;
+                using var copied = File.OpenRead(target);
+                if (!Hash(input, cancellation).AsSpan().SequenceEqual(Hash(copied, cancellation)))
+                    throw new IOException("Migration verification failed.");
+                bytes = checked(bytes + input.Length);
+                afterFileCopied?.Invoke(cancellation);
             }
-            input.Position = 0;
-            using var copied = File.OpenRead(target);
-            if (!SHA256.HashData(input).AsSpan().SequenceEqual(SHA256.HashData(copied)))
-                throw new IOException("Migration verification failed.");
-            bytes = checked(bytes + input.Length);
+            cancellation.ThrowIfCancellationRequested();
+            // Revalidate immediately before publishing. Never merge into a populated target.
+            StorageMigrationDestination.Validate(source, destination);
+            if (Directory.Exists(destination)) Directory.Delete(destination, recursive: false);
+            Directory.Move(staging, destination);
+            return new(destination, files.Length, bytes);
         }
-        cancellation.ThrowIfCancellationRequested();
-        // Revalidate immediately before publishing. Never merge into a populated target.
-        StorageMigrationDestination.Validate(source, destination);
-        if (Directory.Exists(destination)) Directory.Delete(destination, recursive: false);
-        Directory.Move(staging, destination);
-        return new(destination, files.Length, bytes);
+        catch (OperationCanceledException)
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+            throw;
+        }
     }
 
     private static IEnumerable<string> Enumerate(string root, string directory, Func<string, bool>? include,
@@ -81,10 +104,13 @@ public static class VerifiedStorageCopy
             cancellation.ThrowIfCancellationRequested();
             using var input = new FileStream(Path.Combine(source, relative), FileMode.Open, FileAccess.Read, FileShare.Read);
             using var output = new FileStream(Path.Combine(destination, relative), FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (input.Length != output.Length || !SHA256.HashData(input).AsSpan().SequenceEqual(SHA256.HashData(output)))
+            if (input.Length != output.Length || !Hash(input, cancellation).AsSpan().SequenceEqual(Hash(output, cancellation)))
                 throw new IOException("Migration contents changed.");
         }
     }
+
+    private static byte[] Hash(Stream stream, CancellationToken cancellation) =>
+        SHA256.HashDataAsync(stream, cancellation).GetAwaiter().GetResult();
 
     private static void RequireDirectory(string path)
     {

@@ -1,3 +1,5 @@
+import '../../design_system/interaction/starbridge_tooltip.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -29,7 +31,7 @@ class OfficialFleetHoloReadout extends StatelessWidget {
       children: [
         Text(item.label, style: label),
         const SizedBox(height: 5),
-        Tooltip(
+        StarBridgeTooltip(
           message: item.value,
           child: Text(
             communityReadoutPhrases(item.value),

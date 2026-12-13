@@ -5,7 +5,7 @@ public sealed partial class NotificationAudioBridgeDispatcher
     private readonly Achievements.AchievementCelebrationActivity _celebration;
     private sealed record DeferredAudio(long Generation, int AudioRevision, StarBridge.NativeBridge.BridgeAccountContext? Owner,
         string? Source, long SourceRevision, Func<bool> Play, DateTimeOffset AdmittedAt, TimeZoneInfo Zone, NotificationEventKind? Kind,
-        Func<CancellationToken, Task<bool>>? Revalidate);
+        Func<CancellationToken, Task<bool>>? Revalidate, bool Preview, long QuietActivation);
     private readonly Queue<DeferredAudio> _deferredAudio = new();
     private readonly ITimer _audioDrain;
     private bool _drainingAudio;
@@ -17,16 +17,21 @@ public sealed partial class NotificationAudioBridgeDispatcher
         _time.GetElapsedTime(last) < TimeSpan.FromSeconds(seconds);
     // Caller owns _gate. Return false to existing callers because queued is not yet played.
     private bool Defer(Func<bool> play, StarBridge.NativeBridge.BridgeAccountContext? owner = null, string? source = null,
-        NotificationEventKind? kind = null, Func<CancellationToken, Task<bool>>? revalidate = null)
+        NotificationEventKind? kind = null, Func<CancellationToken, Task<bool>>? revalidate = null, bool preview = false)
     {
         var tailPlaying = _deferredPlayback && _audioAcceptedAt is { } at && _time.GetElapsedTime(at) < _audioDuration;
         if (_drainingAudio || !AchievementPlaying && _deferredAudio.Count == 0 && !tailPlaying && !_audioAuthorizationPending) return false;
+        var quiet = preview ? null : _quiet?.Refresh();
+        if (quiet?.Current.Active == true) return true;
         _deferredAudio.Enqueue(new(_generation(), _store.Read().SuppressionRevision, owner, source,
             owner is not null && source is not null ? _policies.Read(owner).SuppressionRevision(source) : 0, play,
-            _time.GetUtcNow(), NotificationOrganizationPolicy.LocalZone(_time), kind, revalidate));
+            _time.GetUtcNow(), NotificationOrganizationPolicy.LocalZone(_time), kind, revalidate, preview, quiet?.Activation ?? 0));
         if (!AchievementPlaying) ScheduleDrain();
         return true;
     }
+    private bool DeferredSoundAllowed(DeferredAudio pending) =>
+        pending.Preview || _quiet?.AllowsDeferredDelivery(QuietKind.Sound, pending.QuietActivation) != false;
+
     private void CelebrationChanged(bool active)
     {
         lock (_gate)
@@ -61,7 +66,7 @@ public sealed partial class NotificationAudioBridgeDispatcher
             if (_audioAcceptedAt is { } at && _time.GetElapsedTime(at) < _audioDuration) { ScheduleDrain(); return; }
             while (_deferredAudio.TryDequeue(out var pending))
             {
-                if (pending.Generation != _generation()) continue;
+                if (pending.Generation != _generation() || !DeferredSoundAllowed(pending)) continue;
                 try {
                     if (pending.AudioRevision != _store.Read().SuppressionRevision ||
                         pending.Owner is { } owner && pending.Source is { } source &&
@@ -92,6 +97,7 @@ public sealed partial class NotificationAudioBridgeDispatcher
             _audioAuthorizationPending = false;
             try {
                 if (allowed && !_disposed && !AchievementPlaying && pending.Generation == _generation() &&
+                    DeferredSoundAllowed(pending) &&
                     pending.AudioRevision == _store.Read().SuppressionRevision &&
                     (pending.Owner is not { } owner || pending.Source is not { } source || pending.Kind is not { } kind ||
                         NotificationOrganizationPolicy.Current(_policies, owner, source, kind, pending.SourceRevision,

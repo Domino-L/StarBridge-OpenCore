@@ -156,7 +156,8 @@ public static class OrganizationAuthorizationValidation
         if (!role.Enabled || role.PermissionVersion != proposed.RolePermissionVersion ||
             proposed.ExpiresAt is { } until && until <= context.Now)
             return Change(Decision(OrganizationAuthorizationOutcome.Denied, "grantBindingNotCurrent"), expectedRevision);
-        if (proposed.Ceiling.Any(p => !role.Permissions.Any(r => r.Capability == p.Capability && r.CanUse && (!p.CanDelegate || r.CanDelegate))))
+        if (proposed.Ceiling.Any(p => OrganizationActivityPermissions.Find(role.Permissions, p.Capability) is not { CanUse: true } right ||
+            p.CanDelegate && !right.CanDelegate))
             return Change(Decision(OrganizationAuthorizationOutcome.Invalid, "grantExceedsTemplate"), expectedRevision);
         if (proposed.ParentGrantId is { } parentId)
         {

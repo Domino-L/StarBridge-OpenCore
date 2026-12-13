@@ -19,6 +19,7 @@ public sealed class GameplayTimeAccumulator
     public GameplayRecordingConsent Consent { get; private set; }
     public long PlayTimeSeconds => _counter.Seconds;
     public bool IsRecording => _counter.IsRecording;
+    internal DateTimeOffset? LastSample => _counter.LastSample;
 
     /// <summary>Replaces the active owner only; no old files or totals are promoted.</summary>
     public void Restore(BridgeAccountContext? owner, long generation,

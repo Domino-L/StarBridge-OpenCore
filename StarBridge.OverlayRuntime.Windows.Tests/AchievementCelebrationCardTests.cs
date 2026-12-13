@@ -90,14 +90,14 @@ internal static class AchievementCelebrationCardTests
     private static void VerifyGlass()
     {
         var ordinary = new AchievementCelebrationCard("zh-CN", false, false);
-        var rare = new AchievementCelebrationCard("zh-CN", false, false, rarityTier: "rare", rarityBasisPoints: 420);
-        var ultra = new AchievementCelebrationCard("zh-CN", false, false, rarityTier: "veryRare", rarityBasisPoints: 4);
+        var rare = new AchievementCelebrationCard("zh-CN", false, false, "journey-stanton", rarityTier: "rare", rarityBasisPoints: 420);
+        var ultra = new AchievementCelebrationCard("zh-CN", false, false, "journey-pyro-all", rarityTier: "veryRare", rarityBasisPoints: 4);
         Require(ordinary.RarityLine == "" && ordinary.EntryMilliseconds == 760 && ordinary.LifetimeMilliseconds == 5560,
-            "Missing rarity uses ordinary timing with no rarity row");
-        Require(rare.RarityLine == "稀有 · 4.2% 的玩家获得" && rare.EntryMilliseconds == 820 && rare.LifetimeMilliseconds == 5620,
-            "Rare supports the localized ratio and its own full timeline");
-        Require(ultra.RarityLine == "极稀有 · 少于 0.1% 的玩家获得" && ultra.EntryMilliseconds == 1100 && ultra.LifetimeMilliseconds == 5900,
-            "Ultra rare supports the below-threshold ratio and its own full timeline");
+            "Steel uses the original full timeline with no rarity row when rarity is absent");
+        Require(rare.RarityLine == "稀有 · 4.2% 的玩家获得",
+            "Rare supports the localized ratio");
+        Require(ultra.RarityLine == "极稀有 · 少于 0.1% 的玩家获得",
+            "Ultra rare supports the below-threshold ratio");
 
         AchievementCelebrationCard Scm(string locale, string? tier) =>
             new(locale, false, false, "scm-1", displayName: "Synthetic SCM", rarityTier: tier);
@@ -122,14 +122,14 @@ internal static class AchievementCelebrationCardTests
         var seam = new[] { normalPixels, rarePixels, ultraPixels }.Select(p => Pixel(p, width - 1, 65)).ToArray();
         var edge = new[] { normalPixels, rarePixels, ultraPixels }.Select(p => Pixel(p, 90, 24)).ToArray();
         Require(seam.Distinct().Count() == 3 && edge.Distinct().Count() == 3,
-            "Each rarity has visibly distinct seam and edge pixels");
+            "Each quality has visibly distinct seam and edge pixels");
         byte Alpha(int x, int y) => normalPixels[(y * width + x) * 4 + 3];
         Require(Alpha(25, 26) < 64 && Alpha(25, height - 3) < 64 &&
             Alpha(44, 29) > 190 && Alpha(44, height - 6) > 190 &&
             Alpha(width - 6, 25) > 190 && Alpha(width - 6, height - 2) > 190,
             "Both left corners are clipped symmetrically while the right corners stay square");
-        var reduced = new AchievementCelebrationCard("zh-CN", false, true, rarityTier: "rare", rarityBasisPoints: 420);
-        Require(Draw(reduced, 0).SequenceEqual(rarePixels), "Reduced motion's first frame is identical to the settled rare card");
+        var reduced = new AchievementCelebrationCard("zh-CN", false, true, "journey-stanton", rarityTier: "rare", rarityBasisPoints: 420);
+        Require(Draw(reduced, 0).SequenceEqual(rarePixels), "Reduced motion's first frame is identical to the settled cyan card");
         Require(Draw(reduced, reduced.LifetimeMilliseconds).All(channel => channel == 0), "Reduced motion disappears immediately after the hold");
         rare.Advance(2000, 9);
         Require(rare.IsArrangeValid && Draw(rare, 2000).SequenceEqual(rarePixels),

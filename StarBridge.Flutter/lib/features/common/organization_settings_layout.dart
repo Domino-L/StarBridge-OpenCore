@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import 'organization_settings_surface.dart';
 
 import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
@@ -22,6 +23,7 @@ class OrganizationSettingsLayout extends StatelessWidget {
     required this.onSelected,
     required this.content,
     this.identity = 'community-settings',
+    this.mainFleet = false,
     super.key,
   });
   final List<OrganizationSettingsSection> sections;
@@ -29,8 +31,13 @@ class OrganizationSettingsLayout extends StatelessWidget {
   final String selected, identity;
   final Future<void> Function(String) onSelected;
   final Widget content;
+  final bool mainFleet;
   String get keyPrefix =>
       identity == 'community-settings' ? 'settings' : identity;
+  Widget _fleetSelect(BuildContext context, Widget child) =>
+      OrganizationSettingsSurface(child: child);
+  Widget _plainSelect(BuildContext context, Widget child) => child;
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -42,9 +49,10 @@ class OrganizationSettingsLayout extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (sections.any(
-                  (s) => s.id == selected && s.group == 'mineGroup',
-                ))
+                if (!mainFleet &&
+                    sections.any(
+                      (s) => s.id == selected && s.group == 'mineGroup',
+                    ))
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
@@ -64,29 +72,38 @@ class OrganizationSettingsLayout extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: label('title'),
-                    isDense: true,
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: StarBridgeCompactSelect<String>(
-                      key: ValueKey('$keyPrefix-category'),
-                      identity: '$identity-category',
-                      controlKey: ValueKey('$identity-category-control'),
-                      semanticLabel: label('title'),
-                      value: selected,
-                      isExpanded: true,
+                child: (mainFleet ? _fleetSelect : _plainSelect)(
+                  context,
+                  InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: label('title'),
                       isDense: true,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                      options: [
-                        for (final entry in sections)
-                          StarBridgeSelectOption(
-                            value: entry.id,
-                            label: label(entry.id),
-                          ),
-                      ],
-                      onSelected: (value, _) => onSelected(value),
+                      border: mainFleet
+                          ? OutlineInputBorder(
+                              borderRadius: BorderRadius.zero,
+                              borderSide: BorderSide.none,
+                            )
+                          : null,
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: StarBridgeCompactSelect<String>(
+                        key: ValueKey('$keyPrefix-category'),
+                        identity: '$identity-category',
+                        controlKey: ValueKey('$identity-category-control'),
+                        semanticLabel: label('title'),
+                        value: selected,
+                        isExpanded: true,
+                        isDense: true,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                        options: [
+                          for (final entry in sections)
+                            StarBridgeSelectOption(
+                              value: entry.id,
+                              label: label(entry.id),
+                            ),
+                        ],
+                        onSelected: (value, _) => onSelected(value),
+                      ),
                     ),
                   ),
                 ),
@@ -163,9 +180,11 @@ class OrganizationSettingsLayout extends StatelessWidget {
                                   .colorScheme
                                   .primary
                                   .withValues(alpha: .12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
-                              ),
+                              shape: mainFleet
+                                  ? organizationSettingsShape()
+                                  : RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
                             ),
                           ),
                         ),
@@ -175,11 +194,13 @@ class OrganizationSettingsLayout extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            SizedBox(width: mainFleet ? 0 : 8),
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: mainFleet
+                      ? BorderRadius.zero
+                      : BorderRadius.circular(6),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: content,

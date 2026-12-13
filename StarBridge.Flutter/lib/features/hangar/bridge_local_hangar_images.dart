@@ -1,24 +1,34 @@
 import 'dart:convert';
+import 'dart:math';
 
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import '../communities/community_logo_port.dart';
+import 'local_hangar_image_scope_port.dart';
 import 'local_hangar_images.dart';
 import 'local_hangar_port.dart';
 
-final class BridgeLocalHangarImages implements LocalHangarImagePort {
+/// Image scope writes share this port's revision with image saves, so either
+/// can follow the other without a hangar refresh.
+final class BridgeLocalHangarImages
+    implements LocalHangarImagePort, LocalHangarImageScopePort {
   BridgeLocalHangarImages(
     this.session,
     this.owner,
     this.generation,
     this.shipId,
-    this.revision,
-  );
+    this.revision, {
+    this.imageScopeSupported = false,
+  });
   final BridgeClientSession session;
   final BridgeAccountContext owner;
   final int generation;
   final String shipId;
   int revision;
+
+  /// The Host says the relay supports per-ship image scope (it issued this
+  /// account's ship key). Without it the setting is hidden.
+  final bool imageScopeSupported;
   String? _draft;
   @override
   bool get canPickLogo =>
@@ -130,6 +140,61 @@ final class BridgeLocalHangarImages implements LocalHangarImagePort {
     }
     revision++;
     _draft = null;
+  }
+
+  @override
+  bool get imageScopeAvailable => imageScopeSupported && canPickLogo;
+
+  @override
+  Future<LocalHangarImageScopeResult> setImageScope(String scope) async {
+    if (scope != 'own' && scope != localHangarCatalogImageScope) {
+      throw ArgumentError.value(scope, 'scope');
+    }
+    if (!canPickLogo) throw const LocalHangarFailure('hangar.account_changed');
+    try {
+      // The Host waits for the relay update before answering.
+      final response = await session.request(
+        'hangarReader.imageScope',
+        accountContext: owner,
+        payload: {
+          'schemaVersion': 1,
+          'operationId': List.generate(
+            16,
+            (_) =>
+                Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
+          ).join(),
+          'expectedRevision': revision,
+          'shipId': shipId,
+          'scope': scope,
+        },
+        timeout: const Duration(seconds: 45),
+      );
+      final returned = response.accountContext, value = response.payload;
+      if (session.activeGeneration != generation ||
+          response.sessionGeneration != generation ||
+          returned?.environment != owner.environment ||
+          returned?.authority != owner.authority ||
+          returned?.subject != owner.subject) {
+        throw const LocalHangarFailure('hangar.account_changed');
+      }
+      final saved = value['imageScope'], next = value['revision'];
+      if (value['schemaVersion'] != 1 ||
+          next is! int ||
+          next < revision ||
+          (saved != null && saved != localHangarCatalogImageScope) ||
+          (saved == localHangarCatalogImageScope) !=
+              (scope == localHangarCatalogImageScope) ||
+          (value['sync'] != 'done' && value['sync'] != 'pending')) {
+        throw const FormatException();
+      }
+      revision = next;
+      return LocalHangarImageScopeResult(
+        catalogOnly: saved == localHangarCatalogImageScope,
+        synced: value['sync'] == 'done',
+      );
+    } on BridgeRemoteException catch (error) {
+      throw LocalHangarFailure(error.code, retryable: error.retryable);
+    }
   }
 
   @override

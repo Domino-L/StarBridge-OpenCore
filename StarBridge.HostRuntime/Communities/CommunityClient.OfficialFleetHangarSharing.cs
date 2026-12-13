@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using StarBridge.HostRuntime.Account;
 using StarBridge.HostRuntime.Hangar;
+using StarBridge.HostRuntime.Privacy;
 using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Communities;
@@ -22,7 +23,7 @@ internal sealed partial class CommunityClient
     private sealed record OfficialHangarCurrent(string State, OfficialHangarTarget? Target, string? Version,
         string? Revision, string? Strategy, string[] Selected, OfficialHangarImageFeatures? Images = null, string[]? ImageGrantRefs = null);
     private sealed record OfficialHangarScope(string AccountScope, OfficialHangarTarget Target, DateTimeOffset Expires);
-    private sealed record OfficialHangarOption(string Ref, string InstanceId, string? Name, bool InInventory);
+    internal sealed record OfficialHangarOption(string Ref, string InstanceId, string? Name, bool InInventory);
     private sealed record OfficialHangarEdit(string AccountScope, string SourceRef, OfficialHangarTarget Target,
         string? Version, string? Revision, string? Strategy, string[] Selected, long? LocalRevision, bool CanGrant,
         OfficialHangarOption[] Options, DateTimeOffset Expires, OfficialHangarImageFeatures? Images = null, string[]? ImageGrantRefs = null);
@@ -33,13 +34,28 @@ internal sealed partial class CommunityClient
 
     private void InvalidateOfficialHangarEdits()
     {
-        lock (_officialHangarGate) { _officialHangarEpoch++; _officialHangarEdits.Clear(); _officialHangarScopes.Clear(); }
+        lock (_officialHangarGate)
+        {
+            _officialHangarEpoch++;
+            _officialHangarEdits.Clear();
+            _officialHangarScopes.Clear();
+            _officialInventoryCache = null;
+        }
     }
 
     internal Task<object> ReadOfficialHangarSharingAsync(string bearer, JsonElement body, string accountScope,
-        Action current, Func<LocalHangarSnapshot> localSource, CancellationToken token, bool negotiateImages = false) => GuardWorkspace(async () =>
+        Action current, Func<LocalHangarSnapshot> localSource, CancellationToken token, bool negotiateImages = false,
+        bool inventoryReady = true) => ReadOfficialHangarSharingCore(bearer, body, accountScope, current, localSource,
+            token, negotiateImages, inventoryReady, null);
+
+    private sealed record OfficialHangarDefaultRead(Func<OfficialHangarTarget, bool> Skip, Func<CancellationToken, Task>? Prepare);
+
+    private Task<object> ReadOfficialHangarSharingCore(string bearer, JsonElement body, string accountScope,
+        Action current, Func<LocalHangarSnapshot> localSource, CancellationToken token, bool negotiateImages,
+        bool inventoryReady, OfficialHangarDefaultRead? defaults) => GuardWorkspace(async () =>
     {
-        Validate(body, "sourceRef", "scopeRef");
+        Validate(body, "sourceRef", "scopeRef", "inventoryRefresh");
+        var refresh = body.TryGetProperty("inventoryRefresh", out var force) && force.GetBoolean();
         var requestedSource = Optional(body, "sourceRef", 64);
         var requestedScope = Optional(body, "scopeRef", 32);
         if (requestedSource is not null && !OfficialHangarSource(requestedSource) || requestedScope is not null && !OfficialHangarRef(requestedScope)) throw Invalid();
@@ -47,8 +63,10 @@ internal sealed partial class CommunityClient
         current();
         var actual = await ReadOfficialHangarCurrent(bearer, token, negotiateImages);
         current();
+        if (defaults is not null && (actual.Target is null || defaults.Skip(actual.Target)))
+            return new OfficialHangarDefaultDraft(null, false, null, []);
         var intents = await ReadOfficialHangarIntents(bearer, token, negotiateImages);
-        return await ObserveOfficialHangarRead("official-hangar-project", () =>
+        return await ObserveOfficialHangarRead<object>("official-hangar-project", async () =>
         {
             current();
             OfficialHangarTarget? chosen = null;
@@ -65,6 +83,15 @@ internal sealed partial class CommunityClient
             var isCurrent = chosen is not null && actual.Target == chosen && actual.Version is not null &&
                 actual.State is "available" or "selectionRequired" or "unavailable";
             if (isCurrent && previous?.Revision != actual.Revision) throw new AccountBridgeHostException("communities.refreshRequired");
+            if (defaults is not null && (!isCurrent || actual.Target is null))
+                return new OfficialHangarDefaultDraft(null, false, null, []);
+            if (defaults is not null && (actual.Revision is not null ||
+                intents.Any(intent => SameOfficialOrganization(intent.Target, actual.Target!))))
+                return new OfficialHangarDefaultDraft(actual.Target, true, null, []);
+            if (defaults is not null && (actual.State != "selectionRequired" ||
+                actual.Strategy is not null || actual.Selected.Length != 0))
+                return new OfficialHangarDefaultDraft(actual.Target, false, null, []);
+            if (defaults?.Prepare is { } prepare) await prepare(token);
 
             LocalHangarSnapshot? local = null;
             var inventoryState = "unavailable";
@@ -110,6 +137,13 @@ internal sealed partial class CommunityClient
             }
             var selectedIds = selected.ToHashSet(StringComparer.Ordinal);
             var selectedRefs = options.Where(option => selectedIds.Contains(option.InstanceId)).Select(option => option.Ref).ToArray();
+            if (defaults is not null)
+                return new OfficialHangarDefaultDraft(actual.Target, false, inventoryState == "complete" ? editRef : null,
+                    options.Where(option => option.InInventory).Select(option => option.Ref).ToArray());
+            var serverInventory = isCurrent && actual.Revision is not null && actual.Strategy == "organizationPool"
+                ? await ReadOfficialInventoryStatusAsync(bearer, accountScope,
+                    inventoryReady && inventoryState == "complete" ? local : null, refresh, current, token)
+                : "notApplicable";
             var response = new
             {
                 schemaVersion = 1,
@@ -118,6 +152,7 @@ internal sealed partial class CommunityClient
                 state = isCurrent ? actual.State : actual.State == "available" ? "forbidden" : actual.State,
                 strategy = isCurrent ? actual.Strategy : previous?.Strategy,
                 inventoryState,
+                serverInventory,
                 canGrant = isCurrent,
                 canPublish = isCurrent && inventoryState == "complete",
                 canReduce = previous is not null,
@@ -133,7 +168,7 @@ internal sealed partial class CommunityClient
                 scopeRef = chosenRef,
                 page = OfficialHangarPage(editRef, options, 0)
             };
-            return Task.FromResult(ObserveOfficialHangarShape(BoundOfficialHangar(response)));
+            return ObserveOfficialHangarShape(BoundOfficialHangar(response));
         });
     });
 
@@ -155,19 +190,21 @@ internal sealed partial class CommunityClient
         return BoundOfficialHangar(OfficialHangarPage(reference, edit.Options, offset));
     }
 
-    private static object OfficialHangarPage(string reference, OfficialHangarOption[] options, int offset) => new
+    // Option rows are dictionaries: the bridge drops null members of anonymous objects, and Flutter requires the
+    // "name" key even when a selected ship is no longer in the local hangar (then it is null).
+    internal static object OfficialHangarPage(string reference, OfficialHangarOption[] options, int offset) => new
     {
         schemaVersion = 1,
         editRef = reference,
         offset,
         totalOptions = options.Length,
         next = offset + OfficialHangarPageSize < options.Length ? (int?)(offset + OfficialHangarPageSize) : null,
-        options = options.Skip(offset).Take(OfficialHangarPageSize).Select(option => new
+        options = options.Skip(offset).Take(OfficialHangarPageSize).Select(option => new Dictionary<string, object?>
         {
-            shipRef = option.Ref,
-            name = option.Name,
-            missing = !option.InInventory,
-            grantable = option.InInventory
+            ["shipRef"] = option.Ref,
+            ["name"] = option.Name,
+            ["missing"] = !option.InInventory,
+            ["grantable"] = option.InInventory
         }).ToArray()
     };
 
@@ -182,11 +219,12 @@ internal sealed partial class CommunityClient
     }
 
     internal Task<CommunityCommand> SaveOfficialHangarSharingAsync(string bearer, JsonElement body, string accountScope,
-        Action current, Func<LocalHangarSnapshot> localSource, CancellationToken token) =>
-        SaveOfficialHangarSharingCore(bearer, body, accountScope, current, localSource, token, null);
+        Action current, Func<LocalHangarSnapshot> localSource, CancellationToken token, Func<Action, PositivePublicationSend>? guard = null) =>
+        SaveOfficialHangarSharingCore(bearer, body, accountScope, current, localSource, token, null, guard);
 
     private async Task<CommunityCommand> SaveOfficialHangarSharingCore(string bearer, JsonElement body, string accountScope,
-        Action current, Func<LocalHangarSnapshot> localSource, CancellationToken token, OfficialHangarImageOperation? images)
+        Action current, Func<LocalHangarSnapshot> localSource, CancellationToken token, OfficialHangarImageOperation? images,
+        Func<Action, PositivePublicationSend>? guard = null)
     {
         if (images?.ClearOnly == true) Validate(body, "sourceRef", "editRef"); else ValidateOfficialHangarSave(body);
         if (!await _write.WaitAsync(0, token)) return new("rejected", "busy");
@@ -215,10 +253,28 @@ internal sealed partial class CommunityClient
             var mapped = edit.Options.ToDictionary(option => option.Ref, option => option.InstanceId, StringComparer.Ordinal);
             if (selectedRefs.Any(value => !mapped.ContainsKey(value))) return new("rejected", "invalidDraft");
             var selected = selectedRefs.Select(value => mapped[value]).Order(StringComparer.Ordinal).ToArray();
+            var retained = selected.Intersect(edit.Selected, StringComparer.Ordinal).ToArray();
+            var mixed = edit.Revision is not null && edit.Strategy == "organizationPool" && strategy == "organizationPool" &&
+                retained.Length < edit.Selected.Length && (selected.Length > retained.Length || images is not null);
             var reduction = images is null && edit.Revision is not null && (strategy == "notShared" || edit.Strategy == "organizationPool" && strategy == "organizationPool" &&
                 selected.Length < edit.Selected.Length && !selected.Except(edit.Selected, StringComparer.Ordinal).Any());
             CommunityPublishedShip[]? inventory = null;
             LocalHangarSnapshot? snapshot = null;
+            if (mixed)
+            {
+                ScopeCurrent(); token.ThrowIfCancellationRequested();
+                if (!_officialHangarEdits.TryRemove(reference, out _)) return new("rejected", "refreshRequired");
+                var narrowed = await SendSelection(true, retained);
+                if (narrowed.Status != "accepted") return narrowed;
+                // Reduction changes the publication version. Re-read it before any
+                // positive preparation/send, and never reuse the original editor.
+                var fresh = await ReadOfficialHangarCurrent(bearer, token, edit.Images is not null);
+                ScopeCurrent(); token.ThrowIfCancellationRequested();
+                if (fresh.Target != edit.Target || fresh.Revision != edit.Revision || fresh.Version is null ||
+                    fresh.State != "available" || fresh.Strategy != strategy || !fresh.Selected.SequenceEqual(retained))
+                    return new("rejected", "refreshRequired");
+                edit = edit with { Version = fresh.Version, Selected = retained, ImageGrantRefs = fresh.ImageGrantRefs };
+            }
             if (!reduction)
             {
                 if (!edit.CanGrant || edit.Version is null) return new("rejected", "notAllowed");
@@ -231,57 +287,74 @@ internal sealed partial class CommunityClient
                 }
             }
             current(); token.ThrowIfCancellationRequested();
+            void InventoryCurrent()
+            {
+                ScopeCurrent();
+                if (snapshot is not null && localSource().Revision != snapshot.Revision)
+                    throw new LocalHangarStoreException("hangar.revision_conflict", "Local inventory changed.");
+            }
             // Consumption precedes send; post-send errors are values, never an
             // exception that can make an OAuth retry replay an uncertain write.
-            OfficialHangarImageGrant[]? imageGrants = null;
             if (images is not null)
             {
                 var owner = await images.ReadOwner!(token);
                 if (!Regex.IsMatch(owner, "^scm-v1:[a-f0-9]{64}$")) throw Invalid();
-                void ImageCurrent()
-                {
-                    ScopeCurrent();
-                    if (localSource().Revision != snapshot!.Revision) throw new LocalHangarStoreException("hangar.revision_conflict", "Local inventory changed.");
-                }
-                imageGrants = await HangarImagePublication.PrepareSelectedAsync(snapshot!, selected, owner,
+                var sendPositive = guard?.Invoke(InventoryCurrent);
+                var imageGrants = await HangarImagePublication.PrepareSelectedAsync(snapshot!, selected, owner,
                     id => images.ReadImage!(snapshot!.Revision, id),
-                    (image, ct) => UploadOfficialImage(bearer, edit, image, ImageCurrent, () => sent = true, ct),
-                    () => { if (!_officialHangarEdits.TryRemove(reference, out _)) throw Invalid(); }, ImageCurrent, token);
+                    (image, ct) => UploadOfficialImage(bearer, edit, image, InventoryCurrent, () => sent = true, ct, sendPositive),
+                    () => { if (!mixed && !_officialHangarEdits.TryRemove(reference, out _)) throw Invalid(); }, InventoryCurrent, token);
                 current(); token.ThrowIfCancellationRequested();
-                return await PublishOfficialImages(bearer, edit, strategy, selected, inventory!, imageGrants, owner, ImageCurrent, () => sent = true, token);
+                return await PublishOfficialImages(bearer, edit, strategy, selected, inventory!, imageGrants, owner,
+                    InventoryCurrent, () => sent = true, token, sendPositive);
             }
-            if (!_officialHangarEdits.TryRemove(reference, out _)) return new("rejected", "refreshRequired");
-            using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(_origin, OfficialHangarPath + (reduction ? "/reduce" : inventory is not null ? "/publish" : "")));
-            request.Content = reduction
-                ? JsonContent.Create(new { schemaVersion = 1, target = edit.Target, expectedRevision = edit.Revision, strategy, instanceRefs = selected })
-                : inventory is not null
-                ? JsonContent.Create(new { schemaVersion = 1, target = edit.Target, version = edit.Version, strategy, instanceRefs = selected, ships = inventory })
-                : JsonContent.Create(new { schemaVersion = 1, target = edit.Target, version = edit.Version, strategy, instanceRefs = selected });
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-            sent = true;
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-            if (response.StatusCode != HttpStatusCode.OK) return response.StatusCode switch
+            if (!mixed && !_officialHangarEdits.TryRemove(reference, out _)) return new("rejected", "refreshRequired");
+            return await SendSelection(reduction, selected);
+
+            async Task<CommunityCommand> SendSelection(bool reduction, string[] selected)
             {
-                HttpStatusCode.Conflict => new("rejected", "refreshRequired"),
-                HttpStatusCode.Forbidden => new("rejected", "notAllowed"),
-                HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
-                HttpStatusCode.PreconditionRequired => new("rejected", "localHangarRequired"),
-                HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge => new("rejected", "invalidDraft"),
-                HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "upgradeRequired"),
-                _ => new("unknown", "outcomeUnknown")
-            };
-            var root = await ReadOfficialHangarJson(response, token);
-            current(); token.ThrowIfCancellationRequested();
-            if (Number(root, "schemaVersion", 1, 1) != 1) throw Invalid();
-            var saved = root.GetProperty(reduction ? "intent" : "sharing");
-            var acknowledged = Text(saved, "strategy", 32) == strategy &&
-                Rows(saved, "instanceRefs", OfficialHangarMaximumSelected).Select(row => row.GetString()).Order(StringComparer.Ordinal).SequenceEqual(selected);
-            if (reduction) acknowledged &= ParseOfficialHangarTarget(saved.GetProperty("target")) == edit.Target && OfficialHangarRef(Text(saved, "revision", 32)) && Text(saved, "revision", 32) != edit.Revision;
-            else acknowledged &= Text(saved, "state", 32) == "available" && Regex.IsMatch(Text(saved, "version", 64), "^[a-f0-9]{64}$") &&
-                Text(saved, "version", 64) != edit.Version && OfficialHangarRef(Text(root, "intentRevision", 32)) && Text(root, "intentRevision", 32) != edit.Revision;
-            return acknowledged ? new("accepted") : new("unknown", "outcomeUnknown");
+                using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(_origin, OfficialHangarPath + (reduction ? "/reduce" : inventory is not null ? "/publish" : "")));
+                request.Content = reduction
+                    ? JsonContent.Create(new { schemaVersion = 1, target = edit.Target, expectedRevision = edit.Revision, strategy, instanceRefs = selected })
+                    : inventory is not null
+                    ? JsonContent.Create(new { schemaVersion = 1, target = edit.Target, version = edit.Version, strategy, instanceRefs = selected, ships = inventory })
+                    : JsonContent.Create(new { schemaVersion = 1, target = edit.Target, version = edit.Version, strategy, instanceRefs = selected });
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+                Task<HttpResponseMessage> Send()
+                {
+                    sent = true;
+                    return _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+                }
+                var sendSharing = reduction || strategy == "notShared" ? null : guard?.Invoke(InventoryCurrent);
+                using var response = await (sendSharing is null ? Send() : sendSharing(Send, token));
+                if (response.StatusCode != HttpStatusCode.OK) return response.StatusCode switch
+                {
+                    HttpStatusCode.Conflict => new("rejected", "refreshRequired"),
+                    HttpStatusCode.Forbidden => new("rejected", "notAllowed"),
+                    HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
+                    HttpStatusCode.PreconditionRequired => new("rejected", "localHangarRequired"),
+                    HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge => new("rejected", "invalidDraft"),
+                    HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "upgradeRequired"),
+                    _ => new("unknown", "outcomeUnknown")
+                };
+                var root = await ReadOfficialHangarJson(response, token);
+                current(); token.ThrowIfCancellationRequested();
+                if (Number(root, "schemaVersion", 1, 1) != 1) throw Invalid();
+                var saved = root.GetProperty(reduction ? "intent" : "sharing");
+                var acknowledged = Text(saved, "strategy", 32) == strategy &&
+                    Rows(saved, "instanceRefs", OfficialHangarMaximumSelected).Select(row => row.GetString()).Order(StringComparer.Ordinal).SequenceEqual(selected);
+                if (reduction) acknowledged &= ParseOfficialHangarTarget(saved.GetProperty("target")) == edit.Target && OfficialHangarRef(Text(saved, "revision", 32)) && Text(saved, "revision", 32) != edit.Revision;
+                else acknowledged &= Text(saved, "state", 32) == "available" && Regex.IsMatch(Text(saved, "version", 64), "^[a-f0-9]{64}$") &&
+                    Text(saved, "version", 64) != edit.Version && OfficialHangarRef(Text(root, "intentRevision", 32)) && Text(root, "intentRevision", 32) != edit.Revision;
+                if (acknowledged && reduction) edit = edit with { Revision = Text(saved, "revision", 32) };
+                return acknowledged ? new("accepted") : new("unknown", "outcomeUnknown");
+            }
         }
+        // No ship key yet: nothing was sent and the save can be retried.
+        catch (LocalHangarStoreException error) when (!sent && ShipKeyGate.IsUnavailable(error)) { return ShipKeyGate.Waiting; }
         catch (LocalHangarStoreException) { return new(sent ? "unknown" : "rejected", sent ? "outcomeUnknown" : "localHangarRequired"); }
+        catch (AccountBridgeHostException error) when (SharingConsentErrors.IsBlock(error.Code))
+        { return new("rejected", error.Code); }
         catch (Exception failure) when (failure is HttpRequestException or IOException or OperationCanceledException or AccountBridgeHostException or
             BridgeStaleGenerationException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         { return new(sent ? "unknown" : "rejected", sent ? "outcomeUnknown" : "refreshRequired"); }
@@ -393,9 +466,16 @@ internal sealed partial class CommunityClient
     {
         if (response.Content.Headers.ContentLength > maximum) throw Invalid();
         await using var stream = await response.Content.ReadAsStreamAsync(token);
-        var bytes = new byte[maximum + 1]; int count = 0;
-        while (count < bytes.Length) { int read = await stream.ReadAsync(bytes.AsMemory(count), token); if (read == 0) break; count += read; }
-        if (count > maximum) throw Invalid();
-        using var document = JsonDocument.Parse(bytes.AsMemory(0, count)); return document.RootElement.Clone();
+        using var body = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, token);
+            if (read == 0) break;
+            if (body.Length + read > maximum) throw Invalid();
+            body.Write(buffer, 0, read);
+        }
+        using var document = JsonDocument.Parse(body.GetBuffer().AsMemory(0, (int)body.Length));
+        return document.RootElement.Clone();
     }
 }

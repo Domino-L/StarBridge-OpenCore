@@ -13,8 +13,19 @@
     <DefineConstants Condition="'$(StarBridgeMemberReadProbeEnabled)' == 'true'">$(DefineConstants);STARBRIDGE_MEMBER_READ_PROBE</DefineConstants>
   </PropertyGroup>
 
+  <!-- The open-core export has no StarBridge.Desktop; it carries these three sources under the rendering root. -->
+  <PropertyGroup>
+    <StarBridgeDesktopSharedSourceRoot Condition="Exists('../StarBridge.Desktop/PendingOverlayChatMessage.cs')">../StarBridge.Desktop</StarBridgeDesktopSharedSourceRoot>
+    <StarBridgeDesktopSharedSourceRoot Condition="'$(StarBridgeDesktopSharedSourceRoot)' == ''">../StarBridge.OverlayRuntime.Windows/Rendering</StarBridgeDesktopSharedSourceRoot>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\StarBridge.HostRuntime\StarBridge.HostRuntime.csproj" />
+    <Compile Include="../StarBridge.NativeHost/NativeHostCapabilities.cs" Link="NativeHostCapabilities.cs" />
+    <Compile Include="$(StarBridgeDesktopSharedSourceRoot)/DesktopNotificationPresentation.cs" Link="DesktopNotificationPresentation.cs" />
+    <Compile Include="$(StarBridgeDesktopSharedSourceRoot)/PendingOverlayChatMessage.cs" Link="PendingOverlayChatMessage.cs" />
+    <EmbeddedResource Include="../StarBridge.NativeHost/Program.cs" LogicalName="NativeHost.Program.cs" />
+    <EmbeddedResource Include="$(StarBridgeDesktopSharedSourceRoot)/NativeDesktopNotificationRuntime.cs" LogicalName="NativeDesktopNotificationRuntime.cs" />
     <Compile Include="../shared/test-fixtures/CommunityImageFixtures.cs" Link="CommunityImageFixtures.cs" />
     <ProjectReference Include="..\StarBridge.NativeBridge\StarBridge.NativeBridge.csproj" />
   </ItemGroup>

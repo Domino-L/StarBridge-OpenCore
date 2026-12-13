@@ -9,11 +9,15 @@ import '../../design_system/brand/scm_success_motion.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
+import '../settings/scm_route_port.dart';
+import '../settings/scm_route_settings.dart';
 import 'account_operation_motion.dart';
 import 'account_models.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'account_details_readiness.dart';
 import 'account_module.dart';
+import 'account_login_browser_link.dart';
+import 'account_login_browser_fallback.dart';
 import 'account_visible_reads.dart';
 
 // One route per module: repeated clicks must not create competing login flows.
@@ -68,6 +72,9 @@ class _LoginDialogState extends State<_LoginDialog> {
   bool _authorized = false;
   bool _success = false;
   bool _closing = false;
+  bool _detecting = false;
+  ScmRouteRedetection? _routeDetection;
+  Object? _routeDetectionError;
   void Function()? _releaseReads;
   Timer? _loadingPoll, _loadingLimit;
   late InteractionSource _motionSource = widget.source;
@@ -120,6 +127,23 @@ class _LoginDialogState extends State<_LoginDialog> {
     if (mounted && !_success) setState(() => _success = true);
   }
 
+  Future<void> _redetect(ScmRouteRedetectionPort port) async {
+    if (!mounted || _closing || _detecting || !widget.route.isCurrent) return;
+    setState(() {
+      _detecting = true;
+      _routeDetection = null;
+      _routeDetectionError = null;
+    });
+    try {
+      final result = await port.redetect();
+      if (mounted) setState(() => _routeDetection = result);
+    } catch (error) {
+      if (mounted) setState(() => _routeDetectionError = error);
+    } finally {
+      if (mounted) setState(() => _detecting = false);
+    }
+  }
+
   Future<void> _close([
     InteractionSource source = InteractionSource.keyboard,
   ]) async {
@@ -168,6 +192,13 @@ class _LoginDialogState extends State<_LoginDialog> {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final state = widget.module.projection.value;
+    final redetection = switch (widget.module) {
+      final ScmRouteRedetectionProvider provider
+          when state.failure?.code ==
+              'account.login_overseas_route_unreachable' =>
+        provider.routeRedetection,
+      _ => null,
+    };
     final waiting = state.operation == AccountOperation.signingIn;
     final cancelling = state.operation == AccountOperation.cancellingLogin;
     return PopScope(
@@ -229,6 +260,16 @@ class _LoginDialogState extends State<_LoginDialog> {
                                       : 'account.signedOut.body'),
                       ),
                     ),
+                    AccountLoginBrowserFallback(
+                      link: widget.module.loginBrowserLink,
+                      signingIn: waiting && !_authorized,
+                    ),
+                    if (redetection != null)
+                      ScmRouteDetectionFeedback(
+                        detecting: _detecting,
+                        result: _routeDetection,
+                        error: _routeDetectionError,
+                      ),
                   ],
                 ),
               ),
@@ -238,15 +279,20 @@ class _LoginDialogState extends State<_LoginDialog> {
                 StarBridgeActionButton(
                   kind: StarBridgeActionKind.primary,
                   controlKey: const Key('account-login-retry'),
-                  onActivate: state.canLogin && !_closing
+                  onActivate: state.canLogin && !_closing && !_detecting
                       ? (source) {
                           if (!mounted ||
                               _closing ||
+                              _detecting ||
                               !widget.route.isCurrent ||
                               !widget.module.projection.value.canLogin) {
                             return;
                           }
-                          setState(() => _motionSource = source);
+                          setState(() {
+                            _motionSource = source;
+                            _routeDetection = null;
+                            _routeDetectionError = null;
+                          });
                           unawaited(
                             runAccountMotionCommand(
                               widget.module,
@@ -258,6 +304,18 @@ class _LoginDialogState extends State<_LoginDialog> {
                         }
                       : null,
                   child: Text(strings.text('account.action.retry')),
+                ),
+              if (!_success &&
+                  !_authorized &&
+                  !waiting &&
+                  !cancelling &&
+                  redetection != null)
+                StarBridgeActionButton(
+                  controlKey: const Key('account-login-redetect-route'),
+                  onActivate: _closing || _detecting
+                      ? null
+                      : (_) => _redetect(redetection),
+                  child: Text(strings.text('settings.scmRoute.redetect')),
                 ),
               StarBridgeActionButton(
                 kind: StarBridgeActionKind.quiet,

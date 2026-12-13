@@ -48,7 +48,7 @@ internal static class OfficialDefaultIntentTests
             var store = new LocalPrivacyStore(root);
             var target = new OfficialFleetRealtimeTarget("synthetic", 7, "TEST", "scm-observed-membership-row-v1:1");
             var settings = new LocalPrivacySettings(scenario != "disabled",
-                new(PlayerSharedStateFields.None, false, false, []), new(PlayerSharedStateFields.None, false),
+                new(PlayerSharedStateFields.None, false, false, []), RoomPrivacySettings.FirstUseDefaults, // JOIN-SHARING FIX6
                 Communities: scenario == "community"
                     ? [new("synthetic", DateTimeOffset.UnixEpoch.AddDays(1), PlayerSharedStateFields.Presence, false, true, [])] : [],
                 OfficialFleet: new(target, scenario == "partial" ? PlayerSharedStateFields.Presence : CommunityRealtimeScope.SupportedFields,
@@ -65,17 +65,22 @@ internal static class OfficialDefaultIntentTests
             using var pair = new PrivacyPublicationPair(store, () => input,
                 (_, _, _) => { sends++; return Task.CompletedTask; }, startTimer: false,
                 visibility: () => scenario == "invisible" ? PlayerPresenceVisibilityMode.Invisible : PlayerPresenceVisibilityMode.Online);
-            // An intent on its own also retains the pause/visibility gates.
+            // CONSENT-STATE #1: first-default intent never grants consent;
+            // the existing pause/visibility and revocation gates still apply.
             var status = await pair.ApplyAsync(owner, 1, saved.Revision, default, firstOfficialDefault: true);
             var consent = store.ReadPublicationMetadata(owner).ConsentVersion;
-            Check(sends == (scenario == "default" ? 1 : 0) &&
-                consent == (scenario == "default" ? 1 : scenario == "revoked" ? 0 : (int?)null),
-                scenario + ": explicit intent must meet all first-default gates in both lanes");
+            Check(sends == 0 && consent == (scenario == "revoked" ? 0 : (int?)null),
+                scenario + ": explicit first-default intent cannot grant consent or publish in either lane");
             if (scenario == "default")
-                Check(status.State == "applied" && status.AppliedRevision == saved.Revision && status.ErrorCode is null,
-                    "both lanes return the confirmed current revision");
-            else
-                Check(bytes.SequenceEqual(File.ReadAllBytes(path)), scenario + ": rejected intent leaves file unchanged");
+            {
+                var official = pair.OfficialStatus;
+                Check(official.State == "inactive" && official.AppliedRevision is null &&
+                    official.ErrorCode == "privacy_publication.consent_required",
+                    "official lane requires consent before publication");
+                Check(status.State == "inactive" && status.ErrorCode == "privacy_publication.consent_required",
+                    "ordinary room lane requires consent before checking game identity");
+            }
+            Check(bytes.SequenceEqual(File.ReadAllBytes(path)), scenario + ": rejected intent leaves file unchanged");
         }
     }
     private static void Check(bool condition, string message)

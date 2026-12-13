@@ -31,8 +31,8 @@ internal static class ScmSessionProbeTests
                 403, 2, new WebSocketException("private-error"));
             Require(!textWithSecrets.Contains("private-") && textWithSecrets.Contains("host=other status=403"), "strictly projected endpoint and error");
             var ticketFailure = ScmSessionProbeDiagnostics.FormatRealtime(SessionProbePhase.Ticket,
-                new Uri("wss://scmk.flowcld.com/"), 0, 1, new HttpRequestException("private-error", null, HttpStatusCode.ServiceUnavailable));
-            Require(ticketFailure.Contains("phase=ticket host=scmk.flowcld.com status=503"), "ticket HTTP status not misreported as handshake");
+                new Uri("wss://scm.flowcld.com/"), 0, 1, new HttpRequestException("private-error", null, HttpStatusCode.ServiceUnavailable));
+            Require(ticketFailure.Contains("phase=ticket host=scm.flowcld.com status=503"), "ticket HTTP status not misreported as handshake");
             await DeniedHandshake();
             var log = File.ReadAllText(Path.Combine(root, "scm-auth-diagnostics.log"));
             Require(log.Contains("kind=game-id stage=host-accepted") && log.Contains("phase=connect host=other status=401"), "real client path records denied upgrade, not only formatter");
@@ -56,7 +56,10 @@ internal static class ScmSessionProbeTests
             using var socket = new ClientWebSocket();
             ScmSessionProbeDiagnostics.Configure(socket);
             ScmSessionProbeDiagnostics.Snapshot(SessionProbeSnapshot.AcceptedByHost, new(1, 0, 0, false, "private-stamp"));
-            ScmSessionProbeDiagnostics.Realtime(SessionProbePhase.Connect, new Uri("wss://scmk.flowcld.com/"), 401, 1, null);
+            ScmSessionProbeDiagnostics.Realtime(SessionProbePhase.Connect, new Uri("wss://scm.flowcld.com/"), 401, 1, null);
+            var text = ScmSessionProbeDiagnostics.FormatRealtime(SessionProbePhase.Connect,
+                new Uri("wss://scm.flowcld.com/"), 401, 1, null);
+            Require(text.Contains("phase=connect host=scm.flowcld.com status=401"), "new SCM host is named in diagnostics");
             Require(!socket.Options.CollectHttpResponseDetails && Directory.GetFiles(root).Length == 0,
                 "ordinary build has no extra response collection or diagnostic writes");
             Console.WriteLine("PASS ordinary build: session probe calls compiled out");

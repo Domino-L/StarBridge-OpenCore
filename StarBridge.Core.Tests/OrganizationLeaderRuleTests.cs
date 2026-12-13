@@ -32,7 +32,8 @@ internal static class OrganizationLeaderRuleTests
             foreach (var cap in OrganizationCapabilityCatalog.Implemented)
             {
                 var expected = rank == 1 && activated || rank is 2 or 3 &&
-                    cap is OrganizationCapabilityCatalog.ManageAnnouncements or OrganizationCapabilityCatalog.ViewAudit;
+                    cap is OrganizationCapabilityCatalog.ManageAnnouncements or OrganizationCapabilityCatalog.ViewAudit
+                        or OrganizationCapabilityCatalog.CreatePolls or OrganizationCapabilityCatalog.CreateEvents;
                 Check(Allowed(OrganizationAuthorizationPolicy.EvaluateUse(c, cap)) == expected, $"rank {rank}, activated {activated}, {cap}");
             }
             Check(OrganizationRankAuthority.Role(c) == (rank == 1 ? "leader" : rank <= 3 ? "admin" : rank == 4 ? "editor" : "member"), $"rank {rank} role");

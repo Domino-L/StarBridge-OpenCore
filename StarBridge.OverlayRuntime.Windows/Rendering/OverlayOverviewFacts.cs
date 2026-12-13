@@ -44,6 +44,9 @@ internal static class OverlayShardPresentation
         IEnumerable<(string? Shard, string? Region)> rows, string? ownShard, bool zh)
     {
         var groups = new Dictionary<string, (string Label, int Count, string? Instance)>(StringComparer.OrdinalIgnoreCase);
+        var own = PublicShardId.TryParse(ownShard, out var ownParsed) ? ownParsed.Id : null;
+        if (own is not null)
+            groups.Add(own, (Label(own, zh)!, 0, ownParsed.Instance));
         foreach (var (shard, region) in rows)
         {
             string id, label; string? instance = null;
@@ -65,7 +68,6 @@ internal static class OverlayShardPresentation
             .Where(group => group.Count() > 1)
             .SelectMany(group => group.Select(pair => pair.Key))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var own = PublicShardId.TryParse(ownShard, out var ownParsed) ? ownParsed.Id : null;
         var ownRegion = own is null ? null : GameServerRegionPresentation.ResolveCode(ownParsed.Id);
         string RegionOf(string id) => id.StartsWith("region:", StringComparison.Ordinal) ? id[7..] : GameServerRegionPresentation.ResolveCode(id) ?? "";
         return groups

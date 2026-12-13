@@ -4,10 +4,14 @@ using System.Text.Json;
 using StarBridge.HostRuntime.Account;
 using StarBridge.HostRuntime.Communities;
 using StarBridge.HostRuntime.Hangar;
+using StarBridge.Core.ShipMedia;
 
 internal static class CommunityHangarSharingClientTests
 {
-    internal static async Task Verify()
+    internal static Task Verify() => VerifyCore(false);
+    internal static Task VerifyMembershipChanged() => VerifyCore(true);
+
+    private static async Task VerifyCore(bool verifyMembershipOnly)
     {
         var scanTime = DateTimeOffset.UtcNow.AddDays(-1);
         var scan = new LocalHangarSnapshot(1, scanTime, "local-operation", [new("ship-one", "private-pledge", "Arrow", "private-liner", "private-purchase", scanTime, "C:/private/image.png")]);
@@ -54,6 +58,9 @@ internal static class CommunityHangarSharingClientTests
             outgoing = await request.Content!.ReadFromJsonAsync<JsonElement>();
             Check(outgoing.EnumerateObject().Count() == (publish ? 4 : 3), "no account IDs or realtime fields in write");
             if (mode == "conflict") return new(HttpStatusCode.Conflict);
+            // An older relay refuses a publication whose image is no longer this owner's public image.
+            if (mode == "refuse-images" && publish && outgoing.GetProperty("ships").EnumerateArray().Any(ship => ship.TryGetProperty("imageMediaId", out _)))
+                return new(HttpStatusCode.Forbidden);
             if (mode == "drop") throw new HttpRequestException("lost fixture reply");
             if (mode == "redirect") return new(HttpStatusCode.Redirect);
             if (mode == "oversized") return new(HttpStatusCode.OK) { Content = new StringContent(new string(' ', 20000)) };
@@ -69,6 +76,40 @@ internal static class CommunityHangarSharingClientTests
             var read = await Read();
             Check(writes == 0 && gets == 2 && read.GetProperty("options").GetArrayLength() == 2, "read pages all memberships without writes");
             var options = read.GetProperty("options").EnumerateArray().ToArray();
+            if (verifyMembershipOnly)
+            {
+                var joinedAt = DateTimeOffset.Parse("2026-10-01T00:00:00Z");
+                var refs = options.Select(row => row.GetProperty("targetRef").GetString()).ToArray();
+                JsonElement JoinedCommand(JsonElement editor, string?[] references) => JsonSerializer.SerializeToElement(new
+                {
+                    schemaVersion = 1, editRef = editor.GetProperty("editRef").GetString(),
+                    selectedRefs = references, membershipRef = references[1], joinedAt
+                });
+                var currentJoinedAt = joinedAt;
+                var membershipReads = 0;
+                Task<bool> Membership(string code, DateTimeOffset expected, CancellationToken _)
+                {
+                    membershipReads++;
+                    Check(code == "B" && expected == joinedAt, "membership read uses editor code and expected join time");
+                    return Task.FromResult(expected == currentJoinedAt);
+                }
+                var rejected = await client.SaveHangarSharingAsync("fixture-bearer", JoinedCommand(read, refs),
+                    "owner:1", () => { }, default, () =>
+                    {
+                        currentJoinedAt = joinedAt.AddDays(1);
+                        return [];
+                    }, membershipCurrent: Membership);
+                Check(rejected is { Status: "rejected", Error: "membershipChanged" } && writes == 0 && membershipReads == 1,
+                    "a rejoin during save preparation must be rejected before PUT");
+                currentJoinedAt = joinedAt;
+                read = await Read();
+                refs = read.GetProperty("options").EnumerateArray().Select(row => row.GetProperty("targetRef").GetString()).ToArray();
+                var accepted = await client.SaveHangarSharingAsync("fixture-bearer", JoinedCommand(read, refs),
+                    "owner:1", () => { }, default, membershipCurrent: Membership);
+                Check(accepted.Status == "accepted" && writes == 1 && membershipReads == 2,
+                    "the same membership can save without sending joinedAt to the relay");
+                return;
+            }
             Check(options[0].GetProperty("communityCode").GetString() == "A" &&
                 options[1].GetProperty("communityCode").GetString() == "B",
                 "join prompt matches authoritative codes, never duplicate display names");
@@ -89,10 +130,21 @@ internal static class CommunityHangarSharingClientTests
                 var before = writes;
                 var result = await client.SaveHangarSharingAsync("fixture-bearer", Command(read, []), "owner:1", () => { }, default);
                 Check(result.Status == (failure == "conflict" ? "rejected" : "unknown"), "failed/unverified save is not success: " + failure);
-                Check(writes == before + 1, "no automatic retry: " + failure);
-                Check((await client.SaveHangarSharingAsync("fixture-bearer", Command(read, []), "owner:1", () => { }, default)).Status == "rejected" && writes == before + 1,
+                var attempts = failure == "conflict" ? 2 : 1;
+                Check(writes == before + attempts, "only a certain reduction conflict permits one retry: " + failure);
+                Check((await client.SaveHangarSharingAsync("fixture-bearer", Command(read, []), "owner:1", () => { }, default)).Status == "rejected" && writes == before + attempts,
                     "uncertain write requires fresh read: " + failure);
             }
+            mode = "ok";
+            selected = ["A"];
+            read = await Read();
+            mode = "conflict";
+            var beforeExpansion = writes;
+            var expansion = await client.SaveHangarSharingAsync("fixture-bearer", Command(read,
+                read.GetProperty("options").EnumerateArray().Select(row => row.GetProperty("targetRef").GetString()!).ToArray()),
+                "owner:1", () => { }, default);
+            Check(expansion is { Status: "rejected", Error: "refreshRequired" } && writes == beforeExpansion + 1,
+                "expansion conflict still requires explicit confirmation without retry");
             foreach (var (failure, error) in new[] { ("unsupported", "communities.upgradeRequired"), ("read-offline", "communities.unavailable"), ("malformed", "communities.dataInvalid"),
                 ("changed-read", "communities.refreshRequired"), ("invalidate", "communities.refreshRequired") })
             {
@@ -168,6 +220,101 @@ internal static class CommunityHangarSharingClientTests
             automatic = await client.UpdateSharedHangarAsync("fixture-bearer", () => { }, Inventory, default);
             Check(automatic.Status == "unknown" && writes == beforeAutomatic + 1, "uncertain automatic update is never blindly replayed");
             mode = "ok";
+            var scanForKeys = new LocalHangarSnapshot(2, DateTimeOffset.UtcNow, "op",
+                [new LocalHangarShip(Guid.NewGuid().ToString("N"), "pledge-9", "Arrow", "Anvil", null, DateTimeOffset.UtcNow.AddDays(-1))]);
+            CommunityPublishedShip[] LocalInventory() => CommunityHangarPublication.Build(scanForKeys);
+            var instanceId = scanForKeys.Ships.Single().Id;
+            selected = ["A"];
+            read = await Read();
+            var targets = read.GetProperty("options").EnumerateArray().Select(row => row.GetProperty("targetRef").GetString()!).ToArray();
+            var localSave = await client.SaveHangarSharingAsync("fixture-bearer", Command(read, targets), "owner:1", () => { }, default, LocalInventory);
+            Check(localSave.Status == "accepted" && outgoing.GetProperty("ships")[0].GetProperty("id").GetString() == instanceId,
+                "Community save sends the local instance ID.");
+            var localUpdate = await client.UpdateSharedHangarAsync("fixture-bearer", () => { }, LocalInventory, default);
+            Check(localUpdate.Status == "accepted" && outgoing.GetProperty("ships")[0].GetProperty("id").GetString() == instanceId,
+                "Community automatic republishing sends the same local instance ID.");
+            // Shared images ride along: a publication that uploads nothing (automatic, or a save with "上传新图片"
+            // unticked) carries the image shared earlier, so an older relay that rebuilds the hangar from it keeps it.
+            {
+                var sharedShip = scanForKeys.Ships[0];
+                var sharedMedia = new string('d', 32);
+                ShipMediaSummaryContract Mine(string instance, string code = "arrow") =>
+                    new(sharedMedia, instance, code, "Arrow", "owner", "", "image/png", 1, 1, 1, DateTimeOffset.UnixEpoch);
+                var remembered = new Dictionary<string, string> { [sharedShip.Id] = sharedMedia };
+                var plain = CommunityHangarPublication.Build(ShipKeyGate.Publishable(ShipKeyGate.Choice.LocalIds, scanForKeys));
+                var (carried, valid, attached) = HangarSharedImageCarry.Attach(plain, scanForKeys, ShipKeyGate.Choice.LocalIds,
+                    remembered, [Mine(plain[0].Id, plain[0].Code)], "owner");
+                Check(attached && carried[0].ImageMediaId == sharedMedia && valid.SequenceEqual(remembered),
+                    "a remembered image still bound to the ship is carried");
+
+                Check(!HangarSharedImageCarry.Attach(plain, scanForKeys, ShipKeyGate.Choice.LocalIds, remembered, [], "owner").Attached &&
+                    HangarSharedImageCarry.Attach(plain, scanForKeys, ShipKeyGate.Choice.LocalIds, remembered, [], "owner").Valid.Count == 0,
+                    "an image no longer in this owner's list is not carried and is forgotten");
+
+                // 1. The automatic publication carries it.
+                selected = ["A"];
+                var beforeCarry = writes;
+                var rejectedCarry = false;
+                var automaticCarry = await client.UpdateSharedHangarAsync("fixture-bearer", () => { }, () => carried, default, () => rejectedCarry = true);
+                Check(automaticCarry.Status == "accepted" && writes == beforeCarry + 1 && !rejectedCarry &&
+                    outgoing.GetProperty("ships")[0].GetProperty("imageMediaId").GetString() == sharedMedia,
+                    "the automatic publication carries the image shared earlier");
+
+                // 2. A save with "上传新图片" unticked carries it.
+                string[] AllRefs(JsonElement editor) =>
+                    editor.GetProperty("options").EnumerateArray().Select(r => r.GetProperty("targetRef").GetString()!).ToArray();
+                read = await Read();
+                var manualCarry = await client.SaveHangarSharingAsync("fixture-bearer", Command(read, AllRefs(read)), "owner:1", () => { }, default,
+                    () => carried, null, () => rejectedCarry = true);
+                Check(manualCarry.Status == "accepted" && writes == beforeCarry + 2 && !rejectedCarry &&
+                    outgoing.GetProperty("ships")[0].GetProperty("imageMediaId").GetString() == sharedMedia,
+                    "a save without uploads carries the image shared earlier");
+
+                // 3. The image was removed meanwhile: the relay refuses; the same version goes once more without images.
+                mode = "refuse-images";
+                rejectedCarry = false;
+                automaticCarry = await client.UpdateSharedHangarAsync("fixture-bearer", () => { }, () => carried, default, () => rejectedCarry = true);
+                Check(automaticCarry.Status == "accepted" && rejectedCarry && writes == beforeCarry + 4 &&
+                    !outgoing.GetProperty("ships")[0].TryGetProperty("imageMediaId", out _),
+                    "a refused carried image is dropped and the publication is sent once more without it");
+                read = await Read();
+                rejectedCarry = false;
+                manualCarry = await client.SaveHangarSharingAsync("fixture-bearer", Command(read, AllRefs(read)), "owner:1", () => { }, default,
+                    () => carried, null, () => rejectedCarry = true);
+                Check(manualCarry.Status == "accepted" && rejectedCarry && writes == beforeCarry + 6 &&
+                    !outgoing.GetProperty("ships")[0].TryGetProperty("imageMediaId", out _),
+                    "a save without uploads also resends once without the refused image");
+                read = await Read();
+                manualCarry = await client.SaveHangarSharingAsync("fixture-bearer", Command(read, AllRefs(read)), "owner:1", () => { }, default,
+                    () => carried, null, null);
+                Check(manualCarry.Status == "rejected" && manualCarry.Error == "notAllowed" && writes == beforeCarry + 7,
+                    "uploaded images are never silently dropped: only carried ones are retried");
+                mode = "ok";
+
+                // 4. A catalog-only ship never carries its image and forgets it.
+                var catalogScan = scanForKeys with { Ships = [sharedShip with { ImageScope = "catalog" }] };
+                var catalogShips = CommunityHangarPublication.Build(ShipKeyGate.Publishable(ShipKeyGate.Choice.LocalIds, catalogScan));
+                var catalogCarry = HangarSharedImageCarry.Attach(catalogShips, catalogScan, ShipKeyGate.Choice.LocalIds, remembered,
+                    [Mine(catalogShips[0].Id, catalogShips[0].Code)], "owner");
+                Check(!catalogCarry.Attached && catalogCarry.Ships[0].ImageMediaId is null && catalogCarry.Valid.Count == 0,
+                    "a catalog-only ship carries no image and its remembered image is forgotten");
+                Check(HangarSharedImageCarry.Record([catalogShips[0] with { ImageMediaId = sharedMedia }], catalogScan, ShipKeyGate.Choice.LocalIds).Count == 0,
+                    "a save with uploads never records an image for a catalog-only ship");
+
+                // The store: per account, forget on "只用图鉴图".
+                var storeRoot = Directory.CreateTempSubdirectory("sb-shared-images-").FullName;
+                try
+                {
+                    var account = new StarBridge.NativeBridge.BridgeAccountContext("test", "issuer", "owner");
+                    var store = new HangarSharedImageStore(storeRoot);
+                    store.Write(account, remembered);
+                    Check(new HangarSharedImageStore(storeRoot).Read(account).SequenceEqual(remembered) &&
+                        store.Read(account with { Subject = "someone-else" }).Count == 0, "remembered images are kept per account");
+                    store.Forget(account, sharedShip.Id);
+                    Check(store.Read(account).Count == 0, "setting a ship to catalog-only forgets its shared image");
+                }
+                finally { Directory.Delete(storeRoot, true); }
+            }
             read = await Read();
             client.InvalidateHangarEdits();
             Check((await client.SaveHangarSharingAsync("fixture-bearer", Command(read, []), "owner:1", () => { }, default)).Status == "rejected",

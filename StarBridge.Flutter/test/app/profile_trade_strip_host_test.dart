@@ -66,13 +66,28 @@ void main() {
         );
         await tester.pumpWidget(page(ProfileTradeStripView.visitor));
         await tester.pumpAndSettle();
-        expect(find.textContaining('★ 999'), findsOneWidget);
-        expect(find.textContaining('★ 128'), findsNothing);
+        expect(find.text('999'), findsOneWidget);
+        expect(find.text('128'), findsNothing);
+        expect(find.byKey(const Key('profile-trade-summary')), findsOneWidget);
         expect(find.text('80'), findsOneWidget);
         expect(find.text('5'), findsOneWidget);
         expect(find.text('3'), findsOneWidget);
+        // R1 P1-3: with account facts the strip keeps only days and window,
+        // so the owner's preview shows no contact channel, like a visitor.
+        expect(find.textContaining('Discord'), findsNothing);
+        await tester.pumpWidget(page(ProfileTradeStripView.owner));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Discord'), findsNothing);
         await tester.pumpWidget(page(ProfileTradeStripView.restrictedVisitor));
         await tester.pumpAndSettle();
+        // R1 P2-5: the summary shows bare numbers, so check the summary,
+        // the reputation label and its value are all gone.
+        expect(find.byKey(const Key('profile-trade-summary')), findsNothing);
+        expect(
+          find.textContaining(RegExp('SCM (信誉|信譽|reputation)')),
+          findsNothing,
+        );
+        expect(find.text('999'), findsNothing);
         expect(find.textContaining('★'), findsNothing);
         expect(find.text('80'), findsNothing);
         expect(find.text('5'), findsNothing);
@@ -80,6 +95,36 @@ void main() {
       },
     );
   }
+  testWidgets(
+    // R2 P1-3: without account facts only the owner's own page names the
+    // contact channel; the preview matches visitors, who never get one.
+    'the preview never shows the contact channel',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final c = MarketplaceController(_SummaryProfilePort(true));
+      addTearDown(c.dispose);
+      await tester.pumpWidget(
+        preview(
+          ProfileTradeStripHost(c, view: ProfileTradeStripView.owner),
+          AppearanceMode.dark,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Discord'), findsOneWidget);
+      await tester.pumpWidget(
+        preview(
+          ProfileTradeStripHost(c, view: ProfileTradeStripView.visitor),
+          AppearanceMode.dark,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Discord'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('trade profile maps to the strip in local time', (tester) async {
     final local = DateTime.now().timeZoneOffset.inMinutes;
     final c = MarketplaceController(ProfilePort());

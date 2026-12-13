@@ -5,6 +5,7 @@ import '../../app/shell/chrome/presence_color.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../common/social_identity_text.dart';
+import '../common/user_avatar_menu.dart';
 
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
@@ -14,6 +15,7 @@ import 'room_action_dialogs.dart';
 import 'room_display.dart';
 import 'room_member_menu.dart';
 import 'room_member_policy.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 class RoomMembersPanel extends StatefulWidget {
   const RoomMembersPanel({
@@ -73,6 +75,7 @@ class _RoomMembersPanelState extends State<RoomMembersPanel> {
               children: [
                 SelectableText(
                   '${roomActionText(context, 'code')}：${room.roomCode}',
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
                 StarBridgeActionButton(
                   kind: StarBridgeActionKind.quiet,
@@ -221,6 +224,22 @@ class RoomMemberBanner extends StatelessWidget {
   final Widget? portrait;
   final Widget? trailing;
 
+  /// D554/D565: the name opens the same profile as the default avatar; a
+  /// caller-supplied portrait keeps its own rules and the name stays text.
+  Widget _nameLink(Widget name) => portrait != null || member.userRef == null
+      ? name
+      : UserAvatarMenu(
+          key: ValueKey('room-member-name-${member.userRef}'),
+          name: member.displayName,
+          listPresenceKey: member.presenceKey == 'presence.unknown'
+              ? null
+              : member.presenceKey,
+          avatarImageData: member.avatarData,
+          isSelf: member.isSelf,
+          target: UserTarget('room', member.userRef!, query: member.gameId),
+          child: name,
+        );
+
   @override
   Widget build(BuildContext context) {
     String t(String key) => roomText(context, key);
@@ -234,15 +253,17 @@ class RoomMemberBanner extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SocialIdentityText(
-                callsign: member.callsign.isEmpty && member.gameId.isEmpty
-                    ? t('unnamedMember')
-                    : member.callsign,
-                gameId: member.gameId,
-                callsignStyle: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(fontWeight: FontWeight.w600),
-                gameIdColor: colors.textSecondary,
-                maxLines: 2,
+              _nameLink(
+                SocialIdentityText(
+                  callsign: member.callsign.isEmpty && member.gameId.isEmpty
+                      ? t('unnamedMember')
+                      : member.callsign,
+                  gameId: member.gameId,
+                  callsignStyle: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                  gameIdColor: colors.textSecondary,
+                  maxLines: 2,
+                ),
               ),
               if (member.isHost)
                 Text(

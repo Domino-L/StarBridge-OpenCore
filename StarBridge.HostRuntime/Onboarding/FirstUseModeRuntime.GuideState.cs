@@ -18,6 +18,18 @@ internal sealed partial class FirstUseModeRuntime
     internal long ModeStoreReads => store.Reads;
     internal sealed record GuideScope(string ProfileId, long Generation, long ModeRevision);
 
+    internal GuideScope? CaptureGuideStateScope()
+    {
+        var generation = ControlGeneration;
+        var mode = LocalMode();
+        if (mode.Generation < 0) return null;
+        var profile = CaptureGuideScope();
+        var revision = Current.Revision;
+        return generation == ControlGeneration && mode == LocalMode() &&
+            (profile is null || profile.Generation == generation && profile.ModeRevision == revision)
+            ? profile ?? new("device-unscoped", generation, revision) : null;
+    }
+
     // The same confirmed profile used by completion and installed identity binding.
     // Never restores an account or requests fresh partner identity facts.
     internal GuideScope? CaptureGuideScope()

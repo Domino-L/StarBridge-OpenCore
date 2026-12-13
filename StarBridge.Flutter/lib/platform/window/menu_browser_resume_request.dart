@@ -35,7 +35,8 @@ abstract final class MenuBrowserResumeRequest {
         }
         final raw = jsonDecode(arguments['payload'] as String);
         if (raw is! Map ||
-            raw.length != 2 ||
+            raw.length != 3 ||
+            !MenuBrowserResume.validScope(raw['scope']) ||
             raw['revision'] is! int ||
             (raw['revision'] as int) < 0) {
           throw const FormatException('Invalid browser settings intent');
@@ -43,14 +44,19 @@ abstract final class MenuBrowserResumeRequest {
         // No URL from a UI policy update is accepted or saved.
         if (action == 'update' && raw['enabled'] is bool) {
           value = await port.setEnabled(
-            MenuBrowserResume(raw['revision'], false, null),
+            MenuBrowserResume(
+              raw['revision'],
+              false,
+              null,
+              scope: raw['scope'],
+            ),
             raw['enabled'],
           );
         } else if (action == 'remember' &&
             raw['url'] is String &&
             MenuBrowserResume.validUrl(raw['url'])) {
           value = await port.remember(
-            MenuBrowserResume(raw['revision'], true, null),
+            MenuBrowserResume(raw['revision'], true, null, scope: raw['scope']),
             raw['url'],
           );
         } else {

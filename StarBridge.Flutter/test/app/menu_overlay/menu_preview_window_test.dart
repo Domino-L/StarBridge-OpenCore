@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:convert';
 
 import 'package:starbridge_flutter/platform/window/menu_attention.dart';
+import 'package:starbridge_flutter/platform/window/menu_notice.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/platform/window/method_channel_menu_preview_window.dart';
 import 'package:starbridge_flutter/platform/window/menu_preview_window_port.dart';
@@ -12,6 +13,15 @@ import 'package:starbridge_flutter/platform/window/menu_window_preferences.dart'
 class _Counter extends ValueNotifier<int> {
   _Counter(super.value);
   bool get observed => hasListeners;
+}
+
+class _Notice extends ValueNotifier<MenuNotice?> implements MenuNoticeSource {
+  _Notice() : super(const MenuNotice('Title', 'Body', sequence: 9));
+  final holds = <int>[];
+  @override
+  void hold(int sequence) => holds.add(sequence);
+  @override
+  void clear() => value = null;
 }
 
 class MemoryMenuPreferences implements MenuWindowPreferencesPort {
@@ -89,6 +99,59 @@ void main() {
     settingsLabel: 'Settings',
   );
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  testWidgets('notice hold reaches only the current opening feed', (
+    tester,
+  ) async {
+    final source = _Notice();
+    var factories = 0;
+    final window = MethodChannelMenuPreviewWindow(
+      lifetime: lifetime,
+      friends: (_) => Lease(),
+      notices: () {
+        factories++;
+        return source;
+      },
+    );
+    mock((call) async => call.method == 'preview' ? 7 : null);
+    final pending = window.openLive(
+      contextLabel: 'Menu',
+      returnLabel: 'Return',
+      settingsLabel: 'Settings',
+    );
+    await tester.pump();
+    await state('visible');
+    expect(await pending, true);
+    Future<void> hold(Object args) => messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('noticeHold', args),
+      ),
+      (_) {},
+    );
+    for (final args in [
+      {'opening': 6, 'sequence': 9},
+      {'opening': 7, 'sequence': '9'},
+      {'opening': 7, 'sequence': 0},
+      {'opening': 7, 'sequence': -1},
+      {'opening': 7, 'sequence': 9, 'extra': true},
+    ]) {
+      await hold(args);
+    }
+    expect(source.holds, isEmpty);
+    await hold({'opening': 7, 'sequence': 9});
+    expect(source.holds, [9]);
+    expect(
+      factories,
+      1,
+      reason: 'Hold uses the subscribed source, not a new lease',
+    );
+    await state('hidden');
+    await hold({'opening': 7, 'sequence': 9});
+    expect(source.holds, [9]);
+    window.dispose();
+    await tester.pump();
+  });
 
   for (final earlyVisible in [false, true]) {
     testWidgets(
@@ -320,7 +383,7 @@ void main() {
       expect(await shown, true);
       final valid = <String, Object?>{
         'opening': 6,
-        'action': 'prepare',
+        'action': 'confirm',
         'key': 'f1',
         'value': 'remove',
       };
@@ -338,7 +401,7 @@ void main() {
       }
       expect(lease.actions, isEmpty);
       await event('friendsAction', valid);
-      expect(lease.actions, ['prepare/f1/remove']);
+      expect(lease.actions, ['confirm/f1/remove']);
       await state('hidden');
       await event('friendsAction', valid);
       expect(lease.actions.length, 1);

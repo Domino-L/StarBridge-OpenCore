@@ -14,7 +14,11 @@ public sealed record FleetPrivacySettings(
 
 public sealed record RoomPrivacySettings(
     [property: JsonRequired] PlayerSharedStateFields Fields,
-    [property: JsonRequired] bool AllMembersCanView);
+    [property: JsonRequired] bool AllMembersCanView)
+{
+    internal static RoomPrivacySettings FirstUseDefaults { get; } =
+        new(PlayerSharedStateAudiencePolicy.PartyRoomLiveStateFields, true);
+}
 
 public sealed record LocalPrivacySettings(
     [property: JsonRequired] bool PublicationEnabled,

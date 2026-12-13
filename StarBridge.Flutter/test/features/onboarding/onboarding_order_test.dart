@@ -1,6 +1,4 @@
-import 'package:starbridge_flutter/features/onboarding/onboarding_entry.dart';
-
-import '../friends/social_layout_test.dart' show app, loadFonts;
+import '../friends/social_layout_test.dart' show loadFonts;
 
 import 'package:starbridge_flutter/features/onboarding/online_review_controller.dart';
 import 'package:starbridge_flutter/features/onboarding/online_review_port.dart';
@@ -11,7 +9,6 @@ import 'online_review_test_support.dart' show FakeOnlinePort;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_controller.dart';
-import 'package:starbridge_flutter/features/onboarding/onboarding_copy.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_models.dart';
 
 import 'nolog_onboarding_test.dart' show deferred;
@@ -83,133 +80,6 @@ void main() {
     );
   }
   setUpAll(loadFonts);
-  testWidgets(
-    'real guide entry defers retained installation until explicit step five',
-    (tester) async {
-      final main = FakeOnboardingPort(
-        facts(
-          confirmed: true,
-          matched: false,
-          signedIn: false,
-          onlineReviewed: false,
-          onlineSetupPending: true,
-        ),
-      );
-      main.restored = OnboardingCheckpoint(
-        step: OnboardingStep.mode,
-        mode: OnboardingMode.online,
-        sourceKey: main.facts.sourceKey,
-        evidenceKey: main.facts.evidenceKey,
-      );
-      final port = FakeOnlinePort()
-        ..snapshot = const OnlineReviewSnapshot(
-          revision: 3,
-          retainsSession: true,
-          modeState: OnlineReviewModeState.signInRequired,
-          state: OnlineReviewState.signInRequired,
-        );
-      addTearDown(port.close);
-      final installation = _UnexpectedInstallation();
-      var hostInstallations = 0;
-      port.onAction = (action) async {
-        final confirmed = action == OnlineReviewAction.confirm;
-        port.snapshot = OnlineReviewSnapshot(
-          revision: 3,
-          retainsSession: true,
-          modeState: OnlineReviewModeState.signInRequired,
-          state: confirmed
-              ? OnlineReviewState.confirmedForHandoff
-              : OnlineReviewState.reviewRequired,
-          localHandle: 'Pilot-Example',
-          authoritativeHandle: 'PILOT-EXAMPLE',
-          confirmationKey: confirmed
-              ? null
-              : '11111111111111111111111111111111',
-        );
-        main.facts = facts(
-          confirmed: true,
-          matched: confirmed,
-          onlineReviewed: false,
-          onlineSetupPending: true,
-        );
-        return port.snapshot;
-      };
-      main.onAction = (action, checkpoint) async {
-        expect(action, OnboardingAction.reviewOnlineChoices);
-        hostInstallations++;
-        main.facts = facts(
-          confirmed: true,
-          activeMode: OnboardingMode.online,
-          publicationSuspended: false,
-        );
-        return OnboardingReply(facts: main.facts);
-      };
-      late Future<void> opened;
-      await tester.pumpWidget(
-        app(
-          Builder(
-            builder: (context) => TextButton(
-              onPressed: () {
-                opened = openFirstUseSetup(
-                  context,
-                  main,
-                  onlineReview: port,
-                  onlineInstallation: installation,
-                  skipWelcomeIntro: true,
-                );
-              },
-              child: const Text('Open setup'),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Open setup'));
-      await tester.pumpAndSettle();
-      Future<void> tap(String key) async {
-        final target = find.byKey(Key(key));
-        await tester.ensureVisible(target);
-        await tester.tap(target);
-        await tester.pumpAndSettle();
-      }
-
-      await tap('online-review-login');
-      expect(port.actions, [OnlineReviewAction.resume]);
-      expect(installation.calls, 0);
-      expect(find.byKey(const Key('online-review-confirm')), findsOneWidget);
-      await tap('online-review-confirm');
-      expect(port.actions, [
-        OnlineReviewAction.resume,
-        OnlineReviewAction.confirm,
-      ]);
-      expect(installation.calls, 0);
-      expect(hostInstallations, 0);
-      // Retained accounts continue through their explicit confirmed card.
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const Key('onboarding-next')))
-            .onPressed,
-        isNull,
-      );
-      await tap('online-account-continue');
-      expect(
-        find.byKey(const Key('onboarding-action-reviewOnlineChoices')),
-        findsNothing,
-      );
-      await tap('onboarding-next');
-      expect(
-        find.byKey(const Key('onboarding-action-reviewOnlineChoices')),
-        findsOneWidget,
-      );
-      expect(hostInstallations, 0);
-      await tap('onboarding-action-reviewOnlineChoices');
-      expect(hostInstallations, 1);
-      expect(installation.calls, 0);
-      await tap('onboarding-close');
-      await opened;
-      expect(tester.takeException(), isNull);
-    },
-  );
   test(
     'retained guide login never auto-confirms or installs before step five',
     () async {
@@ -322,7 +192,7 @@ void main() {
     expect(port.actions, [OnboardingAction.prepareLog]);
     expect(c.value.mode, OnboardingMode.online);
     expect(c.value.facts.publicationSuspended, isFalse);
-    expect(c.canUseLocalForLog, isFalse);
+
     expect(c.canContinue, isFalse);
     expect(c.value.completed, isFalse);
   });
@@ -361,42 +231,36 @@ void main() {
       expect(c.value.mode, OnboardingMode.local);
       expect(c.value.modeApplied, isTrue);
       expect(c.value.error, isFalse);
-      expect(c.canUseLocalForLog, isFalse);
+
       await c.searchLogsOnEntry();
       expect(port.actions, contains(OnboardingAction.locateLogs));
     },
   );
 
-  test('online without an account here switches only after a click', () async {
-    final port = FakeOnboardingPort(
-      facts(
-        eligibility: OnboardingEligibility.unknown,
-        logReady: false,
-        evidence: OnboardingEvidence.unavailable,
-        signedIn: false,
-        activeMode: OnboardingMode.online,
-        publicationSuspended: false,
-      ),
-    );
-    final c = OnboardingController(port, skipWelcomeIntro: true);
-    addTearDown(c.dispose);
-    await c.initialize();
-    // Host kept the account (signed in elsewhere, restoring or unavailable).
-    expect(port.actions, [OnboardingAction.prepareLog]);
-    expect(c.value.mode, OnboardingMode.online);
-    expect(c.canUseLocalForLog, isTrue);
-    await c.run(OnboardingAction.skipLog);
-    expect(port.actions, [OnboardingAction.prepareLog]);
-    await c.useLocalForLog();
-    expect(port.actions, [
-      OnboardingAction.prepareLog,
-      OnboardingAction.applyMode,
-      OnboardingAction.locateLogs,
-    ]);
-    expect(c.value.mode, OnboardingMode.local);
-    expect(c.value.modeApplied, isTrue);
-    expect(c.canUseLocalForLog, isFalse);
-  });
+  test(
+    'online without an account here preserves its owner when skipping log',
+    () async {
+      final port = FakeOnboardingPort(
+        facts(
+          eligibility: OnboardingEligibility.unknown,
+          logReady: false,
+          evidence: OnboardingEvidence.unavailable,
+          signedIn: false,
+          activeMode: OnboardingMode.online,
+          publicationSuspended: false,
+        ),
+      );
+      final c = OnboardingController(port, skipWelcomeIntro: true);
+      addTearDown(c.dispose);
+      await c.initialize();
+      // Host kept the account (signed in elsewhere, restoring or unavailable).
+      expect(port.actions, [OnboardingAction.prepareLog]);
+      expect(c.value.mode, OnboardingMode.online);
+
+      await c.run(OnboardingAction.skipLog);
+      expect(port.actions, [OnboardingAction.prepareLog]);
+    },
+  );
 
   test(
     'log, identity, mode, local, verify and summary require Host facts',
@@ -505,33 +369,23 @@ void main() {
     const Locale('zh', 'TW'),
     const Locale('en', 'US'),
   ]) {
-    testWidgets(
-      'no-log online option is disabled with actual settings path: $locale',
-      (tester) async {
-        final c = await pumpSetup(
-          tester,
-          step: OnboardingStep.mode,
-          mode: OnboardingMode.local,
-          observation: deferred,
-          locale: locale,
-        );
-        final radio = tester.widget<RadioListTile<OnboardingMode>>(
-          find.byKey(const Key('onboarding-mode-online')),
-        );
-        expect(radio.enabled, isFalse);
-        expect(
-          find.text(OnboardingCopy(locale).text('onlineNeedsLog')),
-          findsOneWidget,
-        );
-        c.chooseMode(OnboardingMode.online);
-        expect(c.value.mode, OnboardingMode.local);
-        await c.next();
-        expect(c.value.step, OnboardingStep.local);
-        expect(c.value.steps, isNot(contains(OnboardingStep.identity)));
-        expect(c.value.steps, isNot(contains(OnboardingStep.online)));
-        expect(c.value.steps, isNot(contains(OnboardingStep.verify)));
-      },
-    );
+    testWidgets('no-log flow has no mode chooser: $locale', (tester) async {
+      final c = await pumpSetup(
+        tester,
+        step: OnboardingStep.mode,
+        mode: OnboardingMode.local,
+        observation: deferred,
+        locale: locale,
+      );
+      expect(find.byKey(const Key('onboarding-mode-online')), findsNothing);
+      c.chooseMode(OnboardingMode.online);
+      expect(c.value.mode, OnboardingMode.local);
+      await c.next();
+      expect(c.value.step, OnboardingStep.local);
+      expect(c.value.steps, isNot(contains(OnboardingStep.identity)));
+      expect(c.value.steps, isNot(contains(OnboardingStep.online)));
+      expect(c.value.steps, isNot(contains(OnboardingStep.verify)));
+    });
   }
   // Opening setup (also from Settings) must never switch modes by itself.
   for (final (name, observed, expectApply) in [
@@ -576,7 +430,6 @@ void main() {
           everyElement(OnboardingAction.prepareLog),
           reason: 'no way to switch off online',
         );
-        expect(c.canUseLocalForLog, isFalse);
       }
     });
   }

@@ -2,22 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/app/localization/app_strings.dart';
-import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
-import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
-import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/friends/bridge_friends_adapter.dart';
 import 'package:starbridge_flutter/features/friends/friends_module.dart';
-import 'package:starbridge_flutter/features/friends/friends_page.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
-import 'package:starbridge_flutter/shared/diagnostics/loading_content_probe.dart';
-import 'package:starbridge_flutter/shared/diagnostics/loading_metrics.dart';
 
 const _path = String.fromEnvironment('STARBRIDGE_FRIENDS_ONLINE_WIRE');
 const _skip = _path == ''
@@ -55,57 +46,6 @@ void main() {
       }
     },
   );
-  for (final locale in AppStrings.supportedLocales) {
-    for (final outcome in ['success', 'transient']) {
-      testWidgets(
-        '$locale signed-in cached page remains visible through $outcome',
-        (tester) async {
-          final h = (await tester.runAsync(() async => _Online(outcome)))!;
-          addTearDown(() async {
-            await tester.pumpWidget(const SizedBox.shrink());
-            await tester.runAsync(h.close);
-          });
-          await tester.runAsync(h.start);
-          await tester.runAsync(_drain);
-          await tester.pumpWidget(
-            _app(
-              FriendsPage(
-                createPort: () => throw StateError('borrowed'),
-                module: h.module,
-              ),
-              locale,
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(find.byKey(const Key('friend-card-0')), findsOneWidget);
-          expect(
-            find.byKey(const Key('friends-cached-display')),
-            findsOneWidget,
-          );
-          expect(find.byKey(const Key('friends-syncing')), findsOneWidget);
-          expect(
-            tester
-                .widget<LoadingContentProbe>(find.byType(LoadingContentProbe))
-                .status,
-            LoadingContentStatus.partial,
-          );
-          await tester.runAsync(h.complete);
-          await tester.runAsync(() => h.loading);
-          await tester.pumpAndSettle();
-          expect(find.byKey(const Key('friend-card-0')), findsOneWidget);
-          expect(
-            find.byKey(const Key('friends-cached-display')),
-            outcome == 'success' ? findsNothing : findsOneWidget,
-          );
-          expect(
-            find.byKey(const Key('friends-sync-failed')),
-            outcome == 'transient' ? findsOneWidget : findsNothing,
-          );
-        },
-        skip: _path == '',
-      );
-    }
-  }
   test('reentrant mode pause retires the exact resource read even before beginRequest returns', () async {
     final connection = _Immediate(_capture('success'));
     final session = BridgeClientSession(
@@ -504,21 +444,3 @@ final class _Immediate implements BridgeConnection {
     unawaited(incomingController.close());
   }
 }
-
-Widget _app(Widget child, Locale locale) => MaterialApp(
-  locale: locale,
-  supportedLocales: AppStrings.supportedLocales,
-  localizationsDelegates: const [
-    AppStringsDelegate(),
-    ...GlobalMaterialLocalizations.delegates,
-  ],
-  theme: buildStarBridgeTheme(
-    FutureRestraintStyle.resolve(AppearanceMode.dark),
-    locale,
-  ),
-  builder: (context, child) => MediaQuery(
-    data: MediaQuery.of(context).copyWith(disableAnimations: true),
-    child: child!,
-  ),
-  home: Scaffold(body: child),
-);

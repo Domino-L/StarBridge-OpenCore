@@ -33,6 +33,7 @@ internal static class ScmSessionProbeDiagnostics
         var host = endpoint.Host.ToLowerInvariant() switch
         {
             "scmk.flowcld.com" => "scmk.flowcld.com",
+            "scm.flowcld.com" => "scm.flowcld.com",
             "flowcld.xyz" => "flowcld.xyz",
             "scms.flowcld.com" => "scms.flowcld.com",
             "origin.flowcld.top" => "origin.flowcld.top",

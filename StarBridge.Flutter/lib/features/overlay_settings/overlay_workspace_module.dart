@@ -10,6 +10,7 @@ import 'overlay_settings_models.dart';
 import 'overlay_workspace_models.dart';
 import 'overlay_workspace_port.dart';
 import 'overlay_workspace_module_ports.dart';
+import 'overlay_workspace_module_presets.dart';
 import 'overlay_workspace_port_capabilities.dart';
 import 'overlay_workspace_runtime_sync.dart';
 import 'overlay_workspace_auto_save.dart';
@@ -25,7 +26,8 @@ import 'overlay_visor_switch_notice.dart';
 
 export 'overlay_workspace_projection.dart';
 
-final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
+final class OverlayWorkspaceModule
+    with OverlayWorkspaceModulePorts, OverlayWorkspaceModulePresets {
   OverlayWorkspaceModule(
     this._port, {
     this.editorWindow = const UnavailableOverlayEditorWindow(),
@@ -33,6 +35,7 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
     this.sourceScenes,
   }) {
     _pushes = OverlayRuntimePushes(_port, apply: _applyPushedRuntime);
+    _projection.addListener(_scheduleAppearanceRefresh);
   }
 
   final OverlayEditorWindowPort editorWindow;
@@ -55,6 +58,8 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
   );
   bool _disposed = false;
   bool _refreshing = false;
+  bool _appearanceRefreshPending = false;
+  bool _appearanceRefreshScheduled = false;
   late final _liveSync = OverlayLiveRuntimeSync(
     canSync: () {
       final current = _projection.value;
@@ -86,12 +91,14 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
 
   /// Renew local workspace/runtime facts without blanking the page, discarding
   /// a draft, or replaying an open/close/save command after an uncertain result.
-  Future<void> synchronize() async {
+  Future<void> synchronize() => _synchronize();
+
+  Future<void> _synchronize({bool appearanceRefresh = false}) async {
     if (_disposed ||
         _refreshing ||
         _projection.value.busy ||
         _projection.value.dirty ||
-        _autoSave.pending) {
+        (!appearanceRefresh && _autoSave.pending)) {
       return;
     }
     _refreshing = true;
@@ -134,6 +141,7 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
       }
     } finally {
       _refreshing = false;
+      _scheduleAppearanceRefresh();
     }
   }
 
@@ -180,6 +188,7 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
       }
     } finally {
       _refreshing = false;
+      _scheduleAppearanceRefresh();
     }
   }
 
@@ -393,17 +402,13 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
     _edited();
   }
 
-  void updateHotkey({String? binding, bool? enabled, bool? registerHotKey}) {
+  void updateHotkey({String? binding, bool? enabled}) {
     final current = _projection.value;
     if (_disposed || current.busy || !current.available) return;
     final value = current.hotkey!;
     _recordChange(
       current,
-      key: binding != null
-          ? 'hotkey:binding'
-          : registerHotKey != null
-          ? 'hotkey:registerHotKey'
-          : 'hotkey:enabled',
+      key: binding != null ? 'hotkey:binding' : 'hotkey:enabled',
       coalesce: binding != null,
     );
     _projection.value = current.copyWith(
@@ -411,7 +416,6 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
         binding: binding ?? value.binding,
         enabled: enabled ?? value.enabled,
         runtimeState: value.runtimeState,
-        registerHotKey: registerHotKey ?? value.registerHotKey,
       ),
       clearFailure: true,
       dirty: true,
@@ -448,6 +452,7 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
   }
 
   /// Edits save on their own; this writes anything still pending now.
+  @override
   Future<bool> save() => _autoSave.flush();
 
   /// In-game placement is an explicit session: Done saves, Cancel restores.
@@ -547,84 +552,15 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
     OverlayWorkspaceOperation.presetAction,
   );
 
-  Future<bool> createPreset(String name) => _apply(
-    OverlayWorkspaceMutation.createPreset(name),
-    OverlayWorkspaceOperation.presetAction,
-  );
-
-  Future<bool> duplicatePreset(String presetId, String name) => _apply(
-    OverlayWorkspaceMutation.duplicatePreset(presetId, name),
-    OverlayWorkspaceOperation.presetAction,
-  );
-
-  Future<bool> renamePreset(String presetId, String name) => _apply(
-    OverlayWorkspaceMutation.renamePreset(presetId, name),
-    OverlayWorkspaceOperation.presetAction,
-    preserveDraft: true,
-  );
-
-  Future<bool> configurePreset(
-    String presetId,
-    String name,
-    OverlaySourceBinding binding,
-    bool autoSwitch, {
-    String? replaceAutoSwitchPresetId,
-    int? expectedRevision,
-  }) async {
-    // Pending edits save first and the write is built from that saved plan,
-    // so it never writes older module sources back over them.
-    if (_projection.value.dirty && !await save()) return false;
-    final current = _projection.value;
-    final preset = current.snapshot?.presets
-        .where((p) => p.id == presetId)
-        .firstOrNull;
-    if (current.snapshot?.sourcePresetsEnabled != true ||
-        preset?.sources == null ||
-        expectedRevision != null &&
-            current.snapshot?.revision != expectedRevision) {
-      return false;
-    }
-    return _apply(
-      OverlayWorkspaceMutation.configurePresetSources(
-        presetId,
-        OverlayPresetSources(
-          binding: binding,
-          autoSwitch: autoSwitch,
-          modules: preset!.sources!.modules,
-          chatSources: preset.sources!.chatSources,
-        ),
-        name: name,
-        replaceAutoSwitchPresetId: replaceAutoSwitchPresetId,
-      ),
-      OverlayWorkspaceOperation.presetAction,
-      preserveDraft: true,
-    );
-  }
-
-  Future<bool> deletePreset(String presetId) => _apply(
-    OverlayWorkspaceMutation.deletePreset(presetId),
-    OverlayWorkspaceOperation.presetAction,
-  );
-
-  Future<bool> resetPreset(String presetId) => _apply(
-    OverlayWorkspaceMutation.resetPreset(presetId),
-    OverlayWorkspaceOperation.presetAction,
-  );
-
-  Future<bool> importPreset({
-    required String name,
-    required OverlayWorkspaceSettings settings,
-    required List<OverlayWorkspaceLayoutItem> layout,
-    OverlayPresetSources? sources,
+  @override
+  @protected
+  Future<bool> applyPresetMutation(
+    OverlayWorkspaceMutation mutation, {
+    bool preserveDraft = false,
   }) => _apply(
-    OverlayWorkspaceMutation.importPreset(
-      name: name,
-      settings: settings,
-      layout: layout,
-      sources: sources,
-    ),
+    mutation,
     OverlayWorkspaceOperation.presetAction,
-    preserveDraft: true,
+    preserveDraft: preserveDraft,
   );
 
   Future<bool> _apply(
@@ -758,7 +694,31 @@ final class OverlayWorkspaceModule with OverlayWorkspaceModulePorts {
 
   // Runtime facts only: never touches the draft, history, revision or an
   // in-flight operation. Ignored until a workspace has been read.
+  void _scheduleAppearanceRefresh() {
+    if (_disposed ||
+        !_appearanceRefreshPending ||
+        _appearanceRefreshScheduled) {
+      return;
+    }
+    _appearanceRefreshScheduled = true;
+    scheduleMicrotask(() {
+      _appearanceRefreshScheduled = false;
+      if (_disposed ||
+          _refreshing ||
+          _projection.value.busy ||
+          _projection.value.dirty) {
+        return;
+      }
+      _appearanceRefreshPending = false;
+      unawaited(_synchronize(appearanceRefresh: true));
+    });
+  }
+
   bool _applyPushedRuntime(OverlayRuntimeSnapshot runtime) {
+    if (!_disposed && runtime.appearanceRevision > 0) {
+      _appearanceRefreshPending = true;
+      _scheduleAppearanceRefresh();
+    }
     final current = _projection.value;
     if (_disposed || !current.available) return false;
     _projection.value = current.copyWith(runtime: runtime);

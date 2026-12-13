@@ -12,6 +12,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/social_read_activity.dart';
 import 'runtime_status_controller.dart';
 import 'runtime_status_copy.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// The caller owns the read-only controller and disposes it after the dialog.
 Future<void> showRuntimeStatusDialog(
@@ -203,6 +204,8 @@ class _RuntimeStatusDialogState extends State<RuntimeStatusDialog> {
                                                     ? tokens.colors.warning
                                                     : null,
                                               ),
+                                          contextMenuBuilder:
+                                              starBridgeTextContextMenu,
                                         ),
                                       ],
                                     ),

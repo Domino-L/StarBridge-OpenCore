@@ -7,7 +7,8 @@ using StarBridge.HostRuntime.Overlay;
 internal sealed record LocalNotificationSettings(int SchemaVersion = 1, int Revision = 0,
     bool InAppEnabled = true, string Position = "bottomRight", string Preview = "sourceOnly", bool WindowsEnabled = false,
     bool OverlayEnabled = true, bool DirectMessageWindowsEnabled = false, bool TradeWindowsEnabled = true,
-    [property: System.Text.Json.Serialization.JsonPropertyName("rallyAlerts")] bool RallyAlertsEnabled = true);
+    [property: System.Text.Json.Serialization.JsonPropertyName("rallyAlerts")] bool RallyAlertsEnabled = true,
+    string RallyAcceptBinding = TemporaryHotkeyDefaults.Accept, string RallyDeclineBinding = TemporaryHotkeyDefaults.Decline);
 internal sealed class NotificationSettingsConflictException : Exception;
 
 // Device-local visual channels. No account/source policy or sound duplication.
@@ -24,11 +25,13 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
     IInformationOverlayDirectUnreadSink? directUnread = null,
     Func<string>? tradeSuppressionReason = null, Func<bool, Func<bool>, bool>? playTrade = null,
     // Continuous play: the system part of the trade rule only (no app-foreground or game-state gate); null uses the trade rule.
-    Func<string>? continuousPlaySuppressionReason = null) : IBridgeRequestDispatcher
+    Func<string>? continuousPlaySuppressionReason = null,
+    Func<string?>? informationHotkeyBinding = null, GlobalQuietRuntime? quiet = null,
+    Func<BridgeAccountContext, long, string, bool>? isRallyViewerOnline = null) : IBridgeRequestDispatcher
 {
     public static IReadOnlyList<string> AdvertisedCapabilities { get; } = ["notificationSettings.read", "notificationSettings.save",
         "notificationSettings.presentDesktop", "notificationSettings.testDesktop", "notificationSettings.clearDesktop", "notificationSettings.consumeActivation",
-        "gameIdentity.notifyMismatch", "notificationSettings.rallyAlerts", "notificationSettings.previewRally"];
+        "gameIdentity.notifyMismatch", "notificationSettings.rallyAlerts", "notificationSettings.previewRally", "notificationSettings.rallyHotkeys"];
     private readonly TimeProvider _rallyTime = time ?? TimeProvider.System;
     private readonly string _path = Path.Combine(Path.GetFullPath(dataRoot), "notification-settings.v1.json");
     private readonly object _gate = new();
@@ -40,14 +43,16 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
         catch { return "unavailable"; }
     }
     private readonly RoomAudioObserver _rooms = new();
+    private readonly CoreSpaceReminderObserver _coreSpaces = new();
+    private IRoomReminderSource? _activeSource;
     private readonly DirectMessageNotificationObserver _direct = new();
     private readonly FriendRequestNotificationObserver _friends = new();
     internal IReadOnlyList<string> DirectMessageCandidates { get { lock (_gate) return _direct.FreshKeys.ToArray(); } }
-    private bool _disposed;
+    private volatile bool _disposed;
     private long _reminderEpoch;
     private string[] _activeIds = [];
     public event Action<BridgeEnvelope>? EventReady;
-    internal void Reset() { lock (_gate) { ResetQuietSummary(); ResetRallies(); Interlocked.Increment(ref _directEpoch); _rooms.Reset(); _direct.Reset(); _friends.Reset(); ResetTrade(); ResetIdentityNotifications(); InvalidateReminder(); PublishDirectUnread(null, reset: true); } }
+    internal void Reset() { lock (_gate) { ResetQuietSummary(); ResetRallies(); Interlocked.Increment(ref _directEpoch); _rooms.Reset(); _coreSpaces.Reset(); _direct.Reset(); _friends.Reset(); _spaceMessages.Reset(); ResetTrade(); ResetIdentityNotifications(); InvalidateReminder(); PublishDirectUnread(null, reset: true); } }
     private void InvalidateReminder() {
         Interlocked.Increment(ref _reminderEpoch);
         _activeIds = [];
@@ -61,8 +66,12 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
          .. root.TryGetProperty("windowsEnabled", out _) ? new[] { "windowsEnabled" } : [],
          .. root.TryGetProperty("overlayEnabled", out _) ? new[] { "overlayEnabled" } : [],
          .. root.TryGetProperty("rallyAlerts", out _) ? new[] { "rallyAlerts" } : [],
+         .. root.TryGetProperty("rallyAcceptBinding", out _) ? new[] { "rallyAcceptBinding" } : [],
+         .. root.TryGetProperty("rallyDeclineBinding", out _) ? new[] { "rallyDeclineBinding" } : [],
          .. root.TryGetProperty("directMessageWindowsEnabled", out _) ? new[] { "directMessageWindowsEnabled" } : [],
-         .. root.TryGetProperty("tradeWindowsEnabled", out _) ? new[] { "tradeWindowsEnabled" } : []];
+         .. root.TryGetProperty("tradeWindowsEnabled", out _) ? new[] { "tradeWindowsEnabled" } : [],
+         // Bridge-only: the schedule reminder switch is stored in its own file, never in this one.
+         .. root.TryGetProperty(EventRemindersField, out _) && revision == "expectedRevision" ? new[] { EventRemindersField } : []];
     private static bool Valid(LocalNotificationSettings value) => value.SchemaVersion == 1 && value.Revision >= 0 &&
         value.Position is "topLeft" or "topRight" or "bottomLeft" or "bottomRight" &&
         value.Preview is "fullContent" or "sourceOnly" or "hiddenDetails";
@@ -71,14 +80,28 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
         if (names.Length != fields.Length || names.Distinct().Count() != fields.Length || names.Except(fields).Any())
             throw new InvalidDataException();
     }
+    // R1 P2: fields an earlier build may have left in the file; reading ignores them (the bridge request stays strict)
+    // and the next save drops them.
+    private static readonly string[] RetiredSettingFields = ["registerHotKey", "useRegisteredHotkey", "safeHotkeys"];
+    private RallyKeysInUse RallyKeysNow(LocalNotificationSettings value)
+    {
+        // R2 known limitation 5: a moment when desktop.config cannot be read must not swallow a rally or fail the read
+        string? information;
+        try { information = informationHotkeyBinding?.Invoke() ?? OverlayWorkspaceStore.ReadInformationHotkeyBinding(dataRoot); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { information = null; }
+        return RallyHotkeyBindings.Resolve(value.RallyAcceptBinding, value.RallyDeclineBinding, information, hotkeys?.MenuHotkeyBinding);
+    }
     private LocalNotificationSettings Read() {
         if (!File.Exists(_path)) return new();
         var info = new FileInfo(_path);
         if (info.Length > 4096 || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
         using var json = JsonDocument.Parse(File.ReadAllBytes(_path));
-        Fields(json.RootElement, SettingFields(json.RootElement, "revision"));
+        Fields(json.RootElement, [.. SettingFields(json.RootElement, "revision"),
+            .. RetiredSettingFields.Where(field => json.RootElement.TryGetProperty(field, out _))]);
         var value = json.RootElement.Deserialize<LocalNotificationSettings>(BridgeProtocol.JsonOptions);
-        if (value == null || !Valid(value)) throw new InvalidDataException();
+        if (value == null || !Valid(value) ||
+            RallyHotkeyBindings.ValidationError(value.RallyAcceptBinding, value.RallyDeclineBinding, null) != null)
+            throw new InvalidDataException();
         return value;
     }
     // Borrow the original device store and lock. Reading must not clear queued
@@ -90,14 +113,18 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
             return Read();
         }
     }
-    private void Write(LocalNotificationSettings value) {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+    private void Write(LocalNotificationSettings value) =>
+        WriteSettingsFile(_path, JsonSerializer.SerializeToUtf8Bytes(value, BridgeProtocol.JsonOptions));
+
+    private static void WriteSettingsFile(string path, byte[] contents) {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) {
-                JsonSerializer.Serialize(file, value, BridgeProtocol.JsonOptions); file.Flush(true);
+                file.Write(contents);
+                file.Flush(true);
             }
-            File.Move(temp, _path, true);
+            File.Move(temp, path, true);
         } finally { if (File.Exists(temp)) File.Delete(temp); }
     }
     public ValueTask<BridgeDispatchBatch> DispatchAsync(BridgeEnvelope request, CancellationToken cancellationToken = default) {
@@ -106,9 +133,10 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
         if (request.Name == "gameIdentity.notifyMismatch") return DispatchIdentityMismatchAsync(request, cancellationToken);
         if (request.Name is "notificationSettings.presentDesktop" or "notificationSettings.testDesktop" or "notificationSettings.clearDesktop")
             return DispatchDesktopAsync(request, cancellationToken);
+        var eventRemindersReenabled = false;
+        BridgeEnvelope response;
         lock (_gate) {
             BridgeEnvelope Error(string code) => BridgeEnvelope.ErrorResponse(request, new BridgeError("notificationSettings." + code, "Notification preferences unavailable."));
-            BridgeEnvelope response;
             try {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -121,20 +149,36 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
                 Fields(request.Payload, !save ? ["schemaVersion"] : SettingFields(request.Payload, "expectedRevision"));
                 if (request.Payload.GetProperty("schemaVersion").GetInt32() != 1) throw new ArgumentException();
                 var value = Read();
-                if (!value.RallyAlertsEnabled) InvalidateRally();
+                if (!save && !value.RallyAlertsEnabled) InvalidateRally();
+                bool? eventReminders = save && request.Payload.TryGetProperty(EventRemindersField, out var events) ? events.GetBoolean() : null;
                 if (save) {
                     if (request.Payload.GetProperty("expectedRevision").GetInt32() != value.Revision) throw new NotificationSettingsConflictException();
+                    var accept = request.Payload.TryGetProperty("rallyAcceptBinding", out var acceptedKey)
+                        ? acceptedKey.GetString() ?? "" : value.RallyAcceptBinding;
+                    var decline = request.Payload.TryGetProperty("rallyDeclineBinding", out var declinedKey)
+                        ? declinedKey.GetString() ?? "" : value.RallyDeclineBinding;
+                    if ((accept != value.RallyAcceptBinding || decline != value.RallyDeclineBinding) &&
+                        RallyHotkeyBindings.ValidationError(accept, decline,
+                            informationHotkeyBinding?.Invoke() ?? OverlayWorkspaceStore.ReadInformationHotkeyBinding(dataRoot),
+                            hotkeys?.MenuHotkeyBinding) is { } conflict)
+                        return ValueTask.FromResult(new BridgeDispatchBatch(Error(conflict), []));
                     value = new(Revision: checked(value.Revision + 1), InAppEnabled: request.Payload.GetProperty("inAppEnabled").GetBoolean(),
                         Position: request.Payload.GetProperty("position").GetString()!, Preview: request.Payload.GetProperty("preview").GetString()!,
                         WindowsEnabled: request.Payload.TryGetProperty("windowsEnabled", out var windows) ? windows.GetBoolean() : value.WindowsEnabled,
                         OverlayEnabled: request.Payload.TryGetProperty("overlayEnabled", out var inGame) ? inGame.GetBoolean() : value.OverlayEnabled,
                         RallyAlertsEnabled: request.Payload.TryGetProperty("rallyAlerts", out var rallyAlerts) ? rallyAlerts.GetBoolean() : value.RallyAlertsEnabled,
                         DirectMessageWindowsEnabled: request.Payload.TryGetProperty("directMessageWindowsEnabled", out var direct) ? direct.GetBoolean() : value.DirectMessageWindowsEnabled,
-                        TradeWindowsEnabled: request.Payload.TryGetProperty("tradeWindowsEnabled", out var trade) ? trade.GetBoolean() : value.TradeWindowsEnabled);
+                        TradeWindowsEnabled: request.Payload.TryGetProperty("tradeWindowsEnabled", out var trade) ? trade.GetBoolean() : value.TradeWindowsEnabled,
+                        RallyAcceptBinding: RallyHotkeyBindings.Normalize(accept)!,
+                        RallyDeclineBinding: RallyHotkeyBindings.Normalize(decline)!);
                     if (!Valid(value)) throw new ArgumentException();
                     cancellationToken.ThrowIfCancellationRequested();
                     if (request.SessionGeneration != generation()) throw new BridgeStaleGenerationException(request.SessionGeneration, generation());
-                    Write(value);
+                    if (eventReminders is { } eventsOn) {
+                        WriteWithEventReminders(value, eventsOn);
+                        eventRemindersReenabled = eventsOn && !_eventRemindersEnabled;
+                        _eventRemindersEnabled = eventsOn;
+                    } else Write(value);
                     if (!value.RallyAlertsEnabled) InvalidateRally();
                     Interlocked.Increment(ref _directEpoch);
                     Interlocked.Increment(ref _tradeEpoch);
@@ -144,77 +188,117 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
                 var projection = JsonSerializer.SerializeToElement(value, BridgeProtocol.JsonOptions)
                     .Deserialize<Dictionary<string, JsonElement>>()!;
                 if (overlay is null) projection.Remove("overlayEnabled");
+                projection[EventRemindersField] = JsonSerializer.SerializeToElement(EventRemindersEnabled());
+                // what a rally uses now: the settings say so when the backup pair stands in, or when no pair can be used
+                var inUse = RallyKeysNow(value);
+                projection["rallyHotkeysInUse"] = JsonSerializer.SerializeToElement(new
+                {
+                    accept = inUse.Accept, decline = inUse.Decline,
+                    state = inUse.State switch { RallyKeysState.Backup => "backup", RallyKeysState.Unavailable => "unavailable", _ => "saved" },
+                    conflict = inUse.Conflict switch { "rally_hotkey_information" => "information", "rally_hotkey_menu" => "menu", _ => null },
+                }, BridgeProtocol.JsonOptions);
                 response = BridgeEnvelope.Response(request, projection, preserveRequestAccountContext: false);
             } catch (OperationCanceledException) { response = BridgeEnvelope.CancelledResponse(request); }
             catch (BridgeProtocolException e) { response = BridgeEnvelope.ErrorResponse(request, new BridgeError(e.Code, "Preferences request rejected.")); }
             catch (NotificationSettingsConflictException) { response = Error("write_conflict"); }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException) { response = Error(request.Name.EndsWith("save") ? "write_failed" : "read_failed"); }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or OverflowException or FormatException or KeyNotFoundException) { response = Error("invalid_request"); }
-            return ValueTask.FromResult(new BridgeDispatchBatch(response, []));
         }
+        if (eventRemindersReenabled) EventRemindersReenabled?.Invoke();
+        return ValueTask.FromResult(new BridgeDispatchBatch(response, []));
     }
+    private bool AdmitQuiet(QuietKind kind, string? rallyId = null, DateTimeOffset? until = null,
+        long? observedGeneration = null) =>
+        quiet is null || quiet.Admit(kind, rallyId, until, observedGeneration) == QuietAdmission.Allow;
+
+    private bool PeekQuiet(QuietKind kind) => quiet is null || quiet.Peek(kind) == QuietAdmission.Allow;
+
     internal async ValueTask<BridgeEnvelope> ObserveAsync(BridgeEnvelope request, BridgeEnvelope response, CancellationToken token) {
         if (request.Name == "officialFleet.rally") return await ObserveRallyAsync(request, response, token).ConfigureAwait(false);
         if (request.Name == "directMessages.read") return await ObserveDirectAsync(request, response, token).ConfigureAwait(false);
         if (request.Name == "notificationInbox.read") return await ObserveFriendsAsync(request, response, token).ConfigureAwait(false);
+        if (SpaceMessageObserver.Handles(request)) return await ObserveSpaceMessageAsync(request, response, token).ConfigureAwait(false);
         LocalNotificationSettings settings;
         InformationOverlayReminder? reminder;
-        int invitations, applications;
+        Guid reminderId;
+        int invitations, applications, groupInvitations;
+        bool cardAllowed;
         long epoch;
         lock (_gate) {
             if (_disposed || token.IsCancellationRequested || request.SessionGeneration != generation()) return response;
             // Warm and advance the inbox baseline even when delivery is disabled.
             // Desktop delivery will consume this source; no UI switch is advertised yet.
-            var fresh = _rooms.Observe(request, response, generation());
-            if (!_rooms.ContainsAll(_activeIds)) InvalidateReminder();
+            // D381: SCM Core invitations and join requests use the Relay room reminder path.
+            IRoomReminderSource rooms = CoreSpaceReminderObserver.Handles(request) ? _coreSpaces : _rooms;
+            var fresh = rooms.Observe(request, response, generation());
+            if (ReferenceEquals(rooms, _activeSource) && !rooms.ContainsAll(_activeIds)) InvalidateReminder();
             if (!fresh) return response;
+            cardAllowed = AdmitQuiet(QuietKind.CardRoom);
+            var overlayAllowed = AdmitQuiet(QuietKind.OverlayRoom);
+            if (!cardAllowed && !overlayAllowed) { InvalidateReminder(); return response; }
             try {
                 settings = Read();
-                if (request.AccountContext is null || _policies.Read(request.AccountContext).For("room") == NotificationSourceMode.DoNotDisturb) {
+                if (request.AccountContext is null) { InvalidateReminder(); return response; }
+                // D389: SCM Core group invitations follow their own source mode.
+                var policy = _policies.Read(request.AccountContext);
+                var roomOn = policy.For("room") != NotificationSourceMode.DoNotDisturb;
+                groupInvitations = policy.For(NotificationPolicySnapshot.GroupsSource) != NotificationSourceMode.DoNotDisturb
+                    ? rooms.FreshGroupInvitations : 0;
+                if ((!roomOn || rooms.FreshInvitations + rooms.FreshApplications == 0) && groupInvitations == 0) {
                     InvalidateReminder(); return response;
                 }
                 InvalidateReminder();
                 epoch = Interlocked.Read(ref _reminderEpoch);
                 if ((!settings.InAppEnabled && !settings.WindowsEnabled && !(settings.OverlayEnabled && overlay != null)) ||
                     request.SessionGeneration != generation()) return response;
-                invitations = _rooms.FreshInvitations; applications = _rooms.FreshApplications;
-                _activeIds = _rooms.FreshIds.ToArray();
+                invitations = roomOn ? rooms.FreshInvitations : 0; applications = roomOn ? rooms.FreshApplications : 0;
+                _activeIds = rooms.FreshIds.ToArray(); _activeSource = rooms;
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                var lifetime = _rooms.FreshLifetime;
-                reminder = settings.OverlayEnabled && overlay != null
+                var lifetime = rooms.FreshLifetime;
+                reminderId = Guid.NewGuid();
+                reminder = overlayAllowed && settings.OverlayEnabled && overlay != null
                     ? new(Guid.NewGuid(), invitations, applications, settings.Preview,
-                        () => epoch == Interlocked.Read(ref _reminderEpoch) && request.SessionGeneration == generation() &&
-                            System.Diagnostics.Stopwatch.GetElapsedTime(started) < lifetime) : null;
-                if (settings.WindowsEnabled && desktop != null)
-                    _desktopTicket = CreateDesktop(Guid.NewGuid(), false, invitations, applications, settings,
-                        () => epoch == Interlocked.Read(ref _reminderEpoch) && request.SessionGeneration == generation() &&
-                            System.Diagnostics.Stopwatch.GetElapsedTime(started) < lifetime);
+                        () => epoch == Interlocked.Read(ref _reminderEpoch) && request.SessionGeneration == generation() && PeekQuiet(QuietKind.OverlayRoom) &&
+                            System.Diagnostics.Stopwatch.GetElapsedTime(started) < lifetime) { GroupInvitations = groupInvitations } : null;
+                if (cardAllowed && settings.WindowsEnabled && desktop != null) {
+                    var cardId = Guid.NewGuid();
+                    bool CardCurrent() => epoch == Interlocked.Read(ref _reminderEpoch) && request.SessionGeneration == generation() && PeekQuiet(QuietKind.CardRoom) &&
+                        System.Diagnostics.Stopwatch.GetElapsedTime(started) < lifetime;
+                    var card = CreateDesktop(cardId, false, invitations, applications, settings, CardCurrent) with { GroupInvitations = groupInvitations };
+                    // C7: group invitations alone open the messages page, where groups live.
+                    _desktopTicket = invitations + applications == 0 && groupInvitations > 0 && activationEvent != null
+                        ? card with { Activated = () => Activate(cardId, CardCurrent, "groupChat") } : card;
+                }
             } catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or
                 StarBridge.HostRuntime.Settings.ApplicationPreferencesException) { return response; }
         }
-        var handled = false;
+        var overlayOutcome = "notShown";
         if (reminder != null) {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(1));
-            try { handled = await overlay!.TryPresentAsync(reminder, deadline.Token).ConfigureAwait(false); }
-            // An uncertain native submission must not also pop on another visual channel.
-            catch (OperationCanceledException) { handled = true; }
-            catch (Exception) { handled = true; }
+            try { overlayOutcome = await overlay!.TryPresentAsync(reminder, deadline.Token).ConfigureAwait(false) ? "shown" : "notShown"; }
+            // D580 suppresses duplicate cards only when the overlay was shown. Keep the card if the outcome is unknown (P5 review).
+            catch (OperationCanceledException) { overlayOutcome = "unknown"; }
+            catch (Exception) { overlayOutcome = "unknown"; }
         }
         lock (_gate) {
             if (_disposed || token.IsCancellationRequested || epoch != Interlocked.Read(ref _reminderEpoch) ||
                 request.SessionGeneration != generation()) return response;
+            if (!PeekQuiet(QuietKind.CardRoom)) { _desktopTicket = null; return response; }
             var payload = response.Payload.Deserialize<Dictionary<string, JsonElement>>()!;
             var metadata = new Dictionary<string, object> { ["schemaVersion"] = 1, ["revision"] = settings.Revision,
                 ["invitations"] = invitations, ["applications"] = applications,
                 // 0.7.3: a room invite or join request is a reminder card even when the overlay showed it
                 // (the overlay line is the in-game mark), so the card no longer depends on the overlay.
-                ["desktopEligible"] = settings.WindowsEnabled && CanNotifySocial("roomInvite") };
-            if (handled) metadata["overlayHandled"] = true;
+                ["desktopEligible"] = cardAllowed && settings.WindowsEnabled && CanNotifySocial("roomInvite") };
+            metadata["overlayOutcome"] = overlayOutcome;
+            if (overlayOutcome == "shown") metadata["overlayHandled"] = true;
+            if (groupInvitations > 0) metadata["groupInvitations"] = groupInvitations;
+            metadata["reminderId"] = reminderId.ToString("N");
             if (_desktopTicket != null) metadata["desktopTicket"] = _desktopTicket.Id.ToString("N");
             payload["localReminder"] = BridgePayload.From(metadata);
             return response with { Payload = BridgePayload.From(payload) };
         }
     }
-    public void Dispose() { lock (_gate) { _disposed = true; ResetQuietSummary(); ResetRallies(); _rooms.Reset(); _direct.Reset(); _friends.Reset(); ResetTrade(); InvalidateReminder(); PublishDirectUnread(null, reset: true); } UnsubscribeRallyHotkeys(); desktop?.Dispose(); }
+    public void Dispose() { lock (_gate) { _disposed = true; ResetQuietSummary(); ResetRallies(); _rooms.Reset(); _coreSpaces.Reset(); _direct.Reset(); _friends.Reset(); _spaceMessages.Reset(); ResetTrade(); InvalidateReminder(); PublishDirectUnread(null, reset: true); } UnsubscribeRallyHotkeys(); desktop?.Dispose(); }
 }

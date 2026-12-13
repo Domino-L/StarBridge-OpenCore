@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using StarBridge.Core.Presence;
+using StarBridge.HostRuntime.Notifications;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
@@ -55,10 +56,9 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
     private OverlayEventNotificationTypes _enabledEventTypes = OverlayEventNotificationTypes.All;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<OverlayEventNotificationRow, Func<bool>> _eventValidity = new();
     private readonly Queue<PendingCommunicationEvent> _pendingCommunicationEvents = new();
-    private readonly Queue<PendingOverlayChatMessage> _pendingChatMessages = new();
+    private readonly Queue<PendingOverlayChatMessage<OverlayChatMessage>> _pendingChatMessages = new();
     private const int MaximumPendingChatMessages = 128;
     private static readonly TimeSpan PendingChatLifetime = TimeSpan.FromMinutes(2);
-    private sealed record PendingOverlayChatMessage(OverlayChatMessage Message, DateTimeOffset ReceivedAt);
     private readonly Dictionary<string, OverlayGameEventPlayerState> _gameEventPlayerStates = new(StringComparer.OrdinalIgnoreCase);
     private int _noticeSecondsRemaining;
     private int _communicationEventDurationSeconds = 5;
@@ -98,6 +98,10 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
     private OverlayDisplaySettings _rosterDisplaySettings = OverlayDisplaySettings.Default;
     private string _rosterLanguage = "zh";
     private string _rosterLocalShard = "";
+    private bool _rosterOfficialFleet;
+    private bool _rosterRequiresRuntimeIdentity;
+    private string? _rosterViewerPreferenceKey;
+    internal string? OfficialFleetSameServerSummary => _rosterOfficialFleet ? SquadStatusFocusLine : null;
     private double _memberPanelHeight = 440;
     private string _fleetNoticeTitle = "";
     private string _squadsTitle = "";
@@ -116,6 +120,12 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
     private Visibility _overviewLocationsVerticalVisibility = Visibility.Collapsed;
     private IReadOnlyList<OverlayOverviewLocationCount> _overviewTopLocations = [];
     private OverlayOverviewFacts? _overviewFacts;
+    private int? _roomSameServerCount;
+    internal int? RoomSameServerCount
+    {
+        get => _roomSameServerCount;
+        private set => SetProperty(ref _roomSameServerCount, value);
+    }
     private IReadOnlyList<OverlayOverviewLocationCount> _overviewVisibleLocations = [];
     private string _overviewLocationPlaceholder = "";
     private string _overviewLocationPlaceholderMetric = "";
@@ -183,8 +193,10 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         string localShard,
         OverlaySceneContext? sceneContext = null,
         IEnumerable<OverlayChatMessage>? chatMessages = null,
-        OverlayModulePresentation? modules = null)
+        OverlayModulePresentation? modules = null,
+        GlobalQuietRuntime? quiet = null)
     {
+        _quiet = quiet;
         Refresh(
             roster,
             settings,
@@ -840,7 +852,14 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             _memberPaging.Reset();
         _rosterDisplaySettings = settings;
         _rosterLanguage = language;
-        _rosterLocalShard = localShard;
+        _rosterOfficialFleet = effectiveSceneContext.SharedFieldsOnly;
+        _rosterRequiresRuntimeIdentity = _rosterOfficialFleet &&
+            OfficialFleetOverlayRealtime.UsesRuntimeIdentity(effectiveSceneContext, roster.Members);
+        _rosterViewerPreferenceKey = effectiveSceneContext.ViewerPreferenceKey;
+        _rosterLocalShard = _rosterOfficialFleet
+            ? OfficialFleetOverlayRealtime.ViewerShard(roster.Members, _rosterViewerPreferenceKey, localPresence,
+                localShard, _rosterRequiresRuntimeIdentity) ?? ""
+            : localShard;
         _observeMemberChanges = true;
 
         RefreshCore(
@@ -939,7 +958,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         RefreshGameEventNotifications(modules?.Events.Scene.Players.ToArray() ?? playerArray, settings, language,
             modules?.Events.Scene.HasContent ?? hasFleet, localShard, modules?.Events.Scene.Context ?? sceneContext);
         RefreshChatMessages(modules?.Chat.Chat ?? chatMessages ?? [], settings, zh, modules?.Chat.Scene.Context ?? sceneContext,
-            modules?.Chat.ChatSourceKeys);
+            modules?.Chat.ChatSourceKeys, modules?.Chat.ChatRowSources);
 
         var memberContext = sceneContext;
         var overviewContext = modules?.Overview.Scene.Context ?? sceneContext;
@@ -998,10 +1017,15 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             : zh ? "舰队总览" : "FLEET OVERVIEW";
         // the visor shows this title: Traditional for zh-TW too (11-12 "三语都要对上")
         var tw = language.Contains("TW", StringComparison.OrdinalIgnoreCase) || language.Contains("Hant", StringComparison.OrdinalIgnoreCase);
+        MembersLocalOnly = !memberContext.WaitingForAutomaticCandidate && (modules is null
+            ? memberContext.IsLocalOnly
+            : modules.Members.ResourceKey == new OverlayResolvedSource(OverlaySourceMode.Local, null, true).ResourceKey);
         MembersTitle = MembersSourceTitle(memberContext, zh, tw);
         HotkeyToggleLabel = zh ? "热键切换" : "HOTKEY TOGGLE";
         OnChanged(nameof(NotificationVisibility));
     }
+
+    internal bool MembersLocalOnly { get; private set; }
 
     /// <summary>
     /// The members title names the source (11-13 user, B: "成员模块也该显示当前信息来源"): the organization's name, "房间："
@@ -1030,7 +1054,10 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             _memberPanelHeight,
             _rosterLocalShard,
             null,
-            _rosterRotationCursor.Page);
+            _rosterRotationCursor.Page,
+            _rosterOfficialFleet,
+            _rosterViewerPreferenceKey,
+            _rosterRequiresRuntimeIdentity);
         var projection = OverlayRosterPlanner.Project(source, _rosterSelectionSettings, viewport);
         var shouldRotate =
             _rosterSelectionSettings.OverflowMode == OverlayRosterOverflowMode.Rotate &&
@@ -1204,7 +1231,8 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         OverlayDisplaySettings settings,
         bool zh,
         OverlaySceneContext sceneContext,
-        IReadOnlyList<string>? authorizedSources = null)
+        IReadOnlyList<string>? authorizedSources = null,
+        IReadOnlyDictionary<string, OverlayChatRowSource>? rowSources = null)
     {
         var channelId = sceneContext.ChatChannelId ??
                         (sceneContext.Kind == OverlaySceneKind.PartyRoom ? sceneContext.RoomId : "") ??
@@ -1244,7 +1272,9 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             ? zh ? traditional ? "房間聊天" : "房间聊天" : "ROOM CHAT"
             : sceneContext.ChatChannelId == MultiChatChannel && !string.IsNullOrWhiteSpace(sceneContext.ChatChannelTitle)
                 ? sceneContext.ChatChannelTitle
-                : zh ? traditional ? "組織聊天" : "组织聊天" : "ORGANIZATION CHAT";
+                : sceneContext.IsMainFleetChat
+                    ? zh ? traditional ? "主艦隊聊天" : "主舰队聊天" : "MAIN FLEET CHAT"
+                    : zh ? traditional ? "組織聊天" : "组织聊天" : "ORGANIZATION CHAT";
         OnChanged(nameof(ChatDisplayMode));
         OnChanged(nameof(ChatSide));
 
@@ -1277,17 +1307,28 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             var message = item.Message;
             if (refreshed.TryGetValue((message.SourceKey ?? message.ChannelId, message.Sequence), out var update))
                 message = message with { SenderCallsign = update.SenderCallsign, SenderGameId = update.SenderGameId,
-                    SenderColor = update.SenderColor, AuthorValidUntil = update.AuthorValidUntil };
+                    SenderColor = update.SenderColor, AuthorValidUntil = update.AuthorValidUntil,
+                    SourceLabel = update.SourceLabel, SourceColor = update.SourceColor };
+            else if (rowSources is not null)
+            {
+                var source = rowSources.GetValueOrDefault(message.SourceKey ?? message.ChannelId);
+                message = message with { SourceLabel = source.Label, SourceColor = source.Color };
+            }
             _pendingChatMessages.Enqueue(item with { Message = message });
         }
         foreach (var row in ChatMessages)
+        {
             if (row.ChatSequence is { } sequence && refreshed.TryGetValue((row.ChatSourceKey, sequence), out var update))
             {
                 update = update.WithoutExpiredAuthor(DateTimeOffset.Now);
                 row.ChatAuthorValidUntil = update.AuthorValidUntil;
-                row.ChatAnonymousTitle = ChatTitleFor(update with { SenderCallsign = "", SenderGameId = "" }, settings, zh);
-                row.RefreshChatAuthor(ChatTitleFor(update, settings, zh), ParseChatAccentBrush(update.SenderColor));
+                row.ChatAnonymousTitle = ChatSenderTitleFor(update with { SenderCallsign = "", SenderGameId = "" }, settings, zh);
+                row.RefreshChatAuthor(ChatSenderTitleFor(update, settings, zh), ParseChatAccentBrush(update.SenderColor),
+                    new(update.SourceLabel, update.SourceColor), settings.ChatShowSender);
             }
+            else if (row.ChatSequence is not null && rowSources is not null)
+                row.RefreshChatSource(rowSources.GetValueOrDefault(row.ChatSourceKey), settings.ChatShowSender);
+        }
         ExpireChatAuthors(DateTimeOffset.Now);
         foreach (var key in _chatLastSequences.Keys.Where(key => !sourceKeys.Contains(key)).ToArray()) _chatLastSequences.Remove(key);
         var newlyAdmitted = sourceKeys.Where(key => !_chatLastSequences.ContainsKey(key)).ToHashSet(StringComparer.Ordinal);
@@ -1355,14 +1396,18 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         OnChanged(nameof(ChatVisibility));
     }
 
+    private readonly GlobalQuietRuntime? _quiet;
+
     private void QueueOrShowChatMessage(OverlayChatMessage message, OverlayDisplaySettings settings, bool zh)
     {
+        var quietActivation = _quiet?.Refresh().Activation ?? 0;
+        if (_quiet?.Admit(QuietKind.OverlayChat) is QuietAdmission.Hold or QuietAdmission.Drop) return;
         var now = DateTimeOffset.Now;
         PrunePendingChatMessages(now);
         if (ChatMessages.Count >= _chatMaxVisibleCount)
         {
             if (_pendingChatMessages.Count >= MaximumPendingChatMessages) _pendingChatMessages.Dequeue();
-            _pendingChatMessages.Enqueue(new(message, now));
+            _pendingChatMessages.Enqueue(new(message, now, quietActivation));
             return;
         }
 
@@ -1381,6 +1426,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         bool zh,
         DateTimeOffset now)
     {
+        if (_quiet?.Peek(QuietKind.OverlayChat) is QuietAdmission.Hold or QuietAdmission.Drop) return;
         RecordChatAppearanceActivity(message);
         var row = CreateChatRow(message, settings, zh, now.AddSeconds(_chatDurationSeconds), now);
         if (_chatDisplayMode == OverlayChatDisplayMode.FullScreenBarrage)
@@ -1470,39 +1516,51 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         DateTimeOffset? now = null)
     {
         message = message.WithoutExpiredAuthor(now ?? DateTimeOffset.Now);
-        var title = ChatTitleFor(message, settings, zh);
+        var title = ChatSenderTitleFor(message, settings, zh);
+        var accent = ParseChatAccentBrush(message.SenderColor);
         var timestamp = settings.ChatShowTimestamp
             ? CommunicationTimeFormatter.Format(message.CreatedAt)
             : "";
-        return new OverlayEventNotificationRow(
-            title, message.Text, timestamp, ParseChatAccentBrush(message.SenderColor),
+        var row = new OverlayEventNotificationRow(
+            title, message.Text, timestamp, accent,
             expiresAt, OverlayEventNotificationTypes.None)
         {
             ChatSourceKey = message.SourceKey ?? message.ChannelId, ChatSequence = message.Sequence,
             ChatAuthorValidUntil = message.AuthorValidUntil,
-            ChatAnonymousTitle = ChatTitleFor(message with { SenderCallsign = "", SenderGameId = "" }, settings, zh)
+            ChatAnonymousTitle = ChatSenderTitleFor(message with { SenderCallsign = "", SenderGameId = "" }, settings, zh)
         };
+        row.RefreshChatAuthor(title, accent, new(message.SourceLabel, message.SourceColor), settings.ChatShowSender);
+        return row;
     }
 
-    private static string ChatTitleFor(OverlayChatMessage message, OverlayDisplaySettings settings, bool zh)
+    private static string ChatSenderTitleFor(OverlayChatMessage message, OverlayDisplaySettings settings, bool zh)
     {
-        var sender = message.IsSystem
+        if (!settings.ChatShowSender) return zh ? "聊天消息" : "CHAT MESSAGE";
+        return message.IsSystem
             ? zh ? "系统" : "SYSTEM"
             : FormatChatSender(message);
-        if (!string.IsNullOrWhiteSpace(message.SourceLabel))
+    }
+
+    /// <summary>11-22: a mixed chat names each row's source short (about four Chinese characters, eight Latin), so the
+    /// message keeps the room.</summary>
+    internal static string? ShortChatSource(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        label = label.Trim();
+        var units = 0;
+        for (var i = 0; i < label.Length; i++)
         {
-            sender = $"{message.SourceLabel} · {sender}";
+            units += label[i] > 0x2E7F ? 2 : 1;
+            if (units > 8) return label[..(char.IsLowSurrogate(label[i]) ? i - 1 : i)].TrimEnd() + "…";
         }
-        return settings.ChatShowSender
-            ? sender
-            : message.SourceLabel ?? (zh ? "聊天消息" : "CHAT MESSAGE");
+        return label;
     }
 
     private static string FormatChatSender(OverlayChatMessage message)
     {
         if (string.IsNullOrWhiteSpace(message.SenderCallsign))
         {
-            return string.IsNullOrWhiteSpace(message.SenderGameId) ? "未知成员" : message.SenderGameId;
+            return !string.IsNullOrWhiteSpace(message.SenderGameId) ? message.SenderGameId : message.IsMainFleet ? "" : "未知成员";
         }
 
         return string.IsNullOrWhiteSpace(message.SenderGameId) ||
@@ -1549,6 +1607,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         _gameEventFleetState = OverlayGameEventFleetState.Empty;
         _lastGameEventLocalShard = "";
         _authorizedRoster = new([]);
+        RoomSameServerCount = null;
         Members.Clear();
         Squads.Clear();
         CompactSquads.Clear();
@@ -2703,7 +2762,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         var promoted = false;
         while (removed &&
                ChatMessages.Count < _chatMaxVisibleCount &&
-               _pendingChatMessages.TryDequeue(out var pending))
+               PendingOverlayChatMessage<OverlayChatMessage>.TryDequeue(_pendingChatMessages, _quiet, out var pending))
         {
             ShowChatMessage(pending.Message, _chatSettings, _chatZh, now);
             promoted = true;
@@ -2728,7 +2787,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         foreach (var row in ChatMessages)
         {
             if (row.ChatAuthorValidUntil is not { } until || now < until) continue;
-            row.RefreshChatAuthor(row.ChatAnonymousTitle, ParseChatAccentBrush(""));
+            row.RefreshChatAuthor(row.ChatAnonymousTitle, ParseChatAccentBrush(""), row.ChatSource, _chatSettings.ChatShowSender);
             row.ChatAuthorValidUntil = null;
             changed = true;
         }
@@ -3219,7 +3278,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             hasFleet,
             localPresence,
             localShard,
-            zh ? "zh" : "en");
+            _rosterLanguage);
         SquadsTitle = overview.Title;
         SquadStatusPrimaryName = overview.Primary;
         SquadStatusSummary = overview.Summary;
@@ -3240,6 +3299,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         PartyOverviewVisibility = Visibility.Collapsed;
         OverviewTopLocations = overview.TopLocations;
         RealtimeStatusUnknown = overview.RealtimeStatusUnknown;
+        RoomSameServerCount = overview.RoomSameServerCount;
         OverviewFacts = overview.Facts;
         ApplyOverviewPanelLayout(
             settings.SquadStatusDisplayMode,
@@ -3496,10 +3556,24 @@ public sealed class OverlayEventNotificationRow : System.ComponentModel.INotifyP
     internal long? ChatSequence { get; init; }
     internal DateTimeOffset? ChatAuthorValidUntil { get; set; }
     internal string ChatAnonymousTitle { get; set; } = "";
+    internal OverlayChatRowSource ChatSource { get; private set; }
+    private string _chatSenderTitle = "";
+    private Brush? _chatSenderAccent;
 
     // Author projection changes never renew or restart this card's playback.
-    internal void RefreshChatAuthor(string title, Brush accent)
+    internal void RefreshChatAuthor(string senderTitle, Brush senderAccent, OverlayChatRowSource source, bool showSender)
     {
+        _chatSenderTitle = senderTitle;
+        _chatSenderAccent = senderAccent;
+        RefreshChatSource(source, showSender);
+    }
+
+    internal void RefreshChatSource(OverlayChatRowSource source, bool showSender)
+    {
+        ChatSource = source;
+        var label = OverlayViewModel.ShortChatSource(source.Label);
+        var title = label is null ? _chatSenderTitle : showSender && _chatSenderTitle.Length > 0 ? $"{label} · {_chatSenderTitle}" : label;
+        var accent = source.Color is { } color ? new SolidColorBrush(color) : _chatSenderAccent ?? AccentBrush;
         if (_title != title) { _title = title; OnChanged(nameof(Title)); }
         if (_accentBrush.ToString() != accent.ToString()) { _accentBrush = accent; OnChanged(nameof(AccentBrush)); }
     }

@@ -101,14 +101,14 @@ void main() {
     });
   }
   testWidgets('uncertain remove blocks replay until explicit successful refresh', (tester) async {
-    final port = _Port()..error = 'marketplace.trade_rejected';
+    final port = _Port()..error = 'marketplace.unavailable';
     final c = await _detail(tester, port);
     await tester.ensureVisible(_remove);
     await tester.tap(_remove);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('market-contract-dialog-confirm')));
     await tester.pumpAndSettle();
-    expect(find.text('操作结果不确定，请刷新核对参与者状态，再决定下一步。'), findsWidgets);
+    expect(find.text('上一次的结果还在确认中'), findsOneWidget);
     expect(c.needsReconcile, isTrue);
     expect(await c.act('remove', {'participantRef': 'opaque-person'}), isFalse);
     expect(port.calls.where((x) => x.$1 == 'remove'), hasLength(1));
@@ -117,7 +117,7 @@ void main() {
     expect(c.needsReconcile, isTrue);
     port.failRefresh = false;
     port.participantStatus = 2;
-    await tester.tap(find.text('刷新核对'));
+    await tester.tap(find.text('再查一次'));
     await tester.pumpAndSettle();
     expect(_remove, findsNothing);
     expect(c.needsReconcile, isFalse);
@@ -186,8 +186,7 @@ void main() {
       addTearDown(c.dispose);
       await c.open(17);
       expect(await c.act('remove', {'participantRef': 'opaque-person'}), isFalse);
-      expect(c.resultUnknown, !const ['marketplace.reauthorize_required',
-        'marketplace.invalid_request', 'marketplace.offline'].contains(code));
+      expect(c.resultUnknown, code == 'marketplace.unavailable');
     });
   }
   test('all new contract copy has three languages', () {

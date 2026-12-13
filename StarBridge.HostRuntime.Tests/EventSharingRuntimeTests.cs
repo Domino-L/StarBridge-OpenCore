@@ -13,13 +13,15 @@ internal static class EventSharingRuntimeTests
             new(new(true, SharedActivityEventTypes.All), []));
         internal readonly List<(string Action, SharedActivityEvent[] Events)> Calls = [];
         internal bool FailAppend, FailStop;
+        internal Action? OnStop;
         public Task<EventSharingRemoteSnapshot> ReadEventsAsync(BridgeAccountContext o, long g, CancellationToken t) => Task.FromResult(Saved);
         public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext o, long g, long rev, string op,
-            bool enabled, SharedEventPreferences settings, CancellationToken t) => Task.FromResult(Saved = new(1, rev + 1, op, DateTimeOffset.UtcNow, enabled, settings));
+            bool enabled, SharedEventPreferences settings, CancellationToken t, Func<bool>? canDefault = null) => Task.FromResult(Saved = new(1, rev + 1, op, DateTimeOffset.UtcNow, enabled, settings));
         public Task<EventFeedReceipt> WriteEventFeedAsync(BridgeAccountContext o, long g, string action, long rev,
             string? session, long sequence, SharedActivityEvent[] events, CancellationToken t)
         {
             Calls.Add((action, events));
+            if (action == "stop") OnStop?.Invoke();
             if (action == "append" && FailAppend || action == "stop" && FailStop) throw new HttpRequestException();
             return Task.FromResult(new EventFeedReceipt(session ?? Guid.NewGuid().ToString("N"), sequence));
         }
@@ -38,7 +40,7 @@ internal static class EventSharingRuntimeTests
             var allowed = false;
             using var runtime = new EventSharingRuntime(remote, remote, journal, () => input, () => allowed, false);
             await runtime.TickAsync();
-            Check(remote.Calls.Count == 0, "no global consent means no sends");
+            Check(remote.Calls.Count == 0, "saved all-on event scopes do not publish without global consent");
             allowed = true;
             journal.Append("life", "PlayerDied", "synthetic historical event");
             await runtime.TickAsync();
@@ -87,6 +89,94 @@ internal static class EventSharingRuntimeTests
     private static Task Finish(Task task) => task.WaitAsync(TimeSpan.FromSeconds(8));
     private static PrivacyPublicationInput SyntheticInput() => new(new("test", "legacy", "synthetic-owner"),
         1, "Synthetic_Handle", true, null, GameLogSessionSnapshot.Empty);
+
+    internal static async Task CloseSettingsWhenStopFails()
+    {
+        using var journal = new LocalGameEventJournal(Path.Combine(Path.GetTempPath(),
+            "starbridge-event-runtime-" + Guid.NewGuid().ToString("N"), "local-event-log.json"));
+        var remote = new Remote();
+        var input = SyntheticInput();
+        using var runtime = new EventSharingRuntime(remote, remote, journal, () => input, () => true, false);
+        await runtime.TickAsync();
+        Check(runtime.State == "active", "The fixture must have a feed to stop.");
+        remote.FailStop = true;
+        var result = await runtime.SaveAsync(input.Owner, input.Generation, remote.Saved.Revision,
+            Guid.NewGuid().ToString("N"), false, SharedEventPreferences.Unconfirmed, default);
+        Check(result.Revision == 2 && !remote.Saved.PublicationEnabled && runtime.State == "unconfirmed",
+            "Closing settings must succeed and record the uncertain feed stop.");
+        var before = remote.Calls.Count;
+        remote.FailStop = false;
+        await runtime.TickAsync();
+        Check(runtime.State == "inactive" && remote.Calls.Skip(before).Select(call => call.Action).SequenceEqual(["stop"]),
+            "The next tick must retry the stop without starting or appending.");
+    }
+
+    internal static async Task MixedSettingsNarrowWhenStopFails()
+    {
+        using var journal = new LocalGameEventJournal(Path.Combine(Path.GetTempPath(),
+            "starbridge-event-runtime-" + Guid.NewGuid().ToString("N"), "local-event-log.json"));
+        var remote = new Remote();
+        remote.Saved = remote.Saved with { Settings = new(new(true, SharedActivityEventTypes.Ship), []) };
+        var input = SyntheticInput();
+        using var runtime = new EventSharingRuntime(remote, remote, journal, () => input, () => true, false);
+        await runtime.TickAsync();
+        Check(runtime.State == "active", "The fixture must have a feed to stop.");
+        remote.FailStop = true;
+        var rejected = false;
+        try
+        {
+            await runtime.SaveAsync(input.Owner, input.Generation, 1, Guid.NewGuid().ToString("N"),
+                true, new(new(true, SharedActivityEventTypes.Location), []), default);
+        }
+        catch (HttpRequestException) { rejected = true; }
+
+        Check(remote.Saved.Revision == 2 && remote.Saved.Settings!.Room.EffectiveTypes == SharedActivityEventTypes.None,
+            "A failed stop must leave Ship removed and Location unsaved.");
+        Check(rejected && runtime.State == "unconfirmed", "The failed stop must reject expansion and record uncertainty.");
+        var before = remote.Calls.Count;
+        remote.FailStop = false;
+        await runtime.TickAsync();
+        Check(remote.Calls.Skip(before).Select(call => call.Action).SequenceEqual(["stop"]),
+            "The next tick must retry the stop without restarting the feed.");
+    }
+
+    internal static async Task AutomaticCommunityEventSaveRechecksPublication()
+    {
+        var root = Directory.CreateTempSubdirectory("starbridge-event-default-");
+        try
+        {
+            using var journal = new LocalGameEventJournal(Path.Combine(root.FullName, "local-event-log.json"));
+            journal.Load();
+            var input = SyntheticInput();
+            var remote = new Remote();
+            var before = remote.Saved;
+            var allowed = true;
+            using var runtime = new EventSharingRuntime(remote, remote, journal, () => input, () => allowed, false);
+            await runtime.TickAsync();
+            Check(runtime.State == "active", "the feed is active before the guarded save");
+            remote.OnStop = () => allowed = false;
+            var preferences = before.Settings! with
+            {
+                Communities = [new("B", DateTimeOffset.UtcNow, new(true, SharedActivityEventTypes.All))],
+            };
+            try
+            {
+                await runtime.SaveAsync(input.Owner, input.Generation, before.Revision, Guid.NewGuid().ToString("N"),
+                    true, preferences, default, () => allowed);
+                throw new InvalidOperationException("automatic save succeeded after publication authority closed");
+            }
+            catch (AccountBridgeHostException error) when (error.Code == "events.publication_changed") { }
+            Check(remote.Saved == before && remote.Calls[^1].Action == "stop",
+                "withdrawal may finish, but invalidated authority leaves the event settings unchanged");
+            allowed = true;
+            var saved = await runtime.SaveAsync(input.Owner, input.Generation, before.Revision, Guid.NewGuid().ToString("N"),
+                true, preferences, default, () => allowed);
+            Check(saved.Settings == preferences && saved.Revision == before.Revision + 1,
+                "current publication authority permits the missing row to be saved");
+            await journal.FlushAsync();
+        }
+        finally { root.Delete(recursive: true); }
+    }
 
     private static async Task LateSettingsCannotStart(string root, bool revokeIdentity)
     {
@@ -172,7 +262,7 @@ internal static class EventSharingRuntimeTests
             return _saved;
         }
         public Task<EventSharingRemoteSnapshot> SaveEventsAsync(BridgeAccountContext owner, long generation, long revision,
-            string operation, bool enabled, SharedEventPreferences settings, CancellationToken token) =>
+            string operation, bool enabled, SharedEventPreferences settings, CancellationToken token, Func<bool>? canDefault = null) =>
             Task.FromResult(_saved);
         public async Task<EventFeedReceipt> WriteEventFeedAsync(BridgeAccountContext owner, long generation,
             string action, long revision, string? session, long sequence, SharedActivityEvent[] events, CancellationToken token)

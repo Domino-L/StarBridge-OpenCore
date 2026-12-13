@@ -148,6 +148,7 @@ class _Host {
           }
         : <String, Object?>{
             'snapshot': reading ? before : savedReply,
+            'widening': 'available',
             'state': replyState,
           };
     await connection.send(
@@ -739,7 +740,7 @@ void main() {
       timeout: _timeout,
     );
 
-    for (final barrier in ['revision', 'settings', 'membership stamp']) {
+    for (final barrier in ['revision', 'settings']) {
       testWidgets(
         '$suite event draft commit rejects changed $barrier without issuing a mutation',
         (t) async {
@@ -769,6 +770,67 @@ void main() {
             expect(drafts.dirty, isFalse);
             expect(drafts.failed, isFalse);
             expect(drafts.saveConflicted, isTrue);
+            expect(_scope(t, 'event-room').canEdit, isTrue);
+            expect(t.takeException(), isNull);
+          } finally {
+            await page.close(t);
+          }
+        },
+        timeout: _timeout,
+      );
+    }
+
+    // CONSENT-STATE #26 (总则: 收窄永远放行)
+    for (final expanding in [false, true]) {
+      testWidgets(
+        '$suite CONSENT-STATE ${expanding ? "#28 expansion rejects" : "#26 narrowing commits despite"} changed membership stamp',
+        (t) async {
+          final host = _Host()..snapshot = _saved();
+          if (expanding) {
+            (host.snapshot['settings'] as Map)['room'] = {
+              'enabled': true,
+              'selectedTypes': 43,
+            };
+          }
+          final drafts = PrivacyPageDrafts();
+          final page = _Mounted(host, suite, drafts);
+          try {
+            await page.mount(t);
+            await _tap(t, 'privacy-scope-event-room-field-ship');
+            expect(
+              _scope(t, 'event-room').choice.selectedTypes,
+              expanding ? 47 : 43,
+            );
+            host.joinedAt = _rejoined;
+            await page.controller.refresh();
+            await _frames(t);
+            expect(
+              page.controller.targets!.communities.first.joinedAt,
+              _rejoined,
+            );
+            final save = drafts.save();
+            await _frames(t);
+            expect(await save, !expanding);
+            if (expanding) {
+              expect(host.writes, isEmpty);
+            } else {
+              expect(host.writes, hasLength(1));
+              final settings = host.writes.single.payload['settings'] as Map;
+              expect(settings['room'], {'enabled': true, 'selectedTypes': 43});
+              for (final row in (settings['communities'] as List).cast<Map>()) {
+                expect(['A', 'B'], contains(row['code']));
+                final originalTypes = row['code'] == 'A' ? 32 : 8;
+                final choice = row['choice'] as Map;
+                final types = choice['selectedTypes'] as int;
+                expect(types & originalTypes, types);
+                if (row['code'] == 'B') {
+                  expect(choice['enabled'], isFalse);
+                }
+              }
+            }
+            expect(drafts.dirty, isFalse);
+            expect(drafts.failed, isFalse);
+            expect(drafts.saveConflicted, expanding);
             expect(_scope(t, 'event-room').canEdit, isTrue);
             expect(t.takeException(), isNull);
           } finally {
@@ -1094,7 +1156,7 @@ void main() {
     }
 
     testWidgets(
-      '$suite saved event draft reports a changed directory and can be edited and saved again',
+      '$suite CONSENT-STATE #26 saved event narrowing commits once with a new unconfirmed directory member',
       (t) async {
         final host = _Host()..snapshot = _saved();
         final drafts = PrivacyPageDrafts();
@@ -1123,10 +1185,12 @@ void main() {
             const EventSharingChoice(enabled: true, selectedTypes: 32),
           );
           expect(host.writes, isEmpty);
+          // CONSENT-STATE #26 (总则: 收窄永远放行)
+          // The first save now succeeds; no conflict-driven second edit is needed.
           final save = drafts.save();
           await _frames(t);
-          expect(await save, isFalse);
-          expect(host.writes, isEmpty);
+          expect(await save, isTrue);
+          expect(host.writes, hasLength(1));
           expect(
             drafts.value<Map<String?, EventSharingChoice>?>(
               'event-choices',
@@ -1134,28 +1198,25 @@ void main() {
             ),
             isNull,
           );
-          expect(drafts.dirty, isTrue);
-          expect(drafts.value('other-card', 0), 1);
-          expect(otherWrites, 0);
-          expect(drafts.saveConflicted, isTrue);
+          expect(drafts.dirty, isFalse);
+          expect(otherWrites, 1);
+          expect(drafts.saveConflicted, isFalse);
           expect(drafts.failed, isFalse);
-          expect(find.textContaining('社区成员关系已变化'), findsOneWidget);
+          expect(find.textContaining('社区成员关系已变化'), findsNothing);
           expect(_scope(t, 'event-room').canEdit, isTrue);
-          expect(_scope(t, 'event-room').choice.selectedTypes, 47);
+          expect(_scope(t, 'event-room').choice.selectedTypes, 43);
           expect(
             find.byKey(const Key('event-sharing-adopt-suggestion')),
             findsNothing,
           );
-          await _tap(t, 'privacy-scope-event-room-field-ship');
-          final fresh = drafts.save();
-          await _frames(t);
-          expect(await fresh, isTrue);
           final payload = host.writes.single.payload;
           expect(payload['expectedRevision'], 1);
           final settings = payload['settings'] as Map;
           expect(settings['room'], {'enabled': true, 'selectedTypes': 43});
           final rows = (settings['communities'] as List).cast<Map>();
           expect(rows.map((row) => row['code']), ['A', 'B', 'C']);
+          expect(rows[0]['choice'], {'enabled': true, 'selectedTypes': 32});
+          expect(rows[1]['choice'], {'enabled': false, 'selectedTypes': 8});
           expect(rows.last['choice'], EventSharingChoice.unconfirmed.toJson());
           expect(drafts.dirty, isFalse);
           expect(otherWrites, 1);

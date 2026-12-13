@@ -1,3 +1,4 @@
+import 'marketplace_control_label.dart';
 import 'package:flutter/material.dart';
 import 'marketplace_numbers.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -20,6 +21,7 @@ import 'marketplace_trade_style.dart';
 import 'marketplace_trade_feedback.dart';
 import 'marketplace_widgets.dart';
 import '../../design_system/surfaces/light_visual_text.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 int listingExpiryDays(Object? expiry, {DateTime? now}) {
   // 0 = permanent: no expiry, or SCM's 9999-12-31 marker. Never turn a
@@ -34,6 +36,43 @@ Future<void> editListing(
   MarketplaceListingsController c,
   MarketRow row,
 ) => tradeMotionDialog<void>(context, (_) => _EditListingDialog(c, row));
+
+/// 删除挂单, shared by the editor and the row's ⋮ menu: asks once
+/// ("删除后无法恢复。"), then deletes. True only when SCM confirmed it.
+Future<bool> confirmDeleteListing(
+  BuildContext context,
+  MarketplaceListingsController c,
+  MarketRow row,
+) async {
+  final confirmed = await tradeMotionDialog<bool>(
+    context,
+    (dialog) => AlertDialog(
+      title: Text(listingText(context, '删除挂单？')),
+      content: Text(listingText(context, '删除后无法恢复。')),
+      actions: [
+        marketButtonAction(key: const Key('market-listing-delete-cancel'), TextButton(
+          autofocus: true,
+          onPressed: () => dismissStarBridgeDialog<bool>(
+            dialog,
+            source: StarBridgeActivationOrigin.sourceOf(dialog),
+            result: false,
+          ),
+          child: Text(listingText(context, '取消')),
+        )),
+        marketButtonAction(key: const Key('market-listing-delete-confirm'), danger: true, FilledButton(
+          style: tradePrimaryStyle(dialog, danger: true),
+          onPressed: () => dismissStarBridgeDialog<bool>(
+            dialog,
+            source: StarBridgeActivationOrigin.sourceOf(dialog),
+            result: true,
+          ),
+          child: Text(listingText(context, '删除挂单')),
+        )),
+      ],
+    ),
+  );
+  return confirmed == true && await c.write('delete', {'id': row['id']});
+}
 
 class _EditListingDialog extends StatefulWidget {
   const _EditListingDialog(this.c, this.row);
@@ -74,36 +113,7 @@ class _EditListingState extends State<_EditListingDialog> {
       final t = ctx.tokens;
       final ongoing = row['hasOngoingTransactions'] == true;
       Future<void> remove() async {
-        final confirmed = await tradeMotionDialog<bool>(
-          ctx,
-          (dialog) => AlertDialog(
-            title: Text(listingText(context, '删除挂单？')),
-            content: Text(listingText(context, '删除后无法恢复。')),
-            actions: [
-              marketButtonAction(key: const Key('market-listing-delete-cancel'), TextButton(
-                autofocus: true,
-                onPressed: () => dismissStarBridgeDialog<bool>(
-                  dialog,
-                  source: StarBridgeActivationOrigin.sourceOf(dialog),
-                  result: false,
-                ),
-                child: Text(listingText(context, '取消')),
-              )),
-              marketButtonAction(key: const Key('market-listing-delete-confirm'), danger: true, FilledButton(
-                style: tradePrimaryStyle(dialog, danger: true),
-                onPressed: () => dismissStarBridgeDialog<bool>(
-                  dialog,
-                  source: StarBridgeActivationOrigin.sourceOf(dialog),
-                  result: true,
-                ),
-                child: Text(listingText(context, '删除挂单')),
-              )),
-            ],
-          ),
-        );
-        if (confirmed == true &&
-            await c.write('delete', {'id': row['id']}) &&
-            ctx.mounted) {
+        if (await confirmDeleteListing(ctx, c, row) && ctx.mounted) {
           Navigator.pop(ctx);
         }
       }
@@ -127,7 +137,7 @@ class _EditListingState extends State<_EditListingDialog> {
               'quantity': count,
               'expiryDays': days,
               'visible': visible,
-            }) &&
+            }, seed: row) &&
             ctx.mounted) {
           Navigator.pop(ctx);
         }
@@ -211,6 +221,7 @@ class _EditListingState extends State<_EditListingDialog> {
                             ),
                             decoration: _field(ctx),
                             onChanged: (_) => update(() {}),
+                            contextMenuBuilder: starBridgeTextContextMenu,
                           ),
                           if (row['checklist'] != true)
                             ?_priceHint(context, row, price.text, c.listingBestPrice(row)),
@@ -256,6 +267,7 @@ class _EditListingState extends State<_EditListingDialog> {
                                     focusedBorder: InputBorder.none,
                                     contentPadding: EdgeInsets.zero,
                                   ),
+                                  contextMenuBuilder: starBridgeTextContextMenu,
                                 ),
                               ),
                               StarBridgeNativeIconAction(
@@ -308,7 +320,10 @@ class _EditListingState extends State<_EditListingDialog> {
                   ),
                 ),
                 if (marketplaceNeedsLogin(c.errorCode)) MarketplaceAuthNotice(c.errorCode, login: c.login),
-                if (c.writeUncertain) marketTextAction(onPressed: c.inspectUncertainWrite, child: Text(recoveryText(context, '刷新核对'))),
+                if (c.writeUncertain) marketTextAction(
+                  onPressed: c.inspectingWrite ? null : c.inspectUncertainWrite,
+                  child: Text(recoveryText(context, '再查一次')),
+                ),
                 if (error != null || c.error != null) ...[
                   const SizedBox(height: 8),
                   TradeNoticeBox(
@@ -323,10 +338,15 @@ class _EditListingState extends State<_EditListingDialog> {
                       style: TextButton.styleFrom(
                         foregroundColor: t.colors.danger,
                       ),
-                      onPressed: c.pending || c.writeUncertain ? null : remove,
+                      // Same rule as the row menu: no delete while a trade is in progress.
+                      onPressed: c.pending || c.writeUncertain || ongoing ? null : remove,
                       child: Text(listingText(context, '删除挂单')),
                     )),
-                    const Spacer(),
+                    Expanded(child: DefaultTextStyle.merge(
+                      style: TextStyle(color: t.colors.textSecondary),
+                      child: MarketControlLabel(ongoing ? listingText(context, 'deleteTradeInProgress') : '',
+                        reserve: [listingText(context, 'deleteTradeInProgress')]),
+                    )),
                     marketButtonAction(key: const Key('market-listing-edit-cancel'), OutlinedButton(
                       style: tradeCancelStyle(),
                       onPressed: c.pending

@@ -384,7 +384,7 @@ internal static partial class FirstUseBusinessOwnerTests
                 probed.CommitProbe = () =>
                 {
                     probed.CommitProbe = null;
-                    signedIn = Task.Run(SignIn).Wait(TimeSpan.FromSeconds(15));
+                    signedIn = Task.Run(SignIn).Wait(FirstUseTestWait.Bound);
                 };
                 cold.ColdCompletionHistory = probed;
                 Check(Closed() && signedIn && store.Read() is null && FirstUseIdentityDiagnostics.Last == "not-restored-session",
@@ -420,7 +420,7 @@ internal static partial class FirstUseBusinessOwnerTests
                 probed.CommittedProbe = () =>
                 {
                     probed.CommittedProbe = null;
-                    signedIn = Task.Run(SignIn).Wait(TimeSpan.FromSeconds(15));
+                    signedIn = Task.Run(SignIn).Wait(FirstUseTestWait.Bound);
                     onDisk = store.Read() is { Mode: "online" };
                     var reader = Task.Run(() => cold.HasInstalledOnlineForCompletion);
                     readerDone = reader.Wait(TimeSpan.FromSeconds(5));
@@ -447,7 +447,7 @@ internal static partial class FirstUseBusinessOwnerTests
                 probed.CommittedProbe = () =>
                 {
                     probed.CommittedProbe = null;
-                    signedIn = Task.Run(SignIn).Wait(TimeSpan.FromSeconds(15));
+                    signedIn = Task.Run(SignIn).Wait(FirstUseTestWait.Bound);
                     probed.ReadProbe = value =>
                     {
                         if (value is null || held is not null) return;
@@ -512,7 +512,7 @@ internal static partial class FirstUseBusinessOwnerTests
                     {
                         probed.CommittedProbe = null;
                         during = probed.Read() is { Unconfirmed: true };
-                        signedIn = Task.Run(SignIn).Wait(TimeSpan.FromSeconds(15));
+                        signedIn = Task.Run(SignIn).Wait(FirstUseTestWait.Bound);
                     };
                     cold.ColdCompletionHistory = probed;
                     var identity = await cold.ReadOnlineIdentityAsync(cold.Current.Revision);
@@ -549,7 +549,7 @@ internal static partial class FirstUseBusinessOwnerTests
                 probed.CommittedProbe = () =>
                 {
                     probed.CommittedProbe = null;
-                    signedIn = Task.Run(SignIn).Wait(TimeSpan.FromSeconds(15));
+                    signedIn = Task.Run(SignIn).Wait(FirstUseTestWait.Bound);
                     held = new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.Read);
                 };
                 try

@@ -1,7 +1,10 @@
+import 'package:starbridge_flutter/app/routing/chat_window_entry.dart';
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat, SemanticsAction;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
@@ -14,6 +17,8 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_activati
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog_owner.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_menu_anchor.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_timed_snack_bar.dart';
+import 'package:starbridge_flutter/design_system/controls/semantic_action_style.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
 import 'package:starbridge_flutter/features/common/user_interaction.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
@@ -28,6 +33,7 @@ import 'package:starbridge_flutter/features/direct_messages/direct_messages_modu
 import 'package:starbridge_flutter/features/friends/friends_module.dart';
 import 'package:starbridge_flutter/platform/window/native_viewport_visibility.dart';
 
+import 'snack_bar_test_support.dart' show expectTimedReadout;
 import '../../features/communities/community_admission_test.dart'
     show AdmissionInvites, AdmissionPrivacy;
 import '../../features/communities/community_invitation_send_dialog_test.dart'
@@ -199,12 +205,16 @@ Future<void> openAvatar(
         w.controlKey == const Key('user-avatar-menu-anchor'),
   );
   await t.ensureVisible(row);
+  // D565 (12-03): a primary click / Enter opens the profile directly; the
+  // menu opens by right-click or Shift+F10.
   if (source == 'pointer') {
-    await t.tap(row);
+    await t.tap(row, buttons: kSecondaryButton);
   } else if (source == 'keyboard') {
     t.widget<StarBridgeActionRow>(row).focusNode!.requestFocus();
     await t.pump();
-    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
+    await t.sendKeyEvent(LogicalKeyboardKey.f10);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
   } else {
     final config = t.widget<StarBridgeMenuAnchor>(
       find.byType(StarBridgeMenuAnchor),
@@ -230,20 +240,23 @@ Future<void> openAvatar(
 Widget avatar(
   Avatar port, {
   UserPageNavigation? navigation,
+  Future<void> Function(OpenChatWindowIntent)? openChat,
   bool self = false,
   List<AvatarMenuAction> extra = const [],
-}) => UserInteractionScope(
-  port: port,
-  navigation: navigation ?? UserPageNavigation(),
-  messagePage: (_, _) => const Text('Original conversation'),
-  child: Align(
-    alignment: Alignment.topLeft,
-    child: UserAvatarMenu(
-      name: 'Original peer',
-      target: actorTarget,
-      isSelf: self,
-      actions: extra,
-      child: const SizedBox(width: 48, height: 48),
+}) => ChatWindowScope(
+  openWindow: openChat ?? (_) async {},
+  child: UserInteractionScope(
+    port: port,
+    navigation: navigation ?? UserPageNavigation(),
+    child: Align(
+      alignment: Alignment.topLeft,
+      child: UserAvatarMenu(
+        name: 'Original peer',
+        target: actorTarget,
+        isSelf: self,
+        actions: extra,
+        child: const SizedBox(width: 48, height: 48),
+      ),
     ),
   ),
 );
@@ -405,7 +418,18 @@ void main() {
             opens.add((label, currentStarBridgeActivationSource));
           };
           try {
-            await mount(t, avatar(port, navigation: nav), suite);
+            await mount(
+              t,
+              avatar(
+                port,
+                navigation: nav,
+                openChat: (intent) async {
+                  expect(intent.target?.ref, port.row!.chatTargetRef);
+                  opens.add(('chat-window', currentStarBridgeActivationSource));
+                },
+              ),
+              suite,
+            );
             await openAvatar(t, source);
             expect(nativeViewportMenus.value, 1);
             expect(port.commands, isEmpty);
@@ -436,7 +460,7 @@ void main() {
               source,
             );
             expect(opens.last, (
-              'direct.title',
+              'chat-window',
               source == 'pointer'
                   ? InteractionSource.pointer
                   : InteractionSource.keyboard,
@@ -874,6 +898,34 @@ void main() {
       },
     );
     testWidgets(
+      'avatar command outcome tone: only an explicit rejection is red $suite',
+      (t) async {
+        for (final (result, tone) in [
+          ('cancelled', ActionTone.info),
+          ('unknown', ActionTone.info),
+          ('rejected', ActionTone.danger),
+          ('accepted', ActionTone.success),
+        ]) {
+          final port = Avatar()..result = result;
+          addTearDown(port.changes.close);
+          await mount(t, avatar(port), suite);
+          await openAvatar(t, 'keyboard');
+          await action(
+            t,
+            const ValueKey<Object>(('avatar-social', 'send')),
+            'keyboard',
+          );
+          expect(port.commands.length, 1, reason: result);
+          await expectTimedReadout(
+            t,
+            tone: tone,
+            duration: starBridgeTransientDuration,
+          );
+          await t.pumpWidget(const SizedBox());
+        }
+      },
+    );
+    testWidgets(
       'readonly menu header retains original snapshot through ordinary exit $suite',
       (t) async {
         final port = Avatar();
@@ -888,7 +940,6 @@ void main() {
               return UserInteractionScope(
                 navigation: UserPageNavigation(),
                 port: port,
-                messagePage: null,
                 child: Align(
                   alignment: Alignment.topLeft,
                   child: UserAvatarMenu(

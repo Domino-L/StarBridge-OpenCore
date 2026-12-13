@@ -11,6 +11,7 @@ import 'marketplace_listing_publish_widgets.dart';
 import 'marketplace_listings_controller.dart';
 import 'marketplace_port.dart';
 import '../../design_system/surfaces/light_visual_text.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 /// Publish wizard step 2, browsed like 市场: the shared category tree on the
 /// left, a searchable two-column item grid on the right (live listings first,
@@ -140,6 +141,7 @@ class _ListingItemPickerState extends State<ListingItemPicker> {
                       () => c.searchItems(v),
                     );
                   },
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
