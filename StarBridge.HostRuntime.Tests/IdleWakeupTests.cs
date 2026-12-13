@@ -115,6 +115,9 @@ internal static class IdleWakeupTests
             Require(lease.Read().Confirmed.SequenceEqual(new[] { "orison" }), "Caller cannot mutate cached city state");
         }
         // Cache cannot hide corruption, including a rewrite with the previous last-write time.
+        // NTFS ChangeTime follows the system clock tick (about 15.6 ms on many VMs). Wait past
+        // one tick so the rewrite is not stamped in the same tick as the cached save.
+        Thread.Sleep(100);
         foreach (var path in paths)
         {
             var timestamp = File.GetLastWriteTimeUtc(path);
